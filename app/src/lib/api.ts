@@ -316,7 +316,7 @@ export const api = {
   discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
 
-export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu";
+export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "creality";
 
 export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
   moonraker: {
@@ -334,6 +334,10 @@ export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }>
   bambu: {
     label: "Bambu Lab (LAN)",
     hint: "X1, P1, A1, H2D w sieci lokalnej. Numer seryjny i kod dostępu z ekranu drukarki (Ustawienia → WLAN / Urządzenie). Nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim.",
+  },
+  creality: {
+    label: "Creality (fabryczne oprogramowanie)",
+    hint: "K1, K1C, K1 Max, K2 Plus, Ender-3 V3, Hi bez roota – jak Creality Print w sieci lokalnej (WebSocket 9999). Drukarka z rootem i Moonrakerem: wybierz „Klipper (Moonraker)”.",
   },
 };
 

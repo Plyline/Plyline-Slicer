@@ -592,7 +592,7 @@ pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bo
     let pkg = gcode_3mf(&data);
     let code = p.conn.secret.clone().unwrap_or_default();
     let (host, _) = split_host(&p.conn.host, MQTT_PORT);
-    ftps_store(&host, p.bambu_ftp_port, &code, &name, &pkg).await?;
+    ftps_store(&host, p.file_port.unwrap_or(FTP_PORT), &code, &name, &pkg).await?;
     if start {
         let s = session(p)?;
         s.report(Duration::from_secs(10)).await?;

@@ -3,6 +3,7 @@
 //! - mDNS/Zeroconf (`_moonraker._tcp`, `_octoprint._tcp`, `_prusa-link._tcp`),
 //! - skan podsieci /24 komputera: Moonraker na porcie 7125, OctoPrint i PrusaLink
 //!   przez `/api/version` na porcie 80 (wiele instalacji Klippera nie ogłasza się w mDNS),
+//! - Creality OS: otwarty port WebSocket 9999 (bez Moonrakera pod tym samym adresem),
 //! - SSDP Bambu Lab (ogłoszenia `urn:bambulab-com:device:3dprinter:1` na portach 2021 i 1990).
 
 use crate::Kind;
@@ -66,6 +67,12 @@ async fn mdns(timeout: Duration) -> Vec<Found> {
 
 async fn probe(client: reqwest::Client, ip: Ipv4Addr) -> Vec<Found> {
     let mut out = Vec::new();
+    // Creality OS (WebSocket 9999) – tylko sprawdzenie, czy port jest otwarty.
+    if let Ok(Ok(_)) =
+        tokio::time::timeout(Duration::from_millis(800), tokio::net::TcpStream::connect((ip, 9999))).await
+    {
+        out.push(Found { kind: Kind::Creality, host: ip.to_string(), name: format!("Creality {ip}"), user: None });
+    }
     // Moonraker
     if let Ok(r) = client.get(format!("http://{ip}:7125/server/info")).send().await {
         let code = r.status().as_u16();
@@ -197,8 +204,9 @@ pub async fn discover() -> Vec<Found> {
     }
     let klipper: Vec<String> =
         by_key.iter().filter(|(_, f)| f.kind == Kind::Moonraker).map(|((ip, _), _)| ip.clone()).collect();
-    // OctoPrint na tym samym adresie co Moonraker to jego warstwa zgodności.
-    by_key.retain(|(ip, _), f| f.kind != Kind::Octoprint || !klipper.contains(ip));
+    // OctoPrint na tym samym adresie co Moonraker to jego warstwa zgodności; Creality
+    // z Moonrakerem (root) obsługujemy przez Moonrakera.
+    by_key.retain(|(ip, _), f| !matches!(f.kind, Kind::Octoprint | Kind::Creality) || !klipper.contains(ip));
     let mut out: Vec<Found> = by_key.into_values().collect();
     out.sort_by_key(|f| {
         let ip: Ipv4Addr = f.host.split(':').next().and_then(|h| h.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED);

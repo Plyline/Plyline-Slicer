@@ -160,22 +160,25 @@
         </label>
       {/if}
     {/if}
-    <label>
-      <span>{secretLabel}</span>
-      <input
-        type="password"
-        bind:value={secret}
-        placeholder={hasStored ? "zapisany – wpisz, aby zmienić" : kind === "moonraker" ? "opcjonalnie" : ""}
-        autocomplete="off"
-      />
-    </label>
-    {#if init?.has_secret}
-      <label class="check">
-        <input type="checkbox" bind:checked={clearSecret} />
-        <span>Usuń zapisany {secretLabel.toLowerCase()}</span>
+    {#if kind !== "creality"}
+      <label>
+        <span>{secretLabel}</span>
+        <input
+          type="password"
+          bind:value={secret}
+          placeholder={hasStored ? "zapisany – wpisz, aby zmienić" : kind === "moonraker" ? "opcjonalnie" : ""}
+          autocomplete="off"
+        />
       </label>
+      {#if init?.has_secret}
+        <label class="check">
+          <input type="checkbox" bind:checked={clearSecret} />
+          <span>Usuń zapisany {secretLabel.toLowerCase()}</span>
+        </label>
+      {/if}
+      <p class="hint">{secretLabel} trafia do systemowego magazynu poświadczeń, nie do pliku ustawień.</p>
+
     {/if}
-    <p class="hint">{secretLabel} trafia do systemowego magazynu poświadczeń, nie do pliku ustawień.</p>
 
     {#if kind !== "prusalink" && kind !== "bambu"}
       <label>

@@ -183,7 +183,7 @@ async fn bambu_status_commands_and_print() {
     let (file_tx, mut file_rx) = mpsc::unbounded_channel();
     tokio::spawn(ftps(ftp, file_tx));
 
-    let p = printer(mqtt_port, CODE).with_ftp_port(ftp_port);
+    let p = printer(mqtt_port, CODE).with_file_port(ftp_port);
     let info = p.info().await.unwrap();
     assert!(info.description.contains(SERIAL) && info.description.contains("01.08.00.00"), "{}", info.description);
 
