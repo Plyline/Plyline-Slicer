@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Kalibracje jako gotowe modele testowe: wieża temperatur, test przepływu, wieża
+//! pressure advance i wieża retrakcji. Każdy model to zwykły obiekt płyty z własnymi
+//! ustawieniami i zakresami wysokości – zmieniana wartość trafia do G-code przez
+//! [`crate::LayerOverrides`] (temperatura, PA, retrakcja) albo mnożnik przepływu ścieżek.
+
+use core_geom::Vec3;
+use mesh::TriangleMesh;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalibKind {
+    Temperature,
+    Flow,
+    PressureAdvance,
+    Retraction,
+}
+
+impl CalibKind {
+    /// Kalibrowane ustawienie.
+    pub fn key(self) -> &'static str {
+        match self {
+            CalibKind::Temperature => "nozzle_temperature",
+            CalibKind::Flow => "filament_flow_ratio",
+            CalibKind::PressureAdvance => "pressure_advance",
+            CalibKind::Retraction => "retraction_length",
+        }
+    }
+}
+
+/// Zakres wartości: od `start` do `end` co `step` (oba końce włącznie).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct CalibRequest {
+    pub kind: CalibKind,
+    pub start: f64,
+    pub end: f64,
+    pub step: f64,
+}
+
+/// Zakres wysokości obiektu z innymi ustawieniami.
+#[derive(Debug, Clone, Serialize)]
+pub struct CalibRange {
+    pub from_z: f64,
+    pub to_z: f64,
+    pub changes: serde_json::Map<String, Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CalibObject {
+    pub name: String,
+    /// Siatka stojąca na stole, wyśrodkowana w XY w (0, 0).
+    pub mesh: TriangleMesh,
+    /// Ustawienia obiektu.
+    pub changes: serde_json::Map<String, Value>,
+    pub ranges: Vec<CalibRange>,
+}
+
+/// Jedna sprawdzana wartość i gdzie jej szukać na wydruku.
+#[derive(Debug, Clone, Serialize)]
+pub struct CalibStep {
+    pub value: f64,
+    /// Np. „sekcja 3 od dołu (20–30 mm)” albo nazwa obiektu.
+    pub place: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Calibration {
+    pub kind: CalibKind,
+    pub objects: Vec<CalibObject>,
+    pub steps: Vec<CalibStep>,
+    /// Jak ocenić wydruk.
+    pub instructions: String,
+}
+
+/// Bryła z kolejnych poziomów: wielokąty wypukłe o tej samej liczbie wierzchołków
+/// (przeciwnie do ruchu wskazówek zegara), łączone ścianami; dno i wierzch zamknięte.
+/// Dwa poziomy na tej samej wysokości dają poziomy stopień (np. rowek).
+fn loft(rings: &[(f64, Vec<[f64; 2]>)]) -> TriangleMesh {
+    let n = rings[0].1.len();
+    let mut m = TriangleMesh::default();
+    for (z, ring) in rings {
+        debug_assert_eq!(ring.len(), n);
+        m.vertices.extend(ring.iter().map(|p| Vec3::new(p[0], p[1], *z)));
+    }
+    let v = |r: usize, i: usize| (r * n + i % n) as u32;
+    for r in 0..rings.len() - 1 {
+        for i in 0..n {
+            let (a0, a1, b0, b1) = (v(r, i), v(r, i + 1), v(r + 1, i), v(r + 1, i + 1));
+            m.triangles.push([a0, a1, b1]);
+            m.triangles.push([a0, b1, b0]);
+        }
+    }
+    let top = rings.len() - 1;
+    for i in 1..n - 1 {
+        m.triangles.push([v(0, 0), v(0, i + 1), v(0, i)]);
+        m.triangles.push([v(top, 0), v(top, i), v(top, i + 1)]);
+    }
+    m
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<[f64; 2]> {
+    vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+}
+
+fn merge(parts: Vec<TriangleMesh>) -> TriangleMesh {
+    let mut out = TriangleMesh::default();
+    for p in parts {
+        let base = out.vertices.len() as u32;
+        out.vertices.extend(p.vertices);
+        out.triangles.extend(p.triangles.into_iter().map(|t| t.map(|i| i + base)));
+    }
+    out
+}
+
+/// Wyśrodkowanie w XY.
+fn centered(mut m: TriangleMesh) -> TriangleMesh {
+    if let Some(bb) = m.bounding_box() {
+        let c = bb.center();
+        m.translate(Vec3::new(-c.x, -c.y, -bb.min.z));
+    }
+    m
+}
+
+fn values(r: &CalibRequest, max: usize) -> Result<Vec<f64>, String> {
+    if r.step.is_nan() || r.step <= 0.0 || !r.start.is_finite() || !r.end.is_finite() {
+        return Err("krok musi być dodatni".into());
+    }
+    if r.end < r.start {
+        return Err("wartość końcowa musi być większa od początkowej".into());
+    }
+    let count = ((r.end - r.start) / r.step + 1e-6).floor() as usize + 1;
+    if count < 2 {
+        return Err("zakres musi obejmować co najmniej dwie wartości".into());
+    }
+    if count > max {
+        return Err(format!("za dużo wartości ({count}) – najwyżej {max}; zwiększ krok"));
+    }
+    // Zaokrąglenie do kroku (bez 0.30000000000000004).
+    let digits = (-(r.step.log10().floor()) as i32 + 1).clamp(0, 6);
+    let k = 10f64.powi(digits);
+    Ok((0..count).map(|i| ((r.start + r.step * i as f64) * k).round() / k).collect())
+}
+
+fn fmt(v: f64) -> String {
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn range(from_z: f64, to_z: f64, key: &str, v: f64) -> CalibRange {
+    let mut changes = serde_json::Map::new();
+    changes.insert(key.to_string(), json!(v));
+    CalibRange { from_z, to_z, changes }
+}
+
+/// Model kalibracji. Wartości opisują pierwszą sekcję od dołu (albo pierwszy obiekt).
+pub fn generate(r: &CalibRequest) -> Result<Calibration, String> {
+    match r.kind {
+        CalibKind::Temperature => temperature(r),
+        CalibKind::Flow => flow(r),
+        CalibKind::PressureAdvance => pressure_advance(r),
+        CalibKind::Retraction => retraction(r),
+    }
+}
+
+/// Wieża temperatur: sekcje 10 mm z nawisem 45° i rowkiem między sekcjami;
+/// najgorętsza sekcja na dole (`end`), potem co `step` w dół do `start`.
+fn temperature(r: &CalibRequest) -> Result<Calibration, String> {
+    let vals = values(r, 12)?;
+    const H: f64 = 10.0;
+    const GROOVE: f64 = 1.0;
+    let (w, d) = (20.0, 10.0);
+    let mut rings = Vec::new();
+    for i in 0..vals.len() {
+        let z0 = i as f64 * H;
+        let z1 = z0 + H - GROOVE;
+        // Prawa ściana z nawisem 45° (szerokość rośnie z wysokością).
+        rings.push((z0, rect(0.0, 0.0, w, d)));
+        rings.push((z1, rect(0.0, 0.0, w + (H - GROOVE), d)));
+        // Rowek: wcięcie o 1 mm dookoła, widoczna granica sekcji.
+        rings.push((z1, rect(1.0, 1.0, w - 1.0, d - 1.0)));
+        rings.push((z0 + H, rect(1.0, 1.0, w - 1.0, d - 1.0)));
+    }
+    let mesh = centered(loft(&rings));
+    // Malejąco od dołu jest typowe (gorąco na dole) – zakresy idą w kolejności wartości.
+    let ordered: Vec<f64> = vals.iter().rev().copied().collect();
+    let key = r.kind.key();
+    let ranges = ordered.iter().enumerate().map(|(i, &v)| range(i as f64 * H, (i + 1) as f64 * H, key, v)).collect();
+    let steps = ordered
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| CalibStep {
+            value: v,
+            place: format!("sekcja {} od dołu ({}–{} mm)", i + 1, fmt(i as f64 * H), fmt((i + 1) as f64 * H)),
+        })
+        .collect();
+    Ok(Calibration {
+        kind: r.kind,
+        objects: vec![CalibObject {
+            name: format!("Wieża temperatur {}–{} °C", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            mesh,
+            changes: serde_json::Map::new(),
+            ranges,
+        }],
+        steps,
+        instructions: "Temperatura maleje od dołu wieży, co 10 mm (rowki oznaczają granice sekcji). \
+Wybierz najniższą sekcję, w której: nawis po prawej stronie jest gładki, nie ma nitek między wieżą a nawisem, \
+ścianki są błyszczące/matowe tak, jak lubisz, a warstwy dobrze się kleją (spróbuj złamać wieżę na granicy sekcji). \
+Zbyt gorąco: nitki, opadający nawis, przebarwienia. Zbyt zimno: matowe, chropowate ścianki i słabe łączenie warstw."
+            .into(),
+    })
+}
+
+/// Test przepływu: osobne płytki 20 × 20 × 3 mm z różnym współczynnikiem przepływu.
+fn flow(r: &CalibRequest) -> Result<Calibration, String> {
+    let vals = values(r, 15)?;
+    let key = r.kind.key();
+    let mut objects = Vec::new();
+    let mut steps = Vec::new();
+    for &v in &vals {
+        let name = format!("Przepływ {}", fmt(v));
+        let mut changes = serde_json::Map::new();
+        changes.insert(key.into(), json!(v));
+        // Gładka, pełna powierzchnia do oceny.
+        changes.insert("top_shell_layers".into(), json!(5));
+        changes.insert("top_surface_pattern".into(), json!("monotonic"));
+        objects.push(CalibObject {
+            name: name.clone(),
+            mesh: centered(loft(&[(0.0, rect(0.0, 0.0, 20.0, 20.0)), (3.0, rect(0.0, 0.0, 20.0, 20.0))])),
+            changes,
+            ranges: Vec::new(),
+        });
+        steps.push(CalibStep { value: v, place: format!("płytka „{name}”") });
+    }
+    Ok(Calibration {
+        kind: r.kind,
+        objects,
+        steps,
+        instructions: "Każda płytka ma inny współczynnik przepływu (nazwa obiektu na liście). \
+Oglądaj górne powierzchnie pod światło i przesuń po nich palcem. Wybierz płytkę z najgładszą powierzchnią: \
+bez szczelin między liniami (za mały przepływ) i bez wałków, zgrubień czy szorstkich krawędzi (za duży przepływ). \
+Gdy dwie płytki są podobne, wybierz wartość pośrodku."
+            .into(),
+    })
+}
+
+/// Wieża pressure advance: pusta kwadratowa wieża 40 × 40 mm, PA rośnie co 2 mm.
+fn pressure_advance(r: &CalibRequest) -> Result<Calibration, String> {
+    let vals = values(r, 60)?;
+    const BAND: f64 = 2.0;
+    let height = BAND * vals.len() as f64;
+    let mesh = centered(loft(&[(0.0, rect(0.0, 0.0, 40.0, 40.0)), (height, rect(0.0, 0.0, 40.0, 40.0))]));
+    let key = r.kind.key();
+    let ranges = vals.iter().enumerate().map(|(i, &v)| range(i as f64 * BAND, (i + 1) as f64 * BAND, key, v)).collect();
+    let steps = vals
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| CalibStep {
+            value: v,
+            place: format!("{}–{} mm", fmt(i as f64 * BAND), fmt((i + 1) as f64 * BAND)),
+        })
+        .collect();
+    let mut changes = serde_json::Map::new();
+    // Same ściany: narożniki pokazują nadmiar albo niedobór materiału.
+    changes.insert("sparse_infill_density".into(), json!(0));
+    changes.insert("top_shell_layers".into(), json!(0));
+    changes.insert("wall_loops".into(), json!(2));
+    Ok(Calibration {
+        kind: r.kind,
+        objects: vec![CalibObject {
+            name: format!("Wieża PA {}–{}", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            mesh,
+            changes,
+            ranges,
+        }],
+        steps,
+        instructions: "Pressure advance rośnie od dołu wieży co 2 mm. Oglądaj narożniki i ścianki tuż za nimi: \
+przy za małym PA narożniki są wybrzuszone, a za narożnikiem ścianka jest cieńsza; przy za dużym narożniki są \
+zaokrąglone lub niedolane, a przed narożnikiem pojawiają się przerwy. Zmierz wysokość (suwmiarką) najlepszego \
+miejsca i odczytaj wartość z tabeli. Najlepiej widać to przy dużych prędkościach i przyspieszeniach ścian."
+            .into(),
+    })
+}
+
+/// Wieża retrakcji: dwa słupki 6 × 6 mm co 40 mm na wspólnej podstawie; długość
+/// retrakcji rośnie co 5 mm wysokości (rowki oznaczają granice).
+fn retraction(r: &CalibRequest) -> Result<Calibration, String> {
+    let vals = values(r, 16)?;
+    const BASE: f64 = 1.0;
+    const H: f64 = 5.0;
+    const GROOVE: f64 = 0.6;
+    let pillar = |x0: f64| {
+        let mut rings = Vec::new();
+        for i in 0..vals.len() {
+            let z0 = BASE + i as f64 * H;
+            let z1 = z0 + H - GROOVE;
+            rings.push((z0, rect(x0, 2.0, x0 + 6.0, 8.0)));
+            rings.push((z1, rect(x0, 2.0, x0 + 6.0, 8.0)));
+            rings.push((z1, rect(x0 + 0.6, 2.6, x0 + 5.4, 7.4)));
+            rings.push((z0 + H, rect(x0 + 0.6, 2.6, x0 + 5.4, 7.4)));
+        }
+        loft(&rings)
+    };
+    let base = loft(&[(0.0, rect(0.0, 0.0, 52.0, 10.0)), (BASE, rect(0.0, 0.0, 52.0, 10.0))]);
+    let mesh = centered(merge(vec![base, pillar(3.0), pillar(43.0)]));
+    let key = r.kind.key();
+    let ranges = vals
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let from = if i == 0 { 0.0 } else { BASE + i as f64 * H };
+            range(from, BASE + (i + 1) as f64 * H, key, v)
+        })
+        .collect();
+    let steps = vals
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| CalibStep {
+            value: v,
+            place: format!(
+                "sekcja {} od dołu ({}–{} mm)",
+                i + 1,
+                fmt(BASE + i as f64 * H),
+                fmt(BASE + (i + 1) as f64 * H)
+            ),
+        })
+        .collect();
+    Ok(Calibration {
+        kind: r.kind,
+        objects: vec![CalibObject {
+            name: format!("Wieża retrakcji {}–{} mm", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            mesh,
+            changes: serde_json::Map::new(),
+            ranges,
+        }],
+        steps,
+        instructions: "Długość retrakcji rośnie od dołu co 5 mm (rowki oznaczają granice sekcji). Dysza przeskakuje \
+między słupkami na każdej warstwie. Wybierz najniższą sekcję bez nitek i „włosów” między słupkami; większa \
+retrakcja niż potrzeba tylko wydłuża druk i może zapychać dyszę. Słupki powinny mieć równe, nieposzarpane ścianki."
+            .into(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(kind: CalibKind, start: f64, end: f64, step: f64) -> CalibRequest {
+        CalibRequest { kind, start, end, step }
+    }
+
+    #[test]
+    fn meshes_are_closed() {
+        for r in [
+            req(CalibKind::Temperature, 190.0, 230.0, 5.0),
+            req(CalibKind::Flow, 0.9, 1.1, 0.05),
+            req(CalibKind::PressureAdvance, 0.0, 0.1, 0.005),
+            req(CalibKind::Retraction, 0.2, 2.0, 0.2),
+        ] {
+            let c = generate(&r).unwrap();
+            for o in &c.objects {
+                let s = o.mesh.stats();
+                assert!(s.is_watertight(), "{:?} {}: {s:?}", r.kind, o.name);
+                assert!(o.mesh.volume() > 0.0, "{}: odwrócone ściany", o.name);
+                let bb = o.mesh.bounding_box().unwrap();
+                assert!(bb.min.z.abs() < 1e-9 && (bb.center().x).abs() < 1e-9);
+            }
+            assert!(c.steps.len() >= 2);
+        }
+    }
+
+    #[test]
+    fn steps_and_ranges() {
+        let c = generate(&req(CalibKind::Temperature, 200.0, 220.0, 5.0)).unwrap();
+        // Najgoręcej na dole.
+        let vals: Vec<f64> = c.steps.iter().map(|s| s.value).collect();
+        assert_eq!(vals, [220.0, 215.0, 210.0, 205.0, 200.0]);
+        let o = &c.objects[0];
+        assert_eq!(o.ranges.len(), 5);
+        assert_eq!(o.ranges[1].from_z, 10.0);
+        assert_eq!(o.ranges[1].changes["nozzle_temperature"], 215.0);
+        let bb = o.mesh.bounding_box().unwrap();
+        assert!((bb.max.z - 50.0).abs() < 1e-9);
+
+        let c = generate(&req(CalibKind::Flow, 0.9, 1.0, 0.025)).unwrap();
+        assert_eq!(c.objects.len(), 5);
+        assert_eq!(c.objects[1].changes["filament_flow_ratio"], 0.925);
+        assert_eq!(c.objects[1].name, "Przepływ 0.925");
+
+        assert!(generate(&req(CalibKind::PressureAdvance, 0.0, 1.0, 0.001)).is_err());
+        assert!(generate(&req(CalibKind::Retraction, 2.0, 1.0, 0.1)).is_err());
+    }
+}

@@ -109,7 +109,27 @@ pub fn unique_names(objects: &[ObjectInfo]) -> Vec<ObjectInfo> {
             let mut base: String = o
                 .name
                 .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' })
+                .map(|c| match c {
+                    // Polskie litery bez ogonków (czytelne nazwy przy anulowaniu obiektów).
+                    'ą' => 'a',
+                    'ć' => 'c',
+                    'ę' => 'e',
+                    'ł' => 'l',
+                    'ń' => 'n',
+                    'ó' => 'o',
+                    'ś' => 's',
+                    'ź' | 'ż' => 'z',
+                    'Ą' => 'A',
+                    'Ć' => 'C',
+                    'Ę' => 'E',
+                    'Ł' => 'L',
+                    'Ń' => 'N',
+                    'Ó' => 'O',
+                    'Ś' => 'S',
+                    'Ź' | 'Ż' => 'Z',
+                    c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') => c,
+                    _ => '_',
+                })
                 .collect();
             if base.is_empty() {
                 base = "object".into();

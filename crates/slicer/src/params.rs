@@ -106,6 +106,8 @@ pub struct Params {
     pub spiral: bool,
     /// Przejazdy wewnątrz wysp.
     pub travel: crate::travel::TravelOpts,
+    /// Ustawienia filamentu i drukarki, które zakres wysokości / obiekt może zmienić w G-code.
+    pub gcode: GcodeParams,
     /// Cienkie ściany linią środkową o zmiennej szerokości.
     pub thin_walls: bool,
     /// Wypełnianie szczelin między obwodami.
@@ -151,6 +153,28 @@ pub struct TreeParams {
 /// (model przekroju „prostokąt z półokrągłymi bokami”, jak w Slic3r).
 pub fn spacing(w: f64, h: f64) -> f64 {
     w - h * (1.0 - PI / 4.0)
+}
+
+/// Ustawienia wpływające tylko na G-code (temperatura, PA, retrakcja, przepływ).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GcodeParams {
+    pub nozzle_temperature: f64,
+    pub pressure_advance: f64,
+    pub retraction_length: f64,
+    pub retraction_speed: f64,
+    pub flow_ratio: f64,
+}
+
+impl GcodeParams {
+    pub fn from_config(cfg: &ResolvedConfig) -> GcodeParams {
+        GcodeParams {
+            nozzle_temperature: num(cfg, "nozzle_temperature"),
+            pressure_advance: num(cfg, "pressure_advance"),
+            retraction_length: num(cfg, "retraction_length"),
+            retraction_speed: num(cfg, "retraction_speed"),
+            flow_ratio: num(cfg, "filament_flow_ratio"),
+        }
+    }
 }
 
 fn num(cfg: &ResolvedConfig, key: &str) -> f64 {
@@ -271,6 +295,7 @@ impl Params {
             support,
             brick_layers: flag(cfg, "brick_layers"),
             spiral: flag(cfg, "spiral_mode"),
+            gcode: GcodeParams::from_config(cfg),
             travel: crate::travel::TravelOpts {
                 reduce_retraction: flag(cfg, "reduce_infill_retraction"),
                 avoid_walls: flag(cfg, "reduce_crossing_wall"),

@@ -21,6 +21,8 @@ pub struct IslandPlan {
     pub anchor: Point,
     /// Obszar przejazdów bez przecinania ściany zewnętrznej.
     pub travel: Option<crate::travel::TravelArea>,
+    /// Mnożnik przepływu ścieżek wyspy (`None` = 1).
+    pub flow: Option<f64>,
 }
 
 /// Grupa równoległych linii wypełnienia.
@@ -248,6 +250,7 @@ pub fn order_layer(
         let first_path = out.len();
         let entry = *pos;
         let area = island.travel;
+        let flow = island.flow;
 
         for (role, width, loops) in island.loops {
             let mut todo = loops;
@@ -342,6 +345,9 @@ pub fn order_layer(
                 *pos = *l.points.last().unwrap();
                 out.push(ExtrusionPath::new(role, l.points, false, width, height));
             }
+        }
+        if let Some(f) = flow {
+            out[first_path..].iter_mut().for_each(|p| p.flow = f);
         }
         if let Some(area) = &area
             && (travel.reduce_retraction || travel.avoid_walls)

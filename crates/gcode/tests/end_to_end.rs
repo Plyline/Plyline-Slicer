@@ -487,3 +487,71 @@ fn travel_inside_island_without_retraction() {
 fn r_layers(mesh: &TriangleMesh) -> usize {
     slicer::slice(mesh, &config("creality.k1.0.4", &[])).unwrap().layers.len()
 }
+
+/// Obiekt kalibracji pocięty z zakresami wysokości i ustawieniami obiektu (jak w aplikacji).
+fn slice_calib(o: &slicer::calib::CalibObject, printer: &str, at: (f64, f64)) -> (slicer::SliceResult, String) {
+    let base = config(printer, &[]);
+    let set = |m: &serde_json::Map<String, serde_json::Value>, extra: &serde_json::Map<String, serde_json::Value>| {
+        let v: Vec<(&str, serde_json::Value)> =
+            m.iter().chain(extra.iter()).map(|(k, v)| (k.as_str(), v.clone())).collect();
+        config(printer, &v)
+    };
+    let empty = serde_json::Map::new();
+    let obj_cfg = (!o.changes.is_empty()).then(|| set(&o.changes, &empty));
+    let range_cfgs: Vec<ResolvedConfig> = o.ranges.iter().map(|r| set(&o.changes, &r.changes)).collect();
+    let mut m = o.mesh.clone();
+    m.translate(Vec3::new(at.0, at.1, 0.0));
+    let objs = [slicer::SliceObject {
+        mesh: &m,
+        config: obj_cfg.as_ref(),
+        ranges: o
+            .ranges
+            .iter()
+            .zip(&range_cfgs)
+            .map(|(r, c)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: c })
+            .collect(),
+    }];
+    let r = slicer::slice_objects(&objs, &base).unwrap();
+    let g = gcode::generate(&r, &base, &job()).text;
+    (r, g)
+}
+
+#[test]
+fn calibration_models_change_gcode() {
+    use slicer::calib::{CalibKind, CalibRequest, generate};
+    let req = |kind, start, end, step| generate(&CalibRequest { kind, start, end, step }).unwrap();
+
+    // Wieża temperatur: M104 przy granicach sekcji, malejąco od dołu.
+    let c = req(CalibKind::Temperature, 200.0, 210.0, 5.0);
+    let (_, g) = slice_calib(&c.objects[0], "creality.k1.0.4", (150.0, 150.0));
+    let temps: Vec<&str> = g.lines().filter(|l| l.starts_with("M104 S")).collect();
+    assert_eq!(temps, ["M104 S210", "M104 S205", "M104 S200"], "{temps:?}");
+
+    // Wieża PA (Klipper): kolejne wartości co 2 mm.
+    let c = req(CalibKind::PressureAdvance, 0.0, 0.04, 0.01);
+    let (_, g) = slice_calib(&c.objects[0], "creality.k1.0.4", (150.0, 150.0));
+    let pa: Vec<&str> = g.lines().filter(|l| l.starts_with("SET_PRESSURE_ADVANCE")).collect();
+    assert_eq!(pa.len(), 5, "{pa:?}");
+    assert_eq!(pa[4], "SET_PRESSURE_ADVANCE ADVANCE=0.04");
+
+    // Wieża retrakcji: długość retrakcji rośnie z wysokością.
+    let c = req(CalibKind::Retraction, 0.5, 1.5, 0.5);
+    let (_, g) = slice_calib(&c.objects[0], "creality.k1.0.4", (150.0, 150.0));
+    let mut lens: Vec<String> = g
+        .lines()
+        .filter(|l| l.starts_with("G1 E-"))
+        .map(|l| l.split_whitespace().nth(1).unwrap().to_string())
+        .collect();
+    lens.dedup();
+    assert_eq!(lens, ["E-0.5", "E-1", "E-1.5"], "{lens:?}");
+
+    // Test przepływu: płytka z większym przepływem zużywa proporcjonalnie więcej filamentu.
+    let c = req(CalibKind::Flow, 0.9, 1.1, 0.2);
+    let used = |o: &slicer::calib::CalibObject| {
+        let (r, _) = slice_calib(o, "creality.k1.0.4", (150.0, 150.0));
+        gcode::generate(&r, &config("creality.k1.0.4", &[]), &job()).stats.filament_mm
+    };
+    let (lo, hi) = (used(&c.objects[0]), used(&c.objects[1]));
+    let ratio = hi / lo;
+    assert!((ratio - 1.1 / 0.9).abs() < 0.02, "{lo} {hi} {ratio}");
+}

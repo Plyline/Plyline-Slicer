@@ -17,6 +17,7 @@
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
+  import CalibrationDialog from "$lib/CalibrationDialog.svelte";
   import { api, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
@@ -26,6 +27,8 @@
     PrinterView,
     ProjectSettings,
     ResolvedConfig,
+    CalibModel,
+    CalibStep,
     Role,
     SettingDef,
     SliceSummary,
@@ -92,6 +95,11 @@
   let printerDialog = $state<{ edit: PrinterView | null } | null>(null);
   let sendOpen = $state(false);
   let orcaOpen = $state(false);
+  // ---------- kalibracje ----------
+  let calibOpen = $state(false);
+  let calib = $state<{ title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
+  let calibValue = $state("");
+  let calibHelp = $state(true);
   /** Preset drukarki, którym pocięto aktualny G-code. */
   let slicedPrinter = $state("");
 
@@ -219,6 +227,53 @@
     old?.mesh.dispose();
     old?.travel.dispose();
   });
+
+  async function addCalibration(model: CalibModel, title: string) {
+    calibOpen = false;
+    if (objects.length) {
+      const clear = await ask("Usunąć obecne obiekty z płyty? Model kalibracyjny najlepiej drukować osobno.", {
+        title: "Kalibracja",
+        kind: "warning",
+        okLabel: "Usuń i dodaj",
+        cancelLabel: "Zostaw je",
+      });
+      if (clear) {
+        api.removeObjects(objects.map((o) => o.id)).catch(() => {});
+        objects = [];
+      }
+    }
+    const added: PlateObject[] = model.objects.map((l) => ({
+      id: l.id,
+      name: l.name,
+      positions: new Float32Array(l.positions),
+      triangles: l.triangles,
+      volume_cm3: l.volume_cm3,
+      x: 0,
+      y: 0,
+      rot: [0, 0, 0],
+      scale: [1, 1, 1],
+      changes: l.state?.changes ?? {},
+      ranges: l.state?.ranges ?? [],
+    }));
+    const all = [...objects, ...added];
+    const spots = arrange(all, bed);
+    all.forEach((o, i) => Object.assign(o, spots[i]));
+    objects = all;
+    selected = added.map((o) => o.id);
+    sliced = null;
+    tab = "prepare";
+    calib = { title, key: model.key, steps: model.steps, instructions: model.instructions };
+    calibValue = "";
+    calibHelp = true;
+  }
+
+  function applyCalibration() {
+    if (!calib) return;
+    const v = parseFloat(calibValue.replace(",", "."));
+    if (!Number.isFinite(v)) return;
+    setValue(calib.key, v);
+    notice = `Ustawiono ${calib.key} = ${v} – zapisz preset filamentu (lub drukarki), żeby zachować wartość.`;
+  }
 
   // ---------- presety: edycja ----------
   function setValue(key: string, v: unknown) {
@@ -653,6 +708,7 @@
       Zapisz{dirty ? " •" : ""}
     </button>
     <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">Dodaj model…</button>
+    <button class="ghost" onclick={() => (calibOpen = true)} disabled={!!busy} title="Modele testowe: temperatura, przepływ, pressure advance, retrakcja">Kalibracja…</button>
     <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
     <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>
     <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>Wyślij do drukarki…</button>
@@ -664,6 +720,26 @@
       {#if error}<div>{error}</div>{/if}
       {#each library?.diagnostics ?? [] as d, i (i)}<div>{d.message}</div>{/each}
       {#each errors as d, i (i)}<div>{d.key ? `${d.key}: ` : ""}{d.message}</div>{/each}
+    </div>
+  {/if}
+
+  {#if calib && tab !== "device"}
+    <div class="calib-bar">
+      <div class="calib-head">
+        <b>Kalibracja: {calib.title}</b>
+        <button class="link" onclick={() => (calibHelp = !calibHelp)}>{calibHelp ? "ukryj opis" : "jak ocenić?"}</button>
+        <span class="grow"></span>
+        <label>
+          Najlepsza wartość
+          <select bind:value={calibValue}>
+            <option value="">–</option>
+            {#each calib.steps as s (s.place)}<option value={String(s.value)}>{s.value} · {s.place}</option>{/each}
+          </select>
+        </label>
+        <button class="small" onclick={applyCalibration} disabled={!calibValue}>Zastosuj</button>
+        <button class="link" onclick={() => (calib = null)} title="Zamknij pasek kalibracji" aria-label="Zamknij">✕</button>
+      </div>
+      {#if calibHelp}<div class="calib-help">{calib.instructions}</div>{/if}
     </div>
   {/if}
 
@@ -900,6 +976,10 @@
   />
 {/if}
 
+{#if calibOpen}
+  <CalibrationDialog onclose={() => (calibOpen = false)} oncreated={addCalibration} current={value} />
+{/if}
+
 {#if orcaOpen}
   <OrcaImportDialog
     onclose={() => (orcaOpen = false)}
@@ -1038,6 +1118,34 @@
   button:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .calib-bar {
+    padding: 6px 14px;
+    font-size: 12.5px;
+    background: #1b2433;
+    border-bottom: 1px solid var(--line);
+  }
+  .calib-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .calib-head .grow {
+    flex: 1;
+  }
+  .calib-head select {
+    max-width: 320px;
+  }
+  .calib-head .link {
+    background: none;
+    border: none;
+    color: var(--accent, #6aa9ff);
+    cursor: pointer;
+  }
+  .calib-help {
+    margin-top: 4px;
+    color: var(--muted);
+    max-width: 1100px;
   }
   .banner {
     padding: 6px 14px;

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 config.workspace = true
 mesh.workspace = true
+core-geom.workspace = true
 slicer.workspace = true
 gcode.workspace = true
 profiles-io.workspace = true

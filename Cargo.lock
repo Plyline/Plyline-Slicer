@@ -435,6 +435,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "config",
+ "core-geom",
  "gcode",
  "indexmap 2.15.0",
  "mesh",
@@ -3423,6 +3424,7 @@ dependencies = [
  "mesh",
  "rayon",
  "serde",
+ "serde_json",
  "spade",
  "thiserror 2.0.21",
 ]

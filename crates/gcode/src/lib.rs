@@ -102,6 +102,8 @@ struct S {
     retract_len: f64,
     retract_speed: f64,
     deretract_speed: f64,
+    /// Pressure advance (0 = nie ustawiamy).
+    pa: f64,
     z_hop: f64,
     retract_min_travel: f64,
     retract_layer_change: bool,
@@ -171,6 +173,7 @@ impl S {
             retract_len: f("retraction_length"),
             retract_speed,
             deretract_speed: if f("deretraction_speed") > 0.0 { f("deretraction_speed") } else { retract_speed },
+            pa: f("pressure_advance"),
             z_hop: f("z_hop"),
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
@@ -232,6 +235,14 @@ struct State {
     e: f64,
     f: f64,
     retracted: bool,
+    /// Długość ostatniej retrakcji (powrót o tyle samo).
+    retracted_len: f64,
+    /// Bieżąca długość i prędkość retrakcji (zakresy wysokości mogą je zmieniać).
+    retract_len: f64,
+    retract_speed: f64,
+    /// Ostatnio ustawiona temperatura dyszy i pressure advance.
+    nozzle: i64,
+    pa: Option<f64>,
     fan: i64,
     accel: f64,
     role: Option<Role>,
@@ -257,6 +268,8 @@ struct Emitter<'a> {
     path_speeds: Vec<f64>,
     /// Bez retrakcji i z-hopu przy przejazdach (tryb wazy).
     no_retract: bool,
+    /// Pressure advance ustawiany jawnie od pierwszej warstwy (wydruk zmienia go w zakresach).
+    force_pa: bool,
 }
 
 impl Emitter<'_> {
@@ -332,27 +345,46 @@ impl Emitter<'_> {
     }
 
     fn retract(&mut self) {
-        if self.st.retracted || self.s.retract_len <= 0.0 {
+        let len = self.st.retract_len;
+        if self.st.retracted || len <= 0.0 {
             return;
         }
-        let e = self.e_word(-self.s.retract_len);
-        let f = self.s.retract_speed;
+        let e = self.e_word(-len);
+        let f = self.st.retract_speed;
         self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
         self.st.f = f;
-        self.push_block(0.0, 0.0, 0.0, -self.s.retract_len, f, false);
+        self.push_block(0.0, 0.0, 0.0, -len, f, false);
         self.st.retracted = true;
+        self.st.retracted_len = len;
     }
 
     fn deretract(&mut self) {
         if !self.st.retracted {
             return;
         }
-        let e = self.e_word(self.s.retract_len);
+        let len = self.st.retracted_len;
+        let e = self.e_word(len);
         let f = self.s.deretract_speed;
         self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
         self.st.f = f;
-        self.push_block(0.0, 0.0, 0.0, self.s.retract_len, f, false);
+        self.push_block(0.0, 0.0, 0.0, len, f, false);
         self.st.retracted = false;
+    }
+
+    /// Pressure advance w składni oprogramowania drukarki.
+    fn set_pa(&mut self, pa: f64) {
+        if self.st.pa.is_some_and(|c| (c - pa).abs() < 1e-6) {
+            return;
+        }
+        let v = num(pa, 4);
+        let cmd = match self.s.flavor.as_str() {
+            "klipper" => format!("SET_PRESSURE_ADVANCE ADVANCE={v}"),
+            "reprapfirmware" => format!("M572 D0 S{v}"),
+            "prusa" => format!("M572 S{v}"),
+            _ => format!("M900 K{v}"),
+        };
+        self.line(&cmd);
+        self.st.pa = Some(pa);
     }
 
     fn move_z(&mut self, z: f64) {
@@ -375,7 +407,7 @@ impl Emitter<'_> {
             && !self.no_retract
             && self.st.known_xy
             && dist >= self.s.retract_min_travel
-            && self.s.retract_len > 0.0
+            && self.st.retract_len > 0.0
         {
             self.retract();
             self.s.z_hop > 0.0
@@ -485,14 +517,24 @@ impl Emitter<'_> {
         if !after.trim().is_empty() {
             self.line(after.trim_end());
         }
-        if li == 1 {
-            if s.t_nozzle != s.t_nozzle0 {
-                self.line(&format!("M104 S{}", s.t_nozzle));
+        // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
+        let ov = &layer.overrides;
+        if li >= 1 {
+            let target = ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(s.t_nozzle);
+            if target != self.st.nozzle {
+                self.line(&format!("M104 S{target}"));
+                self.st.nozzle = target;
             }
-            if s.t_bed != s.t_bed0 {
+            if li == 1 && s.t_bed != s.t_bed0 {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
         }
+        let pa = ov.pressure_advance.unwrap_or(s.pa);
+        if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
+            self.set_pa(pa);
+        }
+        self.st.retract_len = ov.retraction_length.unwrap_or(s.retract_len);
+        self.st.retract_speed = ov.retraction_speed.unwrap_or(s.retract_speed);
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
 
@@ -542,11 +584,12 @@ impl Emitter<'_> {
             if s.mvs > 0.0 {
                 speed = speed.min(s.mvs / area);
             }
-            let flow = match path.role {
-                Role::BridgeInfill => s.flow * s.bridge_flow,
-                Role::Ironing => s.flow * s.ironing_flow,
-                _ => s.flow,
-            };
+            let flow = path.flow
+                * match path.role {
+                    Role::BridgeInfill => s.flow * s.bridge_flow,
+                    Role::Ironing => s.flow * s.ironing_flow,
+                    _ => s.flow,
+                };
             let mm_per_mm = area / s.fil_area * flow;
             self.path_speeds.push(speed);
 
@@ -672,6 +715,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     let base_extra = orca_variables(result, cfg);
+    let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
     let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64| -> String {
         if tpl.is_empty() {
             return String::new();
@@ -698,6 +742,11 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             e: 0.0,
             f: 0.0,
             retracted: false,
+            retracted_len: 0.0,
+            retract_len: s.retract_len,
+            retract_speed: s.retract_speed,
+            nozzle: s.t_nozzle0,
+            pa: None,
             fan: -1,
             accel: -1.0,
             role: None,
@@ -713,6 +762,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
         no_retract: false,
+        force_pa,
     };
 
     // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
@@ -783,6 +833,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             block_roles: Vec::new(),
             path_speeds: Vec::new(),
             no_retract: false,
+            force_pa,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);

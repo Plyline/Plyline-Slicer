@@ -112,6 +112,20 @@ Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część z
 Zaimportowane presety są na listach w osobnej grupie **Importowane** (Twoje presety zapisane w tym programie są w grupie **Własne**). Ustawienia bez odpowiednika w tym programie są pomijane, a brakujące biorą się z presetów ogólnych. G-code startowy i końcowy jest przenoszony razem z blokami \`{if}…{endif}\`, wyrażeniami \`warunek ? a : b\`, wzorcami \`=~ /…/\` i zmiennymi PrusaSlicera i Orca. Ponowny import tej samej drukarki aktualizuje jej presety.`,
   },
   {
+    id: "calibration",
+    title: "Kalibracje",
+    body: `Przycisk **Kalibracja…** na górnym pasku dodaje na płytę gotowy model testowy. Zmieniana wartość jest ustawiona w zakresach wysokości obiektu (albo w ustawieniach poszczególnych obiektów), więc widać ją i można ją poprawić w ustawieniach obiektu. Domyślny zakres bierze się z bieżących ustawień filamentu.
+
+- **Wieża temperatur** – sekcje po 10 mm, najgoręcej na dole, każda z nawisem 45°; rowki oznaczają granice sekcji ([[nozzle_temperature]]).
+- **Przepływ** – osobne płytki 20 × 20 mm, każda z innym współczynnikiem przepływu; ocenia się górną powierzchnię ([[filament_flow_ratio]]).
+- **Pressure advance** – pusta wieża 40 × 40 mm, PA rośnie co 2 mm; ocenia się narożniki ([[pressure_advance]]). Polecenie zależy od oprogramowania drukarki: \`SET_PRESSURE_ADVANCE\` (Klipper), \`M900 K\` (Marlin), \`M572\` (RepRapFirmware, Prusa).
+- **Retrakcja** – dwa słupki na wspólnej podstawie, długość retrakcji rośnie co 5 mm; ocenia się nitki między słupkami ([[retraction_length]]).
+
+Po wydruku wybierz najlepszą sekcję w pasku kalibracji (pod górnym paskiem) i kliknij **Zastosuj** – wartość trafi do bieżących ustawień; zapisz preset filamentu (albo drukarki – retrakcja), żeby ją zachować. Kolejność: najpierw temperatura, potem przepływ, pressure advance i retrakcja.
+
+Te same zakresy działają też we własnych modelach: temperatura, pressure advance, długość i prędkość retrakcji oraz przepływ ustawione w zakresie wysokości albo w ustawieniach obiektu zmieniają G-code od tej wysokości.`,
+  },
+  {
     id: "travel",
     title: "Przejazdy",
     body: `Przejazd to ruch dyszy bez wytłaczania. Przy każdym przejeździe nad pustym miejscem filament jest cofany (retrakcja, [[retraction_length]]) i dysza podnosi się ([[z_hop]]), żeby nie ciągnąć nitek i nie zahaczać o wydruk – to kosztuje czas.

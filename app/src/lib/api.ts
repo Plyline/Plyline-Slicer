@@ -118,6 +118,22 @@ export interface LoadedModel {
   project: ProjectSettings | null;
 }
 
+export type CalibKind = "temperature" | "flow" | "pressure_advance" | "retraction";
+
+export interface CalibStep {
+  value: number;
+  /** Gdzie szukać tej wartości na wydruku. */
+  place: string;
+}
+
+export interface CalibModel {
+  objects: LoadedObject[];
+  /** Kalibrowane ustawienie. */
+  key: string;
+  steps: CalibStep[];
+  instructions: string;
+}
+
 export interface ProjectObjectSave extends ObjectState {
   id: number;
   name: string;
@@ -264,6 +280,8 @@ export const api = {
   saveProject: (path: string, settings: ProjectSettings, objects: ProjectObjectSave[]) =>
     invoke<void>("save_project", { path, settings, objects }),
   duplicateObject: (id: number) => invoke<number>("duplicate_object", { id }),
+  createCalibration: (request: { kind: CalibKind; start: number; end: number; step: number }) =>
+    invoke<CalibModel>("create_calibration", { request }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
   slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>
     invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects }),

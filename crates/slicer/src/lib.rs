@@ -5,6 +5,7 @@
 //! → wypełnienie → skirt i brim → kolejność ścieżek i szew.
 
 pub mod adaptive;
+pub mod calib;
 pub mod infill;
 pub mod lightning;
 pub mod medial;
@@ -26,7 +27,7 @@ use plan::{IslandPlan, LineGroup, SeamState};
 use rayon::prelude::*;
 use regions::{IslandSurfaces, IslandWalls};
 use thiserror::Error;
-pub use toolpath::{ExtrusionPath, LayerToolpaths, Role, SliceResult};
+pub use toolpath::{ExtrusionPath, LayerOverrides, LayerToolpaths, Role, SliceResult};
 
 #[derive(Debug, Error, PartialEq)]
 pub enum SliceError {
@@ -611,7 +612,13 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                             above: &above[li],
                             lightning: &light[li],
                         };
-                        plan_island(w, s, params_at(gi, li), &ctx)
+                        let pp = params_at(gi, li);
+                        let mut ip = plan_island(w, s, pp, &ctx);
+                        let base = p.gcode.flow_ratio;
+                        if base > 0.0 && (pp.gcode.flow_ratio - base).abs() > 1e-9 {
+                            ip.flow = Some(pp.gcode.flow_ratio / base);
+                        }
+                        ip
                     })
                     .collect()
             })
@@ -652,7 +659,29 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         if seam.current.is_some() {
             seam.previous = seam.current.take();
         }
-        layers.push(LayerToolpaths { index: li, z: spec.z, height: spec.height, paths, spiral: li >= spiral_from });
+        // Temperatura, PA i retrakcja z zakresu / obiektu (pierwsza różna od ustawień płyty).
+        let mut ov = LayerOverrides::default();
+        for gi in 0..groups.len() {
+            let g = params_at(gi, li).gcode;
+            let differs = |a: f64, b: f64| (a - b).abs() > 1e-9;
+            let pick = |slot: &mut Option<f64>, v: f64, base: f64| {
+                if slot.is_none() && differs(v, base) {
+                    *slot = Some(v);
+                }
+            };
+            pick(&mut ov.nozzle_temperature, g.nozzle_temperature, p.gcode.nozzle_temperature);
+            pick(&mut ov.pressure_advance, g.pressure_advance, p.gcode.pressure_advance);
+            pick(&mut ov.retraction_length, g.retraction_length, p.gcode.retraction_length);
+            pick(&mut ov.retraction_speed, g.retraction_speed, p.gcode.retraction_speed);
+        }
+        layers.push(LayerToolpaths {
+            index: li,
+            z: spec.z,
+            height: spec.height,
+            paths,
+            spiral: li >= spiral_from,
+            overrides: ov,
+        });
     }
     Ok(SliceResult { layers, warnings })
 }

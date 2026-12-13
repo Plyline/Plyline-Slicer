@@ -2,7 +2,9 @@
 //! `slicer-cli` – operacje na presetach i modelach z wiersza poleceń.
 
 use clap::{Parser, Subcommand};
-use config::{Entry, Layer, Origin, PresetLibrary, PresetType, Schema, Selection, Severity, UserLayer, resolve};
+use config::{
+    Entry, Layer, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, Severity, UserLayer, resolve,
+};
 use indexmap::IndexMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -65,6 +67,31 @@ enum Cmd {
         /// Nie centruj modelu na stole (użyj współrzędnych z pliku).
         #[arg(long)]
         keep_position: bool,
+    },
+    /// Model kalibracyjny pocięty od razu do G-code (zakresy wysokości jak w aplikacji).
+    Calib {
+        /// temperature | flow | pa | retraction
+        kind: String,
+        #[arg(long)]
+        start: f64,
+        #[arg(long)]
+        end: f64,
+        #[arg(long)]
+        step: f64,
+        #[arg(long)]
+        printer: String,
+        #[arg(long)]
+        filament: Vec<String>,
+        #[arg(long)]
+        process: Option<String>,
+        #[arg(long = "set", value_name = "KLUCZ=WARTOŚĆ")]
+        set: Vec<String>,
+        /// Plik G-code.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Zapisz też siatkę (STL) – bez zakresów wysokości.
+        #[arg(long)]
+        stl: Option<PathBuf>,
     },
     /// Schemat ustawień jako JSON.
     Schema,
@@ -386,6 +413,109 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 println!("koszt:         {:.2}", s.cost);
             }
             println!("czas cięcia:   {:.2} s", elapsed.as_secs_f64());
+        }
+        Cmd::Calib { kind, start, end, step, printer, filament, process, set, output, stl } => {
+            use slicer::calib::{CalibKind, CalibRequest};
+            let kind = match kind.as_str() {
+                "temperature" | "temp" => CalibKind::Temperature,
+                "flow" => CalibKind::Flow,
+                "pa" | "pressure_advance" => CalibKind::PressureAdvance,
+                "retraction" => CalibKind::Retraction,
+                k => return Err(format!("nieznana kalibracja `{k}` (temperature, flow, pa, retraction)")),
+            };
+            let c = slicer::calib::generate(&CalibRequest { kind, start: *start, end: *end, step: *step })?;
+            let lib = load_library(&cli)?;
+            let resolve_with =
+                |extra: &[&serde_json::Map<String, serde_json::Value>]| -> Result<ResolvedConfig, String> {
+                    let mut sel = selection(printer, filament, process, set)?;
+                    for (i, e) in extra.iter().enumerate() {
+                        if !e.is_empty() {
+                            let values = e.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                            sel.user_layers.push(UserLayer { label: format!("kalibracja {i}"), values });
+                        }
+                    }
+                    let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;
+                    if cfg.has_errors() {
+                        let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
+                        return Err(msgs.join("; "));
+                    }
+                    Ok(cfg)
+                };
+            let cfg = resolve_with(&[])?;
+            let bx = cfg.f64("bed_size_x").unwrap_or(0.0);
+            let by = cfg.f64("bed_size_y").unwrap_or(0.0);
+            let centered = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
+            let (cx, cy) = if centered { (0.0, 0.0) } else { (bx / 2.0, by / 2.0) };
+            // Kilka obiektów (test przepływu): siatka co 25 mm wokół środka stołu.
+            let n = c.objects.len();
+            let cols = (n as f64).sqrt().ceil() as usize;
+            let rows = n.div_ceil(cols);
+            let mut meshes = Vec::new();
+            let mut cfgs = Vec::new();
+            for (i, o) in c.objects.iter().enumerate() {
+                let (col, row) = (i % cols, i / cols);
+                let mut m = o.mesh.clone();
+                m.translate(core_geom::Vec3::new(
+                    cx + (col as f64 - (cols - 1) as f64 / 2.0) * 25.0,
+                    cy + (row as f64 - (rows - 1) as f64 / 2.0) * 25.0,
+                    0.0,
+                ));
+                let oc = if o.changes.is_empty() { None } else { Some(resolve_with(&[&o.changes])?) };
+                let rc: Vec<ResolvedConfig> =
+                    o.ranges.iter().map(|r| resolve_with(&[&o.changes, &r.changes])).collect::<Result<_, _>>()?;
+                meshes.push(m);
+                cfgs.push((oc, rc));
+            }
+            let objs: Vec<slicer::SliceObject> = c
+                .objects
+                .iter()
+                .zip(&meshes)
+                .zip(&cfgs)
+                .map(|((o, m), (oc, rc))| slicer::SliceObject {
+                    mesh: m,
+                    config: oc.as_ref(),
+                    ranges: o
+                        .ranges
+                        .iter()
+                        .zip(rc)
+                        .map(|(r, cfg)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: cfg })
+                        .collect(),
+                })
+                .collect();
+            let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;
+            let job = gcode::JobInfo {
+                objects: c
+                    .objects
+                    .iter()
+                    .zip(&meshes)
+                    .map(|(o, m)| gcode::objects::ObjectInfo::from_mesh(&o.name, m))
+                    .collect(),
+                ..Default::default()
+            };
+            let out = gcode::generate(&result, &cfg, &job);
+            std::fs::write(output, &out.text).map_err(|e| format!("{}: {e}", output.display()))?;
+            if let Some(p) = stl {
+                let mut all = mesh::TriangleMesh::default();
+                for m in &meshes {
+                    let base = all.vertices.len() as u32;
+                    all.vertices.extend(&m.vertices);
+                    all.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
+                }
+                std::fs::write(p, mesh::stl::write_binary(&all)).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            for w in result.warnings.iter().chain(&out.warnings) {
+                eprintln!("ostrzeżenie: {w}");
+            }
+            println!(
+                "zapisano: {} ({} warstw, {})",
+                output.display(),
+                out.stats.layers,
+                gcode::format_time(out.stats.time_s)
+            );
+            println!("{}", c.instructions);
+            for s in &c.steps {
+                println!("  {} – {}", s.value, s.place);
+            }
         }
         Cmd::Presets(PresetsCmd::List { kind, all }) => {
             let lib = load_library(&cli)?;

@@ -54,11 +54,13 @@ pub struct ExtrusionPath {
     pub travel_via: Vec<Point>,
     /// Czy przejazd do tej ścieżki może wymagać retrakcji (`false`: cały w obrębie wyspy).
     pub retract: bool,
+    /// Mnożnik przepływu (ustawienia obiektu lub zakresu wysokości względem płyty).
+    pub flow: f64,
 }
 
 impl ExtrusionPath {
     pub fn new(role: Role, points: Vec<Point>, closed: bool, width: f64, height: f64) -> Self {
-        ExtrusionPath { role, points, closed, width, height, travel_via: Vec::new(), retract: true }
+        ExtrusionPath { role, points, closed, width, height, travel_via: Vec::new(), retract: true, flow: 1.0 }
     }
 
     pub fn first(&self) -> Point {
@@ -88,6 +90,18 @@ pub struct LayerToolpaths {
     pub paths: Vec<ExtrusionPath>,
     /// Warstwa trybu wazy: obwód drukowany z Z rosnącym od poprzedniej warstwy do `z`.
     pub spiral: bool,
+    /// Ustawienia filamentu/drukarki zmienione od tej warstwy (zakresy wysokości, kalibracje).
+    pub overrides: LayerOverrides,
+}
+
+/// Wartości z zakresu wysokości lub ustawień obiektu, które różnią się od ustawień płyty
+/// i zmieniają G-code warstwy (jedna dysza – obowiązują całą warstwę).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayerOverrides {
+    pub nozzle_temperature: Option<f64>,
+    pub pressure_advance: Option<f64>,
+    pub retraction_length: Option<f64>,
+    pub retraction_speed: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

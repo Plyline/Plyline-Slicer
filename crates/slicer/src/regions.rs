@@ -307,6 +307,7 @@ pub(crate) mod tests {
             spiral: false,
             adaptive: None,
             travel: Default::default(),
+            gcode: Default::default(),
             thin_walls: true,
             gap_fill: true,
             ironing: None,

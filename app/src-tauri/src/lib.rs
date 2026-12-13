@@ -193,6 +193,87 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     Ok((flat.into_iter().map(|(n, m)| (n, m, None)).collect(), None))
 }
 
+/// Kładzie siatkę na stole, zapamiętuje ją pod nowym id i zwraca opis dla GUI.
+fn register_mesh(
+    objects: &mut ObjectStore,
+    name: String,
+    mut m: mesh::TriangleMesh,
+    obj_state: Option<project::ObjectState>,
+) -> Option<LoadedObject> {
+    if m.is_empty() {
+        return None;
+    }
+    m.place_on_bed((0.0, 0.0));
+    let bb = m.bounding_box()?;
+    let stats = m.stats();
+    let mut warnings = Vec::new();
+    if !stats.is_watertight() {
+        warnings.push(format!(
+            "{name}: siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {})",
+            stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
+        ));
+    }
+    let positions = m
+        .triangles
+        .iter()
+        .flat_map(|t| {
+            t.iter().flat_map(|&i| {
+                let v = m.vertices[i as usize];
+                [v.x as f32, v.y as f32, v.z as f32]
+            })
+        })
+        .collect();
+    let id = objects.next_id;
+    objects.next_id += 1;
+    let o = LoadedObject {
+        id,
+        name,
+        positions,
+        size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z],
+        triangles: m.triangles.len(),
+        volume_cm3: m.volume().abs() / 1000.0,
+        warnings,
+        state: obj_state,
+    };
+    objects.meshes.insert(id, m);
+    Some(o)
+}
+
+#[derive(Serialize)]
+struct CalibModel {
+    objects: Vec<LoadedObject>,
+    /// Kalibrowane ustawienie.
+    key: String,
+    steps: Vec<slicer::calib::CalibStep>,
+    instructions: String,
+}
+
+/// Model kalibracji (wieża temperatur, przepływ, PA, retrakcja) jako obiekty płyty
+/// z ustawieniami i zakresami wysokości.
+#[tauri::command]
+fn create_calibration(state: State<AppState>, request: slicer::calib::CalibRequest) -> CmdResult<CalibModel> {
+    let c = slicer::calib::generate(&request)?;
+    let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for o in c.objects {
+        let st = project::ObjectState {
+            placement: project::ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
+            changes: o.changes.into_iter().collect(),
+            ranges: o
+                .ranges
+                .into_iter()
+                .map(|r| project::RangeSettings {
+                    from_z: r.from_z,
+                    to_z: r.to_z,
+                    changes: r.changes.into_iter().collect(),
+                })
+                .collect(),
+        };
+        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st)));
+    }
+    Ok(CalibModel { objects: out, key: c.kind.key().to_string(), steps: c.steps, instructions: c.instructions })
+}
+
 /// Wczytuje plik STL, OBJ albo 3MF (3MF może dać kilka obiektów).
 #[tauri::command]
 async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<LoadedModel> {
@@ -201,43 +282,10 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (name, mut m, obj_state) in loaded {
-        if m.is_empty() {
-            continue;
+    for (name, m, obj_state) in loaded {
+        if let Some(o) = register_mesh(&mut objects, name, m, obj_state) {
+            out.push(o);
         }
-        m.place_on_bed((0.0, 0.0));
-        let Some(bb) = m.bounding_box() else { continue };
-        let stats = m.stats();
-        let mut warnings = Vec::new();
-        if !stats.is_watertight() {
-            warnings.push(format!(
-                "{name}: siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {})",
-                stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
-            ));
-        }
-        let positions = m
-            .triangles
-            .iter()
-            .flat_map(|t| {
-                t.iter().flat_map(|&i| {
-                    let v = m.vertices[i as usize];
-                    [v.x as f32, v.y as f32, v.z as f32]
-                })
-            })
-            .collect();
-        let id = objects.next_id;
-        objects.next_id += 1;
-        out.push(LoadedObject {
-            id,
-            name,
-            positions,
-            size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z],
-            triangles: m.triangles.len(),
-            volume_cm3: m.volume().abs() / 1000.0,
-            warnings,
-            state: obj_state,
-        });
-        objects.meshes.insert(id, m);
     }
     if out.is_empty() {
         return Err("plik nie zawiera trójkątów".into());
@@ -552,6 +600,7 @@ pub fn run() {
             project::save_project,
             orca_import::orca_scan,
             orca_import::orca_import,
+            create_calibration,
             remove_objects,
             slice_model,
             save_gcode,
