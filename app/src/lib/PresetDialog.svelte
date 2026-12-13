@@ -8,14 +8,16 @@
     onclose: () => void;
     children: Snippet;
     footer: Snippet;
+    /** „small” – okno dopasowane do treści (formularze). */
+    size?: "large" | "small";
   }
-  let { title, onclose, children, footer }: Props = $props();
+  let { title, onclose, children, footer, size = "large" }: Props = $props();
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") onclose(); }} />
 
 <div class="backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+  <div class="dialog" class:small={size === "small"} role="dialog" aria-modal="true" aria-label={title}>
     <header>
       <h2>{title}</h2>
       <button class="close" onclick={onclose} aria-label="Zamknij">✕</button>
@@ -46,6 +48,11 @@
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
     overflow: hidden;
   }
+  .dialog.small {
+    width: min(520px, 92vw);
+    height: auto;
+    max-height: 90vh;
+  }
   header {
     display: flex;
     align-items: center;
@@ -73,7 +80,13 @@
     min-height: 0;
   }
   footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 10px 14px;
     border-top: 1px solid var(--line);
+  }
+  footer > :global(form) {
+    flex: 1;
   }
 </style>

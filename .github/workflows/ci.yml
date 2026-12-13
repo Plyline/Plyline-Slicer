@@ -19,8 +19,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p core-geom -p mesh -p config -p slicer -p gcode -p cli --all-targets -- -D warnings
-      - run: cargo test -p core-geom -p mesh -p config -p slicer -p gcode -p cli
+      - run: cargo clippy -p core-geom -p mesh -p config -p slicer -p gcode -p cli -p printer-link --all-targets -- -D warnings
+      - run: cargo test -p core-geom -p mesh -p config -p slicer -p gcode -p cli -p printer-link
       - name: Walidacja presetów
         run: cargo run -q -p cli -- presets validate --strict
 

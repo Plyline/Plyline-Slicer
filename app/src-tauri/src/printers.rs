@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Fizyczne drukarki: lista w `printers.json` (bez sekretów), klucze API i hasła
+//! w systemowym magazynie poświadczeń (keyring), połączenia przez `printer-link`.
+
+use printer_link::{Command, Connection, Info, Kind, Printer, Status};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::State;
+
+use crate::AppState;
+
+const KEYRING_SERVICE: &str = "dev.slicer.app/printer";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrinterEntry {
+    /// Puste przy dodawaniu – nadaje backend.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub host: String,
+    /// Użytkownik Digest (PrusaLink: `maker`); brak = klucz API.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Preset drukarki, z którym ta drukarka jest zgodna (ostrzeżenie przy wysyłce).
+    #[serde(default)]
+    pub preset: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PrinterView {
+    #[serde(flatten)]
+    entry: PrinterEntry,
+    has_secret: bool,
+}
+
+pub struct PrinterStore {
+    path: PathBuf,
+    entries: Vec<PrinterEntry>,
+    /// Otwarte połączenia (klient HTTP, nonce Digest) – unieważniane przy zmianie wpisu.
+    links: HashMap<String, Arc<Printer>>,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+impl PrinterStore {
+    pub fn load(path: PathBuf) -> PrinterStore {
+        let entries =
+            std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        PrinterStore { path, entries, links: HashMap::new() }
+    }
+
+    fn save(&self) -> CmdResult<()> {
+        let text = serde_json::to_string_pretty(&self.entries).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, text).map_err(|e| format!("{}: {e}", self.path.display()))
+    }
+}
+
+fn keyring_entry(id: &str) -> CmdResult<keyring::Entry> {
+    keyring::Entry::new(KEYRING_SERVICE, id).map_err(|e| format!("magazyn poświadczeń: {e}"))
+}
+
+fn stored_secret(id: &str) -> Option<String> {
+    keyring_entry(id).ok()?.get_password().ok()
+}
+
+fn connection(e: &PrinterEntry, secret: Option<String>) -> Connection {
+    Connection {
+        kind: e.kind,
+        host: e.host.clone(),
+        user: e.user.clone().filter(|u| !u.trim().is_empty()),
+        secret: secret.filter(|s| !s.is_empty()),
+    }
+}
+
+fn link(state: &AppState, id: &str) -> CmdResult<Arc<Printer>> {
+    let mut store = state.printers.lock().map_err(|e| e.to_string())?;
+    if let Some(p) = store.links.get(id) {
+        return Ok(p.clone());
+    }
+    let entry = store.entries.iter().find(|e| e.id == id).ok_or("nie ma takiej drukarki")?.clone();
+    let p = Arc::new(Printer::new(connection(&entry, stored_secret(id))));
+    store.links.insert(id.to_string(), p.clone());
+    Ok(p)
+}
+
+#[tauri::command]
+pub fn list_printers(state: State<AppState>) -> CmdResult<Vec<PrinterView>> {
+    let store = state.printers.lock().map_err(|e| e.to_string())?;
+    Ok(store
+        .entries
+        .iter()
+        .map(|e| PrinterView { entry: e.clone(), has_secret: stored_secret(&e.id).is_some() })
+        .collect())
+}
+
+/// Zapisuje wpis. `secret`: `None` – bez zmian, `""` – usuń, inaczej – zapisz w keyringu.
+#[tauri::command]
+pub fn save_printer(
+    state: State<AppState>,
+    mut entry: PrinterEntry,
+    secret: Option<String>,
+) -> CmdResult<PrinterEntry> {
+    if entry.name.trim().is_empty() || entry.host.trim().is_empty() {
+        return Err("podaj nazwę i adres drukarki".into());
+    }
+    let mut store = state.printers.lock().map_err(|e| e.to_string())?;
+    if entry.id.is_empty() {
+        let n = (1..).find(|n| !store.entries.iter().any(|e| e.id == format!("printer-{n}"))).unwrap_or(1);
+        entry.id = format!("printer-{n}");
+    }
+    match secret.as_deref() {
+        None => {}
+        Some("") => {
+            let _ = keyring_entry(&entry.id)?.delete_credential();
+        }
+        Some(s) => keyring_entry(&entry.id)?.set_password(s).map_err(|e| format!("magazyn poświadczeń: {e}"))?,
+    }
+    match store.entries.iter_mut().find(|e| e.id == entry.id) {
+        Some(e) => *e = entry.clone(),
+        None => store.entries.push(entry.clone()),
+    }
+    store.links.remove(&entry.id);
+    store.save()?;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn remove_printer(state: State<AppState>, id: String) -> CmdResult<()> {
+    let mut store = state.printers.lock().map_err(|e| e.to_string())?;
+    store.entries.retain(|e| e.id != id);
+    store.links.remove(&id);
+    if let Ok(k) = keyring_entry(&id) {
+        let _ = k.delete_credential();
+    }
+    store.save()
+}
+
+/// Test połączenia przed zapisem. `secret = None` – użyj zapisanego dla `entry.id`.
+#[tauri::command]
+pub async fn test_printer(entry: PrinterEntry, secret: Option<String>) -> CmdResult<Info> {
+    let secret = secret.or_else(|| (!entry.id.is_empty()).then(|| stored_secret(&entry.id)).flatten());
+    Printer::new(connection(&entry, secret)).info().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_status(state: State<'_, AppState>, id: String) -> CmdResult<Status> {
+    let p = link(&state, &id)?;
+    p.status().await.map_err(|e| e.to_string())
+}
+
+/// Wysyła ostatnio wygenerowany G-code.
+#[tauri::command]
+pub async fn send_to_printer(state: State<'_, AppState>, id: String, filename: String, start: bool) -> CmdResult<()> {
+    let data = {
+        let g = state.gcode.lock().map_err(|e| e.to_string())?;
+        g.as_ref().ok_or("najpierw potnij płytę")?.clone().into_bytes()
+    };
+    let mut name = filename.trim().replace(['/', '\\'], "_");
+    if name.is_empty() {
+        name = "wydruk".into();
+    }
+    if !name.to_lowercase().ends_with(".gcode") {
+        name.push_str(".gcode");
+    }
+    let p = link(&state, &id)?;
+    p.upload(&name, data, start).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_command(state: State<'_, AppState>, id: String, command: Command) -> CmdResult<()> {
+    let p = link(&state, &id)?;
+    p.command(command).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_gcode(state: State<'_, AppState>, id: String, script: String) -> CmdResult<()> {
+    let p = link(&state, &id)?;
+    p.gcode(&script).await.map_err(|e| e.to_string())
+}
+
+pub type Store = Mutex<PrinterStore>;

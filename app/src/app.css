@@ -77,3 +77,35 @@ input[type="checkbox"] {
   width: 16px;
   height: 16px;
 }
+
+/* Przyciski wspólne dla komponentów (te same co w nagłówku okna). */
+button.primary,
+button.ghost,
+button.small,
+button.danger {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--chip);
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+}
+button.small {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1206;
+  font-weight: 600;
+}
+button.danger {
+  color: var(--danger);
+  border-color: #5a2a2e;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

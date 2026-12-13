@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Protokoły na atrapie serwera HTTP: właściwe ścieżki, nagłówki i odczyt statusu.
+
+use printer_link::{Command, Connection, Error, Kind, Printer, State};
+use serde_json::json;
+use wiremock::matchers::{body_string_contains, header, header_exists, method, path, query_param};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+fn printer(kind: Kind, server: &MockServer, user: Option<&str>, secret: Option<&str>) -> Printer {
+    Printer::new(Connection {
+        kind,
+        host: server.uri(),
+        user: user.map(str::to_string),
+        secret: secret.map(str::to_string),
+    })
+}
+
+#[tokio::test]
+async fn moonraker_status_upload_and_control() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/printer/objects/query"))
+        .and(query_param("print_stats", ""))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {"status": {
+            "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+            "print_stats": {"state": "printing", "filename": "kostka.gcode", "print_duration": 600.0, "message": ""},
+            "virtual_sdcard": {"progress": 0.25},
+            "extruder": {"temperature": 214.6, "target": 215.0},
+            "heater_bed": {"temperature": 60.1, "target": 60.0}
+        }}})))
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/server/files/upload"))
+        .and(header("X-Api-Key", "klucz"))
+        .and(body_string_contains("name=\"print\""))
+        .and(body_string_contains("G28"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"result": {}})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/printer/print/pause"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/printer/gcode/script"))
+        .and(body_string_contains("M104 S200"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Moonraker, &s, None, Some("klucz"));
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Printing);
+    assert_eq!(st.file.as_deref(), Some("kostka.gcode"));
+    assert_eq!(st.progress, Some(0.25));
+    assert_eq!(st.remaining_s, Some(1800.0));
+    assert_eq!(st.nozzle.unwrap().target, 215.0);
+    p.upload("kostka.gcode", b"G28\nG1 X10\n".to_vec(), true).await.unwrap();
+    p.command(Command::Pause).await.unwrap();
+    p.gcode("M104 S200").await.unwrap();
+}
+
+#[tokio::test]
+async fn moonraker_klippy_error_and_unauthorized() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/printer/objects/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {"status": {
+            "webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Timer too close"},
+            "print_stats": {"state": "standby"}
+        }}})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET")).and(path("/server/info")).respond_with(ResponseTemplate::new(401)).mount(&s).await;
+    let p = printer(Kind::Moonraker, &s, None, None);
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Error);
+    assert!(st.message.unwrap().contains("Timer too close"));
+    assert!(matches!(p.info().await, Err(Error::Unauthorized)));
+}
+
+#[tokio::test]
+async fn octoprint_status_upload_and_control() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/job"))
+        .and(header("X-Api-Key", "ABC"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "state": "Paused",
+            "job": {"file": {"name": "kostka.gcode", "display": "Kostka.gcode"}},
+            "progress": {"completion": 42.0, "printTime": 100, "printTimeLeft": 140}
+        })))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/printer"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "temperature": {"tool0": {"actual": 200.0, "target": 210.0}, "bed": {"actual": 55.0, "target": 60.0}}
+        })))
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/files/local"))
+        .and(body_string_contains("name=\"select\""))
+        .and(body_string_contains("name=\"print\""))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/job"))
+        .and(body_string_contains("\"resume\""))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    let p = printer(Kind::Octoprint, &s, None, Some("ABC"));
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Paused);
+    assert_eq!(st.file.as_deref(), Some("Kostka.gcode"));
+    assert_eq!(st.progress, Some(0.42));
+    assert_eq!(st.bed.unwrap().actual, 55.0);
+    p.upload("kostka.gcode", b"G28\n".to_vec(), true).await.unwrap();
+    p.command(Command::Resume).await.unwrap();
+}
+
+#[tokio::test]
+async fn octoprint_busy_is_reported() {
+    let s = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/job"))
+        .respond_with(ResponseTemplate::new(409).set_body_string("Printer is not operational"))
+        .mount(&s)
+        .await;
+    let p = printer(Kind::Octoprint, &s, None, Some("ABC"));
+    assert!(matches!(p.command(Command::Cancel).await, Err(Error::Busy(_))));
+}
+
+/// Atrapa PrusaLink z Digest: bez poprawnego `Authorization` zwraca 401 z wyzwaniem.
+struct DigestGate {
+    ok: ResponseTemplate,
+}
+
+impl Respond for DigestGate {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let auth = req.headers.get("authorization").and_then(|h| h.to_str().ok()).unwrap_or("");
+        let uri = req.url.path();
+        let mut ch = printer_link::digest::parse(r#"Digest realm="Printer API", nonce="n0nce""#).unwrap();
+        // Odtwarzamy odpowiedź klienta (bez qop: cnonce nie wpływa na wynik).
+        let expected = printer_link::digest::authorization(&mut ch, "maker", "tajne", req.method.as_str(), uri, "-");
+        let resp_of = |h: &str| h.split("response=\"").nth(1).map(|r| r[..32].to_string());
+        if !auth.is_empty() && resp_of(auth) == resp_of(&expected) && auth.contains(&format!("uri=\"{uri}\"")) {
+            self.ok.clone()
+        } else {
+            ResponseTemplate::new(401).insert_header("WWW-Authenticate", r#"Digest realm="Printer API", nonce="n0nce""#)
+        }
+    }
+}
+
+#[tokio::test]
+async fn prusalink_digest_status_upload_and_stop() {
+    let s = MockServer::start().await;
+    let status = json!({
+        "printer": {"state": "PRINTING", "temp_nozzle": 214.0, "target_nozzle": 215.0, "temp_bed": 60.0, "target_bed": 60.0},
+        "job": {"id": 7, "progress": 10.0, "time_printing": 60, "time_remaining": 540}
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/v1/status"))
+        .respond_with(DigestGate { ok: ResponseTemplate::new(200).set_body_json(status) })
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/job"))
+        .respond_with(DigestGate {
+            ok: ResponseTemplate::new(200).set_body_json(json!({"id": 7, "file": {"display_name": "kostka.gcode"}})),
+        })
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/storage"))
+        .respond_with(DigestGate {
+            ok: ResponseTemplate::new(200).set_body_json(json!({"storage_list": [
+                {"path": "/usb", "available": true, "read_only": false}
+            ]})),
+        })
+        .mount(&s)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/files/usb/kostka%2020mm.gcode"))
+        .and(header("Print-After-Upload", "?1"))
+        .and(header_exists("authorization"))
+        .respond_with(DigestGate { ok: ResponseTemplate::new(201) })
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/job/7"))
+        .respond_with(DigestGate { ok: ResponseTemplate::new(204) })
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Prusalink, &s, Some("maker"), Some("tajne"));
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Printing);
+    assert_eq!(st.file.as_deref(), Some("kostka.gcode"));
+    assert_eq!(st.remaining_s, Some(540.0));
+    p.upload("kostka 20mm.gcode", b"G28\n".to_vec(), true).await.unwrap();
+    p.command(Command::Cancel).await.unwrap();
+
+    let wrong = printer(Kind::Prusalink, &s, Some("maker"), Some("zle"));
+    assert!(matches!(wrong.status().await, Err(Error::Unauthorized)));
+    assert!(matches!(wrong.gcode("G28").await, Err(Error::Unsupported(_))));
+}
+
+#[tokio::test]
+async fn offline_printer_gives_connect_error() {
+    // Port, na którym nic nie nasłuchuje.
+    let p = Printer::new(Connection { kind: Kind::Moonraker, host: "127.0.0.1:9".into(), user: None, secret: None });
+    assert!(matches!(p.status().await, Err(Error::Connect(..))));
+}

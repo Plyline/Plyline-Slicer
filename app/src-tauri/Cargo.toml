@@ -25,3 +25,5 @@ core-geom.workspace = true
 mesh.workspace = true
 slicer.workspace = true
 gcode.workspace = true
+printer-link.workspace = true
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }

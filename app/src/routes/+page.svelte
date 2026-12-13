@@ -10,12 +10,16 @@
   import ObjectPanel from "$lib/ObjectPanel.svelte";
   import PreviewPanel from "$lib/PreviewPanel.svelte";
   import PresetDialog from "$lib/PresetDialog.svelte";
+  import DevicePanel from "$lib/DevicePanel.svelte";
+  import PrinterDialog from "$lib/PrinterDialog.svelte";
+  import SendDialog from "$lib/SendDialog.svelte";
   import { api, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
     LibraryInfo,
     PresetSummary,
     PresetType,
+    PrinterView,
     ResolvedConfig,
     Role,
     SettingDef,
@@ -75,7 +79,28 @@
   let objects = $state<PlateObject[]>([]);
   let selected = $state<number[]>([]);
   let tool = $state<Tool>("move");
-  let tab = $state<"prepare" | "preview">("prepare");
+  let tab = $state<"prepare" | "preview" | "device">("prepare");
+
+  // ---------- drukarki fizyczne ----------
+  let physical = $state<PrinterView[]>([]);
+  let devicePrinter = $state("");
+  let printerDialog = $state<{ edit: PrinterView | null } | null>(null);
+  let sendOpen = $state(false);
+  /** Preset drukarki, którym pocięto aktualny G-code. */
+  let slicedPrinter = $state("");
+
+  async function loadPrinters() {
+    try {
+      physical = await api.listPrinters();
+    } catch (e) {
+      notice = `Nie można wczytać listy drukarek: ${e}`;
+    }
+  }
+
+  function plateName() {
+    const base = objects.length === 1 ? objects[0].name : objects.length ? `${objects[0].name}_i_inne` : "plyta";
+    return base.replace(/\.(stl|obj|3mf)$/i, "");
+  }
   let lastDir = "";
 
   const selectedObject = $derived(selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined);
@@ -125,7 +150,7 @@
 
   onMount(async () => {
     try {
-      [schema] = await Promise.all([api.schema(), loadLibrary()]);
+      [schema] = await Promise.all([api.schema(), loadLibrary(), loadPrinters()]);
       const saved = loadSelection();
       printer = saved.printer && byId.get(saved.printer)?.kind === "printer" ? saved.printer : (printers[0]?.id ?? "");
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
@@ -344,6 +369,7 @@
       const placed = objects.map((o) => ({ id: o.id, matrix: Array.from(placement(o).matrix.elements) }));
       const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes), placed);
       sliced = s;
+      slicedPrinter = printer;
       layerLo = 0;
       layerHi = s.layers.length - 1;
       move = -1;
@@ -358,7 +384,7 @@
 
   async function exportGcode() {
     if (!sliced) return;
-    const base = objects.length === 1 ? objects[0].name : "plyta";
+    const base = plateName();
     const path = await saveDialog({
       defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.gcode`,
       filters: [{ name: "G-code", extensions: ["gcode"] }],
@@ -379,7 +405,7 @@
 
   // ---------- klawiatura i przeciąganie plików ----------
   function onKey(e: KeyboardEvent) {
-    if ((e.target as HTMLElement)?.closest("input, textarea, select") || dialog) return;
+    if ((e.target as HTMLElement)?.closest("input, textarea, select") || dialog || printerDialog || sendOpen) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "o") pickFiles();
     else if (e.ctrlKey && k === "r") slice();
@@ -429,11 +455,13 @@
     <nav class="tabs">
       <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>Przygotuj</button>
       <button class:active={tab === "preview"} onclick={showPreview}>Podgląd</button>
+      <button class:active={tab === "device"} onclick={() => (tab = "device")}>Urządzenie</button>
     </nav>
     <div class="spacer"></div>
     <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">Dodaj model…</button>
     <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
     <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>
+    <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>Wyślij do drukarki…</button>
   </header>
 
   {#if error || library?.diagnostics.length || errors.length}
@@ -444,7 +472,20 @@
     </div>
   {/if}
 
-  <main>
+  {#if tab === "device"}
+    <div class="device-area">
+      <DevicePanel
+        printers={physical}
+        bind:selected={devicePrinter}
+        presetNames={names}
+        onadd={() => (printerDialog = { edit: null })}
+        onedit={(p) => (printerDialog = { edit: p })}
+        onremoved={loadPrinters}
+      />
+    </div>
+  {/if}
+  <!-- Ukryte, nie usuwane: widok 3D zachowuje stan przy przełączaniu zakładek. -->
+  <main style:display={tab === "device" ? "none" : null}>
     <aside>
       <section class="card">
         <div class="card-head">
@@ -554,7 +595,7 @@
         {bed}
         {objects}
         {selected}
-        mode={tab}
+        mode={tab === "preview" ? "preview" : "prepare"}
         {tool}
         preview={previewGeom}
         {layerLo}
@@ -639,6 +680,41 @@
   </main>
 </div>
 
+{#if printerDialog}
+  <PrinterDialog
+    edit={printerDialog.edit}
+    presets={printers}
+    defaultPreset={printer}
+    onclose={() => (printerDialog = null)}
+    onsaved={async (entry) => {
+      printerDialog = null;
+      await loadPrinters();
+      devicePrinter = entry.id;
+    }}
+  />
+{/if}
+
+{#if sendOpen && sliced}
+  <SendDialog
+    printers={physical}
+    filename={plateName()}
+    slicedPreset={slicedPrinter}
+    presetNames={names}
+    initial={devicePrinter}
+    onclose={() => (sendOpen = false)}
+    onadd={() => {
+      sendOpen = false;
+      printerDialog = { edit: null };
+    }}
+    onsent={(p, started) => {
+      sendOpen = false;
+      devicePrinter = p.id;
+      notice = started ? `Wysłano do „${p.name}” – druk rozpoczęty` : `Wysłano do „${p.name}”`;
+      if (started) tab = "device";
+    }}
+  />
+{/if}
+
 {#if dialog && config}
   {@const owner = dialog}
   <PresetDialog title={owner === "printer" ? `Drukarka: ${names[printer] ?? ""}` : `Filament: ${names[filament] ?? ""}`} onclose={() => (dialog = null)}>
@@ -671,6 +747,12 @@
     /* Przypięte do krawędzi okna – działa też po maksymalizacji i zmianie DPI. */
     position: fixed;
     inset: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .device-area {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }

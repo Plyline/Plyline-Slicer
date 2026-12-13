@@ -176,7 +176,83 @@ export const api = {
   slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>
     invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  // ---------- drukarki fizyczne ----------
+  listPrinters: () => invoke<PrinterView[]>("list_printers"),
+  savePrinter: (entry: PrinterEntry, secret: string | null) =>
+    invoke<PrinterEntry>("save_printer", { entry, secret }),
+  removePrinter: (id: string) => invoke<void>("remove_printer", { id }),
+  testPrinter: (entry: PrinterEntry, secret: string | null) => invoke<PrinterInfo>("test_printer", { entry, secret }),
+  printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
+  sendToPrinter: (id: string, filename: string, start: boolean) =>
+    invoke<void>("send_to_printer", { id, filename, start }),
+  printerCommand: (id: string, command: PrinterCommand) => invoke<void>("printer_command", { id, command }),
+  printerGcode: (id: string, script: string) => invoke<void>("printer_gcode", { id, script }),
 };
+
+export type PrinterKind = "moonraker" | "octoprint" | "prusalink";
+
+export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
+  moonraker: {
+    label: "Klipper (Moonraker)",
+    hint: "Mainsail/Fluidd, Voron, Sovol, Creality K1/K2 z Moonrakerem. Adres zwykle z portem 7125, np. 192.168.1.50:7125. Klucz API tylko, jeśli Moonraker go wymaga.",
+  },
+  octoprint: {
+    label: "OctoPrint",
+    hint: "Klucz API: OctoPrint → Ustawienia → Application Keys albo API.",
+  },
+  prusalink: {
+    label: "PrusaLink",
+    hint: "MK4/MK4S, MK3.9, MINI+, XL, CORE One. Użytkownik i hasło z ekranu drukarki (Ustawienia → Sieć → PrusaLink), zwykle użytkownik „maker”.",
+  },
+};
+
+export interface PrinterEntry {
+  id: string;
+  name: string;
+  kind: PrinterKind;
+  host: string;
+  user: string | null;
+  preset: string | null;
+}
+
+export interface PrinterView extends PrinterEntry {
+  has_secret: boolean;
+}
+
+export interface PrinterInfo {
+  description: string;
+  console: boolean;
+}
+
+export type PrinterState = "idle" | "printing" | "paused" | "finished" | "cancelled" | "busy" | "error";
+
+export const PRINTER_STATES: Record<PrinterState, { label: string; color: string }> = {
+  idle: { label: "Gotowa", color: "#7fcf8a" },
+  printing: { label: "Drukuje", color: "#f0a04b" },
+  paused: { label: "Wstrzymana", color: "#e3c35a" },
+  finished: { label: "Zakończono", color: "#6fb7ff" },
+  cancelled: { label: "Anulowano", color: "#9097a3" },
+  busy: { label: "Zajęta", color: "#c9a7f2" },
+  error: { label: "Błąd", color: "#ef6b6b" },
+};
+
+export interface Temp {
+  actual: number;
+  target: number;
+}
+
+export interface PrinterStatus {
+  state: PrinterState;
+  message: string | null;
+  file: string | null;
+  progress: number | null;
+  elapsed_s: number | null;
+  remaining_s: number | null;
+  nozzle: Temp | null;
+  bed: Temp | null;
+}
+
+export type PrinterCommand = "pause" | "resume" | "cancel";
 
 /** Wartość dla pierwszego ekstrudera (lub wartość globalna). */
 export function first(entry: Entry | undefined): Resolved | undefined {

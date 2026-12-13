@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
+mod printers;
+
 use config::{
     Diagnostic, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, SettingDef, UserLayer, resolve,
     write_preset,
@@ -17,12 +19,13 @@ struct ObjectStore {
     next_id: u32,
 }
 
-struct AppState {
+pub(crate) struct AppState {
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
     load_diagnostics: Vec<Diagnostic>,
     objects: Mutex<ObjectStore>,
-    gcode: Mutex<Option<String>>,
+    pub(crate) gcode: Mutex<Option<String>>,
+    pub(crate) printers: printers::Store,
 }
 
 #[derive(Serialize)]
@@ -413,7 +416,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let system = system_profiles_dir(app);
-            let user_dir = app.path().app_data_dir()?.join("profiles");
+            let data_dir = app.path().app_data_dir()?;
+            let user_dir = data_dir.join("profiles");
             std::fs::create_dir_all(&user_dir)?;
             let mut lib = PresetLibrary::new();
             let mut diags = lib.load_dir(&system, Origin::System);
@@ -424,6 +428,7 @@ pub fn run() {
                 load_diagnostics: diags,
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
+                printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
             });
             Ok(())
         })
@@ -438,7 +443,15 @@ pub fn run() {
             duplicate_object,
             remove_objects,
             slice_model,
-            save_gcode
+            save_gcode,
+            printers::list_printers,
+            printers::save_printer,
+            printers::remove_printer,
+            printers::test_printer,
+            printers::printer_status,
+            printers::send_to_printer,
+            printers::printer_command,
+            printers::printer_gcode
         ])
         .run(tauri::generate_context!())
         .expect("błąd uruchamiania aplikacji");
