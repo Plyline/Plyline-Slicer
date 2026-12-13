@@ -93,6 +93,15 @@ fn gcode_structure() {
     }
     assert!((last_z - 20.0).abs() < 0.5, "{last_z}");
     assert!(out.warnings.iter().all(|w| !w.contains("szablon")), "{:?}", out.warnings);
+    // Dane dla podglądu: prędkość każdej ścieżki, czasy typów linii sumują się do całości.
+    assert_eq!(out.path_speeds.len(), result.layers.len());
+    for (speeds, layer) in out.path_speeds.iter().zip(&result.layers) {
+        assert_eq!(speeds.len(), layer.paths.len());
+    }
+    let parts: f64 = out.stats.roles.iter().map(|r| r.time_s).sum::<f64>() + out.stats.travel_s;
+    assert!((parts - out.stats.time_s).abs() < 1e-6 * out.stats.time_s.max(1.0));
+    let fil: f64 = out.stats.roles.iter().map(|r| r.filament_mm).sum();
+    assert!((fil - out.stats.filament_mm).abs() < 1e-6 * out.stats.filament_mm);
 }
 
 #[test]

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Geometria podglądu ścieżek: bryły o szerokości i wysokości linii, zaokrąglone złącza,
+// kolorowanie według wybranej wielkości i przejazdy jałowe.
+import * as THREE from "three";
+import type { PreviewLayer, PreviewPath, Role } from "./api";
+import { ROLE_INFO } from "./api";
+
+export type ColorMode = "role" | "speed" | "width" | "height" | "flow" | "layer_time";
+
+export const COLOR_MODES: { id: ColorMode; label: string; unit: string }[] = [
+  { id: "role", label: "Typ linii", unit: "" },
+  { id: "speed", label: "Prędkość", unit: "mm/s" },
+  { id: "flow", label: "Przepływ objętościowy", unit: "mm³/s" },
+  { id: "width", label: "Szerokość linii", unit: "mm" },
+  { id: "height", label: "Wysokość warstwy", unit: "mm" },
+  { id: "layer_time", label: "Czas warstwy", unit: "s" },
+];
+
+/** Gradient jak w OrcaSlicer: niebieski → zielony → żółty → czerwony. */
+export const GRADIENT = ["#0b3b8c", "#1f78d1", "#2fc4cf", "#46cf6b", "#e3dc3c", "#f08a2c", "#e03a2f"];
+
+export function gradientColor(t: number, out: THREE.Color): THREE.Color {
+  const x = Math.min(1, Math.max(0, t)) * (GRADIENT.length - 1);
+  const i = Math.min(GRADIENT.length - 2, Math.floor(x));
+  const a = new THREE.Color(GRADIENT[i]);
+  const b = new THREE.Color(GRADIENT[i + 1]);
+  return out.copy(a).lerp(b, x - i);
+}
+
+function area(w: number, h: number): number {
+  return (w - h) * h + (Math.PI * h * h) / 4;
+}
+
+function metric(mode: ColorMode, p: PreviewPath, l: PreviewLayer): number {
+  switch (mode) {
+    case "speed":
+      return p.speed;
+    case "width":
+      return p.width;
+    case "height":
+      return l.height;
+    case "flow":
+      return p.speed * area(p.width, l.height);
+    case "layer_time":
+      return l.time_s;
+    default:
+      return 0;
+  }
+}
+
+export interface PreviewGeometry {
+  mesh: THREE.BufferGeometry;
+  travel: THREE.BufferGeometry;
+  /** Indeks pierwszego wierzchołka warstwy k i końca warstwy k. */
+  layerStart: number[];
+  layerEnd: number[];
+  /** Koniec (w wierzchołkach) każdej ścieżki w warstwie – dla suwaka ruchów. */
+  pathEnds: number[][];
+  travelStart: number[];
+  travelEnd: number[];
+  /** Zakres wartości dla legendy gradientu. */
+  range: [number, number];
+}
+
+export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Record<Role, boolean>): PreviewGeometry {
+  // Zakres wartości (tylko widoczne typy linii).
+  let lo = Infinity, hi = -Infinity;
+  if (mode !== "role") {
+    for (const l of layers)
+      for (const p of l.paths) {
+        if (!roles[p.role] || p.points.length < 4) continue;
+        const v = metric(mode, p, l);
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+  }
+  if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
+  const span = hi - lo > 1e-9 ? hi - lo : 1;
+
+  const CAP = 8;
+  const SEG = 18;
+  let verts = 0;
+  let travels = 0;
+  for (const l of layers) {
+    let prev = false;
+    for (const p of l.paths) {
+      if (!roles[p.role]) continue;
+      const n = p.points.length / 2;
+      verts += Math.max(0, n - 1) * SEG + n * CAP * 3;
+      if (prev) travels++;
+      prev = true;
+    }
+  }
+  const pos = new Float32Array(verts * 3);
+  const nor = new Float32Array(verts * 3);
+  const col = new Float32Array(verts * 3);
+  const tpos = new Float32Array(travels * 6);
+  let v = 0;
+  let tv = 0;
+  const c = new THREE.Color();
+  const capDirs = Array.from({ length: CAP + 1 }, (_, k) => [Math.cos((2 * Math.PI * k) / CAP), Math.sin((2 * Math.PI * k) / CAP)]);
+  const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number) => {
+    const o = v * 3;
+    pos[o] = x;
+    pos[o + 1] = y;
+    pos[o + 2] = z;
+    nor[o] = nx;
+    nor[o + 1] = ny;
+    nor[o + 2] = nz;
+    col[o] = c.r * shade;
+    col[o + 1] = c.g * shade;
+    col[o + 2] = c.b * shade;
+    v++;
+  };
+
+  const layerStart: number[] = [];
+  const layerEnd: number[] = [];
+  const pathEnds: number[][] = [];
+  const travelStart: number[] = [];
+  const travelEnd: number[] = [];
+
+  for (const l of layers) {
+    layerStart.push(v);
+    travelStart.push(tv);
+    const ends: number[] = [];
+    const zt = l.z;
+    const zb = l.z - l.height * 0.9;
+    let last: [number, number] | null = null;
+    for (const p of l.paths) {
+      if (!roles[p.role]) continue;
+      const pts = p.points;
+      if (mode === "role") c.set(ROLE_INFO[p.role].color);
+      else gradientColor((metric(mode, p, l) - lo) / span, c);
+      if (last && pts.length >= 2) {
+        const o = tv * 3;
+        tpos.set([last[0], last[1], zt + 0.02, pts[0], pts[1], zt + 0.02], o);
+        tv += 2;
+      }
+      const hw = p.width / 2;
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        const x0 = pts[i], y0 = pts[i + 1], x1 = pts[i + 2], y1 = pts[i + 3];
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        if (len < 1e-6) {
+          v += SEG;
+          continue;
+        }
+        const dx = (x1 - x0) / len, dy = (y1 - y0) / len;
+        const nx = -dy * hw, ny = dx * hw;
+        const L0x = x0 + nx, L0y = y0 + ny, R0x = x0 - nx, R0y = y0 - ny;
+        const L1x = x1 + nx, L1y = y1 + ny, R1x = x1 - nx, R1y = y1 - ny;
+        // Góra.
+        put(R0x, R0y, zt, 0, 0, 1, 1);
+        put(R1x, R1y, zt, 0, 0, 1, 1);
+        put(L1x, L1y, zt, 0, 0, 1, 1);
+        put(R0x, R0y, zt, 0, 0, 1, 1);
+        put(L1x, L1y, zt, 0, 0, 1, 1);
+        put(L0x, L0y, zt, 0, 0, 1, 1);
+        // Bok lewy.
+        put(L0x, L0y, zb, -dy, dx, 0, 0.72);
+        put(L0x, L0y, zt, -dy, dx, 0, 0.72);
+        put(L1x, L1y, zt, -dy, dx, 0, 0.72);
+        put(L0x, L0y, zb, -dy, dx, 0, 0.72);
+        put(L1x, L1y, zt, -dy, dx, 0, 0.72);
+        put(L1x, L1y, zb, -dy, dx, 0, 0.72);
+        // Bok prawy.
+        put(R1x, R1y, zb, dy, -dx, 0, 0.72);
+        put(R1x, R1y, zt, dy, -dx, 0, 0.72);
+        put(R0x, R0y, zt, dy, -dx, 0, 0.72);
+        put(R1x, R1y, zb, dy, -dx, 0, 0.72);
+        put(R0x, R0y, zt, dy, -dx, 0, 0.72);
+        put(R0x, R0y, zb, dy, -dx, 0, 0.72);
+      }
+      // Zaokrąglone złącza.
+      for (let i = 0; i + 1 < pts.length; i += 2) {
+        const x = pts[i], y = pts[i + 1];
+        for (let k = 0; k < CAP; k++) {
+          put(x, y, zt, 0, 0, 1, 1);
+          put(x + capDirs[k][0] * hw, y + capDirs[k][1] * hw, zt, 0, 0, 1, 1);
+          put(x + capDirs[k + 1][0] * hw, y + capDirs[k + 1][1] * hw, zt, 0, 0, 1, 1);
+        }
+      }
+      if (pts.length >= 2) last = [pts[pts.length - 2], pts[pts.length - 1]];
+      ends.push(v);
+    }
+    layerEnd.push(v);
+    travelEnd.push(tv);
+    pathEnds.push(ends);
+  }
+
+  const mesh = new THREE.BufferGeometry();
+  mesh.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  mesh.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  mesh.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  const travel = new THREE.BufferGeometry();
+  travel.setAttribute("position", new THREE.BufferAttribute(tpos, 3));
+  return { mesh, travel, layerStart, layerEnd, pathEnds, travelStart, travelEnd, range: [lo, hi] };
+}

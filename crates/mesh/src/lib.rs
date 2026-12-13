@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Siatka trójkątów z indeksowanymi wierzchołkami.
 
+pub mod obj;
 pub mod stl;
+pub mod threemf;
+
+/// Wczytuje model z pliku STL, OBJ lub 3MF. 3MF może zawierać kilka obiektów.
+pub fn load(path: &std::path::Path) -> Result<Vec<(String, TriangleMesh)>, String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match ext.as_str() {
+        "stl" => Ok(vec![(name, stl::parse(&bytes).map_err(|e| e.to_string())?)]),
+        "obj" => Ok(vec![(name, obj::parse(&String::from_utf8_lossy(&bytes))?)]),
+        "3mf" => threemf::parse(&bytes),
+        _ => Err(format!("nieobsługiwany format `.{ext}` (obsługiwane: STL, OBJ, 3MF)")),
+    }
+}
 
 use core_geom::{BoundingBox3, Vec3};
 use std::collections::HashMap;

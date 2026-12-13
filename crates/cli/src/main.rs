@@ -232,7 +232,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let s = &out.stats;
             println!("zapisano:      {}", path.display());
             println!("warstwy:       {}", s.layers);
-            println!("czas druku:    {}", gcode::format_time(s.time_s));
+            println!(
+                "czas druku:    {} (przejazdy i retrakcje: {})",
+                gcode::format_time(s.time_s),
+                gcode::format_time(s.travel_s)
+            );
             println!(
                 "filament:      {:.2} m, {:.1} g, {:.2} cm³",
                 s.filament_mm / 1000.0,

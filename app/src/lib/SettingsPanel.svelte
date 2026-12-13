@@ -14,8 +14,10 @@
     presetNames: Record<string, string>;
     onchange: (key: string, value: unknown) => void;
     onreset: (key: string) => void;
+    /** Pokaż tylko te kategorie (np. zakładka „Prędkość”). Wyszukiwanie przeszukuje wszystkie. */
+    categories?: string[];
   }
-  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset }: Props = $props();
+  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset, categories }: Props = $props();
 
   const CATEGORY: Record<string, string> = {
     "printer.general": "Ogólne",
@@ -46,6 +48,7 @@
     const out = new Map<string, SettingDef[]>();
     for (const def of schema) {
       if (def.owner !== owner) continue;
+      if (!q && categories && !categories.includes(def.category)) continue;
       if (q) {
         if (!`${def.label.pl} ${def.label.en} ${def.key}`.toLowerCase().includes(q)) continue;
       } else if (LEVELS.indexOf(def.level) > maxLevel) continue;
@@ -197,7 +200,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 140px 96px;
+    grid-template-columns: minmax(0, 1fr) 118px 84px;
     align-items: center;
     gap: 8px;
     padding: 3px 6px;

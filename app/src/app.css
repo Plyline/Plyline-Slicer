@@ -23,6 +23,9 @@
   --grid-minor: #3a404b;
   --grid-major: #545c6a;
   --volume: #6b7584;
+  --model: #d9893a;
+  --model-bad: #c64a4a;
+  --model-selected: #6fb7ff;
   --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 14px;

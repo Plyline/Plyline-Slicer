@@ -24,6 +24,8 @@ indexmap = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 clipper2-rust = "2"
 rayon = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
 
 core-geom = { path = "crates/core-geom" }
 mesh = { path = "crates/mesh" }

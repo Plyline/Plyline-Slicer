@@ -1,0 +1,79 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Okno edycji presetu drukarki albo filamentu (jak „Edytuj” w OrcaSlicer). -->
+<script lang="ts">
+  import type { Snippet } from "svelte";
+
+  interface Props {
+    title: string;
+    onclose: () => void;
+    children: Snippet;
+    footer: Snippet;
+  }
+  let { title, onclose, children, footer }: Props = $props();
+</script>
+
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") onclose(); }} />
+
+<div class="backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+    <header>
+      <h2>{title}</h2>
+      <button class="close" onclick={onclose} aria-label="Zamknij">✕</button>
+    </header>
+    <div class="body">{@render children()}</div>
+    <footer>{@render footer()}</footer>
+  </div>
+</div>
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .dialog {
+    width: min(760px, 92vw);
+    height: min(820px, 90vh);
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  h2 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .close {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .body {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+  }
+  .body :global(.groups) {
+    min-height: 0;
+  }
+  footer {
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+  }
+</style>

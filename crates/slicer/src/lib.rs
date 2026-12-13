@@ -16,7 +16,7 @@ use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Vec3, scaled};
 use mesh::TriangleMesh;
 use params::{Brim, Params, SolidPattern, SparsePattern, WallSequence, spacing};
-use plan::{IslandPlan, SeamState};
+use plan::{IslandPlan, LineGroup, SeamState};
 use rayon::prelude::*;
 use regions::{IslandSurfaces, IslandWalls};
 use thiserror::Error;
@@ -227,7 +227,7 @@ fn plan_island(
                 let lines = infill::lines(&region, s, angle, 0);
                 // Łączniki mogą biec po krawędzi obszaru osi linii (z małym zapasem).
                 let link_area = clip::offset(&region, s / 4, Join::Miter);
-                plan.ordered_lines.push((role, w, lines, link_area));
+                plan.ordered_lines.push(LineGroup { role, width: w, lines, link_area, max_link_mm: 3.0 * w });
             }
             SolidPattern::Concentric => {
                 plan.loops.push((role, w, infill::concentric(area, s)));
@@ -240,16 +240,25 @@ fn plan_island(
         let w = if first { p.first_layer_width } else { p.infill_width };
         let s = spacing(w, height);
         match p.sparse_pattern {
-            SparsePattern::Lines => {
-                let lines = infill::lines(&inset(&surf.sparse, w), scaled(s / p.sparse_density), base_angle + alt, 0);
-                plan.free_lines.push((Role::SparseInfill, w, lines));
-            }
-            SparsePattern::Grid => {
-                let gap = scaled(2.0 * s / p.sparse_density);
+            SparsePattern::Lines | SparsePattern::Grid => {
+                // Siatka = dwa kierunki, każdy drukowany osobnym zygzakiem.
+                let (gap_mm, angles) = if p.sparse_pattern == SparsePattern::Lines {
+                    (s / p.sparse_density, vec![base_angle + alt])
+                } else {
+                    (2.0 * s / p.sparse_density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
+                };
                 let region = inset(&surf.sparse, w);
-                let mut lines = infill::lines(&region, gap, base_angle, 0);
-                lines.extend(infill::lines(&region, gap, base_angle + std::f64::consts::FRAC_PI_2, 0));
-                plan.free_lines.push((Role::SparseInfill, w, lines));
+                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                for angle in angles {
+                    let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
+                    plan.ordered_lines.push(LineGroup {
+                        role: Role::SparseInfill,
+                        width: w,
+                        lines,
+                        link_area: link_area.clone(),
+                        max_link_mm: (2.0 * gap_mm).min(15.0),
+                    });
+                }
             }
             SparsePattern::Concentric => {
                 plan.loops.push((

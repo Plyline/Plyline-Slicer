@@ -1,15 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Główne okno: zakładki „Przygotuj” i „Podgląd” (układ jak w OrcaSlicer). -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import BedView from "$lib/BedView.svelte";
+  import Viewport from "$lib/Viewport.svelte";
+  import type { ObjectChange, Tool } from "$lib/Viewport.svelte";
   import SettingsPanel from "$lib/SettingsPanel.svelte";
+  import ObjectPanel from "$lib/ObjectPanel.svelte";
+  import PreviewPanel from "$lib/PreviewPanel.svelte";
+  import PresetDialog from "$lib/PresetDialog.svelte";
   import { api, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
     LibraryInfo,
-    ModelInfo,
     PresetSummary,
     PresetType,
     ResolvedConfig,
@@ -17,14 +21,21 @@
     SettingDef,
     SliceSummary,
   } from "$lib/api";
+  import type { Bed, PlateObject } from "$lib/scene";
+  import { arrange, bedRect, fitsBed, freeSpot, placement } from "$lib/scene";
+  import type { ColorMode, PreviewGeometry } from "$lib/preview";
+  import { buildPreview } from "$lib/preview";
 
-  type Tab = "printer" | "filament" | "process";
-  const TABS: { id: Tab; label: string }[] = [
-    { id: "printer", label: "Drukarka" },
-    { id: "filament", label: "Filament" },
-    { id: "process", label: "Proces" },
+  const MODEL_EXT = ["stl", "obj", "3mf"];
+  const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = [
+    { id: "quality", label: "Jakość", categories: ["process.quality"] },
+    { id: "strength", label: "Wytrzymałość", categories: ["process.walls", "process.infill"] },
+    { id: "speed", label: "Prędkość", categories: ["process.speed", "process.acceleration"] },
+    { id: "support", label: "Podpory", categories: ["process.support"] },
+    { id: "other", label: "Inne", categories: ["process.adhesion", "process.advanced"] },
   ];
 
+  // ---------- presety ----------
   let schema = $state<SettingDef[]>([]);
   let library = $state<LibraryInfo | null>(null);
   let printer = $state("");
@@ -34,22 +45,10 @@
   let changes = $state<Changes>({});
   let config = $state<ResolvedConfig | null>(null);
   let error = $state("");
-  let tab = $state<Tab>("process");
+  let processTab = $state("quality");
+  let dialog = $state<"printer" | "filament" | null>(null);
   let saveName = $state("");
   let saveMessage = $state("");
-
-  // Model, cięcie i podgląd.
-  let model = $state<ModelInfo | null>(null);
-  let modelPath = $state("");
-  let sliced = $state<SliceSummary | null>(null);
-  let showPreview = $state(true);
-  let layer = $state(0);
-  let busy = $state("");
-  let notice = $state("");
-  let dragging = $state(false);
-  let roles = $state<Record<Role, boolean>>(
-    Object.fromEntries(Object.keys(ROLE_INFO).map((r) => [r, true])) as Record<Role, boolean>,
-  );
 
   const presets = $derived(library?.presets ?? []);
   const byId = $derived(new Map(presets.map((p) => [p.id, p])));
@@ -57,31 +56,49 @@
   const printers = $derived(presets.filter((p) => p.kind === "printer"));
   const ownerOf = $derived(new Map(schema.map((d) => [d.key, d.owner])));
   const changedIn = (owner: PresetType) => Object.keys(changes).filter((k) => ownerOf.get(k) === owner);
-  const selectedFor: Record<Tab, () => string> = {
+  const selectedFor: Record<"printer" | "filament" | "process", () => string> = {
     printer: () => printer,
     filament: () => filament,
     process: () => process,
   };
-
   const value = (key: string) => first(config?.entries[key])?.value;
-  const bed = $derived({
+  const bed = $derived<Bed>({
     shape: String(value("bed_shape") ?? "rectangle"),
     x: Number(value("bed_size_x") ?? 220),
     y: Number(value("bed_size_y") ?? 220),
     h: Number(value("max_print_height") ?? 250),
+    centered: value("bed_origin") === "center",
   });
-  const centered = $derived(bed.shape === "circle" || value("bed_origin") === "center");
-  const modelCenter = $derived<[number, number]>(centered ? [0, 0] : [bed.x / 2, bed.y / 2]);
-  const fits = $derived(
-    !model ||
-      (centered && bed.shape === "circle"
-        ? Math.hypot(model.size[0], model.size[1]) / 2 <= bed.x / 2
-        : model.size[0] <= bed.x && model.size[1] <= bed.y) && model.size[2] <= bed.h,
-  );
   const errors = $derived((config?.diagnostics ?? []).filter((d) => d.severity === "error"));
 
-  const SELECTION_KEY = "slicer.selection";
+  // ---------- płyta ----------
+  let objects = $state<PlateObject[]>([]);
+  let selected = $state<number[]>([]);
+  let tool = $state<Tool>("move");
+  let tab = $state<"prepare" | "preview">("prepare");
+  let lastDir = "";
 
+  const selectedObject = $derived(selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined);
+  const outside = $derived(objects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
+
+  // ---------- cięcie i podgląd ----------
+  let sliced = $state<SliceSummary | null>(null);
+  let busy = $state("");
+  let notice = $state("");
+  let dragging = $state(false);
+  let colorMode = $state<ColorMode>("role");
+  let roles = $state<Record<Role, boolean>>(
+    Object.fromEntries(Object.keys(ROLE_INFO).map((r) => [r, true])) as Record<Role, boolean>,
+  );
+  let showTravel = $state(false);
+  let layerLo = $state(0);
+  let layerHi = $state(0);
+  let move = $state(-1);
+  let previewGeom = $state<PreviewGeometry | null>(null);
+  let viewport: Viewport | undefined = $state();
+
+  // ---------- zapamiętany wybór ----------
+  const SELECTION_KEY = "slicer.selection";
   function loadSelection(): { printer?: string; filament?: string; process?: string } {
     try {
       return JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "{}");
@@ -89,12 +106,18 @@
       return {};
     }
   }
-
-  // Zapamiętanie wyboru po każdej zmianie.
   $effect(() => {
     const sel = { printer, filament, process };
     if (sel.printer) localStorage.setItem(SELECTION_KEY, JSON.stringify(sel));
   });
+
+  /** Czeka, aż konfiguracja wybranych presetów będzie gotowa (wymiary stołu). */
+  async function waitForConfig() {
+    for (let i = 0; i < 100 && !(config && compatible.processes.includes(process)); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
 
   async function loadLibrary() {
     library = await api.presets();
@@ -103,17 +126,21 @@
   onMount(async () => {
     try {
       [schema] = await Promise.all([api.schema(), loadLibrary()]);
-      // Ostatni wybór z poprzedniej sesji (jeśli presety nadal istnieją).
       const saved = loadSelection();
       printer = saved.printer && byId.get(saved.printer)?.kind === "printer" ? saved.printer : (printers[0]?.id ?? "");
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
       if (saved.process && byId.has(saved.process)) process = saved.process;
+      const args = await api.startupArgs();
+      if (args.files.length) {
+        await waitForConfig();
+        await addFiles(args.files);
+        if (args.slice) await slice();
+      }
     } catch (e) {
       error = String(e);
     }
   });
 
-  // Zmiana drukarki → lista kompatybilnych filamentów i procesów.
   $effect(() => {
     const p = printer;
     if (!p) return;
@@ -125,12 +152,9 @@
     });
   });
 
-  // Każda zmiana wyboru lub wartości → ponowne rozwiązanie konfiguracji.
   let request = 0;
   $effect(() => {
-    const p = printer;
-    const f = filament;
-    const pr = process;
+    const p = printer, f = filament, pr = process;
     const ch = $state.snapshot(changes);
     if (!p) return;
     const id = ++request;
@@ -146,94 +170,35 @@
       });
   });
 
-  async function loadModel(path: string) {
-    busy = "Wczytywanie modelu…";
-    notice = "";
-    try {
-      model = await api.loadModel(path);
-      modelPath = path;
-      sliced = null;
-      notice = model.warnings.join("; ");
-    } catch (e) {
-      notice = `Nie udało się wczytać modelu: ${e}`;
-    } finally {
-      busy = "";
-    }
-  }
-
-  async function pickModel() {
-    const path = await open({ multiple: false, filters: [{ name: "Modele 3D", extensions: ["stl", "STL"] }] });
-    if (typeof path === "string") await loadModel(path);
-  }
-
-  async function slice() {
-    if (!model || !printer) return;
-    busy = "Cięcie…";
-    notice = "";
-    try {
-      const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes));
-      sliced = s;
-      layer = s.layers.length - 1;
-      showPreview = true;
-      notice = s.warnings.join("; ");
-    } catch (e) {
-      notice = `Cięcie nie powiodło się: ${e}`;
-    } finally {
-      busy = "";
-    }
-  }
-
-  async function exportGcode() {
-    if (!sliced) return;
-    const base = modelPath.replace(/\.[^.\\/]+$/, "");
-    const path = await saveDialog({ defaultPath: `${base}.gcode`, filters: [{ name: "G-code", extensions: ["gcode"] }] });
-    if (!path) return;
-    try {
-      await api.saveGcode(path);
-      notice = `Zapisano ${path}`;
-    } catch (e) {
-      notice = `Błąd zapisu G-code: ${e}`;
-    }
-  }
-
-  // Zmiana ustawień unieważnia wynik cięcia.
+  // Każda zmiana ustawień albo płyty unieważnia wynik cięcia.
+  const plateKey = $derived(objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale}`).join("|"));
   $effect(() => {
-    void [printer, filament, process, JSON.stringify(changes)];
+    void [printer, filament, process, JSON.stringify(changes), plateKey];
     sliced = null;
   });
 
-  onMount(() => {
-    let unlisten: (() => void) | undefined;
-    getCurrentWebview()
-      .onDragDropEvent((e) => {
-        const p = e.payload;
-        if (p.type === "enter" || p.type === "over") dragging = true;
-        else if (p.type === "leave") dragging = false;
-        else if (p.type === "drop") {
-          dragging = false;
-          const stl = p.paths.find((x) => x.toLowerCase().endsWith(".stl"));
-          if (stl) loadModel(stl);
-          else notice = "Upuść plik .stl";
-        }
-      })
-      .then((u) => (unlisten = u));
-    return () => unlisten?.();
+  // Geometria podglądu.
+  $effect(() => {
+    const s = sliced, mode = colorMode, r = $state.snapshot(roles);
+    const g = s ? buildPreview(s.layers, mode, r) : null;
+    const old = untrack(() => previewGeom);
+    previewGeom = g;
+    old?.mesh.dispose();
+    old?.travel.dispose();
   });
 
+  // ---------- presety: edycja ----------
   function setValue(key: string, v: unknown) {
     changes = { ...changes, [key]: v };
   }
-
   function resetValue(key: string) {
     const { [key]: _, ...rest } = changes;
     changes = rest;
   }
-
   function discard(owner: PresetType) {
     changes = Object.fromEntries(Object.entries(changes).filter(([k]) => ownerOf.get(k) !== owner));
   }
-
-  async function save(owner: Tab) {
+  async function save(owner: "printer" | "filament" | "process") {
     const parent = selectedFor[owner]();
     const keys = changedIn(owner);
     if (!parent || !saveName.trim() || keys.length === 0) return;
@@ -244,10 +209,7 @@
       if (owner === "printer") printer = id;
       if (owner === "filament") filament = id;
       if (owner === "process") process = id;
-      if (owner !== "printer") {
-        const c = await api.compatible(printer);
-        compatible = c;
-      }
+      if (owner !== "printer") compatible = await api.compatible(printer);
       discard(owner);
       saveMessage = `Zapisano „${saveName.trim()}”`;
       saveName = "";
@@ -255,7 +217,6 @@
       saveMessage = `Błąd zapisu: ${e}`;
     }
   }
-
   function grouped(ids: string[]): [string, PresetSummary[]][] {
     const list = ids.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p);
     return [
@@ -263,48 +224,216 @@
       ["Systemowe", list.filter((p) => p.origin === "system")],
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
   }
+
+  // ---------- płyta: operacje ----------
+  async function addFiles(paths: string[]) {
+    const models = paths.filter((p) => MODEL_EXT.includes(p.split(".").pop()?.toLowerCase() ?? ""));
+    if (models.length === 0) {
+      notice = "Obsługiwane pliki: STL, OBJ, 3MF";
+      return;
+    }
+    busy = "Wczytywanie…";
+    notice = "";
+    const warnings: string[] = [];
+    const added: PlateObject[] = [];
+    for (const path of models) {
+      try {
+        const loaded = await api.loadModel(path);
+        lastDir = path.replace(/[\\/][^\\/]*$/, "");
+        for (const l of loaded) {
+          warnings.push(...l.warnings);
+          const o: PlateObject = {
+            id: l.id,
+            name: l.name,
+            positions: new Float32Array(l.positions),
+            triangles: l.triangles,
+            volume_cm3: l.volume_cm3,
+            x: 0,
+            y: 0,
+            rot: [0, 0, 0],
+            scale: [1, 1, 1],
+          };
+          Object.assign(o, freeSpot([...objects, ...added], o, bed));
+          added.push(o);
+        }
+      } catch (e) {
+        warnings.push(`${path.split(/[\\/]/).pop()}: ${e}`);
+      }
+    }
+    if (added.length) {
+      const all = [...objects, ...added];
+      // Kilka obiektów naraz albo wyjście poza stół → rozmieść wszystkie.
+      if (added.length > 1 || added.some((o) => !fitsBed(placement(o), bed))) {
+        const spots = arrange(all, bed);
+        all.forEach((o, i) => Object.assign(o, spots[i]));
+      }
+      objects = all;
+      selected = added.map((o) => o.id);
+      tab = "prepare";
+    }
+    notice = warnings.join("; ");
+    busy = "";
+  }
+
+  async function pickFiles() {
+    const res = await open({
+      multiple: true,
+      defaultPath: lastDir || undefined,
+      filters: [{ name: "Modele 3D (STL, OBJ, 3MF)", extensions: [...MODEL_EXT, ...MODEL_EXT.map((e) => e.toUpperCase())] }],
+    });
+    const paths = Array.isArray(res) ? res : res ? [res] : [];
+    if (paths.length) await addFiles(paths);
+  }
+
+  function changeObject(id: number, ch: ObjectChange) {
+    objects = objects.map((o) => (o.id === id ? { ...o, ...ch } : o));
+  }
+
+  function removeSelected() {
+    if (!selected.length) return;
+    const ids = selected;
+    objects = objects.filter((o) => !ids.includes(o.id));
+    selected = [];
+    api.removeObjects(ids).catch(() => {});
+  }
+
+  async function duplicateSelected() {
+    const src = objects.filter((o) => selected.includes(o.id));
+    const copies: PlateObject[] = [];
+    for (const o of src) {
+      const id = await api.duplicateObject(o.id);
+      const c = { ...o, id, name: `${o.name} (kopia)` };
+      Object.assign(c, freeSpot([...objects, ...copies], c, bed));
+      copies.push(c);
+    }
+    if (!copies.length) return;
+    let all = [...objects, ...copies];
+    if (copies.some((c) => !fitsBed(placement(c), bed))) {
+      const spots = arrange(all, bed);
+      all = all.map((o, i) => ({ ...o, ...spots[i] }));
+    }
+    objects = all;
+    selected = copies.map((c) => c.id);
+  }
+
+  function arrangeAll() {
+    if (!objects.length) return;
+    const spots = arrange(objects, bed);
+    objects = objects.map((o, i) => ({ ...o, ...spots[i] }));
+  }
+
+  function centerSelected() {
+    const [x0, y0, x1, y1] = bedRect(bed);
+    for (const id of selected) changeObject(id, { x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+  }
+
+  function onselect(id: number | null, additive: boolean) {
+    if (id === null) selected = additive ? selected : [];
+    else if (additive) selected = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id];
+    else selected = [id];
+  }
+
+  // ---------- cięcie ----------
+  const canSlice = $derived(objects.length > 0 && !busy && errors.length === 0 && outside.length === 0);
+
+  async function slice() {
+    if (!canSlice || !printer) return;
+    busy = "Cięcie…";
+    notice = "";
+    try {
+      const placed = objects.map((o) => ({ id: o.id, matrix: Array.from(placement(o).matrix.elements) }));
+      const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes), placed);
+      sliced = s;
+      layerLo = 0;
+      layerHi = s.layers.length - 1;
+      move = -1;
+      tab = "preview";
+      notice = s.warnings.join("; ");
+    } catch (e) {
+      notice = `Cięcie nie powiodło się: ${e}`;
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function exportGcode() {
+    if (!sliced) return;
+    const base = objects.length === 1 ? objects[0].name : "plyta";
+    const path = await saveDialog({
+      defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.gcode`,
+      filters: [{ name: "G-code", extensions: ["gcode"] }],
+    });
+    if (!path) return;
+    try {
+      await api.saveGcode(path);
+      notice = `Zapisano ${path}`;
+    } catch (e) {
+      notice = `Błąd zapisu G-code: ${e}`;
+    }
+  }
+
+  async function showPreview() {
+    tab = "preview";
+    if (!sliced && canSlice) await slice();
+  }
+
+  // ---------- klawiatura i przeciąganie plików ----------
+  function onKey(e: KeyboardEvent) {
+    if ((e.target as HTMLElement)?.closest("input, textarea, select") || dialog) return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === "o") pickFiles();
+    else if (e.ctrlKey && k === "r") slice();
+    else if (tab !== "prepare") return;
+    else if (k === "delete" || k === "backspace") removeSelected();
+    else if (e.ctrlKey && k === "a") selected = objects.map((o) => o.id);
+    else if (e.ctrlKey && k === "d") duplicateSelected();
+    else if (k === "escape") selected = [];
+    else if (k === "a") arrangeAll();
+    else if (k === "w") tool = "move";
+    else if (k === "e") tool = "rotate";
+    else if (k === "s" && !e.ctrlKey) tool = "scale";
+    else if (k === "f") tool = "layflat";
+    else return;
+    e.preventDefault();
+  }
+
+  onMount(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "enter" || p.type === "over") dragging = true;
+        else if (p.type === "leave") dragging = false;
+        else if (p.type === "drop") {
+          dragging = false;
+          addFiles(p.paths);
+        }
+      })
+      .then((u) => (unlisten = u));
+    return () => unlisten?.();
+  });
+
+  const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
+    { id: "move", label: "Przesuń", key: "W", icon: "✥" },
+    { id: "rotate", label: "Obróć", key: "E", icon: "⟳" },
+    { id: "scale", label: "Skaluj", key: "S", icon: "⤢" },
+    { id: "layflat", label: "Połóż na ścianie (kliknij ścianę modelu)", key: "F", icon: "▁" },
+  ];
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <div class="app">
   <header>
     <div class="brand">Slicer</div>
-    <div class="pickers">
-      <label>
-        <span>Drukarka{#if changedIn("printer").length}<b>•</b>{/if}</span>
-        <select bind:value={printer}>
-          {#each grouped(printers.map((p) => p.id)) as [group, items] (group)}
-            <optgroup label={group}>
-              {#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-            </optgroup>
-          {/each}
-        </select>
-      </label>
-      <label>
-        <span>Filament{#if changedIn("filament").length}<b>•</b>{/if}</span>
-        <select bind:value={filament}>
-          {#each grouped(compatible.filaments) as [group, items] (group)}
-            <optgroup label={group}>
-              {#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-            </optgroup>
-          {/each}
-        </select>
-      </label>
-      <label>
-        <span>Proces{#if changedIn("process").length}<b>•</b>{/if}</span>
-        <select bind:value={process}>
-          {#each grouped(compatible.processes) as [group, items] (group)}
-            <optgroup label={group}>
-              {#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-            </optgroup>
-          {/each}
-        </select>
-      </label>
-    </div>
-    <div class="actions">
-      <button onclick={pickModel} disabled={!!busy}>Dodaj STL…</button>
-      <button class="primary" onclick={slice} disabled={!model || !!busy || errors.length > 0 || !fits}>Tnij</button>
-      <button onclick={exportGcode} disabled={!sliced || !!busy}>Zapisz G-code…</button>
-    </div>
+    <nav class="tabs">
+      <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>Przygotuj</button>
+      <button class:active={tab === "preview"} onclick={showPreview}>Podgląd</button>
+    </nav>
+    <div class="spacer"></div>
+    <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">Dodaj model…</button>
+    <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
+    <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>
   </header>
 
   {#if error || library?.diagnostics.length || errors.length}
@@ -316,109 +445,225 @@
   {/if}
 
   <main>
-    <section class="viewport">
-      <BedView
-        shape={bed.shape}
-        sizeX={bed.x}
-        sizeY={bed.y}
-        height={bed.h}
-        model={model?.positions ?? null}
-        {modelCenter}
-        preview={sliced && showPreview ? sliced.layers : null}
-        {layer}
-        {roles}
-      />
-      <div class="overlay">
-        <strong>{names[printer] ?? "—"}</strong>
-        <span>{bed.x} × {bed.y} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · dysza {String(value("nozzle_diameter") ?? "")} mm</span>
-        {#if model}
-          <span class="model-line" class:bad={!fits}>
-            {model.name} · {model.size.map((v) => v.toFixed(1)).join(" × ")} mm · {model.volume_cm3.toFixed(2)} cm³
-            {#if !fits} · nie mieści się na stole{/if}
-          </span>
-        {/if}
-      </div>
-
-      {#if !model && !busy}
-        <div class="empty">
-          <p>Przeciągnij plik STL na okno albo</p>
-          <button class="primary" onclick={pickModel}>Dodaj STL…</button>
-        </div>
-      {/if}
-      {#if dragging}<div class="drop">Upuść plik STL</div>{/if}
-      {#if busy}<div class="busy">{busy}</div>{/if}
-      {#if notice}<div class="notice">{notice}</div>{/if}
-
-      {#if sliced}
-        <div class="stats">
-          <div><span>Czas druku</span><b>{formatTime(sliced.stats.time_s)}</b></div>
-          <div><span>Filament</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
-          {#if sliced.stats.cost > 0}<div><span>Koszt</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
-          <div><span>Warstwy</span><b>{sliced.stats.layers}</b></div>
-          <label class="toggle"><input type="checkbox" bind:checked={showPreview} /> podgląd ścieżek</label>
-          {#if showPreview}
-            <div class="legend">
-              {#each Object.entries(ROLE_INFO) as [r, info] (r)}
-                <label><input type="checkbox" bind:checked={roles[r as Role]} /><i style:background={info.color}></i>{info.label}</label>
-              {/each}
-            </div>
-          {/if}
-        </div>
-        {#if showPreview}
-          <div class="layers">
-            <span>{sliced.layers[layer]?.z.toFixed(2)} mm</span>
-            <input type="range" min="0" max={sliced.layers.length - 1} bind:value={layer} />
-            <span>{layer + 1} / {sliced.layers.length}</span>
-          </div>
-        {/if}
-      {/if}
-    </section>
-
     <aside>
-      <nav>
-        {#each TABS as t (t.id)}
-          <button class:active={tab === t.id} onclick={() => (tab = t.id)}>
-            {t.label}
-            {#if changedIn(t.id).length}<span class="count">{changedIn(t.id).length}</span>{/if}
-          </button>
-        {/each}
-      </nav>
+      <section class="card">
+        <div class="card-head">
+          <h3>Drukarka{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
+          <button class="icon" title="Edytuj ustawienia drukarki" onclick={() => (dialog = "printer")}>✎</button>
+        </div>
+        <select bind:value={printer}>
+          {#each grouped(printers.map((p) => p.id)) as [group, items] (group)}
+            <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+          {/each}
+        </select>
+        <div class="sub">
+          {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · dysza {String(value("nozzle_diameter") ?? "")} mm
+        </div>
+      </section>
 
-      {#if config}
-        <div class="preset-line">
-          {names[selectedFor[tab]()] ?? "brak presetu"}
-          {#if byId.get(selectedFor[tab]())?.origin === "system" && !byId.get(selectedFor[tab]())?.verified}
+      <section class="card">
+        <div class="card-head">
+          <h3>Filament{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
+          <button class="icon" title="Edytuj ustawienia filamentu" onclick={() => (dialog = "filament")}>✎</button>
+        </div>
+        <div class="filament-row">
+          <span class="swatch">1</span>
+          <select bind:value={filament}>
+            {#each grouped(compatible.filaments) as [group, items] (group)}
+              <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+            {/each}
+          </select>
+        </div>
+        <div class="sub">
+          dysza {String(value("nozzle_temperature") ?? "")} °C · stół {String(value("bed_temperature") ?? "")} °C · {String(value("filament_type") ?? "")}
+        </div>
+      </section>
+
+      <section class="card objects">
+        <div class="card-head">
+          <h3>Obiekty <span class="count-muted">{objects.length}</span></h3>
+        </div>
+        {#if objects.length === 0}
+          <div class="sub">Brak obiektów. Dodaj model albo przeciągnij plik na okno.</div>
+        {:else}
+          <ul>
+            {#each objects as o (o.id)}
+              {@const pl = placement(o)}
+              {@const ok = fitsBed(pl, bed)}
+              <li class:sel={selected.includes(o.id)}>
+                <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
+                  <span class="name" class:bad={!ok}>{o.name}</span>
+                  <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
+                </button>
+                <button class="icon" title="Usuń" onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      <section class="card process">
+        <div class="card-head">
+          <h3>Proces{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
+          {#if byId.get(process)?.origin === "system" && !byId.get(process)?.verified}
             <span class="unverified" title="Wartości orientacyjne, jeszcze niezweryfikowane na drukarce">niezweryfikowany</span>
           {/if}
         </div>
-        <SettingsPanel
-          owner={tab}
-          {schema}
-          entries={config.entries}
-          diagnostics={config.diagnostics}
-          {changes}
-          presetNames={names}
-          onchange={setValue}
-          onreset={resetValue}
-        />
+        <select bind:value={process}>
+          {#each grouped(compatible.processes) as [group, items] (group)}
+            <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+          {/each}
+        </select>
+        <nav class="ptabs">
+          {#each PROCESS_TABS as t (t.id)}
+            <button class:active={processTab === t.id} onclick={() => (processTab = t.id)}>{t.label}</button>
+          {/each}
+        </nav>
+      </section>
+      {#if config}
+        <div class="process-settings">
+          <SettingsPanel
+            owner="process"
+            {schema}
+            entries={config.entries}
+            diagnostics={config.diagnostics}
+            {changes}
+            presetNames={names}
+            onchange={setValue}
+            onreset={resetValue}
+            categories={PROCESS_TABS.find((t) => t.id === processTab)?.categories}
+          />
+        </div>
       {/if}
-
-      <footer>
-        {#if changedIn(tab).length}
-          <form onsubmit={(e) => { e.preventDefault(); save(tab); }}>
-            <input type="text" placeholder="Nazwa nowego presetu" bind:value={saveName} />
-            <button type="submit" class="primary" disabled={!saveName.trim()}>Zapisz jako nowy</button>
-            <button type="button" onclick={() => discard(tab)}>Odrzuć zmiany</button>
+      <footer class="save">
+        {#if changedIn("process").length}
+          <form onsubmit={(e) => { e.preventDefault(); save("process"); }}>
+            <input type="text" placeholder="Nazwa nowego procesu" bind:value={saveName} />
+            <button type="submit" class="primary small" disabled={!saveName.trim()}>Zapisz</button>
+            <button type="button" class="small" onclick={() => discard("process")}>Odrzuć</button>
           </form>
-        {:else if saveMessage}
-          <span class="msg">{saveMessage}</span>
         {:else}
-          <span class="msg">Zmień wartość, żeby utworzyć własny preset na bazie wybranego.</span>
+          <span class="sub">{saveMessage || "Zmień wartość, żeby zapisać własny proces."}</span>
         {/if}
       </footer>
     </aside>
+
+    <section class="viewport">
+      <Viewport
+        bind:this={viewport}
+        {bed}
+        {objects}
+        {selected}
+        mode={tab}
+        {tool}
+        preview={previewGeom}
+        {layerLo}
+        {layerHi}
+        {move}
+        {showTravel}
+        {onselect}
+        onchange={changeObject}
+      />
+
+      {#if tab === "prepare"}
+        <div class="toolbar">
+          <button onclick={pickFiles} title="Dodaj model (Ctrl+O)">＋</button>
+          <button onclick={removeSelected} disabled={!selected.length} title="Usuń (Delete)">🗑</button>
+          <button onclick={duplicateSelected} disabled={!selected.length} title="Kopiuj (Ctrl+D)">⧉</button>
+          <button onclick={arrangeAll} disabled={!objects.length} title="Rozmieść (A)">▦</button>
+          <span class="sep"></span>
+          {#each TOOLS as t (t.id)}
+            <button class:active={tool === t.id} onclick={() => (tool = t.id)} title={`${t.label} (${t.key})`}>{t.icon}</button>
+          {/each}
+          <span class="sep"></span>
+          <button onclick={() => viewport?.setView("iso")} title="Widok izometryczny">◰</button>
+          <button onclick={() => viewport?.setView("top")} title="Widok z góry">⊤</button>
+          <button onclick={() => viewport?.setView("front")} title="Widok z przodu">⊡</button>
+        </div>
+
+        {#if selectedObject}
+          <ObjectPanel object={selectedObject} onchange={(ch) => changeObject(selectedObject.id, ch)} oncenter={centerSelected} />
+        {/if}
+
+        {#if objects.length === 0 && !busy}
+          <div class="empty">
+            <p>Przeciągnij plik STL, OBJ lub 3MF na okno</p>
+            <button class="primary" onclick={pickFiles}>Dodaj model…</button>
+          </div>
+        {/if}
+
+        {#if outside.length}
+          <div class="warn-strip">Poza obszarem roboczym: {outside.join(", ")}. Przesuń, przeskaluj albo kliknij „Rozmieść”.</div>
+        {/if}
+      {:else if sliced && previewGeom}
+        <PreviewPanel
+          {sliced}
+          range={previewGeom.range}
+          bind:colorMode
+          bind:roles
+          bind:showTravel
+          bind:layerLo
+          bind:layerHi
+          bind:move
+          filamentDensity={Number(value("filament_density") ?? 0)}
+        />
+      {:else if !busy}
+        <div class="empty">
+          {#if objects.length === 0}
+            <p>Płyta jest pusta.</p>
+          {:else if outside.length}
+            <p>Najpierw umieść wszystkie obiekty na stole.</p>
+          {:else}
+            <p>Ustawienia się zmieniły.</p>
+            <button class="primary" onclick={slice} disabled={!canSlice}>Tnij płytę</button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if dragging}<div class="drop">Upuść pliki STL / OBJ / 3MF</div>{/if}
+      {#if busy}<div class="busy">{busy}</div>{/if}
+      {#if notice}
+        <div class="notice">
+          <span>{notice}</span>
+          <button onclick={() => (notice = "")} aria-label="Zamknij">✕</button>
+        </div>
+      {/if}
+      {#if sliced && tab === "prepare"}
+        <div class="slice-info">
+          Pocięte: {formatTime(sliced.stats.time_s)} · {sliced.stats.filament_g.toFixed(1)} g
+          <button onclick={() => (tab = "preview")}>Podgląd →</button>
+        </div>
+      {/if}
+    </section>
   </main>
 </div>
+
+{#if dialog && config}
+  {@const owner = dialog}
+  <PresetDialog title={owner === "printer" ? `Drukarka: ${names[printer] ?? ""}` : `Filament: ${names[filament] ?? ""}`} onclose={() => (dialog = null)}>
+    <SettingsPanel
+      {owner}
+      {schema}
+      entries={config.entries}
+      diagnostics={config.diagnostics}
+      {changes}
+      presetNames={names}
+      onchange={setValue}
+      onreset={resetValue}
+    />
+    {#snippet footer()}
+      {#if changedIn(owner).length}
+        <form class="dialog-save" onsubmit={(e) => { e.preventDefault(); save(owner); }}>
+          <input type="text" placeholder="Nazwa nowego presetu" bind:value={saveName} />
+          <button type="submit" class="primary small" disabled={!saveName.trim()}>Zapisz jako nowy</button>
+          <button type="button" class="small" onclick={() => discard(owner)}>Odrzuć zmiany</button>
+        </form>
+      {:else}
+        <span class="sub">{saveMessage || "Zmiany działają od razu; zapisz je jako nowy preset, żeby zachować na stałe."}</span>
+      {/if}
+    {/snippet}
+  </PresetDialog>
+{/if}
 
 <style>
   .app {
@@ -429,18 +674,43 @@
   header {
     display: flex;
     align-items: center;
-    gap: 24px;
-    padding: 8px 14px;
+    gap: 10px;
+    padding: 6px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
-  .actions {
-    display: flex;
-    gap: 6px;
+  .brand {
+    font-weight: 700;
+    color: var(--accent);
+    margin-right: 10px;
   }
-  .actions button,
-  .empty button {
-    padding: 6px 12px;
+  .tabs {
+    display: flex;
+    gap: 2px;
+    background: var(--bg);
+    padding: 3px;
+    border-radius: 8px;
+  }
+  .tabs button {
+    padding: 5px 16px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .tabs button.active {
+    background: var(--chip);
+    color: var(--text);
+  }
+  .spacer {
+    flex: 1;
+  }
+  button.primary,
+  button.ghost,
+  button.small {
+    padding: 6px 14px;
     border-radius: 6px;
     border: 1px solid var(--line);
     background: var(--chip);
@@ -448,19 +718,248 @@
     font-size: 13px;
     white-space: nowrap;
   }
-  .actions button.primary,
-  .empty button.primary {
+  button.small {
+    padding: 4px 10px;
+    font-size: 12.5px;
+  }
+  button.primary {
     background: var(--accent);
     border-color: var(--accent);
     color: #1b1206;
     font-weight: 600;
   }
-  .actions button:disabled {
+  button:disabled {
     opacity: 0.45;
     cursor: default;
   }
-  .model-line.bad {
+  .banner {
+    padding: 6px 14px;
+    font-size: 12.5px;
     color: var(--danger);
+    background: #2a1a1c;
+    border-bottom: 1px solid var(--line);
+    max-height: 96px;
+    overflow-y: auto;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 400px 1fr;
+    min-height: 0;
+  }
+  aside {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+  .card {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h3 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .dot {
+    color: var(--accent);
+    margin-left: 4px;
+  }
+  .count-muted {
+    font-weight: 400;
+    margin-left: 4px;
+  }
+  .sub {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  button.icon {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 1px 6px;
+    font-size: 13px;
+  }
+  button.icon:hover {
+    border-color: var(--line);
+    color: var(--text);
+  }
+  .filament-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .filament-row select {
+    flex: 1;
+  }
+  .swatch {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: var(--model);
+    color: #1b1206;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .objects ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+  .objects li {
+    display: flex;
+    align-items: center;
+    border-radius: 5px;
+  }
+  .objects li.sel {
+    background: var(--accent-bg);
+  }
+  .obj {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 6px;
+    background: none;
+    border: none;
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+    font-size: 12.5px;
+  }
+  .obj .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .obj .name.bad {
+    color: var(--danger);
+  }
+  .obj .dims {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .process {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .unverified {
+    font-size: 10.5px;
+    color: var(--warn);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 0 6px;
+  }
+  .ptabs {
+    display: flex;
+    border-bottom: 1px solid var(--line);
+    margin: 4px -12px 0;
+    padding: 0 6px;
+  }
+  .ptabs button {
+    flex: 1;
+    padding: 7px 0;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+  .ptabs button.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+  }
+  .process-settings {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+  .process-settings :global(.groups) {
+    min-height: 0;
+  }
+  .save {
+    padding: 8px 12px;
+    border-top: 1px solid var(--line);
+    min-height: 46px;
+    display: flex;
+    align-items: center;
+  }
+  .save form,
+  .dialog-save {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+  }
+  .save input,
+  .dialog-save input {
+    flex: 1;
+    min-width: 0;
+  }
+  .viewport {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .toolbar {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  }
+  .toolbar button {
+    width: 34px;
+    height: 32px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 16px;
+  }
+  .toolbar button:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .toolbar button.active {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .sep {
+    width: 1px;
+    height: 22px;
+    background: var(--line);
+    margin: 0 4px;
   }
   .empty {
     position: absolute;
@@ -470,11 +969,24 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    pointer-events: none;
     color: var(--muted);
+    pointer-events: none;
   }
   .empty button {
     pointer-events: auto;
+  }
+  .warn-strip {
+    position: absolute;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: #3a1f1f;
+    border: 1px solid var(--danger);
+    color: #ffb4b4;
+    font-size: 12.5px;
+    max-width: 80%;
   }
   .drop {
     position: absolute;
@@ -489,231 +1001,56 @@
     background: rgba(0, 0, 0, 0.35);
     pointer-events: none;
   }
-  .busy,
+  .busy {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 10px 18px;
+    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+  }
   .notice {
     position: absolute;
     left: 50%;
+    bottom: 60px;
     transform: translateX(-50%);
-    padding: 6px 12px;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 6px 10px;
     border-radius: 6px;
     background: var(--panel);
     border: 1px solid var(--line);
     font-size: 12.5px;
-    max-width: 70%;
-  }
-  .busy {
-    top: 12px;
-  }
-  .notice {
-    bottom: 56px;
     color: var(--warn);
+    max-width: 60%;
   }
-  .stats {
-    position: absolute;
-    right: 12px;
-    top: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px 12px;
-    min-width: 210px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    font-size: 12.5px;
-  }
-  .stats > div {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .stats span {
+  .notice button {
+    background: none;
+    border: none;
     color: var(--muted);
-  }
-  .toggle,
-  .legend label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     cursor: pointer;
   }
-  .toggle {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid var(--line);
-  }
-  .legend {
-    display: flex !important;
-    flex-direction: column;
-    gap: 2px !important;
-  }
-  .legend i {
-    width: 10px;
-    height: 10px;
-    border-radius: 2px;
-    display: inline-block;
-  }
-  .layers {
+  .slice-info {
     position: absolute;
-    left: 50%;
-    bottom: 14px;
-    transform: translateX(-50%);
+    right: 12px;
+    bottom: 12px;
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 12px;
-    width: min(640px, 80%);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 6px 10px;
     border-radius: 8px;
-    font-size: 12.5px;
-  }
-  .layers input {
-    flex: 1;
-  }
-  .brand {
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    color: var(--accent);
-  }
-  .pickers {
-    display: flex;
-    gap: 12px;
-    flex: 1;
-  }
-  .pickers label {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
-    max-width: 320px;
-  }
-  .pickers span {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .pickers b {
-    color: var(--accent);
-    margin-left: 4px;
-  }
-  .banner {
-    padding: 6px 14px;
-    font-size: 12.5px;
-    color: var(--danger);
-    background: #2a1a1c;
-    border-bottom: 1px solid var(--line);
-    max-height: 96px;
-    overflow-y: auto;
-  }
-  main {
-    display: grid;
-    grid-template-columns: 1fr 460px;
-    min-height: 0;
-  }
-  .viewport {
-    position: relative;
-    min-width: 0;
-  }
-  .overlay {
-    position: absolute;
-    left: 14px;
-    top: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 12px;
-    color: var(--muted);
-    pointer-events: none;
-  }
-  .overlay strong {
-    color: var(--text);
-    font-size: 14px;
-  }
-  aside {
-    display: grid;
-    grid-template-rows: auto auto auto 1fr auto;
-    min-height: 0;
     background: var(--panel);
-    border-left: 1px solid var(--line);
-  }
-  aside > :global(.groups) {
-    min-height: 0;
-  }
-  nav {
-    display: flex;
-    border-bottom: 1px solid var(--line);
-  }
-  nav button {
-    flex: 1;
-    padding: 10px 0;
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  nav button.active {
-    color: var(--text);
-    border-bottom-color: var(--accent);
-  }
-  .count {
-    margin-left: 6px;
-    padding: 0 6px;
-    border-radius: 999px;
-    font-size: 11px;
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-  .preset-line {
-    padding: 10px 12px 0;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .unverified {
-    font-size: 10.5px;
-    font-weight: 400;
-    color: var(--warn);
-    border: 1px solid currentColor;
-    border-radius: 999px;
-    padding: 0 6px;
-  }
-  footer {
-    padding: 10px 12px;
-    border-top: 1px solid var(--line);
-    min-height: 52px;
-    display: flex;
-    align-items: center;
-  }
-  footer form {
-    display: flex;
-    gap: 6px;
-    width: 100%;
-  }
-  footer input {
-    flex: 1;
-  }
-  footer button {
-    padding: 4px 10px;
-    border-radius: 6px;
     border: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .slice-info button {
     background: var(--chip);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 3px 8px;
     cursor: pointer;
-    font-size: 13px;
-  }
-  footer button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #1b1206;
-    font-weight: 600;
-  }
-  footer button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .msg {
-    font-size: 12px;
-    color: var(--muted);
   }
 </style>

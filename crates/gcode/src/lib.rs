@@ -38,6 +38,17 @@ pub struct PrintStats {
     pub cost: f64,
     pub layers: usize,
     pub layer_times: Vec<f64>,
+    /// Czas i filament w podziale na typ linii (kolejność: od największego czasu).
+    pub roles: Vec<RoleStat>,
+    /// Czas ruchów jałowych, retrakcji i zmian Z [s].
+    pub travel_s: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoleStat {
+    pub role: Role,
+    pub time_s: f64,
+    pub filament_mm: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +56,8 @@ pub struct GcodeOutput {
     pub text: String,
     pub stats: PrintStats,
     pub warnings: Vec<String>,
+    /// Rzeczywista prędkość ekstruzji każdej ścieżki [mm/s] (po spowolnieniach), warstwa po warstwie.
+    pub path_speeds: Vec<Vec<f64>>,
 }
 
 pub fn format_time(s: f64) -> String {
@@ -216,6 +229,10 @@ struct Emitter<'a> {
     blocks: Vec<Block>,
     /// Czy blok to ekstruzja (do obliczenia spowolnienia przy chłodzeniu).
     extruding: Vec<bool>,
+    /// Typ linii bloku ekstruzji (None dla ruchów jałowych).
+    block_roles: Vec<Option<Role>>,
+    /// Prędkości ścieżek bieżącej warstwy.
+    path_speeds: Vec<f64>,
 }
 
 impl Emitter<'_> {
@@ -262,6 +279,7 @@ impl Emitter<'_> {
         let accel = self.block_accel(extruding);
         self.blocks.push(Block { dx, dy, dz, de, feed, accel });
         self.extruding.push(extruding);
+        self.block_roles.push(if extruding { self.st.role } else { None });
     }
 
     fn retract(&mut self) {
@@ -389,6 +407,7 @@ impl Emitter<'_> {
 
         for path in &layer.paths {
             if path.points.len() < 2 {
+                self.path_speeds.push(0.0);
                 continue;
             }
             let p0 = path.first();
@@ -428,6 +447,7 @@ impl Emitter<'_> {
             }
             let flow = if bridge { s.flow * s.bridge_flow } else { s.flow };
             let mm_per_mm = area / s.fil_area * flow;
+            self.path_speeds.push(speed);
 
             let pts: Box<dyn Iterator<Item = &Point>> = if path.closed {
                 Box::new(path.points.iter().skip(1).chain(std::iter::once(&path.points[0])))
@@ -495,6 +515,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         out: String::new(),
         blocks: Vec::new(),
         extruding: Vec::new(),
+        block_roles: Vec::new(),
+        path_speeds: Vec::new(),
     };
 
     // Rozgrzewanie, jeśli G-code startowy sam tego nie robi (jak w PrusaSlicer).
@@ -526,12 +548,21 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     em.line("G92 E0");
     em.blocks.clear();
     em.extruding.clear();
+    em.block_roles.clear();
+    let mut path_speeds = Vec::with_capacity(total_layers);
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
     for layer in &result.layers {
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
-        let mut trial =
-            Emitter { s: &s, st: em.st.clone(), out: String::new(), blocks: Vec::new(), extruding: Vec::new() };
+        let mut trial = Emitter {
+            s: &s,
+            st: em.st.clone(),
+            out: String::new(),
+            blocks: Vec::new(),
+            extruding: Vec::new(),
+            block_roles: Vec::new(),
+            path_speeds: Vec::new(),
+        };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
         let total: f64 = times.iter().sum();
@@ -545,6 +576,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         let start = em.blocks.len();
         em.layer(layer, factor, fan, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
+        path_speeds.push(std::mem::take(&mut em.path_speeds));
     }
 
     em.retract();
@@ -558,6 +590,21 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     let times = block_times(&em.blocks, &s.limits);
     let time_s: f64 = times.iter().sum();
+    let mut by_role: HashMap<Role, (f64, f64)> = HashMap::new();
+    let mut travel_s = 0.0;
+    for ((t, role), b) in times.iter().zip(&em.block_roles).zip(&em.blocks) {
+        match role {
+            Some(r) => {
+                let e = by_role.entry(*r).or_default();
+                e.0 += t;
+                e.1 += b.de.max(0.0);
+            }
+            None => travel_s += t,
+        }
+    }
+    let mut roles: Vec<RoleStat> =
+        by_role.into_iter().map(|(role, (time_s, filament_mm))| RoleStat { role, time_s, filament_mm }).collect();
+    roles.sort_by(|a, b| b.time_s.total_cmp(&a.time_s));
     let layer_times = layer_ranges.iter().map(|r| times[r.clone()].iter().sum()).collect();
     let filament_mm = em.st.filament_mm;
     let filament_cm3 = filament_mm * s.fil_area / 1000.0;
@@ -570,6 +617,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         cost: filament_g / 1000.0 * s.cost_kg,
         layers: total_layers,
         layer_times,
+        roles,
+        travel_s,
     };
 
     let mut header = String::new();
@@ -592,7 +641,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| format!("szablon G-code: {e}")));
     warnings.dedup();
-    GcodeOutput { text: header + &em.out + &footer, stats, warnings }
+    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds }
 }
 
 #[cfg(test)]

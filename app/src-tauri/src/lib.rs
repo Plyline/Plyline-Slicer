@@ -11,11 +11,17 @@ use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 use tauri::{Manager, State};
 
+#[derive(Default)]
+struct ObjectStore {
+    meshes: std::collections::HashMap<u32, mesh::TriangleMesh>,
+    next_id: u32,
+}
+
 struct AppState {
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
     load_diagnostics: Vec<Diagnostic>,
-    model: Mutex<Option<mesh::TriangleMesh>>,
+    objects: Mutex<ObjectStore>,
     gcode: Mutex<Option<String>>,
 }
 
@@ -143,9 +149,10 @@ fn selection(
 }
 
 #[derive(Serialize)]
-struct ModelInfo {
+struct LoadedObject {
+    id: u32,
     name: String,
-    /// Trójkąty jako płaska lista x,y,z; model wyśrodkowany w XY wokół 0, dół na z = 0.
+    /// Trójkąty jako płaska lista x,y,z; obiekt wyśrodkowany w XY wokół 0, dół na z = 0.
     positions: Vec<f32>,
     size: [f64; 3],
     triangles: usize,
@@ -153,49 +160,81 @@ struct ModelInfo {
     warnings: Vec<String>,
 }
 
+/// Wczytuje plik STL, OBJ albo 3MF (3MF może dać kilka obiektów).
 #[tauri::command]
-fn load_model(state: State<AppState>, path: String) -> CmdResult<ModelInfo> {
+async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Vec<LoadedObject>> {
     let p = PathBuf::from(&path);
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if ext != "stl" {
-        return Err(format!("nieobsługiwany format `.{ext}` – na razie tylko STL (3MF i OBJ w kolejnych fazach)"));
+    let loaded = tauri::async_runtime::spawn_blocking(move || mesh::load(&p)).await.map_err(|e| e.to_string())??;
+    let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (name, mut m) in loaded {
+        if m.is_empty() {
+            continue;
+        }
+        m.place_on_bed((0.0, 0.0));
+        let Some(bb) = m.bounding_box() else { continue };
+        let stats = m.stats();
+        let mut warnings = Vec::new();
+        if !stats.is_watertight() {
+            warnings.push(format!(
+                "{name}: siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {})",
+                stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
+            ));
+        }
+        let positions = m
+            .triangles
+            .iter()
+            .flat_map(|t| {
+                t.iter().flat_map(|&i| {
+                    let v = m.vertices[i as usize];
+                    [v.x as f32, v.y as f32, v.z as f32]
+                })
+            })
+            .collect();
+        let id = objects.next_id;
+        objects.next_id += 1;
+        out.push(LoadedObject {
+            id,
+            name,
+            positions,
+            size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z],
+            triangles: m.triangles.len(),
+            volume_cm3: m.volume().abs() / 1000.0,
+            warnings,
+        });
+        objects.meshes.insert(id, m);
     }
-    let bytes = std::fs::read(&p).map_err(|e| format!("{path}: {e}"))?;
-    let mut m = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
-    if m.is_empty() {
+    if out.is_empty() {
         return Err("plik nie zawiera trójkątów".into());
     }
-    m.place_on_bed((0.0, 0.0));
-    let bb = m.bounding_box().ok_or("pusty model")?;
-    let stats = m.stats();
-    let mut warnings = Vec::new();
-    if !stats.is_watertight() {
-        warnings.push(format!(
-            "siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {})",
-            stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
-        ));
+    Ok(out)
+}
+
+/// Kopia obiektu (np. „Kopiuj” w GUI) – ta sama siatka pod nowym id.
+#[tauri::command]
+fn duplicate_object(state: State<AppState>, id: u32) -> CmdResult<u32> {
+    let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
+    let m = objects.meshes.get(&id).cloned().ok_or("nie ma takiego obiektu")?;
+    let new_id = objects.next_id;
+    objects.next_id += 1;
+    objects.meshes.insert(new_id, m);
+    Ok(new_id)
+}
+
+#[tauri::command]
+fn remove_objects(state: State<AppState>, ids: Vec<u32>) -> CmdResult<()> {
+    let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
+    for id in ids {
+        objects.meshes.remove(&id);
     }
-    let positions = m
-        .triangles
-        .iter()
-        .flat_map(|t| {
-            t.iter().flat_map(|&i| {
-                let v = m.vertices[i as usize];
-                [v.x as f32, v.y as f32, v.z as f32]
-            })
-        })
-        .collect();
-    let info = ModelInfo {
-        name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        positions,
-        size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z],
-        triangles: m.triangles.len(),
-        volume_cm3: m.volume().abs() / 1000.0,
-        warnings,
-    };
-    *state.model.lock().map_err(|e| e.to_string())? = Some(m);
-    *state.gcode.lock().map_err(|e| e.to_string())? = None;
-    Ok(info)
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct PlacedObject {
+    id: u32,
+    /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
+    matrix: [f64; 16],
 }
 
 #[derive(Serialize)]
@@ -203,6 +242,8 @@ struct PreviewPath {
     role: slicer::Role,
     /// Szerokość linii [mm].
     width: f32,
+    /// Prędkość ekstruzji [mm/s] po spowolnieniach.
+    speed: f32,
     /// x,y kolejnych punktów [mm]; dla zamkniętych pierwszy punkt powtórzony na końcu.
     points: Vec<f32>,
 }
@@ -220,8 +261,29 @@ struct SliceSummary {
     stats: gcode::PrintStats,
     warnings: Vec<String>,
     layers: Vec<PreviewLayer>,
-    /// Gdzie na stole stoi środek modelu (współrzędne drukarki).
-    center: [f64; 2],
+}
+
+fn placed_mesh(m: &mesh::TriangleMesh, e: &[f64; 16]) -> mesh::TriangleMesh {
+    let mut out = m.clone();
+    for v in &mut out.vertices {
+        let (x, y, z) = (v.x, v.y, v.z);
+        v.x = e[0] * x + e[4] * y + e[8] * z + e[12];
+        v.y = e[1] * x + e[5] * y + e[9] * z + e[13];
+        v.z = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    // Odbicie lustrzane (ujemny wyznacznik) odwraca orientację trójkątów.
+    let det =
+        e[0] * (e[5] * e[10] - e[9] * e[6]) - e[4] * (e[1] * e[10] - e[9] * e[2]) + e[8] * (e[1] * e[6] - e[5] * e[2]);
+    if det < 0.0 {
+        for t in &mut out.triangles {
+            t.swap(1, 2);
+        }
+    }
+    // Każdy obiekt stoi na stole.
+    if let Some(bb) = out.bounding_box() {
+        out.translate(core_geom::Vec3::new(0.0, 0.0, -bb.min.z));
+    }
+    out
 }
 
 #[tauri::command]
@@ -231,6 +293,7 @@ async fn slice_model(
     filaments: Vec<String>,
     process: Option<String>,
     changes: IndexMap<String, serde_json::Value>,
+    objects: Vec<PlacedObject>,
 ) -> CmdResult<SliceSummary> {
     let (cfg, job) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
@@ -248,29 +311,39 @@ async fn slice_model(
         let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
         return Err(format!("konfiguracja zawiera błędy: {}", msgs.join("; ")));
     }
-    let mut m = state.model.lock().map_err(|e| e.to_string())?.clone().ok_or("najpierw dodaj model")?;
-    let bx = cfg.f64("bed_size_x").unwrap_or(0.0);
-    let by = cfg.f64("bed_size_y").unwrap_or(0.0);
-    let centered = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false)
-        || cfg.get("bed_shape").and_then(|v| v.as_str().map(|s| s == "circle")).unwrap_or(false);
-    let center = if centered { (0.0, 0.0) } else { (bx / 2.0, by / 2.0) };
-    m.place_on_bed(center);
+    if objects.is_empty() {
+        return Err("płyta jest pusta – dodaj model".into());
+    }
+    // Scalenie wszystkich obiektów płyty w jedną siatkę we współrzędnych drukarki.
+    let mut merged = mesh::TriangleMesh::default();
+    {
+        let store = state.objects.lock().map_err(|e| e.to_string())?;
+        for o in &objects {
+            let m = store.meshes.get(&o.id).ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
+            let placed = placed_mesh(m, &o.matrix);
+            let base = merged.vertices.len() as u32;
+            merged.vertices.extend(placed.vertices);
+            merged.triangles.extend(placed.triangles.iter().map(|t| t.map(|i| i + base)));
+        }
+    }
 
     let (summary, text) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String)> {
-        let result = slicer::slice(&m, &cfg).map_err(|e| e.to_string())?;
+        let result = slicer::slice(&merged, &cfg).map_err(|e| e.to_string())?;
         let out = gcode::generate(&result, &cfg, &job);
         let layers = result
             .layers
             .iter()
             .zip(&out.stats.layer_times)
-            .map(|(l, &time_s)| PreviewLayer {
+            .zip(&out.path_speeds)
+            .map(|((l, &time_s), speeds)| PreviewLayer {
                 z: l.z,
                 height: l.height,
                 time_s,
                 paths: l
                     .paths
                     .iter()
-                    .map(|p| {
+                    .zip(speeds)
+                    .map(|(p, &speed)| {
                         let mut pts: Vec<f32> = p
                             .points
                             .iter()
@@ -279,14 +352,14 @@ async fn slice_model(
                         if p.closed && p.points.len() > 1 {
                             pts.extend_from_within(..2);
                         }
-                        PreviewPath { role: p.role, width: p.width as f32, points: pts }
+                        PreviewPath { role: p.role, width: p.width as f32, speed: speed as f32, points: pts }
                     })
                     .collect(),
             })
             .collect();
         let mut warnings = result.warnings;
         warnings.extend(out.warnings);
-        Ok((SliceSummary { stats: out.stats, warnings, layers, center: [center.0, center.1] }, out.text))
+        Ok((SliceSummary { stats: out.stats, warnings, layers }, out.text))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -297,8 +370,30 @@ async fn slice_model(
 #[tauri::command]
 fn save_gcode(state: State<AppState>, path: String) -> CmdResult<()> {
     let g = state.gcode.lock().map_err(|e| e.to_string())?;
-    let text = g.as_ref().ok_or("najpierw potnij model")?;
+    let text = g.as_ref().ok_or("najpierw potnij płytę")?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+}
+
+#[derive(Serialize)]
+struct StartupArgs {
+    /// Modele podane w linii poleceń (np. „Otwórz za pomocą”).
+    files: Vec<String>,
+    /// `--slice`: od razu potnij wczytaną płytę.
+    slice: bool,
+}
+
+#[tauri::command]
+fn startup_args() -> StartupArgs {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let files = args
+        .iter()
+        .filter(|a| {
+            let l = a.to_lowercase();
+            [".stl", ".obj", ".3mf"].iter().any(|e| l.ends_with(e))
+        })
+        .cloned()
+        .collect();
+    StartupArgs { files, slice: args.iter().any(|a| a == "--slice") }
 }
 
 fn system_profiles_dir(app: &tauri::App) -> PathBuf {
@@ -327,7 +422,7 @@ pub fn run() {
                 library: RwLock::new(lib),
                 user_dir,
                 load_diagnostics: diags,
-                model: Mutex::new(None),
+                objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
             });
             Ok(())
@@ -338,7 +433,10 @@ pub fn run() {
             compatible_presets,
             resolve_config,
             save_user_preset,
+            startup_args,
             load_model,
+            duplicate_object,
+            remove_objects,
             slice_model,
             save_gcode
         ])

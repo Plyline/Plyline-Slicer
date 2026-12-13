@@ -10,13 +10,35 @@ use core_geom::{ExPolygon, Point, Polygon, Polyline, scaled};
 pub struct IslandPlan {
     /// Grupy pętli w kolejności druku (np. obwody od wewnętrznego).
     pub loops: Vec<(Role, f64, Vec<Polygon>)>,
-    /// Linie pełnego wypełnienia w kolejności skanowania (drukowane zygzakiem),
-    /// z obszarem, w którym wolno łączyć końce sąsiednich linii.
-    pub ordered_lines: Vec<(Role, f64, Vec<Polyline>, Vec<ExPolygon>)>,
+    /// Linie w kolejności skanowania, drukowane zygzakiem.
+    pub ordered_lines: Vec<LineGroup>,
     /// Linie bez wymaganej kolejności (najbliższy sąsiad).
     pub free_lines: Vec<(Role, f64, Vec<Polyline>)>,
     /// Punkt odniesienia wyspy (do kolejności wysp).
     pub anchor: Point,
+}
+
+/// Grupa równoległych linii wypełnienia.
+#[derive(Debug)]
+pub struct LineGroup {
+    pub role: Role,
+    pub width: f64,
+    pub lines: Vec<Polyline>,
+    /// Obszar, w którym musi leżeć łącznik dwóch sąsiednich linii.
+    pub link_area: Vec<ExPolygon>,
+    /// Najdłuższy łącznik [mm]; dłuższe przerwy to przejazdy jałowe.
+    pub max_link_mm: f64,
+}
+
+/// Łącznik leży w obszarze (sprawdzane w kilku punktach na całej długości).
+fn link_inside(a: Point, b: Point, area: &[ExPolygon], width: f64) -> bool {
+    let len = (dist2(a, b) as f64).sqrt();
+    let n = ((len / scaled(width) as f64).ceil() as usize).clamp(1, 32);
+    (1..=n).all(|k| {
+        let t = k as f64 / (n + 1) as f64;
+        let p = Point::new(a.x + ((b.x - a.x) as f64 * t) as i64, a.y + ((b.y - a.y) as f64 * t) as i64);
+        area.iter().any(|e| e.contains(p))
+    })
 }
 
 pub struct SeamState {
@@ -101,28 +123,29 @@ pub fn order_layer(
             }
         }
 
-        for (role, width, lines, region) in island.ordered_lines {
-            if lines.is_empty() {
-                continue;
-            }
-            // Końce sąsiednich linii bliżej niż 3 szerokości łączymy odcinkiem wzdłuż
-            // krawędzi (zygzak) – bez tego przy obwodzie zostają trójkątne szczeliny.
-            let max_link = dist2(Point::new(0, 0), Point::new(scaled(3.0 * width), 0));
+        for LineGroup { role, width, lines, link_area, max_link_mm } in island.ordered_lines {
+            // Zachłannie: zawsze najbliższy koniec pozostałej linii. Sąsiednie linie
+            // łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
+            // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
+            let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
+            let mut todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
             let mut prev_end: Option<usize> = None;
-            // Zygzak w kolejności skanowania; zaczynamy od końca bliższego dyszy.
-            let d_first = dist2(lines[0].points[0], *pos).min(dist2(*lines[0].points.last().unwrap(), *pos));
-            let last = lines.last().unwrap();
-            let d_last = dist2(last.points[0], *pos).min(dist2(*last.points.last().unwrap(), *pos));
-            let iter: Box<dyn Iterator<Item = Polyline>> =
-                if d_last < d_first { Box::new(lines.into_iter().rev()) } else { Box::new(lines.into_iter()) };
-            for mut l in iter {
-                if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
+            while !todo.is_empty() {
+                let (j, rev, _) = (0..todo.len())
+                    .map(|j| {
+                        let a = dist2(todo[j].points[0], *pos);
+                        let b = dist2(*todo[j].points.last().unwrap(), *pos);
+                        if b < a { (j, true, b) } else { (j, false, a) }
+                    })
+                    .min_by_key(|t| t.2)
+                    .unwrap();
+                let mut l = todo.swap_remove(j);
+                if rev {
                     l.reverse();
                 }
                 let start = l.points[0];
-                let mid = Point::new((start.x + pos.x) / 2, (start.y + pos.y) / 2);
                 let link =
-                    prev_end.is_some() && dist2(start, *pos) <= max_link && region.iter().any(|e| e.contains(mid));
+                    prev_end.is_some() && dist2(start, *pos) <= max_link && link_inside(*pos, start, &link_area, width);
                 *pos = *l.points.last().unwrap();
                 match prev_end {
                     Some(k) if link => out[k].points.extend(l.points),

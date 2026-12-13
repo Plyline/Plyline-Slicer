@@ -74,7 +74,8 @@ export interface ResolvedConfig {
 
 export type Changes = Record<string, unknown>;
 
-export interface ModelInfo {
+export interface LoadedObject {
+  id: number;
   name: string;
   positions: number[];
   size: [number, number, number];
@@ -93,11 +94,24 @@ export type Role =
   | "top_solid_infill"
   | "bridge_infill";
 
+export interface PreviewPath {
+  role: Role;
+  width: number;
+  speed: number;
+  points: number[];
+}
+
 export interface PreviewLayer {
   z: number;
   height: number;
   time_s: number;
-  paths: { role: Role; width: number; points: number[] }[];
+  paths: PreviewPath[];
+}
+
+export interface RoleStat {
+  role: Role;
+  time_s: number;
+  filament_mm: number;
 }
 
 export interface PrintStats {
@@ -107,13 +121,20 @@ export interface PrintStats {
   filament_g: number;
   cost: number;
   layers: number;
+  layer_times: number[];
+  roles: RoleStat[];
+  travel_s: number;
 }
 
 export interface SliceSummary {
   stats: PrintStats;
   warnings: string[];
   layers: PreviewLayer[];
-  center: [number, number];
+}
+
+export interface PlacedObject {
+  id: number;
+  matrix: number[];
 }
 
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
@@ -144,9 +165,12 @@ export const api = {
     invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
-  loadModel: (path: string) => invoke<ModelInfo>("load_model", { path }),
-  slice: (printer: string, filaments: string[], process: string | null, changes: Changes) =>
-    invoke<SliceSummary>("slice_model", { printer, filaments, process, changes }),
+  startupArgs: () => invoke<{ files: string[]; slice: boolean }>("startup_args"),
+  loadModel: (path: string) => invoke<LoadedObject[]>("load_model", { path }),
+  duplicateObject: (id: number) => invoke<number>("duplicate_object", { id }),
+  removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
+  slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>
+    invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
 };
 
