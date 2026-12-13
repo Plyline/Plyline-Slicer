@@ -23,6 +23,7 @@
   let host = $state(init?.host ?? "");
   let useDigest = $state(init ? !!init.user : true);
   let user = $state(init?.user ?? "maker");
+  let serial = $state(init?.kind === "bambu" ? (init.user ?? "") : "");
   let preset = $state(init?.preset ?? (init ? "" : (() => defaultPreset)()));
   /** Pusty przy edycji = zostaw zapisany sekret. */
   let secret = $state("");
@@ -47,13 +48,14 @@
   function pick(f: FoundPrinter) {
     kind = f.kind;
     host = f.host;
+    if (f.user) serial = f.user;
     if (!name.trim()) name = f.name;
     found = null;
     result = null;
   }
 
   const digest = $derived(kind === "prusalink" && useDigest);
-  const secretLabel = $derived(digest ? "Hasło" : "Klucz API");
+  const secretLabel = $derived(digest ? "Hasło" : kind === "bambu" ? "Kod dostępu" : "Klucz API");
   const hasStored = $derived(!!init?.has_secret && !clearSecret);
 
   function entry(): PrinterEntry {
@@ -62,7 +64,7 @@
       name: name.trim() || host.trim(),
       kind,
       host: host.trim(),
-      user: digest ? user.trim() || "maker" : null,
+      user: digest ? user.trim() || "maker" : kind === "bambu" ? serial.trim() || null : null,
       preset: preset || null,
       camera_url: cameraUrl.trim() || null,
     };
@@ -140,6 +142,12 @@
       <input type="text" bind:value={name} placeholder="np. K1 Max w warsztacie" />
     </label>
 
+    {#if kind === "bambu"}
+      <label>
+        <span>Numer seryjny</span>
+        <input type="text" bind:value={serial} placeholder="np. 01P00A123456789" />
+      </label>
+    {/if}
     {#if kind === "prusalink"}
       <label class="check">
         <input type="checkbox" bind:checked={useDigest} />
@@ -169,7 +177,7 @@
     {/if}
     <p class="hint">{secretLabel} trafia do systemowego magazynu poświadczeń, nie do pliku ustawień.</p>
 
-    {#if kind !== "prusalink"}
+    {#if kind !== "prusalink" && kind !== "bambu"}
       <label>
         <span>Kamera (opcjonalnie)</span>
         <input type="text" bind:value={cameraUrl} placeholder="puste = z ustawień drukarki" />

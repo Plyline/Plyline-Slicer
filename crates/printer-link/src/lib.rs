@@ -4,10 +4,12 @@
 //! Wspólny interfejs ([`Printer`]) dla protokołów:
 //! - [`moonraker`] – Klipper (Mainsail/Fluidd, Creality K1/K2 z Moonrakerem),
 //! - [`octoprint`] – OctoPrint,
-//! - [`prusalink`] – PrusaLink (MK4/MK4S, MK3.9, MINI+, XL, CORE One).
+//! - [`prusalink`] – PrusaLink (MK4/MK4S, MK3.9, MINI+, XL, CORE One),
+//! - [`bambu`] – Bambu Lab w trybie LAN (MQTT + FTPS).
 //!
-//! Status odczytywany jest odpytywaniem (polling); subskrypcje WebSocket – później.
+//! Status HTTP odczytywany jest odpytywaniem (polling); Bambu Lab trzyma stałe połączenie MQTT.
 
+pub mod bambu;
 pub mod digest;
 pub mod discovery;
 pub mod moonraker;
@@ -24,10 +26,12 @@ pub enum Kind {
     Moonraker,
     Octoprint,
     Prusalink,
+    Bambu,
 }
 
-/// Dane połączenia. `secret` to klucz API (Moonraker, OctoPrint, PrusaLink)
-/// albo hasło (PrusaLink z Digest – wtedy `user` jest ustawiony, zwykle `maker`).
+/// Dane połączenia. `secret` to klucz API (Moonraker, OctoPrint, PrusaLink),
+/// hasło (PrusaLink z Digest – wtedy `user` jest ustawiony, zwykle `maker`)
+/// albo kod dostępu LAN (Bambu Lab – `user` to numer seryjny drukarki).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Connection {
     pub kind: Kind,
@@ -136,6 +140,16 @@ impl Kind {
                 console: false,
                 console_log: false,
                 motion: false,
+                files: false,
+                macros: false,
+                history: false,
+                camera: false,
+                emergency_stop: false,
+            },
+            Kind::Bambu => Capabilities {
+                console: true,
+                console_log: false,
+                motion: true,
                 files: false,
                 macros: false,
                 history: false,
@@ -269,6 +283,9 @@ pub struct Printer {
     digest: std::sync::Mutex<Option<digest::Challenge>>,
     /// Lista obiektów Klippera (Moonraker).
     objects: std::sync::Mutex<Option<Vec<String>>>,
+    /// Stałe połączenie MQTT (Bambu Lab).
+    bambu: std::sync::Mutex<Option<std::sync::Arc<bambu::Session>>>,
+    bambu_ftp_port: u16,
 }
 
 impl Printer {
@@ -281,7 +298,15 @@ impl Printer {
             upload_http: client(Duration::from_secs(600)),
             digest: std::sync::Mutex::new(None),
             objects: std::sync::Mutex::new(None),
+            bambu: std::sync::Mutex::new(None),
+            bambu_ftp_port: bambu::FTP_PORT,
         }
+    }
+
+    /// Inny port FTPS (Bambu Lab; testy, przekierowania portów).
+    pub fn with_ftp_port(mut self, port: u16) -> Printer {
+        self.bambu_ftp_port = port;
+        self
     }
 
     pub fn kind(&self) -> Kind {
@@ -294,6 +319,7 @@ impl Printer {
             Kind::Moonraker => moonraker::info(self).await,
             Kind::Octoprint => octoprint::info(self).await,
             Kind::Prusalink => prusalink::info(self).await,
+            Kind::Bambu => bambu::info(self).await,
         }
     }
 
@@ -302,6 +328,7 @@ impl Printer {
             Kind::Moonraker => moonraker::status(self).await,
             Kind::Octoprint => octoprint::status(self).await,
             Kind::Prusalink => prusalink::status(self).await,
+            Kind::Bambu => bambu::status(self).await,
         }
     }
 
@@ -311,6 +338,7 @@ impl Printer {
             Kind::Moonraker => moonraker::upload(self, filename, data, start).await,
             Kind::Octoprint => octoprint::upload(self, filename, data, start).await,
             Kind::Prusalink => prusalink::upload(self, filename, data, start).await,
+            Kind::Bambu => bambu::upload(self, filename, data, start).await,
         }
     }
 
@@ -319,6 +347,7 @@ impl Printer {
             Kind::Moonraker => moonraker::command(self, cmd).await,
             Kind::Octoprint => octoprint::command(self, cmd).await,
             Kind::Prusalink => prusalink::command(self, cmd).await,
+            Kind::Bambu => bambu::command(self, cmd).await,
         }
     }
 
@@ -327,6 +356,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::gcode(self, script).await,
             Kind::Octoprint => octoprint::gcode(self, script).await,
+            Kind::Bambu => bambu::gcode(self, script).await,
             Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
         }
     }
@@ -344,7 +374,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::files(self).await,
             Kind::Octoprint => octoprint::files(self).await,
-            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+            Kind::Prusalink | Kind::Bambu => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -352,7 +382,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::start_file(self, path).await,
             Kind::Octoprint => octoprint::start_file(self, path).await,
-            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+            Kind::Prusalink | Kind::Bambu => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -360,7 +390,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::delete_file(self, path).await,
             Kind::Octoprint => octoprint::delete_file(self, path).await,
-            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+            Kind::Prusalink | Kind::Bambu => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -383,7 +413,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::webcams(self).await,
             Kind::Octoprint => octoprint::webcams(self).await,
-            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+            Kind::Prusalink | Kind::Bambu => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -392,6 +422,7 @@ impl Printer {
             Kind::Moonraker => "Moonraker",
             Kind::Octoprint => "OctoPrint",
             Kind::Prusalink => "PrusaLink",
+            Kind::Bambu => "Bambu Lab",
         }
     }
 

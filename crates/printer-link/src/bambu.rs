@@ -1,0 +1,790 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Bambu Lab w trybie LAN (X1, P1, A1, H2D…).
+//!
+//! - status i polecenia: MQTT przez TLS (port 8883, użytkownik `bblp`, hasło = kod
+//!   dostępu z ekranu drukarki), tematy `device/<numer seryjny>/report` i `…/request`;
+//!   P1/A1 wysyłają tylko zmiany, więc raporty są scalane w jeden stan,
+//! - pliki: FTPS z niejawnym TLS (port 990), katalog główny karty SD,
+//! - druk: G-code pakowany w 3MF (`Metadata/plate_1.gcode`) i polecenie `project_file`.
+//!
+//! Drukarka ma certyfikat podpisany przez Bambu, bez nazwy hosta zgodnej z adresem –
+//! połączenie jest szyfrowane, ale certyfikat nie jest sprawdzany (jak w Bambu Studio
+//! w trybie LAN). Nowsze firmware wymagają włączonego trybu deweloperskiego w LAN.
+
+use crate::{Command, Error, Info, Result, Sensor, State, Status, Temp};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::{Notify, mpsc};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::{self, pki_types};
+
+pub const MQTT_PORT: u16 = 8883;
+pub const FTP_PORT: u16 = 990;
+const USER: &str = "bblp";
+
+// ---------- TLS ----------
+
+#[derive(Debug)]
+struct AcceptAny(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAny {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &pki_types::CertificateDer<'_>,
+        _intermediates: &[pki_types::CertificateDer<'_>],
+        _server_name: &pki_types::ServerName<'_>,
+        _ocsp: &[u8],
+        _now: pki_types::UnixTime,
+    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// Wspólna konfiguracja TLS – ta sama dla kanału sterującego i danych FTP, żeby
+/// kanał danych wznawiał sesję TLS (vsftpd na drukarce tego wymaga).
+fn tls() -> TlsConnector {
+    static CFG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    let cfg = CFG.get_or_init(|| {
+        #[allow(deprecated)] // ring bez algorytmów post-kwantowych – drukarki ich nie znają
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("wersje TLS")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
+            .with_no_client_auth();
+        Arc::new(cfg)
+    });
+    TlsConnector::from(cfg.clone())
+}
+
+/// Adres i port z wpisu użytkownika (`192.168.1.20`, `192.168.1.20:8883`).
+fn split_host(host: &str, default_port: u16) -> (String, u16) {
+    let h = host.trim().trim_start_matches("mqtts://").trim_end_matches('/');
+    match h.rsplit_once(':') {
+        Some((a, p)) if !a.contains(':') => (a.to_string(), p.parse().unwrap_or(default_port)),
+        _ => (h.to_string(), default_port),
+    }
+}
+
+async fn connect_tls(host: &str, port: u16) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+    let addr = format!("{host}:{port}");
+    let err = |e: String| Error::Connect(addr.clone(), e);
+    let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr))
+        .await
+        .map_err(|_| err("przekroczono czas".into()))?
+        .map_err(|e| err(e.to_string()))?;
+    let name = pki_types::ServerName::try_from(host.to_string()).map_err(|e| err(e.to_string()))?;
+    tokio::time::timeout(Duration::from_secs(10), tls().connect(name, tcp))
+        .await
+        .map_err(|_| err("przekroczono czas uzgadniania TLS".into()))?
+        .map_err(|e| err(format!("TLS: {e}")))
+}
+
+// ---------- MQTT 3.1.1 (tylko to, czego potrzeba: QoS 0) ----------
+
+fn put_len(out: &mut Vec<u8>, mut n: usize) {
+    loop {
+        let mut b = (n % 128) as u8;
+        n /= 128;
+        if n > 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if n == 0 {
+            break;
+        }
+    }
+}
+
+fn put_str(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&(s.len() as u16).to_be_bytes());
+    out.extend_from_slice(s);
+}
+
+fn packet(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![kind];
+    put_len(&mut out, body.len());
+    out.extend_from_slice(body);
+    out
+}
+
+pub(crate) fn mqtt_connect(client_id: &str, user: &str, password: &str) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_str(&mut b, b"MQTT");
+    b.push(4); // 3.1.1
+    b.push(0xC2); // użytkownik, hasło, czysta sesja
+    b.extend_from_slice(&60u16.to_be_bytes());
+    put_str(&mut b, client_id.as_bytes());
+    put_str(&mut b, user.as_bytes());
+    put_str(&mut b, password.as_bytes());
+    packet(0x10, &b)
+}
+
+pub(crate) fn mqtt_subscribe(id: u16, topic: &str) -> Vec<u8> {
+    let mut b = id.to_be_bytes().to_vec();
+    put_str(&mut b, topic.as_bytes());
+    b.push(0);
+    packet(0x82, &b)
+}
+
+pub(crate) fn mqtt_publish(topic: &str, payload: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_str(&mut b, topic.as_bytes());
+    b.extend_from_slice(payload);
+    packet(0x30, &b)
+}
+
+/// Jeden pakiet: (bajt nagłówka, treść).
+pub(crate) async fn mqtt_read<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<(u8, Vec<u8>)> {
+    let head = r.read_u8().await?;
+    let mut len = 0usize;
+    let mut mult = 1usize;
+    for _ in 0..4 {
+        let b = r.read_u8().await?;
+        len += (b & 0x7F) as usize * mult;
+        mult *= 128;
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    if len > 16 << 20 {
+        return Err(std::io::Error::other("za duży pakiet MQTT"));
+    }
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).await?;
+    Ok((head, body))
+}
+
+/// Temat i treść pakietu PUBLISH.
+pub(crate) fn mqtt_parse_publish(head: u8, body: &[u8]) -> Option<(String, &[u8])> {
+    let n = u16::from_be_bytes([*body.first()?, *body.get(1)?]) as usize;
+    let topic = std::str::from_utf8(body.get(2..2 + n)?).ok()?.to_string();
+    let mut rest = 2 + n;
+    if (head >> 1) & 3 > 0 {
+        rest += 2; // identyfikator pakietu (QoS 1/2)
+    }
+    Some((topic, body.get(rest..)?))
+}
+
+/// Scala raport z dotychczasowym stanem (obiekty rekurencyjnie, reszta zastępowana).
+pub(crate) fn merge(into: &mut Value, from: Value) {
+    match (into, from) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in b {
+                match a.get_mut(&k) {
+                    Some(old) if old.is_object() && v.is_object() => merge(old, v),
+                    _ => {
+                        a.insert(k, v);
+                    }
+                }
+            }
+        }
+        (slot, v) => *slot = v,
+    }
+}
+
+// ---------- sesja MQTT ----------
+
+#[derive(Default)]
+struct Shared {
+    report: Value,
+    /// Czas ostatniego raportu `print`.
+    updated: Option<Instant>,
+    error: Option<String>,
+    unauthorized: bool,
+    seq: u64,
+}
+
+/// Stałe połączenie MQTT z drukarką (odnawiane po zerwaniu), zamykane razem z [`crate::Printer`].
+pub(crate) struct Session {
+    shared: Arc<Mutex<Shared>>,
+    out: mpsc::UnboundedSender<Vec<u8>>,
+    changed: Arc<Notify>,
+    task: tokio::task::JoinHandle<()>,
+    serial: String,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Session {
+    pub(crate) fn start(host: &str, serial: &str, code: &str) -> Session {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let changed = Arc::new(Notify::new());
+        let (out, rx) = mpsc::unbounded_channel();
+        let (h, port) = split_host(host, MQTT_PORT);
+        let task =
+            tokio::spawn(run(h, port, serial.to_string(), code.to_string(), shared.clone(), changed.clone(), rx));
+        Session { shared, out, changed, task, serial: serial.to_string() }
+    }
+
+    fn publish(&self, mut msg: Value) -> Result<()> {
+        let seq = {
+            let mut s = self.shared.lock().unwrap();
+            s.seq += 1;
+            s.seq
+        };
+        if let Some(inner) = msg.as_object_mut().and_then(|o| o.values_mut().next()).and_then(Value::as_object_mut) {
+            inner.insert("sequence_id".into(), json!(seq.to_string()));
+        }
+        let topic = format!("device/{}/request", self.serial);
+        self.out
+            .send(mqtt_publish(&topic, msg.to_string().as_bytes()))
+            .map_err(|_| Error::Protocol("połączenie MQTT zamknięte".into()))
+    }
+
+    /// Stan drukarki; przy pierwszym wywołaniu czeka na pełny raport (do `wait`).
+    async fn report(&self, wait: Duration) -> Result<Value> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let notified = self.changed.notified();
+            {
+                let s = self.shared.lock().unwrap();
+                if s.unauthorized {
+                    return Err(Error::Unauthorized);
+                }
+                if s.updated.is_some() {
+                    return Ok(s.report.clone());
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                let s = self.shared.lock().unwrap();
+                return Err(match &s.error {
+                    Some(e) => Error::Connect(format!("MQTT {}", self.serial), e.clone()),
+                    None => Error::Protocol("drukarka nie przysłała stanu – sprawdź numer seryjny i tryb LAN".into()),
+                });
+            }
+        }
+    }
+}
+
+async fn run(
+    host: String,
+    port: u16,
+    serial: String,
+    code: String,
+    shared: Arc<Mutex<Shared>>,
+    changed: Arc<Notify>,
+    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+) {
+    let mut backoff = 2u64;
+    loop {
+        let r = connection(&host, port, &serial, &code, &shared, &changed, &mut rx).await;
+        let unauthorized = matches!(r, Err(Error::Unauthorized));
+        {
+            let mut s = shared.lock().unwrap();
+            s.unauthorized = unauthorized;
+            s.error = r.err().map(|e| e.to_string());
+        }
+        changed.notify_waiters();
+        tokio::time::sleep(Duration::from_secs(if unauthorized { 30 } else { backoff })).await;
+        backoff = (backoff * 2).min(30);
+    }
+}
+
+async fn connection(
+    host: &str,
+    port: u16,
+    serial: &str,
+    code: &str,
+    shared: &Arc<Mutex<Shared>>,
+    changed: &Arc<Notify>,
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+) -> Result<()> {
+    let stream = connect_tls(host, port).await?;
+    let (mut rd, mut wr) = tokio::io::split(stream);
+    let io = |e: std::io::Error| Error::Connect(format!("{host}:{port}"), e.to_string());
+    let client_id = format!("slicer-{:08x}", rand::random::<u32>());
+    wr.write_all(&mqtt_connect(&client_id, USER, code)).await.map_err(io)?;
+    let (head, body) = tokio::time::timeout(Duration::from_secs(10), mqtt_read(&mut rd))
+        .await
+        .map_err(|_| Error::Protocol("brak odpowiedzi MQTT".into()))?
+        .map_err(io)?;
+    if head >> 4 != 2 || body.len() < 2 {
+        return Err(Error::Protocol("nieoczekiwana odpowiedź MQTT".into()));
+    }
+    match body[1] {
+        0 => {}
+        4 | 5 => return Err(Error::Unauthorized),
+        c => return Err(Error::Protocol(format!("MQTT odrzucił połączenie (kod {c})"))),
+    }
+    wr.write_all(&mqtt_subscribe(1, &format!("device/{serial}/report"))).await.map_err(io)?;
+    let req = format!("device/{serial}/request");
+    for msg in [
+        json!({"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "push_target": 1}}),
+        json!({"info": {"sequence_id": "0", "command": "get_version"}}),
+    ] {
+        wr.write_all(&mqtt_publish(&req, msg.to_string().as_bytes())).await.map_err(io)?;
+    }
+    {
+        let mut s = shared.lock().unwrap();
+        s.error = None;
+        s.unauthorized = false;
+    }
+
+    // Czytanie w osobnym zadaniu (odczyt pakietu nie może być przerwany w połowie).
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel();
+    let reader = tokio::spawn(async move {
+        loop {
+            let r = mqtt_read(&mut rd).await;
+            let end = r.is_err();
+            if in_tx.send(r).is_err() || end {
+                break;
+            }
+        }
+    });
+    struct Abort(tokio::task::JoinHandle<()>);
+    impl Drop for Abort {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _reader = Abort(reader);
+
+    let mut ping = tokio::time::interval(Duration::from_secs(30));
+    ping.tick().await;
+    let mut last_rx = Instant::now();
+    loop {
+        tokio::select! {
+            r = in_rx.recv() => {
+                let (head, body) = r.ok_or_else(|| Error::Protocol("połączenie zamknięte".into()))?.map_err(io)?;
+                last_rx = Instant::now();
+                if head >> 4 == 3
+                    && let Some((_, payload)) = mqtt_parse_publish(head, &body)
+                    && let Ok(v) = serde_json::from_slice::<Value>(payload)
+                {
+                    let mut s = shared.lock().unwrap();
+                    if v.get("print").is_some() {
+                        s.updated = Some(Instant::now());
+                    }
+                    merge(&mut s.report, v);
+                    drop(s);
+                    changed.notify_waiters();
+                }
+            }
+            msg = rx.recv() => {
+                let Some(msg) = msg else { return Ok(()) };
+                wr.write_all(&msg).await.map_err(io)?;
+            }
+            _ = ping.tick() => {
+                if last_rx.elapsed() > Duration::from_secs(95) {
+                    return Err(Error::Protocol("drukarka przestała odpowiadać".into()));
+                }
+                wr.write_all(&[0xC0, 0]).await.map_err(io)?;
+            }
+        }
+    }
+}
+
+// ---------- stan ----------
+
+fn f(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+/// Stan z raportu `print`.
+pub(crate) fn parse_status(report: &Value) -> Status {
+    let p = &report["print"];
+    let gstate = p["gcode_state"].as_str().unwrap_or("");
+    let error = p["print_error"].as_u64().filter(|&e| e != 0);
+    let state = match gstate {
+        "RUNNING" => State::Printing,
+        "PAUSE" => State::Paused,
+        "FINISH" => State::Finished,
+        // Anulowanie przez użytkownika też kończy się stanem FAILED (kod 0x0300400C).
+        "FAILED" if error == Some(0x0300_400C) => State::Cancelled,
+        "FAILED" => State::Error,
+        "PREPARE" | "SLICING" | "INIT" => State::Busy,
+        _ => State::Idle,
+    };
+    let temp = |a: &str, t: &str| Some(Temp { actual: f(&p[a])?, target: f(&p[t]).unwrap_or(0.0) });
+    let active = matches!(state, State::Printing | State::Paused | State::Busy);
+    let mut message = error.filter(|_| state != State::Cancelled).map(|e| format!("błąd drukarki 0x{e:08X}"));
+    if let Some(hms) = p["hms"].as_array().filter(|h| !h.is_empty()) {
+        let codes: Vec<String> = hms
+            .iter()
+            .filter_map(|h| Some(format!("{:08X}_{:08X}", h["attr"].as_u64()?, h["code"].as_u64()?)))
+            .collect();
+        let hms = format!("komunikaty HMS: {}", codes.join(", "));
+        message = Some(match message {
+            Some(m) => format!("{m}; {hms}"),
+            None => hms,
+        });
+    }
+    let mut sensors = Vec::new();
+    if let Some(c) = f(&p["chamber_temper"]).filter(|&c| c > 0.0) {
+        sensors.push(Sensor { name: "komora".into(), actual: c, target: None });
+    }
+    let file = p["subtask_name"].as_str().or(p["gcode_file"].as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let elapsed = f(&p["gcode_start_time"]).filter(|&t| active && t > 1e9 && t < now).map(|t| now - t);
+    Status {
+        state,
+        message,
+        file: file.filter(|_| state != State::Idle),
+        progress: f(&p["mc_percent"]).filter(|_| state != State::Idle).map(|v| v / 100.0),
+        elapsed_s: elapsed,
+        remaining_s: f(&p["mc_remaining_time"]).filter(|_| active).map(|m| m * 60.0),
+        nozzle: temp("nozzle_temper", "nozzle_target_temper"),
+        bed: temp("bed_temper", "bed_target_temper"),
+        layer: p["layer_num"].as_u64().filter(|_| active).map(|v| v as u32),
+        total_layers: p["total_layer_num"].as_u64().filter(|&v| active && v > 0).map(|v| v as u32),
+        fan: f(&p["cooling_fan_speed"]).map(|v| (v / 15.0).clamp(0.0, 1.0)),
+        // Poziomy prędkości: cichy, standardowy, sportowy, szalony.
+        speed_factor: p["spd_lvl"].as_u64().and_then(|l| match l {
+            1 => Some(0.5),
+            2 => Some(1.0),
+            3 => Some(1.24),
+            4 => Some(1.66),
+            _ => None,
+        }),
+        flow_factor: None,
+        position: None,
+        homed: None,
+        sensors,
+    }
+}
+
+// ---------- operacje ----------
+
+fn session(p: &crate::Printer) -> Result<Arc<Session>> {
+    let serial = p.conn.user.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        Error::Protocol("podaj numer seryjny drukarki (Ustawienia → Urządzenie na ekranie drukarki)".into())
+    })?;
+    let code = p.conn.secret.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
+        Error::Protocol("podaj kod dostępu LAN (Ustawienia → WLAN / Sieć na ekranie drukarki)".into())
+    })?;
+    let mut slot = p.bambu.lock().unwrap();
+    if let Some(s) = slot.as_ref() {
+        return Ok(s.clone());
+    }
+    let s = Arc::new(Session::start(&p.conn.host, serial, code));
+    *slot = Some(s.clone());
+    Ok(s)
+}
+
+pub async fn info(p: &crate::Printer) -> Result<Info> {
+    let s = session(p)?;
+    let r = s.report(Duration::from_secs(10)).await?;
+    // Wersja przychodzi osobno (get_version) – chwila na odpowiedź.
+    let mut r = r;
+    if r["info"]["module"].is_null() {
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                s.changed.notified().await;
+                if !s.shared.lock().unwrap().report["info"]["module"].is_null() {
+                    break;
+                }
+            }
+        })
+        .await;
+        r = s.shared.lock().unwrap().report.clone();
+    }
+    let modules = r["info"]["module"].as_array().cloned().unwrap_or_default();
+    let ota = modules.iter().find(|m| m["name"] == "ota");
+    let mut d = format!("Bambu Lab (LAN), numer {}", s.serial);
+    if let Some(v) = ota.and_then(|m| m["sw_ver"].as_str()) {
+        d.push_str(&format!(", firmware {v}"));
+    }
+    if let Some(ams) = r["print"]["ams"]["ams"].as_array().filter(|a| !a.is_empty()) {
+        d.push_str(&format!(", AMS: {}", ams.len()));
+    }
+    Ok(Info { description: d, console: true })
+}
+
+pub async fn status(p: &crate::Printer) -> Result<Status> {
+    let r = session(p)?.report(Duration::from_secs(10)).await?;
+    Ok(parse_status(&r))
+}
+
+pub async fn command(p: &crate::Printer, cmd: Command) -> Result<()> {
+    let name = match cmd {
+        Command::Pause => "pause",
+        Command::Resume => "resume",
+        Command::Cancel => "stop",
+        Command::EmergencyStop | Command::FirmwareRestart => return Err(Error::Unsupported("Bambu Lab")),
+    };
+    let s = session(p)?;
+    s.report(Duration::from_secs(10)).await?;
+    s.publish(json!({"print": {"command": name, "param": ""}}))
+}
+
+pub async fn gcode(p: &crate::Printer, script: &str) -> Result<()> {
+    let s = session(p)?;
+    s.report(Duration::from_secs(10)).await?;
+    let mut text = script.trim().replace("\r\n", "\n");
+    text.push('\n');
+    s.publish(json!({"print": {"command": "gcode_line", "param": text}}))
+}
+
+/// G-code w 3MF, który drukarka Bambu potrafi uruchomić (`Metadata/plate_1.gcode`).
+pub fn gcode_3mf(gcode: &[u8]) -> Vec<u8> {
+    use md5::{Digest, Md5};
+    use std::io::Write;
+    let md5: String = Md5::digest(gcode).iter().map(|b| format!("{b:02X}")).collect();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let files: [(&str, &[u8]); 5] = [
+            (
+                "[Content_Types].xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="gcode" ContentType="text/x.gcode"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>"#,
+            ),
+            (
+                "3D/3dmodel.model",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/><build/></model>"#,
+            ),
+            ("Metadata/plate_1.gcode", gcode),
+            ("Metadata/plate_1.gcode.md5", md5.as_bytes()),
+        ];
+        for (name, data) in files {
+            z.start_file(name, opt).expect("zip");
+            z.write_all(data).expect("zip");
+        }
+        z.finish().expect("zip");
+    }
+    buf.into_inner()
+}
+
+pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
+    // Sama nazwa pliku – drukarka zapisuje w katalogu głównym karty.
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let stem = base.strip_suffix(".gcode").unwrap_or(base);
+    let name = format!("{stem}.gcode.3mf");
+    let pkg = gcode_3mf(&data);
+    let code = p.conn.secret.clone().unwrap_or_default();
+    let (host, _) = split_host(&p.conn.host, MQTT_PORT);
+    ftps_store(&host, p.bambu_ftp_port, &code, &name, &pkg).await?;
+    if start {
+        let s = session(p)?;
+        s.report(Duration::from_secs(10)).await?;
+        s.publish(json!({"print": {
+            "command": "project_file",
+            "param": "Metadata/plate_1.gcode",
+            "url": format!("file:///sdcard/{name}"),
+            "subtask_name": stem,
+            "project_id": "0",
+            "profile_id": "0",
+            "task_id": "0",
+            "subtask_id": "0",
+            "bed_type": "auto",
+            "timelapse": false,
+            "bed_leveling": true,
+            "flow_cali": false,
+            "vibration_cali": false,
+            "layer_inspect": false,
+            "use_ams": false,
+            "ams_mapping": [],
+        }}))?;
+    }
+    Ok(())
+}
+
+// ---------- FTPS ----------
+
+struct Ftp<S> {
+    s: S,
+    buf: Vec<u8>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Ftp<S> {
+    async fn line(&mut self) -> std::io::Result<String> {
+        loop {
+            if let Some(i) = self.buf.windows(2).position(|w| w == b"\r\n") {
+                let l = String::from_utf8_lossy(&self.buf[..i]).into_owned();
+                self.buf.drain(..i + 2);
+                return Ok(l);
+            }
+            let mut chunk = [0u8; 1024];
+            let n = self.s.read(&mut chunk).await?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    /// Odpowiedź (także wieloliniowa `123-…` … `123 …`).
+    async fn reply(&mut self) -> std::io::Result<(u16, String)> {
+        let first = self.line().await?;
+        let code: u16 =
+            first.get(..3).and_then(|c| c.parse().ok()).ok_or_else(|| std::io::Error::other(first.clone()))?;
+        let mut text = first[3..].trim_start_matches(['-', ' ']).to_string();
+        if first.as_bytes().get(3) == Some(&b'-') {
+            loop {
+                let l = self.line().await?;
+                if l.starts_with(&format!("{code} ")) {
+                    text = l[4..].to_string();
+                    break;
+                }
+            }
+        }
+        Ok((code, text))
+    }
+
+    async fn cmd(&mut self, c: &str) -> std::io::Result<(u16, String)> {
+        self.s.write_all(format!("{c}\r\n").as_bytes()).await?;
+        self.reply().await
+    }
+}
+
+fn pasv_port(text: &str) -> Option<u16> {
+    let inner = text.split('(').nth(1)?.split(')').next()?;
+    let n: Vec<u16> = inner.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    (n.len() == 6).then(|| n[4] * 256 + n[5])
+}
+
+/// Zapis pliku przez FTPS z niejawnym TLS.
+pub(crate) async fn ftps_store(host: &str, port: u16, code: &str, name: &str, data: &[u8]) -> Result<()> {
+    let addr = format!("{host}:{port}");
+    let io = |e: std::io::Error| Error::Connect(format!("FTPS {addr}"), e.to_string());
+    let bad = |what: &str, (c, t): (u16, String)| Error::Protocol(format!("FTPS {what}: {c} {t}"));
+    let mut ftp = Ftp { s: connect_tls(host, port).await?, buf: Vec::new() };
+    let r = ftp.reply().await.map_err(io)?;
+    if r.0 != 220 {
+        return Err(bad("powitanie", r));
+    }
+    let r = ftp.cmd(&format!("USER {USER}")).await.map_err(io)?;
+    if r.0 == 331 {
+        let r = ftp.cmd(&format!("PASS {code}")).await.map_err(io)?;
+        if r.0 == 530 {
+            return Err(Error::Unauthorized);
+        }
+        if r.0 != 230 {
+            return Err(bad("logowanie", r));
+        }
+    } else if r.0 != 230 {
+        return Err(bad("logowanie", r));
+    }
+    for c in ["PBSZ 0", "PROT P", "TYPE I"] {
+        let r = ftp.cmd(c).await.map_err(io)?;
+        if r.0 >= 300 {
+            return Err(bad(c, r));
+        }
+    }
+    let r = ftp.cmd("PASV").await.map_err(io)?;
+    let dport = pasv_port(&r.1).filter(|_| r.0 == 227).ok_or_else(|| bad("PASV", r.clone()))?;
+    // Adres z odpowiedzi PASV bywa wewnętrzny – łączymy się z tym samym hostem.
+    let tcp = TcpStream::connect(format!("{host}:{dport}")).await.map_err(io)?;
+    let r = ftp.cmd(&format!("STOR {name}")).await.map_err(io)?;
+    if r.0 != 150 && r.0 != 125 {
+        return Err(bad("STOR", r));
+    }
+    let sname = pki_types::ServerName::try_from(host.to_string()).map_err(|e| Error::Protocol(e.to_string()))?;
+    let mut data_tls = tls().connect(sname, tcp).await.map_err(io)?;
+    tokio::time::timeout(Duration::from_secs(600), async {
+        data_tls.write_all(data).await?;
+        data_tls.shutdown().await
+    })
+    .await
+    .map_err(|_| Error::Connect(addr.clone(), "przekroczono czas wysyłania".into()))?
+    .map_err(io)?;
+    drop(data_tls);
+    let r = tokio::time::timeout(Duration::from_secs(60), ftp.reply())
+        .await
+        .map_err(|_| Error::Protocol("FTPS: brak potwierdzenia zapisu".into()))?
+        .map_err(io)?;
+    if r.0 != 226 && r.0 != 250 {
+        return Err(bad("zapis", r));
+    }
+    let _ = ftp.cmd("QUIT").await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mqtt_packets() {
+        let p = mqtt_publish("a/b", b"xyz");
+        assert_eq!(p, [0x30, 8, 0, 3, b'a', b'/', b'b', b'x', b'y', b'z']);
+        let mut long = Vec::new();
+        put_len(&mut long, 321);
+        assert_eq!(long, [0xC1, 0x02]);
+        let (t, payload) = mqtt_parse_publish(0x30, &p[2..]).unwrap();
+        assert_eq!((t.as_str(), payload), ("a/b", &b"xyz"[..]));
+        assert_eq!(pasv_port("Entering Passive Mode (192,168,1,5,195,80)."), Some(50000));
+        assert_eq!(split_host("192.168.1.5", 8883), ("192.168.1.5".into(), 8883));
+        assert_eq!(split_host("127.0.0.1:1234", 8883), ("127.0.0.1".into(), 1234));
+    }
+
+    #[test]
+    fn delta_reports_merge() {
+        let mut s = json!({});
+        merge(
+            &mut s,
+            json!({"print": {"gcode_state": "RUNNING", "mc_percent": 10, "nozzle_temper": 219.5,
+            "nozzle_target_temper": 220, "bed_temper": 60.0, "bed_target_temper": 60, "layer_num": 3,
+            "total_layer_num": 120, "mc_remaining_time": 42, "subtask_name": "kostka", "cooling_fan_speed": "15",
+            "spd_lvl": 2, "chamber_temper": 31}}),
+        );
+        merge(&mut s, json!({"print": {"mc_percent": 11, "layer_num": 4}}));
+        let st = parse_status(&s);
+        assert_eq!(st.state, State::Printing);
+        assert_eq!(st.progress, Some(0.11));
+        assert_eq!(st.layer, Some(4));
+        assert_eq!(st.total_layers, Some(120));
+        assert_eq!(st.remaining_s, Some(2520.0));
+        assert_eq!(st.nozzle, Some(Temp { actual: 219.5, target: 220.0 }));
+        assert_eq!(st.fan, Some(1.0));
+        assert_eq!(st.file.as_deref(), Some("kostka"));
+        assert_eq!(st.sensors[0].actual, 31.0);
+
+        merge(&mut s, json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300400C}}));
+        assert_eq!(parse_status(&s).state, State::Cancelled);
+        merge(&mut s, json!({"print": {"gcode_state": "IDLE", "print_error": 0}}));
+        let st = parse_status(&s);
+        assert_eq!((st.state, st.progress, st.layer), (State::Idle, None, None));
+    }
+
+    #[test]
+    fn package_contains_plate_gcode() {
+        let pkg = gcode_3mf(b"G28\nG1 X10\n");
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(pkg)).unwrap();
+        let mut g = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("Metadata/plate_1.gcode").unwrap(), &mut g).unwrap();
+        assert_eq!(g, "G28\nG1 X10\n");
+        let mut m = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("Metadata/plate_1.gcode.md5").unwrap(), &mut m).unwrap();
+        assert_eq!(m.len(), 32);
+    }
+}

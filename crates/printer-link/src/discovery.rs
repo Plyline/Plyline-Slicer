@@ -2,7 +2,8 @@
 //! Wyszukiwanie drukarek w sieci lokalnej:
 //! - mDNS/Zeroconf (`_moonraker._tcp`, `_octoprint._tcp`, `_prusa-link._tcp`),
 //! - skan podsieci /24 komputera: Moonraker na porcie 7125, OctoPrint i PrusaLink
-//!   przez `/api/version` na porcie 80 (wiele instalacji Klippera nie ogłasza się w mDNS).
+//!   przez `/api/version` na porcie 80 (wiele instalacji Klippera nie ogłasza się w mDNS),
+//! - SSDP Bambu Lab (ogłoszenia `urn:bambulab-com:device:3dprinter:1` na portach 2021 i 1990).
 
 use crate::Kind;
 use serde::Serialize;
@@ -16,6 +17,8 @@ pub struct Found {
     /// Adres do wpisania w połączeniu (z portem, jeśli inny niż 80).
     pub host: String,
     pub name: String,
+    /// Bambu Lab: numer seryjny (pole „użytkownik” połączenia).
+    pub user: Option<String>,
 }
 
 const SERVICES: [(&str, Kind); 3] = [
@@ -53,7 +56,7 @@ async fn mdns(timeout: Duration) -> Vec<Found> {
             if let mdns_sd::ServiceEvent::ServiceResolved(info) = ev {
                 let Some(ip) = info.get_addresses_v4().into_iter().next() else { continue };
                 let name = info.get_fullname().trim_end_matches(service).trim_end_matches('.').to_string();
-                out.push(Found { kind, host: host_port(*ip, info.get_port()), name });
+                out.push(Found { kind, host: host_port(*ip, info.get_port()), name, user: None });
             }
         }
     }
@@ -76,7 +79,7 @@ async fn probe(client: reqwest::Client, ip: Ipv4Addr) -> Vec<Found> {
             {
                 name = h.to_string();
             }
-            out.push(Found { kind: Kind::Moonraker, host: host_port(ip, 7125), name });
+            out.push(Found { kind: Kind::Moonraker, host: host_port(ip, 7125), name, user: None });
         }
     }
     // OctoPrint / PrusaLink
@@ -91,11 +94,16 @@ async fn probe(client: reqwest::Client, ip: Ipv4Addr) -> Vec<Found> {
         let text = v["text"].as_str().unwrap_or_default();
         if digest_prusa || text.contains("PrusaLink") {
             let name = v["hostname"].as_str().map(str::to_string).unwrap_or_else(|| format!("Prusa {ip}"));
-            out.push(Found { kind: Kind::Prusalink, host: ip.to_string(), name });
+            out.push(Found { kind: Kind::Prusalink, host: ip.to_string(), name, user: None });
         } else if text.contains("Moonraker") {
             // Warstwa zgodności Moonrakera (`octoprint_compat`) – to Klipper, nie OctoPrint.
         } else if (code == 200 && v["server"].is_string() && v["api"].is_string()) || text.starts_with("OctoPrint") {
-            out.push(Found { kind: Kind::Octoprint, host: ip.to_string(), name: format!("OctoPrint {ip}") });
+            out.push(Found {
+                kind: Kind::Octoprint,
+                host: ip.to_string(),
+                name: format!("OctoPrint {ip}"),
+                user: None,
+            });
         }
     }
     out
@@ -120,12 +128,70 @@ async fn scan(timeout: Duration) -> Vec<Found> {
     out
 }
 
-/// Drukarki widoczne w sieci (mDNS + skan podsieci), bez duplikatów, posortowane po adresie.
+/// Ogłoszenie SSDP drukarki Bambu Lab → wpis.
+pub fn parse_bambu_ssdp(msg: &str) -> Option<Found> {
+    let mut fields = HashMap::new();
+    for line in msg.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            fields.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let nt = fields.get("nt").or(fields.get("st"))?;
+    if !nt.contains("bambulab-com:device:3dprinter") {
+        return None;
+    }
+    let ip: Ipv4Addr = fields.get("location")?.trim_start_matches("http://").split([':', '/']).next()?.parse().ok()?;
+    let serial = fields.get("usn").filter(|s| !s.is_empty())?.clone();
+    let name =
+        fields.get("devname.bambu.com").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| format!("Bambu Lab {ip}"));
+    Some(Found { kind: Kind::Bambu, host: ip.to_string(), name, user: Some(serial) })
+}
+
+/// Nasłuch ogłoszeń Bambu Lab (drukarki rozsyłają je co kilka sekund) i zapytanie M-SEARCH.
+async fn bambu_ssdp(timeout: Duration) -> Vec<Found> {
+    let mut sockets = Vec::new();
+    for port in [2021u16, 1990] {
+        if let Ok(s) = tokio::net::UdpSocket::bind(("0.0.0.0", port)).await {
+            if port == 1990 {
+                let _ = s.join_multicast_v4(Ipv4Addr::new(239, 255, 255, 250), Ipv4Addr::UNSPECIFIED);
+            }
+            sockets.push(s);
+        }
+    }
+    if let Ok(s) = tokio::net::UdpSocket::bind(("0.0.0.0", 0)).await {
+        let q = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1990\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:bambulab-com:device:3dprinter:1\r\n\r\n";
+        let _ = s.send_to(q.as_bytes(), ("239.255.255.250", 1990)).await;
+        sockets.push(s);
+    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut set = tokio::task::JoinSet::new();
+    for s in sockets {
+        set.spawn(async move {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 2048];
+            while let Ok(Ok((n, _))) = tokio::time::timeout_at(deadline, s.recv_from(&mut buf)).await {
+                out.extend(parse_bambu_ssdp(&String::from_utf8_lossy(&buf[..n])));
+            }
+            out
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(r) = set.join_next().await {
+        out.extend(r.unwrap_or_default());
+    }
+    out
+}
+
+/// Drukarki widoczne w sieci (mDNS + skan podsieci + SSDP Bambu), bez duplikatów, posortowane po adresie.
 pub async fn discover() -> Vec<Found> {
-    let (m, s) = tokio::join!(mdns(Duration::from_secs(3)), scan(Duration::from_millis(1200)));
+    let (m, s, b) = tokio::join!(
+        mdns(Duration::from_secs(3)),
+        scan(Duration::from_millis(1200)),
+        bambu_ssdp(Duration::from_secs(4))
+    );
     let mut by_key: HashMap<(String, String), Found> = HashMap::new();
     // Najpierw skan, potem mDNS – nazwa z mDNS jest czytelniejsza.
-    for f in s.into_iter().chain(m) {
+    for f in s.into_iter().chain(m).chain(b) {
         let ip = f.host.split(':').next().unwrap_or_default().to_string();
         by_key.insert((ip, format!("{:?}", f.kind)), f);
     }
@@ -139,4 +205,20 @@ pub async fn discover() -> Vec<Found> {
         (ip, format!("{:?}", f.kind))
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bambu_announcement() {
+        let msg = "NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1990\r\nServer: UPnP/1.0\r\nLocation: 192.168.1.20\r\n\
+NT: urn:bambulab-com:device:3dprinter:1\r\nUSN: 01S00C123456789\r\nCache-Control: max-age=1800\r\n\
+DevModel.bambu.com: C11\r\nDevName.bambu.com: P1P warsztat\r\nDevConnect.bambu.com: lan\r\n\r\n";
+        let f = parse_bambu_ssdp(msg).unwrap();
+        assert_eq!((f.kind, f.host.as_str(), f.name.as_str()), (Kind::Bambu, "192.168.1.20", "P1P warsztat"));
+        assert_eq!(f.user.as_deref(), Some("01S00C123456789"));
+        assert!(parse_bambu_ssdp("NOTIFY * HTTP/1.1\r\nNT: upnp:rootdevice\r\nLocation: 1.2.3.4\r\n").is_none());
+    }
 }

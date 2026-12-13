@@ -316,7 +316,7 @@ export const api = {
   discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
 
-export type PrinterKind = "moonraker" | "octoprint" | "prusalink";
+export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu";
 
 export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
   moonraker: {
@@ -330,6 +330,10 @@ export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }>
   prusalink: {
     label: "PrusaLink",
     hint: "MK4/MK4S, MK3.9, MINI+, XL, CORE One. Użytkownik i hasło z ekranu drukarki (Ustawienia → Sieć → PrusaLink), zwykle użytkownik „maker”.",
+  },
+  bambu: {
+    label: "Bambu Lab (LAN)",
+    hint: "X1, P1, A1, H2D w sieci lokalnej. Numer seryjny i kod dostępu z ekranu drukarki (Ustawienia → WLAN / Urządzenie). Nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim.",
   },
 };
 
@@ -410,6 +414,8 @@ export interface FoundPrinter {
   kind: PrinterKind;
   host: string;
   name: string;
+  /** Bambu Lab: numer seryjny. */
+  user: string | null;
 }
 
 export interface PrinterInfo {

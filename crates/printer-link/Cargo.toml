@@ -1,6 +1,6 @@
 [package]
 name = "printer-link"
-description = "Komunikacja z drukarkami: Moonraker (Klipper), OctoPrint, PrusaLink"
+description = "Komunikacja z drukarkami: Moonraker (Klipper), OctoPrint, PrusaLink, Bambu Lab LAN"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,9 +13,12 @@ thiserror.workspace = true
 reqwest.workspace = true
 md-5 = "0.10"
 rand = "0.9"
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+zip.workspace = true
 mdns-sd = "0.13"
 
 [dev-dependencies]
 tokio.workspace = true
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "crypto"] }
 wiremock = "0.6"
