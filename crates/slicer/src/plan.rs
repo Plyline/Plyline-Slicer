@@ -3,15 +3,16 @@
 
 use crate::params::Seam;
 use crate::toolpath::{ExtrusionPath, Role};
-use core_geom::{Point, Polygon, Polyline};
+use core_geom::{ExPolygon, Point, Polygon, Polyline, scaled};
 
 /// Ścieżki jednej wyspy przed ustaleniem kolejności.
 #[derive(Debug, Default)]
 pub struct IslandPlan {
     /// Grupy pętli w kolejności druku (np. obwody od wewnętrznego).
     pub loops: Vec<(Role, f64, Vec<Polygon>)>,
-    /// Linie pełnego wypełnienia w kolejności skanowania (drukowane zygzakiem).
-    pub ordered_lines: Vec<(Role, f64, Vec<Polyline>)>,
+    /// Linie pełnego wypełnienia w kolejności skanowania (drukowane zygzakiem),
+    /// z obszarem, w którym wolno łączyć końce sąsiednich linii.
+    pub ordered_lines: Vec<(Role, f64, Vec<Polyline>, Vec<ExPolygon>)>,
     /// Linie bez wymaganej kolejności (najbliższy sąsiad).
     pub free_lines: Vec<(Role, f64, Vec<Polyline>)>,
     /// Punkt odniesienia wyspy (do kolejności wysp).
@@ -100,10 +101,14 @@ pub fn order_layer(
             }
         }
 
-        for (role, width, lines) in island.ordered_lines {
+        for (role, width, lines, region) in island.ordered_lines {
             if lines.is_empty() {
                 continue;
             }
+            // Końce sąsiednich linii bliżej niż 3 szerokości łączymy odcinkiem wzdłuż
+            // krawędzi (zygzak) – bez tego przy obwodzie zostają trójkątne szczeliny.
+            let max_link = dist2(Point::new(0, 0), Point::new(scaled(3.0 * width), 0));
+            let mut prev_end: Option<usize> = None;
             // Zygzak w kolejności skanowania; zaczynamy od końca bliższego dyszy.
             let d_first = dist2(lines[0].points[0], *pos).min(dist2(*lines[0].points.last().unwrap(), *pos));
             let last = lines.last().unwrap();
@@ -114,8 +119,18 @@ pub fn order_layer(
                 if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
                     l.reverse();
                 }
+                let start = l.points[0];
+                let mid = Point::new((start.x + pos.x) / 2, (start.y + pos.y) / 2);
+                let link =
+                    prev_end.is_some() && dist2(start, *pos) <= max_link && region.iter().any(|e| e.contains(mid));
                 *pos = *l.points.last().unwrap();
-                out.push(ExtrusionPath { role, points: l.points, closed: false, width, height });
+                match prev_end {
+                    Some(k) if link => out[k].points.extend(l.points),
+                    _ => {
+                        out.push(ExtrusionPath { role, points: l.points, closed: false, width, height });
+                        prev_end = Some(out.len() - 1);
+                    }
+                }
             }
         }
 

@@ -211,7 +211,9 @@ fn plan_island(
                     base_angle + alt
                 };
                 let lines = infill::lines(&region, s, angle, 0);
-                plan.ordered_lines.push((role, w, lines));
+                // Łączniki mogą biec po krawędzi obszaru osi linii (z małym zapasem).
+                let link_area = clip::offset(&region, s / 4, Join::Miter);
+                plan.ordered_lines.push((role, w, lines, link_area));
             }
             SolidPattern::Concentric => {
                 plan.loops.push((role, w, infill::concentric(area, s)));
