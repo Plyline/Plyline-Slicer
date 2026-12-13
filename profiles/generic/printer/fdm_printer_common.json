@@ -6,6 +6,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
-    "use_relative_e": true
+    "use_relative_e": true,
+    "thumbnails": "48x48/PNG, 300x300/PNG"
   }
 }

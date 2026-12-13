@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Pomoc (F1): tematy i opisy ustawień. Składnia tekstu: akapity rozdzielone pustą linią,
+// linie „- ” to lista, **pogrubienie**, `kod`, [[klucz_ustawienia]] i [[#temat]] to odnośniki.
+
+export const CATEGORY: Record<string, string> = {
+  "printer.general": "Ogólne",
+  "printer.extruder": "Ekstruder",
+  "printer.limits": "Limity maszyny",
+  "printer.gcode": "G-code",
+  "filament.basic": "Podstawowe",
+  "filament.temperature": "Temperatury",
+  "filament.cooling": "Chłodzenie",
+  "filament.gcode": "G-code",
+  "process.quality": "Jakość",
+  "process.walls": "Ściany i powłoki",
+  "process.infill": "Wypełnienie",
+  "process.speed": "Prędkości",
+  "process.acceleration": "Przyspieszenia",
+  "process.support": "Podpory",
+  "process.adhesion": "Przyczepność",
+  "process.advanced": "Zaawansowane",
+};
+
+export interface HelpTopic {
+  id: string;
+  title: string;
+  body: string;
+}
+
+export const TOPICS: HelpTopic[] = [
+  {
+    id: "start",
+    title: "Pierwsze kroki",
+    body: `Praca z programem przebiega w trzech zakładkach u góry okna: **Przygotuj**, **Podgląd** i **Urządzenie**.
+
+- **Przygotuj** – dodaj modele (przycisk „Dodaj model…”, Ctrl+O albo przeciągnij pliki STL/OBJ/3MF na okno), ustaw je na stole, wybierz drukarkę, filament i proces po lewej stronie.
+- **Tnij płytę** (Ctrl+R) – program dzieli modele na warstwy i generuje G-code. Po cięciu przechodzi do podglądu.
+- **Podgląd** – warstwy i ścieżki z kolorami według typu, prędkości albo szerokości linii; suwak warstw i ruchu dyszy, czas i filament.
+- **Eksportuj G-code…** zapisuje plik, a **Wyślij do drukarki…** wysyła go przez sieć (patrz [[#device]]).
+
+Ustawienia są warstwowe: wartości domyślne → preset drukarki → filament → proces → Twoje niezapisane zmiany. Przy każdej wartości widać, skąd pochodzi (patrz [[#settings]]).`,
+  },
+  {
+    id: "keys",
+    title: "Skróty klawiszowe",
+    body: `- **F1** – pomoc; gdy kursor stoi w polu ustawienia, otwiera jego opis.
+- **Ctrl+O** – dodaj model.
+- **Ctrl+R** – tnij płytę.
+- **W / E / S / F** – przesuwanie, obrót, skala, „połóż płasko” (zakładka Przygotuj).
+- **A** – rozmieść obiekty na stole.
+- **Ctrl+A** – zaznacz wszystko, **Esc** – odznacz.
+- **Ctrl+D** – powiel zaznaczone, **Delete** – usuń zaznaczone.
+- W podglądzie: **↑ / ↓** zmieniają warstwę, **← / →** przesuwają dyszę wzdłuż ścieżek.
+- Kamera drukarki: dwuklik lub ⛶ – powiększenie, **Esc** – zamknięcie.`,
+  },
+  {
+    id: "settings",
+    title: "Ustawienia, presety i formuły",
+    body: `Każde ustawienie należy do jednego typu presetu: **drukarka** (maszyna i G-code), **filament** (materiał, temperatury, chłodzenie) albo **proces** (jakość, ściany, wypełnienie, prędkości, podpory).
+
+Etykieta po prawej stronie wartości mówi, skąd ona pochodzi: *domyślne*, *drukarka*, *filament*, *proces* albo *niezapisane* (zmienione przez Ciebie). Przycisk ↺ przywraca wartość z presetu.
+
+**Formuły.** Wartość zaczynająca się od \`=\` jest wyliczana z innych ustawień, np. \`=line_width\` albo \`=nozzle_diameter * 1.125\`. Takie pola mają znak ƒ. Wpisanie zwykłej liczby zastępuje formułę.
+
+**Poziomy.** Lista „Proste / Zaawansowane / Eksperckie” ukrywa rzadziej używane opcje. Wyszukiwarka zawsze przeszukuje wszystkie.
+
+Znak **?** przy nazwie ustawienia otwiera jego opis w tym oknie.`,
+  },
+  {
+    id: "supports",
+    title: "Podpory",
+    body: `Włącz [[enable_support]] i wybierz [[support_type]]:
+
+- **normal** – klasyczne podpory pionowe pod nawisami: gęsty interfejs bezpośrednio pod modelem i rzadsza podstawa.
+- **tree** – podpory drzewiaste: gałęzie zbiegają się w pnie, omijają model i zużywają mniej materiału. Interfejs powstaje tylko pod szerokimi nawisami; łagodne zbocza dostają same czubki gałęzi.
+
+Najważniejsze parametry: [[support_threshold_angle]] (od jakiego kąta nawis wymaga podpory), [[support_top_z_distance]] (szczelina, dzięki której podporę da się oderwać), [[support_object_xy_distance]] i [[support_on_build_plate_only]].`,
+  },
+  {
+    id: "brick",
+    title: "Warstwy cegiełkowe",
+    body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.
+
+Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstwie drukowany jest **o jeden obwód mniej**, za to szerszy. Np. 3 × 0,45 mm przechodzi na przemian w 2 × ~0,65 mm. Szerokość jest dobrana tak, żeby zewnętrzna powierzchnia i granica wypełnienia zostały na swoim miejscu. Styki obwodów wypadają wtedy naprzemiennie, jak spoiny w murze.
+
+- Działa od 2 obwodów ([[wall_loops]]); najlepsze efekty daje przy 3 i więcej.
+- Pierwsza warstwa pozostaje zwykła.
+- W bardzo wąskich miejscach, gdzie szersze obwody się nie mieszczą, używane są zwykłe.
+- Szersza linia wymaga większego przepływu: sprawdź [[filament_max_volumetric_speed]].`,
+  },
+  {
+    id: "metadata",
+    title: "Miniatury i metadane G-code",
+    body: `Na początku pliku G-code program zapisuje metadane w formacie zgodnym z PrusaSlicerem. Dzięki temu Klipper (Moonraker, Mainsail, Fluidd, KlipperScreen), OctoPrint i drukarki Prusa pokazują:
+
+- miniaturę modelu – rozmiary i formaty z [[thumbnails]], np. \`96x96/PNG, 300x300/PNG\` (Creality/Klipper) albo \`16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 300x300/PNG\` (Prusa MK4/Core One); obsługiwane są PNG i QOI;
+- szacowany czas, zużycie filamentu (mm i g), typ i nazwę filamentu, wysokość warstwy i pierwszej warstwy, temperatury pierwszej warstwy, średnicę dyszy i wysokość obiektu;
+- liczbę warstw: w odmianie **klipper** dodawane są polecenia \`SET_PRINT_STATS_INFO TOTAL_LAYER\` / \`CURRENT_LAYER\`, więc Mainsail i Fluidd pokazują „warstwa X z Y”.
+
+**Etykiety obiektów** ([[label_objects]]) – każdy obiekt płyty dostaje nazwę i obrys:
+
+- **Klipper**: \`EXCLUDE_OBJECT_DEFINE\` (przed G-code startowym) oraz \`EXCLUDE_OBJECT_START/END\` wokół ścieżek obiektu. Pozwala anulować pojedynczy obiekt w trakcie druku, a **KAMP** korzysta z obrysów do adaptacyjnej siatki stołu (\`BED_MESH_CALIBRATE ADAPTIVE=1\`), Smart Park (parkowanie przy wydruku podczas nagrzewania) i adaptacyjnego przedmuchu (purge). Wymaga \`[exclude_object]\` w printer.cfg.
+- **Marlin / Prusa / RepRapFirmware**: \`M486\` (anulowanie obiektów).`,
+  },
+  {
+    id: "device",
+    title: "Urządzenie: drukarki w sieci",
+    body: `Zakładka **Urządzenie** łączy się z drukarkami w sieci lokalnej:
+
+- **Klipper (Moonraker)** – pełna obsługa: status, kamera, sterowanie ruchem i temperaturami, konsola z odpowiedziami drukarki, pliki z miniaturami, historia, makra, awaryjny STOP.
+- **OctoPrint** – status, kamera, sterowanie, konsola (bez odpowiedzi), pliki.
+- **PrusaLink** – status, wysyłka, pauza, wznowienie, anulowanie.
+
+**Dodawanie:** „+ Dodaj” → „Wyszukaj drukarki w sieci” (mDNS i skan podsieci) albo wpisz adres IP. Klucz API i hasło są zapisywane w systemowym magazynie haseł, nie w pliku.
+
+**Wysyłka:** po pocięciu użyj „Wyślij do drukarki…”. Jeśli drukarka ma przypisany preset inny niż użyty do cięcia, program ostrzeże przed wysłaniem.
+
+**Bezpieczeństwo:** polecenia ruchu są zablokowane podczas druku. Przycisk **STOP** wysyła natychmiastowe zatrzymanie awaryjne (M112) bez pytania; potem trzeba zrestartować firmware.`,
+  },
+  {
+    id: "camera",
+    title: "Kamera",
+    body: `Adres kamery jest pobierany z ustawień drukarki (Moonraker: lista kamer, OctoPrint: ustawienia kamery). Można go też podać ręcznie w oknie edycji drukarki, np. \`http://192.168.1.50:8080/?action=stream\`.
+
+Podgląd działa w **trybie adaptacyjnym**: program pobiera kolejne zdjęcia (\`?action=snapshot\`) i pokazuje każde dopiero po pobraniu w całości. Nie ma więc szarpania ani szarych lub czarnych pasów z niedokończonych klatek strumienia MJPEG. Licznik w rogu pokazuje rzeczywistą liczbę klatek na sekundę. Gdy kamera nie udostępnia zdjęć, używany jest zwykły strumień.`,
+  },
+];
+
+/** Opisy ustawień (klucz → tekst w tej samej składni co tematy). */
+export const SETTING_HELP: Record<string, string> = {
+  // Drukarka – ogólne
+  bed_shape: "Kształt powierzchni roboczej: prostokątny albo okrągły (drukarki delta).",
+  bed_size_x: "Szerokość stołu w osi X. Dla stołu okrągłego – jego średnica. Używana do sprawdzania, czy model mieści się na stole.",
+  bed_size_y: "Głębokość stołu w osi Y.",
+  bed_origin:
+    "Gdzie leży punkt X0 Y0: w rogu stołu (większość drukarek kartezjańskich i CoreXY) albo na środku (delta, niektóre maszyny z RepRapFirmware).",
+  max_print_height: "Maksymalna wysokość wydruku. Model wyższy niż ta wartość zostanie odrzucony przy cięciu.",
+  kinematics: "Budowa mechaniki drukarki. Informacyjnie – wpływa na szacowanie czasu i limity osi.",
+  gcode_flavor:
+    "Dialekt G-code firmware'u. **klipper** dodaje `SET_PRINT_STATS_INFO` i etykiety `EXCLUDE_OBJECT` (KAMP, anulowanie obiektów); **marlin2**, **prusa** i **reprapfirmware** używają `M486`. Wpływa też na składnię przyspieszeń. Patrz [[#metadata]].",
+  extruder_count: "Liczba ekstruderów (głowic). Obecnie drukowane jest tylko pierwszym.",
+  use_relative_e:
+    "Ekstruzja we współrzędnych względnych (`M83`). Zalecane dla Klippera i nowszego Marlina – mniejsze ryzyko błędów zaokrągleń w długich wydrukach.",
+  binary_gcode: "Binarny G-code (.bgcode) dla drukarek Prusa – mniejsze pliki i szybsze przetwarzanie. Jeszcze nieobsługiwany.",
+  thumbnails:
+    "Miniatury zapisywane w G-code, w składni PrusaSlicera: `SZERxWYS/FORMAT`, rozdzielone przecinkami, np. `96x96/PNG, 300x300/PNG`. Formaty: PNG i QOI (drukarki Prusa). Pusta wartość wyłącza miniatury. Patrz [[#metadata]].",
+  printer_notes: "Dowolne notatki o drukarce. Nie trafiają do G-code.",
+
+  // Ekstruder
+  nozzle_diameter: "Średnica dyszy. Od niej zależą domyślne szerokości linii i limity wysokości warstwy.",
+  min_layer_height: "Najmniejsza sensowna wysokość warstwy dla tej dyszy (ostrzeżenie przy niższej).",
+  max_layer_height: "Największa wysokość warstwy dla tej dyszy – zwykle ok. 75% jej średnicy.",
+  retraction_length:
+    "Ile milimetrów filamentu cofnąć przed ruchem jałowym, żeby nie ciekło z dyszy. Direct drive: 0,4–1 mm, bowden: 3–6 mm.",
+  retraction_speed: "Prędkość cofania filamentu przy retrakcji.",
+  deretraction_speed: "Prędkość ponownego wysuwania filamentu po retrakcji. 0 = taka sama jak [[retraction_speed]].",
+  z_hop:
+    "Podniesienie dyszy na czas ruchu jałowego po retrakcji – dysza nie zahacza o wydruk. 0 = wyłączone. Zbyt duże może powodować nitkowanie.",
+  retract_before_travel: "Retrakcja tylko przed ruchem jałowym dłuższym niż ta wartość. Krótsze przejazdy odbywają się bez niej.",
+  retract_on_layer_change: "Retrakcja przy każdej zmianie warstwy – zmniejsza ryzyko kropli w miejscu przejścia na wyższą warstwę.",
+  wipe: "Wycieranie dyszy o ostatnią ścieżkę podczas retrakcji. Jeszcze nieobsługiwane.",
+
+  // Limity
+  machine_max_speed_x: "Maksymalna prędkość osi X, jaką dopuszcza firmware. Używana w szacowaniu czasu.",
+  machine_max_speed_y: "Maksymalna prędkość osi Y.",
+  machine_max_speed_z: "Maksymalna prędkość osi Z – używana także do ruchów zmiany warstwy i z-hopu.",
+  machine_max_speed_e: "Maksymalna prędkość ekstrudera.",
+  machine_max_acceleration_x: "Maksymalne przyspieszenie osi X w firmware.",
+  machine_max_acceleration_y: "Maksymalne przyspieszenie osi Y.",
+  machine_max_acceleration_z: "Maksymalne przyspieszenie osi Z.",
+  machine_max_acceleration_e: "Maksymalne przyspieszenie ekstrudera.",
+  machine_max_acceleration_extruding:
+    "Limit przyspieszenia podczas drukowania. Używany do szacowania czasu, gdy [[default_acceleration]] = 0.",
+  machine_max_acceleration_travel: "Limit przyspieszenia ruchów jałowych.",
+  machine_max_jerk_x: "Jerk (nagła zmiana prędkości bez hamowania) osi X. W Klipperze odpowiada mu square_corner_velocity.",
+  machine_max_jerk_y: "Jerk osi Y.",
+  machine_max_jerk_z: "Jerk osi Z.",
+  machine_max_jerk_e: "Jerk ekstrudera.",
+
+  // G-code drukarki
+  start_gcode:
+    "Polecenia wykonywane przed drukiem. Można używać zmiennych w nawiasach klamrowych, np. `{nozzle_temperature_initial_layer[0]}`. Gdy zawiera makro `START_PRINT`/`PRINT_START`, program nie dodaje własnego nagrzewania. Etykiety obiektów są wstawiane przed nim, więc KAMP ma je już przy kalibracji.",
+  end_gcode: "Polecenia wykonywane po zakończeniu druku (np. `END_PRINT`, odjazd głowicy, wyłączenie grzania).",
+  before_layer_change_gcode: "Polecenia przed przejściem na kolejną warstwę. Zmienne: `{layer_num}`, `{layer_z}`, `{total_layer_count}`.",
+  layer_change_gcode: "Polecenia zaraz po zmianie warstwy (po ruchu w Z), np. zdjęcie do timelapse'u.",
+  toolchange_gcode: "Polecenia zmiany narzędzia (drukarki wieloekstruderowe).",
+  pause_gcode: "Polecenie pauzy wstawiane w zaplanowanych miejscach (np. `M601` albo `PAUSE`).",
+
+  // Filament
+  filament_type: "Rodzaj materiału (PLA, PETG, ABS…). Zapisywany w metadanych G-code i pokazywany przez Mainsail/Fluidd.",
+  filament_vendor: "Producent filamentu.",
+  filament_colour: "Kolor filamentu – używany w podglądzie i jako kolor modelu na miniaturach w G-code.",
+  filament_diameter: "Średnica filamentu (zwykle 1,75 mm). Wpływa bezpośrednio na ilość podawanego materiału.",
+  filament_density: "Gęstość materiału – do przeliczenia długości na gramy. PLA ≈ 1,24, PETG ≈ 1,27, ABS ≈ 1,04 g/cm³.",
+  filament_cost: "Cena za kilogram – do wyliczenia kosztu wydruku.",
+  filament_flow_ratio:
+    "Mnożnik ilości wytłaczanego materiału. Zmniejsz, gdy górne powierzchnie są przeciśnięte; zwiększ, gdy widać szpary między liniami. Zwykle 0,95–1,0.",
+  filament_max_volumetric_speed:
+    "Najwięcej mm³ materiału na sekundę, jakie hotend jest w stanie stopić. Program obniża prędkości tak, żeby go nie przekroczyć. Typowo: PLA 12–20 (szybkie hotendy do 30+), PETG 8–15, TPU 3–5.",
+  pressure_advance:
+    "Kompensacja ciśnienia w dyszy (Klipper: pressure advance, Marlin: linear advance). 0 = nie ustawiaj (wartość z firmware).",
+  filament_soluble: "Materiał rozpuszczalny (np. PVA) – przydatny jako interfejs podpór.",
+  nozzle_temperature: "Temperatura dyszy od drugiej warstwy.",
+  nozzle_temperature_initial_layer: "Temperatura dyszy na pierwszej warstwie – często o 5 °C wyższa dla lepszej przyczepności.",
+  bed_temperature: "Temperatura stołu od drugiej warstwy.",
+  bed_temperature_initial_layer: "Temperatura stołu na pierwszej warstwie.",
+  chamber_temperature: "Docelowa temperatura komory (drukarki z aktywnym grzaniem). 0 = bez kontroli.",
+  fan_min_speed: "Prędkość wentylatora chłodzącego wydruk na zwykłych warstwach.",
+  fan_max_speed: "Prędkość wentylatora na krótkich warstwach (gdy czas warstwy jest poniżej [[slow_down_layer_time]]).",
+  overhang_fan_speed: "Prędkość wentylatora na mostach i nawisach.",
+  disable_fan_first_layers: "Przez tyle pierwszych warstw wentylator jest wyłączony – lepsza przyczepność do stołu.",
+  slow_down_layer_time:
+    "Gdy warstwa drukowałaby się krócej niż ta wartość, program ją spowalnia, żeby poprzednia zdążyła ostygnąć (małe modele, czubki).",
+  slow_down_min_speed: "Dolna granica prędkości przy spowalnianiu krótkich warstw.",
+  filament_start_gcode: "Polecenia po G-code startowym, specyficzne dla filamentu (np. inny pressure advance).",
+  filament_end_gcode: "Polecenia przed G-code końcowym, specyficzne dla filamentu.",
+
+  // Proces – jakość
+  layer_height: "Grubość jednej warstwy. Niższa = gładsze ścianki i dłuższy druk. Typowo 0,1–0,3 mm dla dyszy 0,4.",
+  initial_layer_height: "Grubość pierwszej warstwy. Nieco grubsza wybacza nierówności stołu.",
+  line_width: "Domyślna szerokość linii. Zwykle 100–120% średnicy dyszy.",
+  initial_layer_line_width: "Szerokość linii pierwszej warstwy – szersza linia lepiej przylega do stołu.",
+  outer_wall_line_width: "Szerokość linii zewnętrznego obwodu. Węższa daje dokładniejszą powierzchnię.",
+  inner_wall_line_width: "Szerokość linii wewnętrznych obwodów.",
+  infill_line_width: "Szerokość linii wypełnienia (rzadkiego i pełnego).",
+  top_surface_line_width: "Szerokość linii górnej powierzchni.",
+  seam_position:
+    "Gdzie zaczyna się i kończy każdy obwód (szew): **aligned** – w jednej linii, **nearest** – najbliżej poprzedniej pozycji, **rear** – z tyłu modelu, **random** – losowo (rozprasza szew).",
+  resolution: "Dokładność upraszczania konturów. Mniejsza wartość = więcej punktów i większy plik G-code.",
+  elephant_foot_compensation:
+    "Pomniejsza obrys pierwszej warstwy o tyle, żeby skompensować „stopę słonia” (rozlanie dolnej warstwy pod naciskiem dyszy).",
+
+  // Ściany
+  wall_loops: "Liczba obwodów (ścian) wokół każdej warstwy. Więcej obwodów = mocniejszy wydruk. Typowo 2–4.",
+  wall_sequence:
+    "Kolejność drukowania obwodów: **inner_outer** – od środka (lepsza powierzchnia, nawisy podparte), **outer_inner** – od zewnątrz (dokładniejsze wymiary). **inner_outer_inner** nie jest jeszcze obsługiwane.",
+  top_shell_layers: "Liczba pełnych warstw pod górną powierzchnią. Za mało = prześwitujące wypełnienie.",
+  bottom_shell_layers: "Liczba pełnych warstw od dołu.",
+  spiral_mode: "Tryb wazy: jedna ciągła spiralna ściana bez szwu. Jeszcze nieobsługiwany.",
+  brick_layers:
+    "Na co drugiej warstwie o jeden obwód mniej, za to szerszy (np. 3 × 0,45 ↔ 2 × 0,65 mm), więc styki obwodów wypadają naprzemiennie jak cegły w murze. Ściany są mocniejsze i trudniej je rozwarstwić. Patrz [[#brick]].",
+
+  // Wypełnienie
+  sparse_infill_density: "Gęstość wypełnienia wnętrza. 10–20% dla modeli dekoracyjnych, 30–50% dla części użytkowych.",
+  sparse_infill_pattern:
+    "Wzór wypełnienia: **grid** – kratka (szybka, mocna), **lines** / **rectilinear** – linie (najszybsze), **concentric** – pętle równoległe do ścian. Wzory gyroid, honeycomb, cubic i lightning nie są jeszcze obsługiwane (zastępuje je grid).",
+  top_surface_pattern: "Wzór górnej powierzchni. **monotonic** daje równą, jednolicie błyszczącą powierzchnię; **concentric** – pętle wzdłuż krawędzi.",
+  bottom_surface_pattern: "Wzór dolnej powierzchni (pierwsza warstwa).",
+  infill_direction: "Kąt linii wypełnienia względem osi X.",
+  infill_wall_overlap: "Jak bardzo wypełnienie zachodzi na wewnętrzny obwód (w % szerokości linii) – lepsze połączenie.",
+  ironing_type: "Prasowanie górnych powierzchni gorącą dyszą. Jeszcze nieobsługiwane.",
+
+  // Prędkości
+  outer_wall_speed: "Prędkość zewnętrznego obwodu. Wolniej = ładniejsza powierzchnia.",
+  inner_wall_speed: "Prędkość wewnętrznych obwodów.",
+  sparse_infill_speed: "Prędkość rzadkiego wypełnienia. Ograniczona przez [[filament_max_volumetric_speed]].",
+  solid_infill_speed: "Prędkość pełnego wypełnienia.",
+  top_surface_speed: "Prędkość górnej powierzchni.",
+  bridge_speed: "Prędkość mostów (linii w powietrzu). Wolniej = mniej opadania.",
+  gap_fill_speed: "Prędkość wypełniania wąskich szczelin.",
+  support_speed: "Prędkość podstawy podpór.",
+  support_interface_speed: "Prędkość interfejsu podpór (warstwy stykające się z modelem).",
+  initial_layer_speed: "Maksymalna prędkość na pierwszej warstwie.",
+  travel_speed: "Prędkość ruchów jałowych (bez ekstruzji).",
+  bridge_flow: "Mnożnik przepływu na mostach. Nieco mniejszy niż 1 daje cieńsze, mniej opadające linie.",
+
+  // Przyspieszenia
+  default_acceleration: "Przyspieszenie ustawiane poleceniem `M204` podczas druku. 0 = nie ustawiaj (wartość z firmware).",
+  outer_wall_acceleration: "Przyspieszenie na zewnętrznym obwodzie – mniejsze ogranicza ringing (falowanie powierzchni).",
+  travel_acceleration: "Przyspieszenie ruchów jałowych.",
+  initial_layer_acceleration: "Przyspieszenie na pierwszej warstwie.",
+
+  // Podpory
+  enable_support: "Generuje podpory pod nawisami. Patrz [[#supports]].",
+  support_type: "**normal** – podpory pionowe, **tree** – drzewiaste (mniej materiału, łatwiej usunąć). Patrz [[#supports]].",
+  support_threshold_angle:
+    "Kąt nawisu, od którego potrzebna jest podpora, mierzony od pionu. 45° = wszystko bardziej poziome niż 45° dostaje podporę.",
+  support_on_build_plate_only: "Podpory tylko tam, gdzie mogą stać na stole – bez podpór opartych na modelu.",
+  support_top_z_distance:
+    "Pionowa szczelina między górą podpory a modelem. Większa = łatwiej oderwać, gorsza powierzchnia pod spodem. Zwykle równa wysokości warstwy.",
+  support_interface_layers: "Liczba gęstych warstw interfejsu bezpośrednio pod modelem.",
+  support_bottom_z_distance: "Szczelina między modelem a podporą stojącą na nim.",
+  support_object_xy_distance: "Odstęp poziomy podpory od ścian modelu.",
+  support_base_pattern_spacing: "Odstęp między liniami podstawy podpór. Większy = mniej materiału, słabsza podpora.",
+  support_interface_spacing: "Odstęp linii interfejsu. Mniejszy = gładsza powierzchnia pod nawisem.",
+  support_line_width: "Szerokość linii podpór.",
+  tree_support_branch_angle: "Maksymalne pochylenie gałęzi od pionu. Większy kąt = gałęzie sięgają dalej, ale są mniej stabilne.",
+  tree_support_branch_distance: "Odstęp między czubkami gałęzi pod nawisem.",
+  tree_support_tip_diameter: "Średnica czubka gałęzi przy modelu – mniejsza zostawia mniejsze ślady.",
+  tree_support_branch_diameter: "Maksymalna średnica gałęzi/pnia.",
+  tree_support_branch_diameter_angle: "Jak szybko gałęzie grubieją w dół (kąt stożka).",
+
+  // Przyczepność
+  skirt_loops: "Liczba linii skirtu – obrysu wokół modeli, który przygotowuje dyszę do druku. 0 = bez skirtu.",
+  skirt_distance: "Odległość skirtu od modelu.",
+  brim_type: "Brim – rondo wokół pierwszej warstwy modelu, poprawia przyczepność i ogranicza odkształcenia: **outer**, **inner**, **both**, **none**.",
+  brim_width: "Szerokość brimu.",
+
+  // Zaawansowane
+  print_sequence: "**by_layer** – wszystkie obiekty warstwa po warstwie, **by_object** – obiekt po obiekcie (jeszcze nieobsługiwane).",
+  label_objects:
+    "Zapisuje w G-code nazwy i obrysy obiektów: w Klipperze `EXCLUDE_OBJECT_DEFINE/START/END` (anulowanie obiektu, KAMP: adaptacyjna siatka stołu, Smart Park, adaptacyjny purge), w innych firmware'ach `M486`. Patrz [[#metadata]].",
+};
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Tekst pomocy → HTML (tylko nasz statyczny tekst; odnośniki jako `<a data-help>`). */
+export function renderHelp(text: string, label: (key: string) => string, topic: (id: string) => string): string {
+  const inline = (s: string) =>
+    esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/\*([^*]+)\*/g, "<i>$1</i>")
+      .replace(/\[\[#([\w-]+)\]\]/g, (_, id) => `<a href="#" data-topic="${id}">${esc(topic(id))}</a>`)
+      .replace(/\[\[([\w]+)\]\]/g, (_, k) => `<a href="#" data-key="${k}">${esc(label(k))}</a>`);
+  return text
+    .split(/\n\s*\n/)
+    .map((block) => {
+      const lines = block.split("\n");
+      if (lines.every((l) => l.trim().startsWith("- "))) {
+        return `<ul>${lines.map((l) => `<li>${inline(l.trim().slice(2))}</li>`).join("")}</ul>`;
+      }
+      return `<p>${inline(block)}</p>`;
+    })
+    .join("");
+}

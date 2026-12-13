@@ -111,10 +111,10 @@ pub async fn gcode(p: &Printer, script: &str) -> Result<()> {
 pub async fn files(p: &Printer) -> Result<Vec<FileEntry>> {
     let v = p.get_json("/api/files/local?recursive=true").await?;
     let mut out = Vec::new();
-    fn walk(items: &serde_json::Value, out: &mut Vec<FileEntry>) {
+    fn walk(p: &Printer, items: &serde_json::Value, out: &mut Vec<FileEntry>) {
         for f in items.as_array().into_iter().flatten() {
             if f["type"].as_str() == Some("folder") {
-                walk(&f["children"], out);
+                walk(p, &f["children"], out);
             } else if f["type"].as_str() == Some("machinecode") {
                 out.push(FileEntry {
                     path: f["path"].as_str().unwrap_or_default().to_string(),
@@ -122,11 +122,14 @@ pub async fn files(p: &Printer) -> Result<Vec<FileEntry>> {
                     modified: f["date"].as_f64().unwrap_or(0.0),
                     estimated_s: f["gcodeAnalysis"]["estimatedPrintTime"].as_f64(),
                     filament_mm: f["gcodeAnalysis"]["filament"]["tool0"]["length"].as_f64(),
+                    // Wtyczka „Slicer Thumbnails” dodaje względny adres miniatury.
+                    thumbnail: f["thumbnail"].as_str().map(|t| p.url(&format!("/{}", t.trim_start_matches('/')))),
+                    thumbnail_large: None,
                 });
             }
         }
     }
-    walk(&v["files"], &mut out);
+    walk(p, &v["files"], &mut out);
     out.sort_by(|a, b| b.modified.total_cmp(&a.modified));
     Ok(out)
 }

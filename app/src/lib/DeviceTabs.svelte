@@ -36,6 +36,15 @@
   let macros = $state<string[] | null>(null);
   let error = $state("");
   let logEl = $state<HTMLDivElement>();
+  let preview = $state<{ url: string; x: number; y: number } | null>(null);
+
+  function showPreview(e: MouseEvent, f: PrinterFile) {
+    const url = f.thumbnail_large ?? f.thumbnail;
+    if (!url) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    // Nad miniaturą, w granicach okna.
+    preview = { url, x: r.right + 10, y: Math.max(8, Math.min(window.innerHeight - 248, r.top - 100)) };
+  }
 
   // Zmiana drukarki: wyczyść dane poprzedniej.
   $effect(() => {
@@ -197,10 +206,24 @@
         <div class="muted">Brak plików G-code na drukarce.</div>
       {:else}
         <table>
-          <thead><tr><th>Plik</th><th>Czas</th><th>Filament</th><th>Dodano</th><th>Rozmiar</th><th></th></tr></thead>
+          <thead><tr><th></th><th>Plik</th><th>Czas</th><th>Filament</th><th>Dodano</th><th>Rozmiar</th><th></th></tr></thead>
           <tbody>
             {#each files as f (f.path)}
               <tr>
+                <td class="thumb">
+                  {#if f.thumbnail}
+                    <img
+                      src={f.thumbnail}
+                      alt=""
+                      loading="lazy"
+                      onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")}
+                      onmouseenter={(e) => showPreview(e, f)}
+                      onmouseleave={() => (preview = null)}
+                    />
+                  {:else}
+                    <span class="nothumb">G</span>
+                  {/if}
+                </td>
                 <td class="name" title={f.path}>{f.path}</td>
                 <td>{f.estimated_s != null ? formatTime(f.estimated_s) : "—"}</td>
                 <td>{meters(f.filament_mm)}</td>
@@ -251,6 +274,9 @@
     {/if}
   {/if}
 </section>
+{#if preview}
+  <img class="preview" src={preview.url} alt="Podgląd" style:left="{preview.x}px" style:top="{preview.y}px" />
+{/if}
 
 <style>
   .card {
@@ -348,6 +374,41 @@
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--mono);
+  }
+  td.thumb {
+    width: 52px;
+    padding: 3px 8px 3px 0;
+  }
+  td.thumb img {
+    display: block;
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+    border-radius: 4px;
+    background: var(--bg);
+  }
+  .preview {
+    position: fixed;
+    width: 240px;
+    height: 240px;
+    object-fit: contain;
+    z-index: 40;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    background: var(--panel);
+    pointer-events: none;
+  }
+  .nothumb {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
   }
   td.actions {
     text-align: right;

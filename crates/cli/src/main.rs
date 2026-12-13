@@ -221,6 +221,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 printer: name(&Some(printer.clone())),
                 filament: name(&filament.first().cloned()),
                 process: name(process),
+                objects: vec![gcode::objects::ObjectInfo::from_mesh(
+                    &file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    &mesh,
+                )],
+                mesh: Some(std::sync::Arc::new(mesh)),
             };
             let out = gcode::generate(&result, &cfg, &job);
             let elapsed = t0.elapsed();

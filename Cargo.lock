@@ -1150,9 +1150,11 @@ dependencies = [
 name = "gcode"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "config",
  "core-geom",
  "mesh",
+ "png",
  "serde",
  "serde_json",
  "slicer",

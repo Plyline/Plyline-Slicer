@@ -13,6 +13,7 @@
   import DevicePanel from "$lib/DevicePanel.svelte";
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
+  import HelpDialog from "$lib/HelpDialog.svelte";
   import { api, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
@@ -367,7 +368,7 @@
     busy = "Cięcie…";
     notice = "";
     try {
-      const placed = objects.map((o) => ({ id: o.id, matrix: Array.from(placement(o).matrix.elements) }));
+      const placed = objects.map((o) => ({ id: o.id, name: o.name, matrix: Array.from(placement(o).matrix.elements) }));
       const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes), placed);
       sliced = s;
       slicedPrinter = printer;
@@ -405,7 +406,20 @@
   }
 
   // ---------- klawiatura i przeciąganie plików ----------
+  /** Pomoc otwarta na: klucz ustawienia, `#temat` albo "" (strona startowa); null = zamknięta. */
+  let help = $state<string | null>(null);
+
+  function openHelp(e?: KeyboardEvent) {
+    // F1 w polu ustawienia albo nad wierszem ustawienia → jego opis.
+    const el = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-key]")
+      ?? document.querySelector<HTMLElement>("[data-key]:hover");
+    help = el?.dataset.key ?? (tab === "device" ? "#device" : "");
+    e?.preventDefault();
+  }
+
   function onKey(e: KeyboardEvent) {
+    if (e.key === "F1") return openHelp(e);
+    if (help !== null) return;
     if ((e.target as HTMLElement)?.closest("input, textarea, select") || dialog || printerDialog || sendOpen) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "o") pickFiles();
@@ -463,6 +477,7 @@
     <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
     <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>
     <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>Wyślij do drukarki…</button>
+    <button class="ghost help-btn" onclick={() => openHelp()} title="Pomoc (F1)" aria-label="Pomoc">?</button>
   </header>
 
   {#if error || library?.diagnostics.length || errors.length}
@@ -573,6 +588,7 @@
             presetNames={names}
             onchange={setValue}
             onreset={resetValue}
+            onhelp={(k) => (help = k)}
             categories={PROCESS_TABS.find((t) => t.id === processTab)?.categories}
           />
         </div>
@@ -695,6 +711,10 @@
   />
 {/if}
 
+{#if help !== null}
+  <HelpDialog {schema} target={help} onclose={() => (help = null)} />
+{/if}
+
 {#if sendOpen && sliced}
   <SendDialog
     printers={physical}
@@ -728,6 +748,7 @@
       presetNames={names}
       onchange={setValue}
       onreset={resetValue}
+      onhelp={(k) => (help = k)}
     />
     {#snippet footer()}
       {#if changedIn(owner).length}
@@ -1140,5 +1161,10 @@
     border-radius: 5px;
     padding: 3px 8px;
     cursor: pointer;
+  }
+  .help-btn {
+    width: 30px;
+    padding: 0;
+    font-weight: 700;
   }
 </style>

@@ -4,6 +4,7 @@
 <script lang="ts">
   import type { Changes, Diagnostic, Entry, Layer, Level, PresetType, Resolved, SettingDef } from "./api";
   import { first } from "./api";
+  import { CATEGORY, SETTING_HELP } from "./help";
 
   interface Props {
     owner: PresetType;
@@ -16,27 +17,21 @@
     onreset: (key: string) => void;
     /** Pokaż tylko te kategorie (np. zakładka „Prędkość”). Wyszukiwanie przeszukuje wszystkie. */
     categories?: string[];
+    /** Otwiera pomoc (F1) na opisie ustawienia. */
+    onhelp?: (key: string) => void;
   }
-  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset, categories }: Props = $props();
+  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset, categories, onhelp }: Props =
+    $props();
 
-  const CATEGORY: Record<string, string> = {
-    "printer.general": "Ogólne",
-    "printer.extruder": "Ekstruder",
-    "printer.limits": "Limity maszyny",
-    "printer.gcode": "G-code",
-    "filament.basic": "Podstawowe",
-    "filament.temperature": "Temperatury",
-    "filament.cooling": "Chłodzenie",
-    "filament.gcode": "G-code",
-    "process.quality": "Jakość",
-    "process.walls": "Ściany i powłoki",
-    "process.infill": "Wypełnienie",
-    "process.speed": "Prędkości",
-    "process.acceleration": "Przyspieszenia",
-    "process.support": "Podpory",
-    "process.adhesion": "Przyczepność",
-    "process.advanced": "Zaawansowane",
-  };
+  /** Pierwsze zdanie opisu – podpowiedź po najechaniu. */
+  function tip(key: string): string {
+    const h = SETTING_HELP[key];
+    if (!h) return key;
+    const plain = h.replace(/\[\[#?([\w-]+)\]\]/g, "$1").replace(/[*`]/g, "");
+    const first = plain.match(/^.*?[.!?](\s|$)/)?.[0] ?? plain;
+    return `${first.trim()}\n\n${key} · F1 – pełny opis`;
+  }
+
   const LEVELS: Level[] = ["simple", "advanced", "expert"];
 
   let level = $state<Level>("advanced");
@@ -114,8 +109,13 @@
         {@const changed = def.key in changes}
         {@const issue = issues.get(def.key)}
         {#if r}
-          <div class="row" class:changed class:multiline={def.type === "gcode"}>
-            <label for={`s-${def.key}`} title={def.key}>{def.label.pl}</label>
+          <div class="row" class:changed class:multiline={def.type === "gcode"} data-key={def.key}>
+            <label for={`s-${def.key}`} title={tip(def.key)}>
+              {def.label.pl}
+              {#if onhelp}
+                <button class="help" tabindex="-1" title="Opis ustawienia (F1)" onclick={(e) => { e.preventDefault(); onhelp(def.key); }}>?</button>
+              {/if}
+            </label>
             <div class="control">
               {#if def.type === "bool"}
                 <input
@@ -177,6 +177,32 @@
 </div>
 
 <style>
+  .help {
+    display: inline-grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    margin-left: 4px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: none;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: 1px;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .row:hover .help,
+  .row:focus-within .help {
+    opacity: 1;
+  }
+  .help:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
   .toolbar {
     display: flex;
     gap: 8px;

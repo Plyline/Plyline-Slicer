@@ -164,6 +164,9 @@ pub struct FileEntry {
     /// Szacowany czas druku z metadanych [s].
     pub estimated_s: Option<f64>,
     pub filament_mm: Option<f64>,
+    /// Adres małej miniatury z G-code (lista) i największej (podgląd).
+    pub thumbnail: Option<String>,
+    pub thumbnail_large: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

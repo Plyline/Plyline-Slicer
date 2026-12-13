@@ -252,3 +252,47 @@ async fn real_moonraker() {
     println!("makra: {:?}", p.macros().await);
     println!("historia: {:#?}", p.history(2).await);
 }
+
+#[tokio::test]
+async fn moonraker_files_with_thumbnails() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/server/files/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": [
+            {"path": "dir/kostka A.gcode", "size": 1000, "modified": 2.0},
+            {"path": "stary.gcode", "size": 10, "modified": 1.0}
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/server/files/metadata"))
+        .and(query_param("filename", "dir/kostka A.gcode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {
+            "estimated_time": 600.0, "filament_total": 1234.5,
+            "thumbnails": [
+                {"width": 300, "height": 300, "size": 9, "relative_path": ".thumbs/kostka A-300x300.png"},
+                {"width": 32, "height": 32, "size": 1, "relative_path": ".thumbs/kostka A-32x32.png"},
+                {"width": 96, "height": 96, "size": 3, "relative_path": ".thumbs/kostka A-96x96.png"}
+            ]
+        }})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/server/files/metadata"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {}})))
+        .mount(&s)
+        .await;
+    let files = printer(Kind::Moonraker, &s, None, None).files().await.unwrap();
+    assert_eq!(files[0].path, "dir/kostka A.gcode");
+    assert_eq!(files[0].estimated_s, Some(600.0));
+    let base = s.uri();
+    assert_eq!(
+        files[0].thumbnail.as_deref(),
+        Some(format!("{base}/server/files/gcodes/dir/.thumbs/kostka%20A-96x96.png").as_str())
+    );
+    assert_eq!(
+        files[0].thumbnail_large.as_deref(),
+        Some(format!("{base}/server/files/gcodes/dir/.thumbs/kostka%20A-300x300.png").as_str())
+    );
+    assert_eq!(files[1].thumbnail, None);
+}

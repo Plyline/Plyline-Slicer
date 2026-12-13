@@ -21,7 +21,8 @@
     "retraction_length": 0.6,
     "z_hop": 0.2,
     "start_gcode": "START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_temperature_initial_layer[0]}\n",
-    "end_gcode": "END_PRINT\n"
+    "end_gcode": "END_PRINT\n",
+    "thumbnails": "96x96/PNG, 300x300/PNG"
   },
   "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
 }

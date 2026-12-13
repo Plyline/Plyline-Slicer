@@ -236,6 +236,9 @@ fn remove_objects(state: State<AppState>, ids: Vec<u32>) -> CmdResult<()> {
 #[derive(serde::Deserialize)]
 struct PlacedObject {
     id: u32,
+    /// Nazwa do etykiet obiektów w G-code (anulowanie, KAMP).
+    #[serde(default)]
+    name: String,
     /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
     matrix: [f64; 16],
 }
@@ -298,13 +301,14 @@ async fn slice_model(
     changes: IndexMap<String, serde_json::Value>,
     objects: Vec<PlacedObject>,
 ) -> CmdResult<SliceSummary> {
-    let (cfg, job) = {
+    let (cfg, mut job) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
         let name = |id: Option<&String>| id.and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default();
         let job = gcode::JobInfo {
             printer: name(Some(&printer)),
             filament: name(filaments.first()),
             process: name(process.as_ref()),
+            ..Default::default()
         };
         let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes))
             .map_err(|e| e.to_string())?;
@@ -324,12 +328,16 @@ async fn slice_model(
         for o in &objects {
             let m = store.meshes.get(&o.id).ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
             let placed = placed_mesh(m, &o.matrix);
+            let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
+            job.objects.push(gcode::objects::ObjectInfo::from_mesh(&label, &placed));
             let base = merged.vertices.len() as u32;
             merged.vertices.extend(placed.vertices);
             merged.triangles.extend(placed.triangles.iter().map(|t| t.map(|i| i + base)));
         }
     }
 
+    let merged = std::sync::Arc::new(merged);
+    job.mesh = Some(merged.clone());
     let (summary, text) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String)> {
         let result = slicer::slice(&merged, &cfg).map_err(|e| e.to_string())?;
         let out = gcode::generate(&result, &cfg, &job);

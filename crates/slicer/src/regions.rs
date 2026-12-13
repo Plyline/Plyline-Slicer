@@ -13,6 +13,8 @@ pub struct IslandWalls {
     pub island: ExPolygon,
     /// Pętle obwodów: indeks 0 = zewnętrzny.
     pub walls: Vec<Vec<Polygon>>,
+    /// Szerokość linii każdego obwodu [mm].
+    pub widths: Vec<f64>,
     /// Obszar wewnątrz ostatniego obwodu (jego wewnętrzna krawędź).
     pub fill_area: Vec<ExPolygon>,
     /// Czy wyspa była za wąska na obwód zewnętrzny.
@@ -32,7 +34,9 @@ fn loops(ex: &[ExPolygon]) -> Vec<Polygon> {
     ex.iter().flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned())).collect()
 }
 
-pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer: bool) -> IslandWalls {
+/// Obwody wyspy. `brick`: warstwa „cegiełkowa” – o jeden obwód mniej, szersze linie,
+/// z wewnętrzną krawędzią w tym samym miejscu, więc styki obwodów wypadają naprzemiennie.
+pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer: bool, brick: bool) -> IslandWalls {
     let (outer_w, inner_w) =
         if first_layer { (p.first_layer_width, p.first_layer_width) } else { (p.outer_wall_width, p.inner_wall_width) };
     let outer_s = spacing(outer_w, layer_height);
@@ -44,14 +48,48 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         out.fill_area = base.to_vec();
         return out;
     }
+    let n = p.wall_loops;
+    if brick && n >= 2 && !first_layer {
+        // Głębokość wewnętrznej krawędzi zwykłych obwodów (od konturu).
+        let depth = outer_w / 2.0 + outer_s / 2.0 + inner_s / 2.0 + (n - 2) as f64 * inner_s + inner_s / 2.0;
+        let m = n - 1;
+        // depth = w/2 + (m − ½)·spacing(w)  ⇒  w = (depth + (m − ½)·h·(1 − π/4)) / m
+        let k = outer_w - outer_s;
+        let w = (depth + (m as f64 - 0.5) * k) / m as f64;
+        let s = spacing(w, layer_height);
+        let mut cur = clip::offset(base, -scaled(w / 2.0), Join::Miter);
+        let mut walls = Vec::new();
+        let mut widths = Vec::new();
+        if !cur.is_empty() {
+            walls.push(loops(&cur));
+            widths.push(w);
+            for _ in 1..m {
+                let next = clip::offset(&cur, -scaled(s), Join::Miter);
+                if next.is_empty() {
+                    break;
+                }
+                cur = next;
+                walls.push(loops(&cur));
+                widths.push(w);
+            }
+            // Wąskie fragmenty, w których szerokie obwody się nie mieszczą, dostają zwykłe.
+            if walls.len() == m {
+                out.walls = walls;
+                out.widths = widths;
+                out.fill_area = clip::offset(&cur, -scaled(s / 2.0), Join::Miter);
+                return out;
+            }
+        }
+    }
     let mut cur = clip::offset(base, -scaled(outer_w / 2.0), Join::Miter);
     if cur.is_empty() {
         out.too_thin = true;
         return out;
     }
     out.walls.push(loops(&cur));
+    out.widths.push(outer_w);
     let mut last_s = outer_s;
-    for k in 1..p.wall_loops {
+    for k in 1..n {
         let step = if k == 1 { outer_s / 2.0 + inner_s / 2.0 } else { inner_s };
         let next = clip::offset(&cur, -scaled(step), Join::Miter);
         if next.is_empty() {
@@ -59,6 +97,7 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         }
         cur = next;
         out.walls.push(loops(&cur));
+        out.widths.push(inner_w);
         last_s = inner_s;
     }
     out.fill_area = clip::offset(&cur, -scaled(last_s / 2.0), Join::Miter);
@@ -187,6 +226,7 @@ pub(crate) mod tests {
             bed_circle: false,
             max_height: 250.0,
             support: None,
+            brick_layers: false,
             unsupported: vec![],
         }
     }
@@ -204,9 +244,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn brick_layer_has_one_wide_wall_less_with_same_inner_edge() {
+        let p = Params { wall_loops: 3, ..params() };
+        let normal = make_walls(&square(20.0), &p, 0.2, false, false);
+        let brick = make_walls(&square(20.0), &p, 0.2, false, true);
+        assert_eq!(normal.widths, vec![0.45; 3]);
+        assert_eq!(brick.walls.len(), 2);
+        assert!(brick.widths[0] > 0.6 && brick.widths[0] < 0.7, "{:?}", brick.widths);
+        // Zewnętrzna krawędź i obszar wypełnienia bez zmian, styki obwodów przesunięte.
+        let a = clip::area_mm2(&normal.fill_area);
+        assert!((a - clip::area_mm2(&brick.fill_area)).abs() < 1e-3 * a);
+        let edge = |w: &IslandWalls| 10.0 - w.walls[0][0].area_mm2().sqrt() / 2.0 - w.widths[0] / 2.0;
+        assert!(edge(&brick).abs() < 1e-6 && edge(&normal).abs() < 1e-6);
+        // Wąski pasek: szerokie obwody się nie mieszczą – zwykłe.
+        let thin = make_walls(&square(1.4), &p, 0.2, false, true);
+        assert!(thin.widths.iter().all(|&w| w == 0.45));
+    }
+
+    #[test]
     fn walls_of_square() {
         let p = params();
-        let w = make_walls(&square(20.0), &p, 0.2, false);
+        let w = make_walls(&square(20.0), &p, 0.2, false, false);
         assert_eq!(w.walls.len(), 2);
         // Oś zewnętrznego obwodu 0.225 mm od krawędzi.
         let outer = &w.walls[0][0];
@@ -217,14 +275,15 @@ pub(crate) mod tests {
 
     #[test]
     fn thin_island_detected() {
-        let w = make_walls(&square(0.3), &params(), 0.2, false);
+        let w = make_walls(&square(0.3), &params(), 0.2, false, false);
         assert!(w.too_thin);
     }
 
     #[test]
     fn classification_of_cube() {
         let p = params();
-        let layers: Vec<Vec<IslandWalls>> = (0..10).map(|i| vec![make_walls(&square(20.0), &p, 0.2, i == 0)]).collect();
+        let layers: Vec<Vec<IslandWalls>> =
+            (0..10).map(|i| vec![make_walls(&square(20.0), &p, 0.2, i == 0, false)]).collect();
         let s = classify(&layers, &p);
         // Dół i góra pełne, środek rzadki.
         assert!(s[0][0].sparse.is_empty() && !s[0][0].solid.is_empty());

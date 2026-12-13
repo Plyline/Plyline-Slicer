@@ -3,16 +3,20 @@
 //! z retrakcjami, z-hopem, chłodzeniem, przyspieszeniami i estymacją czasu.
 
 pub mod estimate;
+pub mod objects;
 pub mod template;
+pub mod thumbnail;
 
 use config::{ResolvedConfig, Value};
 use core_geom::{Point, unscaled};
 use estimate::{Block, Limits, block_times};
+use objects::ObjectInfo;
 use serde::Serialize;
 use slicer::{LayerToolpaths, Role, SliceResult};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::fmt::Write as _;
+use std::sync::Arc;
 use template::{TemplateContext, render};
 
 /// Liczba z `decimals` miejscami, bez końcowych zer (`12.500` → `12.5`).
@@ -27,6 +31,10 @@ pub struct JobInfo {
     pub printer: String,
     pub filament: String,
     pub process: String,
+    /// Obiekty płyty (nazwa + obrys XY) do etykiet `EXCLUDE_OBJECT` / `M486`.
+    pub objects: Vec<ObjectInfo>,
+    /// Cała płyta we współrzędnych drukarki – do miniatur.
+    pub mesh: Option<Arc<mesh::TriangleMesh>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -115,6 +123,7 @@ struct S {
     after_layer: String,
     filament_start: String,
     filament_end: String,
+    label_objects: bool,
 }
 
 impl S {
@@ -198,6 +207,7 @@ impl S {
             after_layer: s("layer_change_gcode"),
             filament_start: s("filament_start_gcode"),
             filament_end: s("filament_end_gcode"),
+            label_objects: b("label_objects"),
         }
     }
 
@@ -222,10 +232,14 @@ struct State {
     width: f64,
     known_xy: bool,
     filament_mm: f64,
+    /// Obiekt, którego ścieżki są właśnie drukowane (indeks w `Emitter::objects`).
+    object: Option<usize>,
 }
 
 struct Emitter<'a> {
     s: &'a S,
+    /// Obiekty do etykiet (puste = bez etykiet).
+    objects: &'a [ObjectInfo],
     st: State,
     out: String,
     blocks: Vec<Block>,
@@ -241,6 +255,31 @@ impl Emitter<'_> {
     fn line(&mut self, l: &str) {
         self.out.push_str(l);
         self.out.push('\n');
+    }
+
+    /// Przełącza etykietę obiektu (Klipper: `EXCLUDE_OBJECT_START/END`, inne: `M486`).
+    fn set_object(&mut self, obj: Option<usize>) {
+        if self.st.object == obj {
+            return;
+        }
+        let klipper = self.s.flavor == "klipper";
+        if let Some(prev) = self.st.object {
+            let l = if klipper {
+                format!("EXCLUDE_OBJECT_END NAME={}", self.objects[prev].name)
+            } else {
+                "M486 S-1".into()
+            };
+            self.line(&l);
+        }
+        if let Some(o) = obj {
+            let l = if klipper {
+                format!("EXCLUDE_OBJECT_START NAME={}", self.objects[o].name)
+            } else {
+                format!("M486 S{o}")
+            };
+            self.line(&l);
+        }
+        self.st.object = obj;
     }
 
     fn set_accel(&mut self, a: f64) {
@@ -392,6 +431,9 @@ impl Emitter<'_> {
             self.st.e = 0.0;
         }
         self.move_z(layer.z);
+        if s.flavor == "klipper" {
+            self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
+        }
         let after = render_tpl(&s.after_layer, li, layer.z);
         if !after.trim().is_empty() {
             self.line(after.trim_end());
@@ -413,6 +455,10 @@ impl Emitter<'_> {
                 continue;
             }
             let p0 = path.first();
+            if !self.objects.is_empty() {
+                let obj = objects::object_of(self.objects, path.role, unscaled(p0.x), unscaled(p0.y));
+                self.set_object(obj);
+            }
             self.travel(unscaled(p0.x), unscaled(p0.y));
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
@@ -463,7 +509,33 @@ impl Emitter<'_> {
                 self.set_fan(layer_fan);
             }
         }
+        self.set_object(None);
     }
+}
+
+/// Wartość ustawienia jako tekst do bloku konfiguracji.
+fn value_text(v: &Value) -> String {
+    match v {
+        Value::Float(f) => num(*f, 4),
+        other => other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string()),
+    }
+}
+
+/// Bieżąca data i czas UTC jako `RRRR-MM-DD at GG:MM:SS`.
+fn utc_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (days, rem) = ((secs / 86400) as i64, secs % 86400);
+    // Algorytm „civil from days” (H. Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} at {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
 fn needs(start: &str, codes: &[&str]) -> bool {
@@ -483,6 +555,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         _ => {}
     }
     let total_layers = result.layers.len();
+    let labels: Vec<ObjectInfo> =
+        if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     let render_tpl = |tpl: &str, layer: usize, z: f64| -> String {
         if tpl.is_empty() {
@@ -513,13 +587,38 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             width: 0.0,
             known_xy: false,
             filament_mm: 0.0,
+            object: None,
         },
+        objects: &labels,
         out: String::new(),
         blocks: Vec::new(),
         extruding: Vec::new(),
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
     };
+
+    // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
+    // i anulowanie obiektów w Klipperze / M486 w Marlinie i Prusie.
+    if !labels.is_empty() {
+        match s.flavor.as_str() {
+            "klipper" => {
+                for o in &labels {
+                    em.line(&objects::exclude_define(o));
+                }
+            }
+            "prusa" => {
+                em.line(&format!("M486 T{}", labels.len()));
+                for (i, o) in labels.iter().enumerate() {
+                    em.line(&format!("M486 S{i} A\"{}\"", o.name));
+                }
+                em.line("M486 S-1");
+            }
+            _ => em.line(&format!("M486 T{}", labels.len())),
+        }
+    }
+    if s.flavor == "klipper" {
+        em.line(&format!("SET_PRINT_STATS_INFO TOTAL_LAYER={total_layers}"));
+    }
 
     // Rozgrzewanie, jeśli G-code startowy sam tego nie robi (jak w PrusaSlicer).
     let macro_start = s.start.to_uppercase().contains("START_PRINT") || s.start.to_uppercase().contains("PRINT_START");
@@ -558,6 +657,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
+            objects: &labels,
             st: em.st.clone(),
             out: String::new(),
             blocks: Vec::new(),
@@ -623,23 +723,68 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         travel_s,
     };
 
+    let txt = |k: &str| cfg.get_for(k, 0).map(|r| value_text(&r.value)).unwrap_or_default();
+    let max_z = result.layers.last().map(|l| l.z).unwrap_or(0.0);
     let mut header = String::new();
-    let _ = writeln!(header, "; generated by Slicer {} (AGPL-3.0)", env!("CARGO_PKG_VERSION"));
+    // Format pierwszej linii jak w PrusaSlicerze: po nim Moonraker, OctoPrint i drukarki
+    // rozpoznają metadane (czas, filament, warstwy, temperatury, miniatury).
+    let _ = writeln!(header, "; generated by Slicer {} on {} UTC", env!("CARGO_PKG_VERSION"), utc_now());
+    let _ = writeln!(header, "; https://github.com/damian5602/slicer (AGPL-3.0)");
+    header.push_str(";\n");
+    let (specs, bad) = thumbnail::parse_specs(&txt("thumbnails"));
+    if !bad.is_empty() {
+        warnings.push(format!("miniatury: nieobsługiwane wpisy {} (dostępne: PNG, QOI)", bad.join(", ")));
+    }
+    if let Some(mesh) = job.mesh.as_deref().filter(|_| !specs.is_empty()) {
+        header.push_str(&thumbnail::gcode_thumbnails(mesh, &specs, thumbnail::parse_color(&txt("filament_colour"))));
+    }
     let _ = writeln!(header, "; printer: {}", job.printer);
     let _ = writeln!(header, "; filament: {}", job.filament);
     let _ = writeln!(header, "; process: {}", job.process);
-    let _ = writeln!(header, "; estimated printing time = {}", format_time(stats.time_s));
+    let _ = writeln!(header, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
     let _ = writeln!(header, "; filament used [mm] = {}", num(stats.filament_mm, 2));
     let _ = writeln!(header, "; filament used [g] = {}", num(stats.filament_g, 2));
-    let _ = writeln!(header, "; total layers = {total_layers}");
+    let _ = writeln!(header, "; total layers count = {total_layers}");
+    let _ = writeln!(header, "; max_z_height: {}", num(max_z, 3));
+    if !labels.is_empty() {
+        let _ =
+            writeln!(header, "; objects: {}", labels.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
+    }
     header.push('\n');
 
+    // Stopka w formacie bloku konfiguracji PrusaSlicera (Moonraker czyta ją z końca pliku).
     let mut footer = String::new();
     let _ = writeln!(footer, "\n; filament used [mm] = {}", num(stats.filament_mm, 2));
     let _ = writeln!(footer, "; filament used [cm3] = {}", num(stats.filament_cm3, 2));
     let _ = writeln!(footer, "; filament used [g] = {}", num(stats.filament_g, 2));
+    let _ = writeln!(footer, "; total filament used [g] = {}", num(stats.filament_g, 2));
     let _ = writeln!(footer, "; filament cost = {}", num(stats.cost, 2));
+    let _ = writeln!(footer, "; total filament cost = {}", num(stats.cost, 2));
+    let _ = writeln!(footer, "; total layers count = {total_layers}");
     let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
+    let _ = writeln!(footer, "\n; prusaslicer_config = begin");
+    let pairs: [(&str, String); 16] = [
+        ("bed_temperature", txt("bed_temperature")),
+        ("chamber_temperature", txt("chamber_temperature")),
+        ("filament_colour", txt("filament_colour")),
+        ("filament_density", txt("filament_density")),
+        ("filament_diameter", txt("filament_diameter")),
+        ("filament_settings_id", job.filament.clone()),
+        ("filament_type", txt("filament_type")),
+        ("filament_vendor", txt("filament_vendor")),
+        ("first_layer_bed_temperature", txt("bed_temperature_initial_layer")),
+        ("first_layer_height", txt("initial_layer_height")),
+        ("first_layer_temperature", txt("nozzle_temperature_initial_layer")),
+        ("layer_height", txt("layer_height")),
+        ("nozzle_diameter", txt("nozzle_diameter")),
+        ("print_settings_id", job.process.clone()),
+        ("printer_settings_id", job.printer.clone()),
+        ("temperature", txt("nozzle_temperature")),
+    ];
+    for (k, v) in pairs {
+        let _ = writeln!(footer, "; {k} = {v}");
+    }
+    let _ = writeln!(footer, "; prusaslicer_config = end");
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| format!("szablon G-code: {e}")));
     warnings.dedup();

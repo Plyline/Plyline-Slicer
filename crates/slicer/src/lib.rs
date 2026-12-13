@@ -172,15 +172,13 @@ fn plan_island(
         IslandPlan { anchor: walls.island.contour.points.first().copied().unwrap_or_default(), ..Default::default() };
 
     // Obwody.
-    let (outer_w, inner_w) =
-        if first { (p.first_layer_width, p.first_layer_width) } else { (p.outer_wall_width, p.inner_wall_width) };
     let depths: Vec<usize> = match p.wall_sequence {
         WallSequence::InnerOuter => (0..walls.walls.len()).rev().collect(),
         WallSequence::OuterInner => (0..walls.walls.len()).collect(),
     };
     for d in depths {
-        let (role, w) = if d == 0 { (Role::OuterWall, outer_w) } else { (Role::InnerWall, inner_w) };
-        plan.loops.push((role, w, walls.walls[d].clone()));
+        let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
+        plan.loops.push((role, walls.widths[d], walls.walls[d].clone()));
     }
 
     let base_angle = p.infill_angle.to_radians();
@@ -316,7 +314,10 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
         .par_iter()
         .zip(specs.par_iter())
         .enumerate()
-        .map(|(li, (islands, spec))| islands.iter().map(|i| regions::make_walls(i, &p, spec.height, li == 0)).collect())
+        .map(|(li, (islands, spec))| {
+            let brick = p.brick_layers && li % 2 == 1;
+            islands.iter().map(|i| regions::make_walls(i, &p, spec.height, li == 0, brick)).collect()
+        })
         .collect();
     let thin: usize = walls.iter().flatten().filter(|w| w.too_thin).count();
     if thin > 0 {

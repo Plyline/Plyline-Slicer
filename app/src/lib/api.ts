@@ -136,6 +136,7 @@ export interface SliceSummary {
 
 export interface PlacedObject {
   id: number;
+  name: string;
   matrix: number[];
 }
 
@@ -266,6 +267,8 @@ export interface PrinterFile {
   modified: number;
   estimated_s: number | null;
   filament_mm: number | null;
+  thumbnail: string | null;
+  thumbnail_large: string | null;
 }
 
 export interface HistoryJob {

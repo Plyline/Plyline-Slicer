@@ -91,6 +91,7 @@
     {"key": "top_shell_layers", "owner": "process", "type": "int", "min": 0, "max": 1000, "default": 5, "category": "process.walls", "level": "simple", "label": {"en": "Top shell layers", "pl": "Warstwy górne"}},
     {"key": "bottom_shell_layers", "owner": "process", "type": "int", "min": 0, "max": 1000, "default": 3, "category": "process.walls", "level": "simple", "label": {"en": "Bottom shell layers", "pl": "Warstwy dolne"}},
     {"key": "spiral_mode", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Spiral vase", "pl": "Tryb wazy (spirala)"}},
+    {"key": "brick_layers", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Horizontal brick layers", "pl": "Warstwy cegiełkowe (przesunięte styki obwodów)"}},
 
     {"key": "sparse_infill_density", "owner": "process", "type": "float", "unit": "%", "min": 0, "max": 100, "default": 15, "category": "process.infill", "level": "simple", "label": {"en": "Infill density", "pl": "Gęstość wypełnienia"}},
     {"key": "sparse_infill_pattern", "owner": "process", "type": "enum", "values": ["lines", "rectilinear", "grid", "gyroid", "honeycomb", "cubic", "lightning", "concentric"], "default": "grid", "category": "process.infill", "level": "simple", "label": {"en": "Infill pattern", "pl": "Wzór wypełnienia"}},
@@ -140,6 +141,7 @@
     {"key": "brim_type", "owner": "process", "type": "enum", "values": ["none", "outer", "inner", "both"], "default": "none", "category": "process.adhesion", "level": "simple", "label": {"en": "Brim", "pl": "Brim"}},
     {"key": "brim_width", "owner": "process", "type": "float", "unit": "mm", "min": 0, "max": 100, "default": 5, "category": "process.adhesion", "level": "simple", "label": {"en": "Brim width", "pl": "Szerokość brimu"}},
 
-    {"key": "print_sequence", "owner": "process", "type": "enum", "values": ["by_layer", "by_object"], "default": "by_layer", "category": "process.advanced", "level": "advanced", "label": {"en": "Print sequence", "pl": "Kolejność druku"}}
+    {"key": "print_sequence", "owner": "process", "type": "enum", "values": ["by_layer", "by_object"], "default": "by_layer", "category": "process.advanced", "level": "advanced", "label": {"en": "Print sequence", "pl": "Kolejność druku"}},
+    {"key": "label_objects", "owner": "process", "type": "bool", "default": true, "category": "process.advanced", "level": "advanced", "label": {"en": "Label objects (EXCLUDE_OBJECT / M486)", "pl": "Etykiety obiektów (EXCLUDE_OBJECT / M486)"}}
   ]
 }

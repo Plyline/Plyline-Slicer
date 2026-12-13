@@ -213,20 +213,41 @@ pub async fn files(p: &Printer) -> Result<Vec<FileEntry>> {
                         modified: f["modified"].as_f64().unwrap_or(0.0),
                         estimated_s: None,
                         filament_mm: None,
+                        thumbnail: None,
+                        thumbnail_large: None,
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
     out.sort_by(|a, b| b.modified.total_cmp(&a.modified));
-    // Metadane (czas, filament) dla najnowszych plików – każdy to osobne zapytanie.
-    for f in out.iter_mut().take(30) {
+    // Metadane (czas, filament, miniatury) dla najnowszych plików – każdy to osobne zapytanie.
+    for f in out.iter_mut().take(60) {
         if let Ok(m) = p.get_json(&format!("/server/files/metadata?filename={}", encode(&f.path, true))).await {
-            f.estimated_s = num(&m["result"], &["estimated_time"]);
-            f.filament_mm = num(&m["result"], &["filament_total"]);
+            let r = &m["result"];
+            f.estimated_s = num(r, &["estimated_time"]);
+            f.filament_mm = num(r, &["filament_total"]);
+            (f.thumbnail, f.thumbnail_large) = thumbnails(p, &f.path, &r["thumbnails"]);
         }
     }
     Ok(out)
+}
+
+/// Miniatury z metadanych Moonrakera (ścieżki względem katalogu pliku G-code):
+/// najmniejsza o szerokości ≥ 96 px do listy i największa do podglądu.
+fn thumbnails(p: &Printer, file: &str, list: &Value) -> (Option<String>, Option<String>) {
+    let mut thumbs: Vec<(u64, &str)> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| Some((t["width"].as_u64()?, t["relative_path"].as_str()?)))
+        .collect();
+    thumbs.sort_by_key(|t| t.0);
+    let dir = file.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+    let url = |rel: &str| p.url(&format!("/server/files/gcodes/{}", encode(&format!("{dir}{rel}"), true)));
+    let small = thumbs.iter().find(|t| t.0 >= 96).or(thumbs.last()).map(|t| url(t.1));
+    let large = thumbs.last().map(|t| url(t.1));
+    (small, large)
 }
 
 pub async fn start_file(p: &Printer, path: &str) -> Result<()> {

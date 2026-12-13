@@ -2,6 +2,7 @@
 <!-- Zakładka „Urządzenie”: drukarki w sieci, status na żywo, kamera, sterowanie, konsola, pliki, historia, makra. -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import CameraView from "./CameraView.svelte";
   import DeviceControls from "./DeviceControls.svelte";
   import DeviceTabs from "./DeviceTabs.svelte";
   import { api, formatTime, PRINTER_KINDS, PRINTER_STATES } from "./api";
@@ -25,8 +26,6 @@
   let local = $state<LocalLine[]>([]);
   let cams = $state<Webcam[]>([]);
   let camIndex = $state(0);
-  let camError = $state(false);
-  let camKey = $state(0);
 
   const current = $derived(printers.find((p) => p.id === selected) ?? printers[0]);
   const status = $derived(current ? statuses[current.id] : undefined);
@@ -39,9 +38,6 @@
     }
     return cams[camIndex] ?? null;
   });
-  const camTransform = $derived(
-    camera ? `rotate(${camera.rotation}deg) scale(${camera.flip_h ? -1 : 1}, ${camera.flip_v ? -1 : 1})` : "",
-  );
 
   async function poll(id: string) {
     try {
@@ -71,7 +67,6 @@
     const p = current;
     cams = [];
     camIndex = 0;
-    camError = false;
     local = [];
     actionError = "";
     if (!p || !p.capabilities.camera || p.camera_url) return;
@@ -242,21 +237,7 @@
                   {#each cams as c, i (i)}<option value={i}>{c.name}</option>{/each}
                 </select>
               {/if}
-              {#if camError}
-                <div class="muted cam-err">
-                  Nie można wyświetlić obrazu z kamery.
-                  <button class="small" onclick={() => { camError = false; camKey++; }}>Spróbuj ponownie</button>
-                </div>
-              {:else}
-                {#key `${camera.stream_url ?? camera.snapshot_url}-${camKey}`}
-                  <img
-                    src={camera.stream_url ?? camera.snapshot_url}
-                    alt="Kamera drukarki"
-                    style:transform={camTransform}
-                    onerror={() => (camError = true)}
-                  />
-                {/key}
-              {/if}
+              <CameraView {camera} />
             </div>
           {/if}
         </div>
@@ -391,7 +372,8 @@
     gap: 12px;
   }
   .top.with-cam {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    align-items: start;
   }
   .card {
     background: var(--panel);
@@ -481,24 +463,8 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    align-items: center;
-    justify-content: center;
-    min-height: 200px;
-    background: #0e0f12;
-    overflow: hidden;
   }
   .cam select {
     align-self: flex-start;
-  }
-  .cam img {
-    max-width: 100%;
-    max-height: 360px;
-    border-radius: 4px;
-  }
-  .cam-err {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    align-items: center;
   }
 </style>

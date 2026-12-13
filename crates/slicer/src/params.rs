@@ -75,6 +75,8 @@ pub struct Params {
     pub bed_circle: bool,
     pub max_height: f64,
     pub support: Option<SupportParams>,
+    /// Warstwy cegiełkowe: na nieparzystych warstwach o jeden obwód mniej, szerszy.
+    pub brick_layers: bool,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
 }
@@ -225,6 +227,7 @@ impl Params {
             bed_circle: text(cfg, "bed_shape") == "circle",
             max_height: num(cfg, "max_print_height"),
             support,
+            brick_layers: flag(cfg, "brick_layers"),
             unsupported,
         }
     }
