@@ -19,6 +19,8 @@ pub struct IslandPlan {
     pub var_lines: Vec<(Role, Vec<VarLine>)>,
     /// Punkt odniesienia wyspy (do kolejności wysp).
     pub anchor: Point,
+    /// Obszar przejazdów bez przecinania ściany zewnętrznej.
+    pub travel: Option<crate::travel::TravelArea>,
 }
 
 /// Grupa równoległych linii wypełnienia.
@@ -85,7 +87,7 @@ fn seam_index(poly: &Polygon, pos: Point, seam: &mut SeamState, loop_no: usize) 
 fn push_loop(out: &mut Vec<ExtrusionPath>, role: Role, width: f64, height: f64, poly: &Polygon, start: usize) {
     let mut pts = poly.points.clone();
     pts.rotate_left(start);
-    out.push(ExtrusionPath { role, points: pts, closed: true, width, height });
+    out.push(ExtrusionPath::new(role, pts, true, width, height));
 }
 
 /// Numer rzędu (linii skanowania) każdego odcinka, gdy wszystkie są prostymi równoległymi
@@ -232,6 +234,7 @@ pub fn order_layer(
     height: f64,
     pos: &mut Point,
     seam: &mut SeamState,
+    travel: crate::travel::TravelOpts,
 ) -> Vec<ExtrusionPath> {
     let mut out = pre;
     if let Some(last) = out.last() {
@@ -242,6 +245,9 @@ pub fn order_layer(
     while !remaining.is_empty() {
         let i = (0..remaining.len()).min_by_key(|&i| dist2(remaining[i].anchor, *pos)).unwrap();
         let island = remaining.swap_remove(i);
+        let first_path = out.len();
+        let entry = *pos;
+        let area = island.travel;
 
         for (role, width, loops) in island.loops {
             let mut todo = loops;
@@ -283,7 +289,7 @@ pub fn order_layer(
                 *pos = *l.points.last().unwrap();
                 // Odcinki o zbliżonej szerokości jako jedna ścieżka; kolejne stykają się końcami.
                 for (points, width) in medial::width_runs(&l, 0.025) {
-                    out.push(ExtrusionPath { role, points, closed: false, width, height });
+                    out.push(ExtrusionPath::new(role, points, false, width, height));
                 }
             }
         }
@@ -310,7 +316,7 @@ pub fn order_layer(
                 match prev_end {
                     Some(k) if link => out[k].points.extend(l.points),
                     _ => {
-                        out.push(ExtrusionPath { role, points: l.points, closed: false, width, height });
+                        out.push(ExtrusionPath::new(role, l.points, false, width, height));
                         prev_end = Some(out.len() - 1);
                     }
                 }
@@ -334,8 +340,13 @@ pub fn order_layer(
                     l.reverse();
                 }
                 *pos = *l.points.last().unwrap();
-                out.push(ExtrusionPath { role, points: l.points, closed: false, width, height });
+                out.push(ExtrusionPath::new(role, l.points, false, width, height));
             }
+        }
+        if let Some(area) = &area
+            && (travel.reduce_retraction || travel.avoid_walls)
+        {
+            crate::travel::plan_travels(&mut out[first_path..], entry, area, travel);
         }
     }
     out

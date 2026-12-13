@@ -463,3 +463,27 @@ fn thin_walls_and_gap_fill() {
     let g = gcode::generate(&slicer::slice(&wedge, &cfg).unwrap(), &cfg, &job());
     assert!(g.text.contains(";TYPE:Gap fill"));
 }
+
+#[test]
+fn travel_inside_island_without_retraction() {
+    // Sześcian 30 mm: przejazdy między liniami wypełnienia i do obwodów są w obrębie wyspy.
+    // Zostaje retrakcja przy zmianie warstwy (ok. jedna na warstwę).
+    let outer = cube(30.0, (100.0, 100.0));
+    let count = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&outer, &cfg).unwrap();
+        let g = gcode::generate(&r, &cfg, &job());
+        g.text.lines().filter(|l| l.starts_with("G1 E-")).count()
+    };
+    let off = count(&[
+        ("reduce_infill_retraction", serde_json::json!(false)),
+        ("reduce_crossing_wall", serde_json::json!(false)),
+    ]);
+    let on = count(&[]);
+    let layers = r_layers(&outer);
+    assert!(on * 2 < off && on <= layers + 10, "retrakcje: {on} vs {off}, warstwy {layers}");
+}
+
+fn r_layers(mesh: &TriangleMesh) -> usize {
+    slicer::slice(mesh, &config("creality.k1.0.4", &[])).unwrap().layers.len()
+}

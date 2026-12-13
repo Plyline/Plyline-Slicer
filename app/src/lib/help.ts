@@ -112,6 +112,16 @@ Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część z
 Zaimportowane presety są na listach w osobnej grupie **Importowane** (Twoje presety zapisane w tym programie są w grupie **Własne**). Ustawienia bez odpowiednika w tym programie są pomijane, a brakujące biorą się z presetów ogólnych. G-code startowy i końcowy jest przenoszony razem z blokami \`{if}…{endif}\` i zmiennymi w nawiasach kwadratowych. Ponowny import tej samej drukarki aktualizuje jej presety.`,
   },
   {
+    id: "travel",
+    title: "Przejazdy",
+    body: `Przejazd to ruch dyszy bez wytłaczania. Przy każdym przejeździe nad pustym miejscem filament jest cofany (retrakcja, [[retraction_length]]) i dysza podnosi się ([[z_hop]]), żeby nie ciągnąć nitek i nie zahaczać o wydruk – to kosztuje czas.
+
+- [[reduce_infill_retraction]] – przejazdy, które nie wychodzą poza model, są bez retrakcji. Na typowym wydruku znika większość retrakcji (np. z prawie 2000 do ok. 150 na kopule, z ponad 19 tys. do ok. 130 przy wypełnieniu lightning).
+- [[reduce_crossing_wall]] – przejazd, który przeciąłby ścianę zewnętrzną, objeżdża ją wewnątrz modelu.
+
+Obszar dozwolony dla przejazdów kończy się na osi obwodu zewnętrznego, więc dysza nigdy nie przesuwa się nad zewnętrzną powierzchnią modelu. Przejazdy do innych obiektów i do podpór zawsze mają retrakcję.`,
+  },
+  {
     id: "thin",
     title: "Cienkie ściany i szczeliny (linie o zmiennej szerokości)",
     body: `Zwykłe obwody mają stałą szerokość, więc w miejscach, gdzie model nie jest wielokrotnością szerokości linii, coś musi zostać: za wąski fragment znika, a między obwodami zostaje szczelina.
@@ -323,6 +333,10 @@ export const SETTING_HELP: Record<string, string> = {
   top_surface_speed: "Prędkość górnej powierzchni.",
   bridge_speed: "Prędkość mostów (linii w powietrzu). Wolniej = mniej opadania.",
   gap_fill_speed: "Prędkość wypełniania wąskich szczelin.",
+  reduce_infill_retraction:
+    "Przejazd, który nie wychodzi poza obrys modelu (np. między liniami wypełnienia albo z obwodu do wypełnienia), odbywa się **bez retrakcji i podnoszenia dyszy** – ewentualna nitka zostaje wewnątrz wydruku. Retrakcja jest tylko przy przejazdach nad pustym miejscem. Krótszy druk, mniej zużycia filamentu w ekstruderze. Patrz [[#travel]].",
+  reduce_crossing_wall:
+    "Gdy prosty przejazd przeciąłby ścianę zewnętrzną (np. w literze U, wokół otworu), dysza objeżdża wewnątrz modelu – po najkrótszej drodze wzdłuż wklęsłych narożników – zamiast przejeżdżać nad powierzchnią i zostawiać na niej ślad. Objazdy dłuższe niż ok. 3 × prosta są zastępowane zwykłym przejazdem z retrakcją. Patrz [[#travel]].",
   support_speed: "Prędkość podstawy podpór.",
   support_interface_speed: "Prędkość interfejsu podpór (warstwy stykające się z modelem).",
   initial_layer_speed: "Maksymalna prędkość na pierwszej warstwie.",

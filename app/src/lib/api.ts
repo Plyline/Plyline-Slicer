@@ -142,6 +142,8 @@ export interface PreviewPath {
   width: number;
   speed: number;
   points: number[];
+  /** Punkty pośrednie przejazdu do tej ścieżki (x,y…), gdy omija ścianę. */
+  via?: number[];
 }
 
 export interface PreviewLayer {

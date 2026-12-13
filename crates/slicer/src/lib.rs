@@ -14,6 +14,7 @@ pub mod regions;
 pub mod slice;
 pub mod support;
 pub mod toolpath;
+pub mod travel;
 pub mod tree;
 
 use config::ResolvedConfig;
@@ -119,10 +120,10 @@ fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut
         skirt_loops.extend(contours(&ring));
     }
     for poly in skirt_loops.into_iter().rev() {
-        out.push(ExtrusionPath { role: Role::Skirt, points: poly.points, closed: true, width: w, height });
+        out.push(ExtrusionPath::new(Role::Skirt, poly.points, true, w, height));
     }
     for poly in brim_loops.into_iter().rev() {
-        out.push(ExtrusionPath { role: Role::Brim, points: poly.points, closed: true, width: w, height });
+        out.push(ExtrusionPath::new(Role::Brim, poly.points, true, w, height));
     }
     out
 }
@@ -193,6 +194,9 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
         plan.loops.push((role, walls.widths[d], walls.walls[d].clone()));
+    }
+    if (p.travel.reduce_retraction || p.travel.avoid_walls) && !walls.walls.is_empty() {
+        plan.travel = travel::TravelArea::new(&walls.island, walls.widths[0]);
     }
     if !walls.thin.is_empty() {
         plan.var_lines.push((Role::OuterWall, walls.thin.clone()));
@@ -644,7 +648,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             Vec::new()
         };
         seam.layer = li;
-        let paths = plan::order_layer(plan, pre, spec.height, &mut pos, &mut seam);
+        let paths = plan::order_layer(plan, pre, spec.height, &mut pos, &mut seam, p.travel);
         if seam.current.is_some() {
             seam.previous = seam.current.take();
         }

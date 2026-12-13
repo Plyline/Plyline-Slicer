@@ -364,18 +364,24 @@ impl Emitter<'_> {
         self.st.z = z;
     }
 
-    fn travel(&mut self, x: f64, y: f64) {
+    /// Przejazd przez punkty pośrednie `via` [mm]; `may_retract = false` – przejazd w obrębie
+    /// wyspy, bez retrakcji i podnoszenia dyszy.
+    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool) {
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
         if dist < 1e-4 {
             return;
         }
-        let hop =
-            if !self.no_retract && self.st.known_xy && dist >= self.s.retract_min_travel && self.s.retract_len > 0.0 {
-                self.retract();
-                self.s.z_hop > 0.0
-            } else {
-                false
-            };
+        let hop = if may_retract
+            && !self.no_retract
+            && self.st.known_xy
+            && dist >= self.s.retract_min_travel
+            && self.s.retract_len > 0.0
+        {
+            self.retract();
+            self.s.z_hop > 0.0
+        } else {
+            false
+        };
         let z = self.st.z;
         if hop {
             self.move_z(z + self.s.z_hop);
@@ -383,14 +389,16 @@ impl Emitter<'_> {
         let accel = if self.s.accel_travel > 0.0 { self.s.accel_travel } else { self.s.accel_default };
         self.set_accel(accel);
         let f = self.s.travel_speed;
-        self.line(&format!("G0 X{} Y{} F{}", num(x, 3), num(y, 3), num(f * 60.0, 0)));
-        self.st.f = f;
-        if self.st.known_xy {
-            self.push_block(x - self.st.x, y - self.st.y, 0.0, 0.0, f, false);
+        for &(px, py) in via.iter().chain(std::iter::once(&(x, y))) {
+            self.line(&format!("G0 X{} Y{} F{}", num(px, 3), num(py, 3), num(f * 60.0, 0)));
+            self.st.f = f;
+            if self.st.known_xy {
+                self.push_block(px - self.st.x, py - self.st.y, 0.0, 0.0, f, false);
+            }
+            self.st.x = px;
+            self.st.y = py;
+            self.st.known_xy = true;
         }
-        self.st.x = x;
-        self.st.y = y;
-        self.st.known_xy = true;
         if hop {
             self.move_z(z);
         }
@@ -499,7 +507,8 @@ impl Emitter<'_> {
                 let obj = objects::object_of(self.objects, path.role, unscaled(p0.x), unscaled(p0.y));
                 self.set_object(obj);
             }
-            self.travel(unscaled(p0.x), unscaled(p0.y));
+            let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
+            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract);
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);

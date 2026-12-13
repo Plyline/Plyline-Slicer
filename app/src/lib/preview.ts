@@ -105,7 +105,7 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
       if (!roles[p.role]) continue;
       const n = p.points.length / 2;
       verts += Math.max(0, n - 1) * SEG + n * CAP * 3;
-      if (prev) travels++;
+      if (prev) travels += 1 + (p.via?.length ?? 0) / 2;
       prev = true;
     }
   }
@@ -153,9 +153,12 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
       if (mode === "role") c.set(ROLE_INFO[p.role].color);
       else gradientColor((metric(mode, p, l) - lo) / span, c);
       if (last && pts.length >= 2) {
-        const o = tv * 3;
-        tpos.set([last[0], last[1], zt + 0.02, pts[0], pts[1], zt + 0.02], o);
-        tv += 2;
+        // Przejazd (z objazdem przez punkty pośrednie) jako ciąg odcinków.
+        const route = [...last, ...(p.via ?? []), pts[0], pts[1]];
+        for (let i = 0; i + 3 < route.length; i += 2) {
+          tpos.set([route[i], route[i + 1], zt + 0.02, route[i + 2], route[i + 3], zt + 0.02], tv * 3);
+          tv += 2;
+        }
       }
       const hw = p.width / 2;
       for (let i = 0; i + 3 < pts.length; i += 2) {

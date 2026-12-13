@@ -118,6 +118,8 @@
     {"key": "support_interface_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 80, "category": "process.speed", "level": "advanced", "label": {"en": "Support interface", "pl": "Interfejs podpór"}},
     {"key": "initial_layer_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 30, "category": "process.speed", "level": "simple", "label": {"en": "First layer", "pl": "Pierwsza warstwa"}},
     {"key": "travel_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 2000, "default": 200, "category": "process.speed", "level": "simple", "label": {"en": "Travel", "pl": "Ruchy jałowe"}},
+    {"key": "reduce_infill_retraction", "owner": "process", "type": "bool", "default": true, "category": "process.speed", "level": "advanced", "label": {"en": "Retract only when leaving the island", "pl": "Retrakcja tylko poza modelem"}},
+    {"key": "reduce_crossing_wall", "owner": "process", "type": "bool", "default": true, "category": "process.speed", "level": "advanced", "label": {"en": "Avoid crossing walls", "pl": "Omijaj ściany przy przejazdach"}},
     {"key": "ironing_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 30, "category": "process.speed", "level": "advanced", "label": {"en": "Ironing", "pl": "Prasowanie"}},
     {"key": "bridge_flow", "owner": "process", "type": "float", "min": 0.1, "max": 2, "default": 1.0, "category": "process.speed", "level": "advanced", "label": {"en": "Bridge flow ratio", "pl": "Przepływ na mostach"}},
 

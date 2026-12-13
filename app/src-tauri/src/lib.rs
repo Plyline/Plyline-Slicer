@@ -290,6 +290,9 @@ struct PreviewPath {
     speed: f32,
     /// x,y kolejnych punktów [mm]; dla zamkniętych pierwszy punkt powtórzony na końcu.
     points: Vec<f32>,
+    /// x,y punktów pośrednich przejazdu do tej ścieżki [mm] (objazd wewnątrz modelu).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    via: Vec<f32>,
 }
 
 #[derive(Serialize)]
@@ -446,7 +449,12 @@ async fn slice_model(
                         if p.closed && p.points.len() > 1 {
                             pts.extend_from_within(..2);
                         }
-                        PreviewPath { role: p.role, width: p.width as f32, speed: speed as f32, points: pts }
+                        let via = p
+                            .travel_via
+                            .iter()
+                            .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
+                            .collect();
+                        PreviewPath { role: p.role, width: p.width as f32, speed: speed as f32, points: pts, via }
                     })
                     .collect(),
             })

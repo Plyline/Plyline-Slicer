@@ -104,6 +104,8 @@ pub struct Params {
     pub brick_layers: bool,
     /// Tryb wazy: nad warstwami dolnymi tylko jeden obwód zewnętrzny drukowany spiralnie.
     pub spiral: bool,
+    /// Przejazdy wewnątrz wysp.
+    pub travel: crate::travel::TravelOpts,
     /// Cienkie ściany linią środkową o zmiennej szerokości.
     pub thin_walls: bool,
     /// Wypełnianie szczelin między obwodami.
@@ -269,6 +271,10 @@ impl Params {
             support,
             brick_layers: flag(cfg, "brick_layers"),
             spiral: flag(cfg, "spiral_mode"),
+            travel: crate::travel::TravelOpts {
+                reduce_retraction: flag(cfg, "reduce_infill_retraction"),
+                avoid_walls: flag(cfg, "reduce_crossing_wall"),
+            },
             thin_walls: flag(cfg, "detect_thin_wall"),
             gap_fill: flag(cfg, "gap_fill"),
             adaptive: flag(cfg, "adaptive_layer_height").then(|| crate::adaptive::AdaptiveParams {

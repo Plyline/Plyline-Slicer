@@ -50,9 +50,17 @@ pub struct ExtrusionPath {
     pub width: f64,
     /// mm
     pub height: f64,
+    /// Punkty pośrednie przejazdu do początku ścieżki (objazd wewnątrz wyspy).
+    pub travel_via: Vec<Point>,
+    /// Czy przejazd do tej ścieżki może wymagać retrakcji (`false`: cały w obrębie wyspy).
+    pub retract: bool,
 }
 
 impl ExtrusionPath {
+    pub fn new(role: Role, points: Vec<Point>, closed: bool, width: f64, height: f64) -> Self {
+        ExtrusionPath { role, points, closed, width, height, travel_via: Vec::new(), retract: true }
+    }
+
     pub fn first(&self) -> Point {
         self.points[0]
     }
