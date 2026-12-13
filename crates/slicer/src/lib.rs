@@ -11,6 +11,7 @@ pub mod regions;
 pub mod slice;
 pub mod support;
 pub mod toolpath;
+pub mod tree;
 
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};

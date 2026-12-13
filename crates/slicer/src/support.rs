@@ -12,7 +12,7 @@ use crate::plan::{IslandPlan, LineGroup};
 use crate::slice::LayerSpec;
 use crate::toolpath::Role;
 use core_geom::clip::{self, Join};
-use core_geom::{ExPolygon, scaled};
+use core_geom::{ExPolygon, Polygon, scaled};
 
 #[derive(Debug, Default, Clone)]
 pub struct SupportLayer {
@@ -33,7 +33,7 @@ impl SupportLayer {
 }
 
 /// Liczba warstw odpowiadająca odstępowi `dist` (0 mm = brak odstępu).
-fn gap_layers(dist: f64, layer_height: f64) -> usize {
+pub(crate) fn gap_layers(dist: f64, layer_height: f64) -> usize {
     if dist <= 1e-6 { 0 } else { ((dist / layer_height) - 0.01).ceil().max(1.0) as usize }
 }
 
@@ -44,7 +44,8 @@ pub fn overhangs(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], sp: &SupportPar
     if angle <= 0.0 {
         return out;
     }
-    let sliver = scaled(sp.width / 2.0);
+    // Tylko szum numeryczny: wąskie paski na łagodnych skosach muszą zostać.
+    let sliver = scaled(0.02);
     for i in 1..slices.len() {
         let allow = scaled(specs[i].height / angle.to_radians().tan().max(1e-6));
         let below = clip::offset(&slices[i - 1], allow, Join::Miter);
@@ -58,11 +59,15 @@ pub fn generate(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params) -> V
     let Some(sp) = &p.support else {
         return vec![SupportLayer::default(); n];
     };
+    if let Some(tree) = &sp.tree {
+        return crate::tree::generate(slices, specs, p, sp, tree);
+    }
     let over = overhangs(slices, specs, sp);
     let top_gap = gap_layers(sp.top_z, p.layer_height);
     let bottom_gap = gap_layers(sp.bottom_z, p.layer_height);
     let xy = scaled(sp.xy_distance);
     let clean = scaled(sp.width / 2.0);
+    let close = scaled(sp.width);
 
     // Dla „tylko od stołu”: wszystko, co leży na tej warstwie lub niżej.
     let below_all: Vec<Vec<ExPolygon>> = if sp.plate_only {
@@ -80,28 +85,31 @@ pub fn generate(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params) -> V
         Vec::new()
     };
 
+    // Rzut nawisów w dół: zatrzymuje go tylko sam model (górne powierzchnie).
+    // Odstęp XY odejmujemy osobno na każdej warstwie – inaczej rzut łagodnych
+    // skosów ginąłby przy ścianie, zanim się od niej oddali.
     let mut area: Vec<Vec<ExPolygon>> = vec![Vec::new(); n];
-    let mut above: Vec<ExPolygon> = Vec::new();
+    let mut proj: Vec<ExPolygon> = Vec::new();
     for k in (0..n).rev() {
-        let mut cur = above;
         if let Some(o) = over.get(k + 1 + top_gap) {
-            cur.extend(o.iter().cloned());
+            proj.extend(o.iter().cloned());
         }
-        if cur.is_empty() {
-            above = cur;
+        if proj.is_empty() {
             continue;
         }
-        let mut cur = clip::union(&cur);
-        cur = clip::difference(&cur, &clip::offset(&slices[k], xy, Join::Miter));
+        // Domknięcie: nawisy łagodnego skosu to wąskie pierścienie rozdzielone
+        // dozwolonym wysięgiem – scalamy je w ciągły pas.
+        let grown = clip::offset(&clip::union(&proj), close, Join::Miter);
+        let closed = clip::simplify(&clip::offset(&grown, -close, Join::Miter), scaled(0.02));
+        proj = clip::difference(&closed, &slices[k]);
+        let mut blocked = clip::offset(&slices[k], xy, Join::Miter);
         for j in 1..=bottom_gap.min(k) {
-            cur = clip::difference(&cur, &slices[k - j]);
+            blocked.extend(slices[k - j].iter().cloned());
         }
         if sp.plate_only {
-            cur = clip::difference(&cur, &clip::offset(&below_all[k], xy, Join::Miter));
+            blocked.extend(clip::offset(&below_all[k], xy, Join::Miter));
         }
-        cur = clip::opening(&cur, clean);
-        area[k] = cur.clone();
-        above = cur;
+        area[k] = clip::opening(&clip::difference(&proj, &clip::union(&blocked)), clean);
     }
 
     (0..n)
@@ -144,7 +152,14 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
         if area.is_empty() {
             continue;
         }
-        let region = clip::offset(area, -scaled(w / 2.0), Join::Miter);
+        let mut region = clip::offset(area, -scaled(w / 2.0), Join::Miter);
+        if role == Role::Support && sp.tree.is_some() {
+            // Gałęzie: obrys + linie w środku (sztywniejsze niż same linie).
+            let edge: Vec<Polygon> =
+                region.iter().flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned())).collect();
+            plan.loops.push((role, w, edge));
+            region = clip::offset(&region, -scaled(s), Join::Miter);
+        }
         let lines = infill::lines(&region, scaled(gap), angle, 0);
         if lines.is_empty() {
             continue;
@@ -153,7 +168,7 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
         plan.ordered_lines.push(LineGroup { role, width: w, lines, link_area, max_link_mm: (2.0 * gap).min(15.0) });
     }
     plan.anchor = layer.footprint().first().and_then(|e| e.contour.points.first().copied()).unwrap_or_default();
-    (!plan.ordered_lines.is_empty()).then_some(plan)
+    (!plan.ordered_lines.is_empty() || !plan.loops.is_empty()).then_some(plan)
 }
 
 #[cfg(test)]
@@ -178,6 +193,7 @@ mod tests {
             interface_spacing: 0.5,
             interface_layers: 2,
             width: 0.45,
+            tree: None,
         }
     }
 
@@ -213,6 +229,22 @@ mod tests {
         assert!(a > 760.0 && a < 900.0 - 10.7 * 10.7 + 0.5, "pole podpór na stole {a}");
         assert!(clip::intersection(&sup[0].footprint(), &slices[0]).is_empty());
         assert!(plan_layer(&sup[0], &p, 0, specs[0].height).is_some());
+    }
+
+    #[test]
+    fn gentle_slope_is_supported() {
+        // Odwrócony stożek schodkowy: promień rośnie o 0.35 mm na warstwę (skos ~30° od poziomu).
+        let specs = layer_specs(0.2, 0.2, 10.0);
+        let slices: Vec<Vec<ExPolygon>> =
+            specs.iter().enumerate().map(|(i, _)| square(50.0, 50.0, 2.0 + 0.35 * i as f64)).collect();
+        let mut p = crate::regions::tests::params();
+        p.support = Some(sp(false));
+        let sup = generate(&slices, &specs, &p);
+        let a = clip::area_mm2(&sup[5].footprint());
+        assert!(a > 100.0, "pod skosem są podpory (pole {a})");
+        for (k, l) in sup.iter().enumerate() {
+            assert!(clip::intersection(&l.footprint(), &slices[k]).is_empty());
+        }
     }
 
     #[test]

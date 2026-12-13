@@ -93,6 +93,20 @@ pub struct SupportParams {
     pub interface_spacing: f64,
     pub interface_layers: usize,
     pub width: f64,
+    pub tree: Option<TreeParams>,
+}
+
+/// Podpory drzewiaste.
+#[derive(Debug, Clone)]
+pub struct TreeParams {
+    /// największe odchylenie gałęzi od pionu, stopnie
+    pub branch_angle: f64,
+    /// odstęp czubków pod nawisem, mm
+    pub tip_distance: f64,
+    pub tip_diameter: f64,
+    pub max_diameter: f64,
+    /// przyrost średnicy w dół, stopnie
+    pub diameter_angle: f64,
 }
 
 /// Odstęp osi sąsiednich linii o szerokości `w` i wysokości `h`
@@ -149,21 +163,23 @@ impl Params {
             "both" => Brim::Both,
             _ => Brim::None,
         };
-        let support = flag(cfg, "enable_support").then(|| {
-            if text(cfg, "support_type") == "tree" {
-                unsupported.push("podpory drzewiaste (użyto zwykłych)".into());
-            }
-            SupportParams {
-                threshold_angle: num(cfg, "support_threshold_angle"),
-                plate_only: flag(cfg, "support_on_build_plate_only"),
-                top_z: num(cfg, "support_top_z_distance").max(0.0),
-                bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
-                xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
-                base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
-                interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
-                interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
-                width: num(cfg, "support_line_width"),
-            }
+        let support = flag(cfg, "enable_support").then(|| SupportParams {
+            threshold_angle: num(cfg, "support_threshold_angle"),
+            plate_only: flag(cfg, "support_on_build_plate_only"),
+            top_z: num(cfg, "support_top_z_distance").max(0.0),
+            bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
+            xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
+            base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
+            interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
+            interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
+            width: num(cfg, "support_line_width"),
+            tree: (text(cfg, "support_type") == "tree").then(|| TreeParams {
+                branch_angle: num(cfg, "tree_support_branch_angle"),
+                tip_distance: num(cfg, "tree_support_branch_distance").max(0.5),
+                tip_diameter: num(cfg, "tree_support_tip_diameter").max(0.1),
+                max_diameter: num(cfg, "tree_support_branch_diameter"),
+                diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
+            }),
         });
         if flag(cfg, "spiral_mode") {
             unsupported.push("tryb wazy (spirala)".into());

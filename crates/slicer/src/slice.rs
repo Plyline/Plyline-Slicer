@@ -50,10 +50,17 @@ fn cut_triangle(mesh: &TriangleMesh, tri: [u32; 3], z: f64) -> Option<Segment> {
     if above[0] == above[1] && above[1] == above[2] {
         return None;
     }
-    let mut pts: Vec<(EdgeKey, Point)> = Vec::with_capacity(2);
-    for (a, b) in [(0usize, 1usize), (1, 2), (2, 0)] {
-        if above[a] == above[b] {
-            continue;
+    // Wierzchołek samotny po swojej stronie płaszczyzny; przecięte są krawędzie (i, i+1) i (i-1, i).
+    let lone = (0..3).find(|&i| above[i] != above[(i + 1) % 3] && above[i] != above[(i + 2) % 3]).unwrap();
+    let next = (lone + 1) % 3;
+    let prev = (lone + 2) % 3;
+    let cross = |a: usize, b: usize| -> (EdgeKey, Point) {
+        // Wierzchołek dokładnie na płaszczyźnie: przecięcie to sam wierzchołek –
+        // klucz wierzchołka, wspólny dla wszystkich trójkątów wokół niego.
+        let below = if above[a] { b } else { a };
+        if v[below].z == z {
+            let i = tri[below];
+            return ((i, i), Point::new(scaled(v[below].x), scaled(v[below].y)));
         }
         // Interpolacja zawsze od wierzchołka o mniejszym indeksie – identyczny
         // wynik w obu trójkątach dzielących krawędź.
@@ -63,17 +70,19 @@ fn cut_triangle(mesh: &TriangleMesh, tri: [u32; 3], z: f64) -> Option<Segment> {
         let t = (z - p.z) / (q.z - p.z);
         let x = p.x + (q.x - p.x) * t;
         let y = p.y + (q.y - p.y) * t;
-        pts.push(((ia.min(ib), ia.max(ib)), Point::new(scaled(x), scaled(y))));
-    }
-    if pts.len() != 2 {
+        ((ia.min(ib), ia.max(ib)), Point::new(scaled(x), scaled(y)))
+    };
+    let e1 = cross(lone, next);
+    let e2 = cross(prev, lone);
+    // Odcinek zerowy (oba końce w tym samym wierzchołku) pomijamy.
+    if e1.0 == e2.0 {
         return None;
     }
-    // Kierunek: materiał po lewej (kontur zewnętrzny CCW), czyli zgodnie z z × n.
-    let n = (v[1] - v[0]).cross(v[2] - v[0]);
-    let dir = ((pts[1].1.x - pts[0].1.x) as f64, (pts[1].1.y - pts[0].1.y) as f64);
-    let dot = dir.0 * -n.y + dir.1 * n.x;
-    let (s, e) = if dot >= 0.0 { (0, 1) } else { (1, 0) };
-    Some(Segment { start_edge: pts[s].0, end_edge: pts[e].0, start: pts[s].1 })
+    // Kierunek z topologii, nie z geometrii (odporny na odcinki zerowej długości):
+    // dla trójkąta zorientowanego na zewnątrz i samotnego wierzchołka nad płaszczyzną
+    // kontur (materiał po lewej) biegnie od krawędzi (i, i+1) do (i-1, i).
+    let (s, e) = if above[lone] { (e1, e2) } else { (e2, e1) };
+    Some(Segment { start_edge: s.0, end_edge: e.0, start: s.1 })
 }
 
 /// Łączy odcinki w kontury. Zamknięte pętle wychodzą wprost; otwarte łańcuchy
@@ -255,6 +264,37 @@ mod tests {
         let polys = chain(segs, scaled(0.05));
         assert_eq!(polys.len(), 1);
         assert_eq!(polys[0].points.len(), n as usize);
+    }
+
+    #[test]
+    fn vertex_ring_on_slice_plane() {
+        // Prostopadłościan 10×10×2 z pierścieniem wierzchołków na z = 1 (ściany boczne
+        // podzielone na dwa czworokąty) – cięcie dokładnie przez ten pierścień.
+        let p = |x: f64, y: f64, z: f64| Vec3::new(x * 10.0, y * 10.0, z);
+        let corners = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)];
+        let mut soup = Vec::new();
+        for i in 0..4 {
+            let (x0, y0) = corners[i];
+            let (x1, y1) = corners[(i + 1) % 4];
+            for (za, zb) in [(0.0, 1.0), (1.0, 2.0)] {
+                let (a, b, c, d) = (p(x0, y0, za), p(x1, y1, za), p(x1, y1, zb), p(x0, y0, zb));
+                soup.push([a, b, c]);
+                soup.push([a, c, d]);
+            }
+        }
+        let (b0, b1, b2, b3) = (p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.));
+        soup.push([b0, b2, b1]);
+        soup.push([b0, b3, b2]);
+        let (t0, t1, t2, t3) = (p(0., 0., 2.), p(1., 0., 2.), p(1., 1., 2.), p(0., 1., 2.));
+        soup.push([t0, t1, t2]);
+        soup.push([t0, t2, t3]);
+        let mesh = TriangleMesh::from_triangle_soup(soup);
+        // Dokładnie na pierścieniu i o włos pod nim (odcinki zerowej długości po zaokrągleniu).
+        for z in [1.0, 1.0 - 3e-14, 1.0 + 3e-14] {
+            let spec = LayerSpec { z: z + 0.1, height: 0.2, slice_z: z };
+            let s = slice_mesh(&mesh, &[spec], 0.0125);
+            assert!((clip::area_mm2(&s[0]) - 100.0).abs() < 1e-6, "z = {z}: pole {}", clip::area_mm2(&s[0]));
+        }
     }
 
     #[test]
