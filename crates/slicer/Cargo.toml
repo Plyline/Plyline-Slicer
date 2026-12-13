@@ -1,0 +1,15 @@
+[package]
+name = "slicer"
+description = "Silnik cięcia: warstwy, obwody, powierzchnie, wypełnienie, kolejność ścieżek"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+core-geom.workspace = true
+mesh.workspace = true
+config.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true

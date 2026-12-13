@@ -46,6 +46,26 @@ enum Cmd {
     },
     /// Informacje o modelu (STL).
     Mesh { file: PathBuf },
+    /// Cięcie modelu STL do G-code.
+    Slice {
+        file: PathBuf,
+        #[arg(long)]
+        printer: String,
+        /// Filament dla kolejnych ekstruderów (można podać kilka razy).
+        #[arg(long)]
+        filament: Vec<String>,
+        #[arg(long)]
+        process: Option<String>,
+        /// Nadpisanie `klucz=wartość` (jak w `config`).
+        #[arg(long = "set", value_name = "KLUCZ=WARTOŚĆ")]
+        set: Vec<String>,
+        /// Plik wynikowy (domyślnie obok modelu, z rozszerzeniem .gcode).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Nie centruj modelu na stole (użyj współrzędnych z pliku).
+        #[arg(long)]
+        keep_position: bool,
+    },
     /// Schemat ustawień jako JSON.
     Schema,
 }
@@ -111,6 +131,30 @@ fn load_library(cli: &Cli) -> Result<PresetLibrary, String> {
     Ok(lib)
 }
 
+fn selection(
+    printer: &str,
+    filament: &[String],
+    process: &Option<String>,
+    set: &[String],
+) -> Result<Selection, String> {
+    let mut sel = Selection {
+        printer: printer.to_string(),
+        filaments: filament.to_vec(),
+        process: process.clone(),
+        user_layers: Vec::new(),
+    };
+    if !set.is_empty() {
+        let mut values = IndexMap::new();
+        for kv in set {
+            let (k, v) = kv.split_once('=').ok_or_else(|| format!("`{kv}`: oczekiwano KLUCZ=WARTOŚĆ"))?;
+            let v = serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
+            values.insert(k.to_string(), v);
+        }
+        sel.user_layers.push(UserLayer { label: "--set".into(), values });
+    }
+    Ok(sel)
+}
+
 fn layer_label(layer: &Layer) -> String {
     match layer {
         Layer::Default => "domyślne".into(),
@@ -149,6 +193,56 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     s.open_edges, s.non_manifold_edges, s.flipped_edges, s.degenerate
                 );
             }
+        }
+        Cmd::Slice { file, printer, filament, process, set, output, keep_position } => {
+            let lib = load_library(&cli)?;
+            let sel = selection(printer, filament, process, set)?;
+            let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;
+            for d in &cfg.diagnostics {
+                eprintln!("{d}");
+            }
+            if cfg.has_errors() {
+                return Err("konfiguracja zawiera błędy".into());
+            }
+            let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let mut mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
+            if !keep_position {
+                let bx = cfg.f64("bed_size_x").unwrap_or(0.0);
+                let by = cfg.f64("bed_size_y").unwrap_or(0.0);
+                let center = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
+                mesh.place_on_bed(if center { (0.0, 0.0) } else { (bx / 2.0, by / 2.0) });
+            }
+            let t0 = std::time::Instant::now();
+            let result = slicer::slice(&mesh, &cfg).map_err(|e| e.to_string())?;
+            let name = |id: &Option<String>| {
+                id.as_ref().and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default()
+            };
+            let job = gcode::JobInfo {
+                printer: name(&Some(printer.clone())),
+                filament: name(&filament.first().cloned()),
+                process: name(process),
+            };
+            let out = gcode::generate(&result, &cfg, &job);
+            let elapsed = t0.elapsed();
+            let path = output.clone().unwrap_or_else(|| file.with_extension("gcode"));
+            std::fs::write(&path, &out.text).map_err(|e| format!("{}: {e}", path.display()))?;
+            for w in result.warnings.iter().chain(&out.warnings) {
+                eprintln!("ostrzeżenie: {w}");
+            }
+            let s = &out.stats;
+            println!("zapisano:      {}", path.display());
+            println!("warstwy:       {}", s.layers);
+            println!("czas druku:    {}", gcode::format_time(s.time_s));
+            println!(
+                "filament:      {:.2} m, {:.1} g, {:.2} cm³",
+                s.filament_mm / 1000.0,
+                s.filament_g,
+                s.filament_cm3
+            );
+            if s.cost > 0.0 {
+                println!("koszt:         {:.2}", s.cost);
+            }
+            println!("czas cięcia:   {:.2} s", elapsed.as_secs_f64());
         }
         Cmd::Presets(PresetsCmd::List { kind, all }) => {
             let lib = load_library(&cli)?;
@@ -205,21 +299,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Cmd::Config { printer, filament, process, set, all, json } => {
             let lib = load_library(&cli)?;
-            let mut sel = Selection {
-                printer: printer.clone(),
-                filaments: filament.clone(),
-                process: process.clone(),
-                user_layers: Vec::new(),
-            };
-            if !set.is_empty() {
-                let mut values = IndexMap::new();
-                for kv in set {
-                    let (k, v) = kv.split_once('=').ok_or_else(|| format!("`{kv}`: oczekiwano KLUCZ=WARTOŚĆ"))?;
-                    let v = serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
-                    values.insert(k.to_string(), v);
-                }
-                sel.user_layers.push(UserLayer { label: "--set".into(), values });
-            }
+            let sel = selection(printer, filament, process, set)?;
             let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?);

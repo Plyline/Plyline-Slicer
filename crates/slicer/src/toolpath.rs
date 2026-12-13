@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Wynik cięcia: ścieżki ekstruzji pogrupowane w warstwy, w kolejności druku.
+
+use core_geom::Point;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Skirt,
+    Brim,
+    OuterWall,
+    InnerWall,
+    SparseInfill,
+    SolidInfill,
+    TopSolidInfill,
+    BridgeInfill,
+}
+
+impl Role {
+    /// Nazwa w komentarzu `;TYPE:` (zgodna z PrusaSlicer – podgląd G-code w innych programach).
+    pub fn gcode_name(self) -> &'static str {
+        match self {
+            Role::Skirt | Role::Brim => "Skirt/Brim",
+            Role::OuterWall => "External perimeter",
+            Role::InnerWall => "Perimeter",
+            Role::SparseInfill => "Internal infill",
+            Role::SolidInfill => "Solid infill",
+            Role::TopSolidInfill => "Top solid infill",
+            Role::BridgeInfill => "Bridge infill",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtrusionPath {
+    pub role: Role,
+    /// Dla ścieżki zamkniętej ostatni punkt łączy się z pierwszym (punkt startu = szew).
+    pub points: Vec<Point>,
+    pub closed: bool,
+    /// mm
+    pub width: f64,
+    /// mm
+    pub height: f64,
+}
+
+impl ExtrusionPath {
+    pub fn first(&self) -> Point {
+        self.points[0]
+    }
+
+    /// Punkt, w którym dysza kończy ścieżkę.
+    pub fn end(&self) -> Point {
+        if self.closed { self.points[0] } else { *self.points.last().unwrap() }
+    }
+
+    pub fn length_mm(&self) -> f64 {
+        let mut len: f64 = self.points.windows(2).map(|w| w[0].distance_to(w[1])).sum();
+        if self.closed && self.points.len() > 2 {
+            len += self.points.last().unwrap().distance_to(self.points[0]);
+        }
+        len / core_geom::SCALE
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerToolpaths {
+    pub index: usize,
+    /// Wysokość górnej krawędzi warstwy, mm.
+    pub z: f64,
+    pub height: f64,
+    pub paths: Vec<ExtrusionPath>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SliceResult {
+    pub layers: Vec<LayerToolpaths>,
+    pub warnings: Vec<String>,
+}

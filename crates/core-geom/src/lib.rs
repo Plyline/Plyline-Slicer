@@ -6,6 +6,8 @@
 //!   (`SCALE` jednostek na 1 mm), jak w PrusaSlicer/Clipper: operacje boolowskie
 //!   i offsety są wtedy dokładne i deterministyczne.
 
+pub mod clip;
+
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// Jednostki całkowite na 1 mm (1 jednostka = 1 nm).
@@ -241,6 +243,41 @@ impl Polygon {
     pub fn bounding_box(&self) -> Option<BoundingBox2> {
         BoundingBox2::from_points(self.points.iter().copied())
     }
+}
+
+/// Otwarta łamana (np. linia wypełnienia).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Polyline {
+    pub points: Vec<Point>,
+}
+
+impl Polyline {
+    pub fn new(points: Vec<Point>) -> Self {
+        Polyline { points }
+    }
+
+    pub fn length_mm(&self) -> f64 {
+        self.points.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f64>() / SCALE
+    }
+
+    pub fn first(&self) -> Option<Point> {
+        self.points.first().copied()
+    }
+
+    pub fn last(&self) -> Option<Point> {
+        self.points.last().copied()
+    }
+
+    pub fn reverse(&mut self) {
+        self.points.reverse();
+    }
+}
+
+/// Obrót punktu wokół początku układu o kąt w radianach (z zaokrągleniem).
+pub fn rotate(p: Point, angle: f64) -> Point {
+    let (s, c) = angle.sin_cos();
+    let (x, y) = (p.x as f64, p.y as f64);
+    Point::new((x * c - y * s).round() as Coord, (x * s + y * c).round() as Coord)
 }
 
 /// Wielokąt z dziurami (wyspa na warstwie).

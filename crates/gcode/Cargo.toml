@@ -1,0 +1,17 @@
+[package]
+name = "gcode"
+description = "Generator G-code, szablony, chłodzenie i estymacja czasu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+core-geom.workspace = true
+config.workspace = true
+slicer.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+mesh.workspace = true
+serde_json.workspace = true

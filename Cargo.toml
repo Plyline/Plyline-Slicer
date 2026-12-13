@@ -4,6 +4,8 @@ members = [
     "crates/core-geom",
     "crates/mesh",
     "crates/config",
+    "crates/slicer",
+    "crates/gcode",
     "crates/cli",
     "app/src-tauri",
 ]
@@ -20,10 +22,14 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 indexmap = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+clipper2-rust = "2"
+rayon = "1"
 
 core-geom = { path = "crates/core-geom" }
 mesh = { path = "crates/mesh" }
 config = { path = "crates/config" }
+slicer = { path = "crates/slicer" }
+gcode = { path = "crates/gcode" }
 
 [profile.release]
 lto = "thin"

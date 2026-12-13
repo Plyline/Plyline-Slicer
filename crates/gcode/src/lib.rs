@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Generator G-code: ścieżki z silnika cięcia + konfiguracja → tekst G-code,
+//! z retrakcjami, z-hopem, chłodzeniem, przyspieszeniami i estymacją czasu.
+
+pub mod estimate;
+pub mod template;
+
+use config::{ResolvedConfig, Value};
+use core_geom::{Point, unscaled};
+use estimate::{Block, Limits, block_times};
+use serde::Serialize;
+use slicer::{LayerToolpaths, Role, SliceResult};
+use std::collections::HashMap;
+use std::f64::consts::PI;
+use std::fmt::Write as _;
+use template::{TemplateContext, render};
+
+/// Liczba z `decimals` miejscami, bez końcowych zer (`12.500` → `12.5`).
+pub(crate) fn num(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    if s == "-0" { "0".into() } else { s }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct JobInfo {
+    pub printer: String,
+    pub filament: String,
+    pub process: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PrintStats {
+    pub time_s: f64,
+    pub filament_mm: f64,
+    pub filament_cm3: f64,
+    pub filament_g: f64,
+    pub cost: f64,
+    pub layers: usize,
+    pub layer_times: Vec<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GcodeOutput {
+    pub text: String,
+    pub stats: PrintStats,
+    pub warnings: Vec<String>,
+}
+
+pub fn format_time(s: f64) -> String {
+    let s = s.round() as u64;
+    let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
+    if h > 0 {
+        format!("{h}h {m}m {sec}s")
+    } else if m > 0 {
+        format!("{m}m {sec}s")
+    } else {
+        format!("{sec}s")
+    }
+}
+
+/// Ustawienia odczytane raz z konfiguracji.
+struct S {
+    flavor: String,
+    relative_e: bool,
+    fil_area: f64,
+    flow: f64,
+    density: f64,
+    cost_kg: f64,
+    mvs: f64,
+    t_nozzle: i64,
+    t_nozzle0: i64,
+    t_bed: i64,
+    t_bed0: i64,
+    fan_min: f64,
+    fan_max: f64,
+    fan_overhang: f64,
+    fan_off_layers: usize,
+    slow_time: f64,
+    slow_min: f64,
+    retract_len: f64,
+    retract_speed: f64,
+    deretract_speed: f64,
+    z_hop: f64,
+    retract_min_travel: f64,
+    retract_layer_change: bool,
+    speed: HashMap<Role, f64>,
+    first_speed: f64,
+    travel_speed: f64,
+    accel_default: f64,
+    accel_outer: f64,
+    accel_travel: f64,
+    accel_first: f64,
+    machine_accel_extrude: f64,
+    machine_accel_travel: f64,
+    bridge_flow: f64,
+    max_speed_z: f64,
+    limits: Limits,
+    start: String,
+    end: String,
+    before_layer: String,
+    after_layer: String,
+    filament_start: String,
+    filament_end: String,
+}
+
+impl S {
+    fn new(cfg: &ResolvedConfig) -> S {
+        let f = |k: &str| cfg.f64(k).unwrap_or(0.0);
+        let i = |k: &str| f(k).round() as i64;
+        let b = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_bool()).unwrap_or(false);
+        let s = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+        let d = f("filament_diameter");
+        let speed = HashMap::from([
+            (Role::Skirt, f("initial_layer_speed")),
+            (Role::Brim, f("initial_layer_speed")),
+            (Role::OuterWall, f("outer_wall_speed")),
+            (Role::InnerWall, f("inner_wall_speed")),
+            (Role::SparseInfill, f("sparse_infill_speed")),
+            (Role::SolidInfill, f("solid_infill_speed")),
+            (Role::TopSolidInfill, f("top_surface_speed")),
+            (Role::BridgeInfill, f("bridge_speed")),
+        ]);
+        let retract_speed = f("retraction_speed");
+        S {
+            flavor: s("gcode_flavor"),
+            relative_e: b("use_relative_e"),
+            fil_area: PI * (d / 2.0).powi(2),
+            flow: f("filament_flow_ratio"),
+            density: f("filament_density"),
+            cost_kg: f("filament_cost"),
+            mvs: f("filament_max_volumetric_speed"),
+            t_nozzle: i("nozzle_temperature"),
+            t_nozzle0: i("nozzle_temperature_initial_layer"),
+            t_bed: i("bed_temperature"),
+            t_bed0: i("bed_temperature_initial_layer"),
+            fan_min: f("fan_min_speed"),
+            fan_max: f("fan_max_speed"),
+            fan_overhang: f("overhang_fan_speed"),
+            fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
+            slow_time: f("slow_down_layer_time"),
+            slow_min: f("slow_down_min_speed"),
+            retract_len: f("retraction_length"),
+            retract_speed,
+            deretract_speed: if f("deretraction_speed") > 0.0 { f("deretraction_speed") } else { retract_speed },
+            z_hop: f("z_hop"),
+            retract_min_travel: f("retract_before_travel"),
+            retract_layer_change: b("retract_on_layer_change"),
+            speed,
+            first_speed: f("initial_layer_speed"),
+            travel_speed: f("travel_speed"),
+            accel_default: f("default_acceleration"),
+            accel_outer: f("outer_wall_acceleration"),
+            accel_travel: f("travel_acceleration"),
+            accel_first: f("initial_layer_acceleration"),
+            machine_accel_extrude: f("machine_max_acceleration_extruding"),
+            machine_accel_travel: f("machine_max_acceleration_travel"),
+            bridge_flow: f("bridge_flow"),
+            max_speed_z: f("machine_max_speed_z"),
+            limits: Limits {
+                max_speed: [
+                    f("machine_max_speed_x"),
+                    f("machine_max_speed_y"),
+                    f("machine_max_speed_z"),
+                    f("machine_max_speed_e"),
+                ],
+                max_accel: [
+                    f("machine_max_acceleration_x"),
+                    f("machine_max_acceleration_y"),
+                    f("machine_max_acceleration_z"),
+                    f("machine_max_acceleration_e"),
+                ],
+                jerk: [
+                    f("machine_max_jerk_x"),
+                    f("machine_max_jerk_y"),
+                    f("machine_max_jerk_z"),
+                    f("machine_max_jerk_e"),
+                ],
+            },
+            start: s("start_gcode"),
+            end: s("end_gcode"),
+            before_layer: s("before_layer_change_gcode"),
+            after_layer: s("layer_change_gcode"),
+            filament_start: s("filament_start_gcode"),
+            filament_end: s("filament_end_gcode"),
+        }
+    }
+
+    /// Pole przekroju linii [mm²].
+    fn area(w: f64, h: f64) -> f64 {
+        (w - h) * h + PI * h * h / 4.0
+    }
+}
+
+/// Stan maszyny podczas generowania (klonowany do próbnego przebiegu warstwy).
+#[derive(Clone)]
+struct State {
+    x: f64,
+    y: f64,
+    z: f64,
+    e: f64,
+    f: f64,
+    retracted: bool,
+    fan: i64,
+    accel: f64,
+    role: Option<Role>,
+    width: f64,
+    known_xy: bool,
+    filament_mm: f64,
+}
+
+struct Emitter<'a> {
+    s: &'a S,
+    st: State,
+    out: String,
+    blocks: Vec<Block>,
+    /// Czy blok to ekstruzja (do obliczenia spowolnienia przy chłodzeniu).
+    extruding: Vec<bool>,
+}
+
+impl Emitter<'_> {
+    fn line(&mut self, l: &str) {
+        self.out.push_str(l);
+        self.out.push('\n');
+    }
+
+    fn set_accel(&mut self, a: f64) {
+        if self.s.accel_default <= 0.0 || a <= 0.0 || (a - self.st.accel).abs() < 0.5 {
+            return;
+        }
+        self.st.accel = a;
+        let v = num(a, 0);
+        let l = if self.s.flavor == "reprapfirmware" { format!("M204 P{v} T{v}") } else { format!("M204 S{v}") };
+        self.line(&l);
+    }
+
+    fn block_accel(&self, extruding: bool) -> f64 {
+        if self.s.accel_default > 0.0 {
+            self.st.accel
+        } else if extruding {
+            self.s.machine_accel_extrude
+        } else {
+            self.s.machine_accel_travel
+        }
+    }
+
+    fn set_fan(&mut self, percent: f64) {
+        let v = (percent.clamp(0.0, 100.0) * 2.55).round() as i64;
+        if v == self.st.fan {
+            return;
+        }
+        self.st.fan = v;
+        if v == 0 { self.line("M107") } else { self.line(&format!("M106 S{v}")) }
+    }
+
+    fn e_word(&mut self, de: f64) -> String {
+        self.st.e += de;
+        if self.s.relative_e { num(de, 5) } else { num(self.st.e, 5) }
+    }
+
+    fn push_block(&mut self, dx: f64, dy: f64, dz: f64, de: f64, feed: f64, extruding: bool) {
+        let accel = self.block_accel(extruding);
+        self.blocks.push(Block { dx, dy, dz, de, feed, accel });
+        self.extruding.push(extruding);
+    }
+
+    fn retract(&mut self) {
+        if self.st.retracted || self.s.retract_len <= 0.0 {
+            return;
+        }
+        let e = self.e_word(-self.s.retract_len);
+        let f = self.s.retract_speed;
+        self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
+        self.st.f = f;
+        self.push_block(0.0, 0.0, 0.0, -self.s.retract_len, f, false);
+        self.st.retracted = true;
+    }
+
+    fn deretract(&mut self) {
+        if !self.st.retracted {
+            return;
+        }
+        let e = self.e_word(self.s.retract_len);
+        let f = self.s.deretract_speed;
+        self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
+        self.st.f = f;
+        self.push_block(0.0, 0.0, 0.0, self.s.retract_len, f, false);
+        self.st.retracted = false;
+    }
+
+    fn move_z(&mut self, z: f64) {
+        let f = self.s.max_speed_z.max(1.0);
+        let dz = if self.st.z.is_finite() { z - self.st.z } else { 0.0 };
+        self.line(&format!("G1 Z{} F{}", num(z, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        self.push_block(0.0, 0.0, dz, 0.0, f, false);
+        self.st.z = z;
+    }
+
+    fn travel(&mut self, x: f64, y: f64) {
+        let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
+        if dist < 1e-4 {
+            return;
+        }
+        let hop = if self.st.known_xy && dist >= self.s.retract_min_travel && self.s.retract_len > 0.0 {
+            self.retract();
+            self.s.z_hop > 0.0
+        } else {
+            false
+        };
+        let z = self.st.z;
+        if hop {
+            self.move_z(z + self.s.z_hop);
+        }
+        let accel = if self.s.accel_travel > 0.0 { self.s.accel_travel } else { self.s.accel_default };
+        self.set_accel(accel);
+        let f = self.s.travel_speed;
+        self.line(&format!("G0 X{} Y{} F{}", num(x, 3), num(y, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        if self.st.known_xy {
+            self.push_block(x - self.st.x, y - self.st.y, 0.0, 0.0, f, false);
+        }
+        self.st.x = x;
+        self.st.y = y;
+        self.st.known_xy = true;
+        if hop {
+            self.move_z(z);
+        }
+    }
+
+    fn extrude_to(&mut self, x: f64, y: f64, mm_per_mm: f64, speed: f64) {
+        let len = ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt();
+        if len < 1e-4 {
+            return;
+        }
+        let de = len * mm_per_mm;
+        let e = self.e_word(de);
+        self.st.filament_mm += de;
+        let mut l = format!("G1 X{} Y{} E{e}", num(x, 3), num(y, 3));
+        if (speed - self.st.f).abs() > 1e-3 {
+            let _ = write!(l, " F{}", num(speed * 60.0, 0));
+            self.st.f = speed;
+        }
+        self.line(&l);
+        self.push_block(x - self.st.x, y - self.st.y, 0.0, de, speed, true);
+        self.st.x = x;
+        self.st.y = y;
+    }
+
+    /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `fan` w %.
+    fn layer(
+        &mut self,
+        layer: &LayerToolpaths,
+        factor: f64,
+        fan: f64,
+        render_tpl: &dyn Fn(&str, usize, f64) -> String,
+    ) {
+        let s = self.s;
+        let li = layer.index;
+        self.line(";LAYER_CHANGE");
+        self.line(&format!(";Z:{}", num(layer.z, 3)));
+        self.line(&format!(";HEIGHT:{}", num(layer.height, 3)));
+        let before = render_tpl(&s.before_layer, li, layer.z);
+        if !before.trim().is_empty() {
+            self.line(before.trim_end());
+        }
+        if s.retract_layer_change && self.st.known_xy {
+            self.retract();
+        }
+        if !s.relative_e {
+            self.line("G92 E0");
+            self.st.e = 0.0;
+        }
+        self.move_z(layer.z);
+        let after = render_tpl(&s.after_layer, li, layer.z);
+        if !after.trim().is_empty() {
+            self.line(after.trim_end());
+        }
+        if li == 1 {
+            if s.t_nozzle != s.t_nozzle0 {
+                self.line(&format!("M104 S{}", s.t_nozzle));
+            }
+            if s.t_bed != s.t_bed0 {
+                self.line(&format!("M140 S{}", s.t_bed));
+            }
+        }
+        let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
+        self.set_fan(layer_fan);
+
+        for path in &layer.paths {
+            if path.points.len() < 2 {
+                continue;
+            }
+            let p0 = path.first();
+            self.travel(unscaled(p0.x), unscaled(p0.y));
+            if self.st.role != Some(path.role) {
+                self.line(&format!(";TYPE:{}", path.role.gcode_name()));
+                self.st.role = Some(path.role);
+            }
+            if (self.st.width - path.width).abs() > 1e-6 {
+                self.line(&format!(";WIDTH:{}", num(path.width, 3)));
+                self.st.width = path.width;
+            }
+            let accel = if li == 0 {
+                s.accel_first
+            } else if path.role == Role::OuterWall {
+                s.accel_outer
+            } else {
+                s.accel_default
+            };
+            self.set_accel(accel);
+            let bridge = path.role == Role::BridgeInfill;
+            if bridge && li >= s.fan_off_layers {
+                self.set_fan(s.fan_overhang.max(layer_fan));
+            }
+            self.deretract();
+
+            let area = S::area(path.width, path.height);
+            let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
+            if li == 0 && s.first_speed > 0.0 {
+                speed = speed.min(s.first_speed);
+            }
+            if factor < 1.0 {
+                speed = (speed * factor).max(s.slow_min.min(speed));
+            }
+            if s.mvs > 0.0 {
+                speed = speed.min(s.mvs / area);
+            }
+            let flow = if bridge { s.flow * s.bridge_flow } else { s.flow };
+            let mm_per_mm = area / s.fil_area * flow;
+
+            let pts: Box<dyn Iterator<Item = &Point>> = if path.closed {
+                Box::new(path.points.iter().skip(1).chain(std::iter::once(&path.points[0])))
+            } else {
+                Box::new(path.points.iter().skip(1))
+            };
+            for p in pts {
+                self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
+            }
+            if bridge {
+                self.set_fan(layer_fan);
+            }
+        }
+    }
+}
+
+fn needs(start: &str, codes: &[&str]) -> bool {
+    let upper = start.to_uppercase();
+    !codes.iter().any(|c| upper.contains(c))
+}
+
+pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> GcodeOutput {
+    let s = S::new(cfg);
+    let mut warnings = Vec::new();
+    match s.flavor.as_str() {
+        "bambu" => warnings.push(
+            "odmiana Bambu: generowany jest zwykły G-code Marlin; format .gcode.3mf i bloki startowe Bambu dojdą w fazie 2"
+                .into(),
+        ),
+        "prusa" => warnings.push("odmiana Prusa: kontrola M862 i .bgcode dojdą w fazie 2".into()),
+        _ => {}
+    }
+    let total_layers = result.layers.len();
+    let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
+    let render_tpl = |tpl: &str, layer: usize, z: f64| -> String {
+        if tpl.is_empty() {
+            return String::new();
+        }
+        let mut extra = HashMap::new();
+        extra.insert("layer_num".to_string(), Value::Int(layer as i64));
+        extra.insert("layer_z".to_string(), Value::Float(z));
+        extra.insert("total_layer_count".to_string(), Value::Int(total_layers as i64));
+        let ctx = TemplateContext { cfg, extra };
+        let (text, errs) = render(tpl, &ctx);
+        tpl_errors.borrow_mut().extend(errs);
+        text
+    };
+
+    let mut em = Emitter {
+        s: &s,
+        st: State {
+            x: 0.0,
+            y: 0.0,
+            z: f64::NAN,
+            e: 0.0,
+            f: 0.0,
+            retracted: false,
+            fan: -1,
+            accel: -1.0,
+            role: None,
+            width: 0.0,
+            known_xy: false,
+            filament_mm: 0.0,
+        },
+        out: String::new(),
+        blocks: Vec::new(),
+        extruding: Vec::new(),
+    };
+
+    // Rozgrzewanie, jeśli G-code startowy sam tego nie robi (jak w PrusaSlicer).
+    let macro_start = s.start.to_uppercase().contains("START_PRINT") || s.start.to_uppercase().contains("PRINT_START");
+    if !macro_start {
+        let bed = needs(&s.start, &["M140", "M190"]);
+        let hot = needs(&s.start, &["M104", "M109"]);
+        if bed {
+            em.line(&format!("M140 S{}", s.t_bed0));
+        }
+        if hot {
+            em.line(&format!("M104 S{}", s.t_nozzle0));
+        }
+        if bed {
+            em.line(&format!("M190 S{}", s.t_bed0));
+        }
+        if hot {
+            em.line(&format!("M109 S{}", s.t_nozzle0));
+        }
+    }
+    let start = render_tpl(&s.start, 0, 0.0);
+    em.line(start.trim_end());
+    let fstart = render_tpl(&s.filament_start, 0, 0.0);
+    if !fstart.trim().is_empty() {
+        em.line(fstart.trim_end());
+    }
+    em.line("G90");
+    em.line(if s.relative_e { "M83" } else { "M82" });
+    em.line("G92 E0");
+    em.blocks.clear();
+    em.extruding.clear();
+
+    let mut layer_ranges = Vec::with_capacity(total_layers);
+    for layer in &result.layers {
+        // Próbny przebieg: czas warstwy przy pełnej prędkości.
+        let mut trial =
+            Emitter { s: &s, st: em.st.clone(), out: String::new(), blocks: Vec::new(), extruding: Vec::new() };
+        trial.layer(layer, 1.0, s.fan_min, &|_, _, _| String::new());
+        let times = block_times(&trial.blocks, &s.limits);
+        let total: f64 = times.iter().sum();
+        let extrude: f64 = times.iter().zip(&trial.extruding).filter(|(_, e)| **e).map(|(t, _)| t).sum();
+        let (factor, fan) = if s.slow_time > 0.0 && total < s.slow_time && extrude > 0.0 {
+            let target = extrude + (s.slow_time - total);
+            ((extrude / target).clamp(0.05, 1.0), s.fan_max)
+        } else {
+            (1.0, s.fan_min)
+        };
+        let start = em.blocks.len();
+        em.layer(layer, factor, fan, &render_tpl);
+        layer_ranges.push(start..em.blocks.len());
+    }
+
+    em.retract();
+    em.set_fan(0.0);
+    let fend = render_tpl(&s.filament_end, total_layers, em.st.z);
+    if !fend.trim().is_empty() {
+        em.line(fend.trim_end());
+    }
+    let end = render_tpl(&s.end, total_layers, em.st.z);
+    em.line(end.trim_end());
+
+    let times = block_times(&em.blocks, &s.limits);
+    let time_s: f64 = times.iter().sum();
+    let layer_times = layer_ranges.iter().map(|r| times[r.clone()].iter().sum()).collect();
+    let filament_mm = em.st.filament_mm;
+    let filament_cm3 = filament_mm * s.fil_area / 1000.0;
+    let filament_g = filament_cm3 * s.density;
+    let stats = PrintStats {
+        time_s,
+        filament_mm,
+        filament_cm3,
+        filament_g,
+        cost: filament_g / 1000.0 * s.cost_kg,
+        layers: total_layers,
+        layer_times,
+    };
+
+    let mut header = String::new();
+    let _ = writeln!(header, "; generated by Slicer {} (AGPL-3.0)", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(header, "; printer: {}", job.printer);
+    let _ = writeln!(header, "; filament: {}", job.filament);
+    let _ = writeln!(header, "; process: {}", job.process);
+    let _ = writeln!(header, "; estimated printing time = {}", format_time(stats.time_s));
+    let _ = writeln!(header, "; filament used [mm] = {}", num(stats.filament_mm, 2));
+    let _ = writeln!(header, "; filament used [g] = {}", num(stats.filament_g, 2));
+    let _ = writeln!(header, "; total layers = {total_layers}");
+    header.push('\n');
+
+    let mut footer = String::new();
+    let _ = writeln!(footer, "\n; filament used [mm] = {}", num(stats.filament_mm, 2));
+    let _ = writeln!(footer, "; filament used [cm3] = {}", num(stats.filament_cm3, 2));
+    let _ = writeln!(footer, "; filament used [g] = {}", num(stats.filament_g, 2));
+    let _ = writeln!(footer, "; filament cost = {}", num(stats.cost, 2));
+    let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
+
+    warnings.extend(tpl_errors.into_inner().into_iter().map(|e| format!("szablon G-code: {e}")));
+    warnings.dedup();
+    GcodeOutput { text: header + &em.out + &footer, stats, warnings }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_format() {
+        assert_eq!(num(12.5, 3), "12.5");
+        assert_eq!(num(12.0, 3), "12");
+        assert_eq!(num(-0.0001, 3), "0");
+        assert_eq!(num(0.12345678, 5), "0.12346");
+    }
+
+    #[test]
+    fn time_format() {
+        assert_eq!(format_time(59.4), "59s");
+        assert_eq!(format_time(3725.0), "1h 2m 5s");
+    }
+}

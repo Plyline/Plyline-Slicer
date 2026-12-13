@@ -25,23 +25,34 @@ profiles/     presety systemowe (drukarki, filamenty, procesy)
 
 ## Uruchomienie
 
-```sh
+Polecenia działają w PowerShell, cmd i bash. W Windows PowerShell 5.1 nie ma `&&`: każde polecenie wpisz w osobnej linii albo rozdziel je znakiem `;`.
+
+```powershell
 # testy rdzenia
 cargo test --workspace
 
-# CLI
+# CLI (binarka `slicer-cli`, pakiet `cli`)
 cargo run -p cli -- presets list
 cargo run -p cli -- presets validate
 cargo run -p cli -- presets compatible --printer prusa.mk4s.0.4
-cargo run -p cli -- config --printer creality.k1.0.4 --filament generic.filament.petg \
-    --process generic.process.0.20.0.4 --set layer_height=0.24
+cargo run -p cli -- config --printer creality.k1.0.4 --filament generic.filament.petg --process generic.process.0.20.0.4 --set layer_height=0.24
 cargo run -p cli -- mesh model.stl
 
-# aplikacja desktopowa (tryb deweloperski)
+# cięcie STL do G-code (model ustawiany na środku stołu)
+cargo run --release -p cli -- slice model.stl --printer prusa.mk4s.0.4 --filament generic.filament.pla --process generic.process.0.20.0.4 -o model.gcode
+cargo run --release -p cli -- slice model.stl --printer creality.k1.0.4 --filament generic.filament.petg --process generic.process.0.20.0.4 --set sparse_infill_density=20 --set brim_type=outer
+
+# aplikacja desktopowa, tryb deweloperski (wymaga Node.js)
 cd app
 npm install
 npx tauri dev
+
+# aplikacja desktopowa, wydanie: exe w target\release\slicer-app.exe (bez instalatora)
+cd app
+npx tauri build --no-bundle
 ```
+
+Pakiet nazywa się `slicer-app`, a nie `slicer`, bo `slicer` to crate silnika cięcia. Samo `cargo run` nie zadziała, bo workspace ma dwie binarki. Aplikację uruchamiaj przez `npx tauri dev` albo `npx tauri build`, które budują też frontend. `cargo run --bin slicer-app` w trybie debug oczekuje działającego serwera Vite.
 
 W trybie deweloperskim aplikacja czyta presety bezpośrednio z `profiles/`. Presety użytkownika zapisuje w katalogu danych aplikacji (`%APPDATA%\dev.slicer.app\profiles` na Windows).
 

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Parametry geometryczne cięcia odczytane z rozwiązanej konfiguracji.
+//! (Prędkości, temperatury i chłodzenie czyta generator G-code.)
+
+use config::ResolvedConfig;
+use std::f64::consts::PI;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WallSequence {
+    InnerOuter,
+    OuterInner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seam {
+    Aligned,
+    Nearest,
+    Rear,
+    Random,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SparsePattern {
+    Lines,
+    Grid,
+    Concentric,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolidPattern {
+    Lines,
+    Concentric,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brim {
+    None,
+    Outer,
+    Inner,
+    Both,
+}
+
+#[derive(Debug, Clone)]
+pub struct Params {
+    pub layer_height: f64,
+    pub first_layer_height: f64,
+    pub first_layer_width: f64,
+    pub outer_wall_width: f64,
+    pub inner_wall_width: f64,
+    pub infill_width: f64,
+    pub top_width: f64,
+    pub wall_loops: usize,
+    pub wall_sequence: WallSequence,
+    pub top_layers: usize,
+    pub bottom_layers: usize,
+    /// 0..1
+    pub sparse_density: f64,
+    pub sparse_pattern: SparsePattern,
+    pub top_pattern: SolidPattern,
+    pub bottom_pattern: SolidPattern,
+    /// stopnie
+    pub infill_angle: f64,
+    /// 0..1 szerokości linii
+    pub infill_overlap: f64,
+    pub seam: Seam,
+    pub resolution: f64,
+    pub elephant_foot: f64,
+    pub skirt_loops: usize,
+    pub skirt_distance: f64,
+    pub brim: Brim,
+    pub brim_width: f64,
+    pub bed_x: f64,
+    pub bed_y: f64,
+    pub bed_center_origin: bool,
+    pub bed_circle: bool,
+    pub max_height: f64,
+    /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
+    pub unsupported: Vec<String>,
+}
+
+/// Odstęp osi sąsiednich linii o szerokości `w` i wysokości `h`
+/// (model przekroju „prostokąt z półokrągłymi bokami”, jak w Slic3r).
+pub fn spacing(w: f64, h: f64) -> f64 {
+    w - h * (1.0 - PI / 4.0)
+}
+
+fn num(cfg: &ResolvedConfig, key: &str) -> f64 {
+    cfg.f64(key).unwrap_or(0.0)
+}
+
+fn text(cfg: &ResolvedConfig, key: &str) -> String {
+    cfg.get_for(key, 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn flag(cfg: &ResolvedConfig, key: &str) -> bool {
+    cfg.get_for(key, 0).and_then(|r| r.value.as_bool()).unwrap_or(false)
+}
+
+impl Params {
+    pub fn from_config(cfg: &ResolvedConfig) -> Params {
+        let mut unsupported = Vec::new();
+        let sparse_pattern = match text(cfg, "sparse_infill_pattern").as_str() {
+            "lines" | "rectilinear" => SparsePattern::Lines,
+            "concentric" => SparsePattern::Concentric,
+            "grid" => SparsePattern::Grid,
+            other => {
+                unsupported.push(format!("wzór wypełnienia `{other}` (użyto `grid`)"));
+                SparsePattern::Grid
+            }
+        };
+        let solid = |key: &str| match text(cfg, key).as_str() {
+            "concentric" => SolidPattern::Concentric,
+            _ => SolidPattern::Lines,
+        };
+        let seam = match text(cfg, "seam_position").as_str() {
+            "nearest" => Seam::Nearest,
+            "rear" => Seam::Rear,
+            "random" => Seam::Random,
+            _ => Seam::Aligned,
+        };
+        let wall_sequence = match text(cfg, "wall_sequence").as_str() {
+            "outer_inner" => WallSequence::OuterInner,
+            "inner_outer" => WallSequence::InnerOuter,
+            other => {
+                unsupported.push(format!("kolejność ścian `{other}` (użyto `inner_outer`)"));
+                WallSequence::InnerOuter
+            }
+        };
+        let brim = match text(cfg, "brim_type").as_str() {
+            "outer" => Brim::Outer,
+            "inner" => Brim::Inner,
+            "both" => Brim::Both,
+            _ => Brim::None,
+        };
+        if flag(cfg, "enable_support") {
+            unsupported.push("podpory (planowane w fazie 3)".into());
+        }
+        if flag(cfg, "spiral_mode") {
+            unsupported.push("tryb wazy (spirala)".into());
+        }
+        if text(cfg, "ironing_type") != "none" {
+            unsupported.push("prasowanie".into());
+        }
+        if cfg.extruders > 1 {
+            unsupported.push("wiele ekstruderów (drukowane tylko pierwszym)".into());
+        }
+        if text(cfg, "print_sequence") == "by_object" {
+            unsupported.push("druk obiekt po obiekcie".into());
+        }
+
+        Params {
+            layer_height: num(cfg, "layer_height"),
+            first_layer_height: num(cfg, "initial_layer_height"),
+            first_layer_width: num(cfg, "initial_layer_line_width"),
+            outer_wall_width: num(cfg, "outer_wall_line_width"),
+            inner_wall_width: num(cfg, "inner_wall_line_width"),
+            infill_width: num(cfg, "infill_line_width"),
+            top_width: num(cfg, "top_surface_line_width"),
+            wall_loops: num(cfg, "wall_loops").max(0.0) as usize,
+            wall_sequence,
+            top_layers: num(cfg, "top_shell_layers").max(0.0) as usize,
+            bottom_layers: num(cfg, "bottom_shell_layers").max(0.0) as usize,
+            sparse_density: (num(cfg, "sparse_infill_density") / 100.0).clamp(0.0, 1.0),
+            sparse_pattern,
+            top_pattern: solid("top_surface_pattern"),
+            bottom_pattern: solid("bottom_surface_pattern"),
+            infill_angle: num(cfg, "infill_direction"),
+            infill_overlap: (num(cfg, "infill_wall_overlap") / 100.0).clamp(0.0, 1.0),
+            seam,
+            resolution: num(cfg, "resolution"),
+            elephant_foot: num(cfg, "elephant_foot_compensation"),
+            skirt_loops: num(cfg, "skirt_loops").max(0.0) as usize,
+            skirt_distance: num(cfg, "skirt_distance"),
+            brim,
+            brim_width: num(cfg, "brim_width"),
+            bed_x: num(cfg, "bed_size_x"),
+            bed_y: num(cfg, "bed_size_y"),
+            bed_center_origin: text(cfg, "bed_origin") == "center",
+            bed_circle: text(cfg, "bed_shape") == "circle",
+            max_height: num(cfg, "max_print_height"),
+            unsupported,
+        }
+    }
+}
