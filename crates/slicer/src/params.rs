@@ -9,6 +9,8 @@ use std::f64::consts::PI;
 pub enum WallSequence {
     InnerOuter,
     OuterInner,
+    /// Od trzeciego obwodu do środka, potem zewnętrzny, na końcu drugi (Orca: inner/outer/inner).
+    InnerOuterInner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,29 @@ pub enum SparsePattern {
     Lines,
     Grid,
     Concentric,
+    Cubic,
+    Gyroid,
+    Honeycomb,
+    /// Uproszczony lightning: wypełnienie tylko pod górnymi powierzchniami, zbiegające do ścian pod 45°.
+    Lightning,
+}
+
+/// Prasowanie górnych powierzchni.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ironing {
+    /// Wszystkie górne powierzchnie.
+    Top,
+    /// Tylko powierzchnie, nad którymi nie ma już nic (najwyższe).
+    Topmost,
+    /// Wszystkie pełne powierzchnie (także wewnętrzne).
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IroningParams {
+    pub kind: Ironing,
+    /// Odstęp linii prasowania [mm].
+    pub spacing: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +102,9 @@ pub struct Params {
     pub support: Option<SupportParams>,
     /// Warstwy cegiełkowe: na nieparzystych warstwach o jeden obwód mniej, szerszy.
     pub brick_layers: bool,
+    /// Tryb wazy: nad warstwami dolnymi tylko jeden obwód zewnętrzny drukowany spiralnie.
+    pub spiral: bool,
+    pub ironing: Option<IroningParams>,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
 }
@@ -136,6 +164,10 @@ impl Params {
             "lines" | "rectilinear" => SparsePattern::Lines,
             "concentric" => SparsePattern::Concentric,
             "grid" => SparsePattern::Grid,
+            "cubic" => SparsePattern::Cubic,
+            "gyroid" => SparsePattern::Gyroid,
+            "honeycomb" => SparsePattern::Honeycomb,
+            "lightning" => SparsePattern::Lightning,
             other => {
                 unsupported.push(format!("wzór wypełnienia `{other}` (użyto `grid`)"));
                 SparsePattern::Grid
@@ -154,6 +186,7 @@ impl Params {
         let wall_sequence = match text(cfg, "wall_sequence").as_str() {
             "outer_inner" => WallSequence::OuterInner,
             "inner_outer" => WallSequence::InnerOuter,
+            "inner_outer_inner" => WallSequence::InnerOuterInner,
             other => {
                 unsupported.push(format!("kolejność ścian `{other}` (użyto `inner_outer`)"));
                 WallSequence::InnerOuter
@@ -183,12 +216,13 @@ impl Params {
                 diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
             }),
         });
-        if flag(cfg, "spiral_mode") {
-            unsupported.push("tryb wazy (spirala)".into());
+        let ironing = match text(cfg, "ironing_type").as_str() {
+            "top" => Some(Ironing::Top),
+            "topmost" => Some(Ironing::Topmost),
+            "all" => Some(Ironing::All),
+            _ => None,
         }
-        if text(cfg, "ironing_type") != "none" {
-            unsupported.push("prasowanie".into());
-        }
+        .map(|kind| IroningParams { kind, spacing: num(cfg, "ironing_spacing").max(0.02) });
         if cfg.extruders > 1 {
             unsupported.push("wiele ekstruderów (drukowane tylko pierwszym)".into());
         }
@@ -228,6 +262,8 @@ impl Params {
             max_height: num(cfg, "max_print_height"),
             support,
             brick_layers: flag(cfg, "brick_layers"),
+            spiral: flag(cfg, "spiral_mode"),
+            ironing,
             unsupported,
         }
     }

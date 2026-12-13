@@ -280,19 +280,104 @@ function adhesion(): string {
 
 /** Wzory wypełnienia. */
 function infill(): string {
+  const S = 100;
+  let id = 0;
+  const box = (x: number, y: number, label: string, body: string) => {
+    id++;
+    return `<g><clipPath id="ic${id}"><rect x="${x}" y="${y}" width="${S}" height="${S}" rx="4"/></clipPath>${rect(x, y, S, S, C.bg, `stroke="${C.outer}" stroke-width="4" rx="4"`)}<g clip-path="url(#ic${id})">${body}</g>${text(x + S / 2, y + S + 18, label, { weight: 600 })}</g>`;
+  };
+  const sw = 'stroke-width="2.6"';
+  const family = (x: number, y: number, deg: number, gap: number, off = 0) => {
+    let r = "";
+    const a = (deg * Math.PI) / 180;
+    const [dx, dy] = [Math.cos(a), Math.sin(a)];
+    const [nx, ny] = [-dy, dx];
+    const cx = x + S / 2, cy = y + S / 2;
+    for (let k = -100 + off; k <= 100; k += gap) {
+      const px = cx + nx * k, py = cy + ny * k;
+      r += line(px - dx * 120, py - dy * 120, px + dx * 120, py + dy * 120, C.sparse, sw);
+    }
+    return r;
+  };
+  const row1 = 14, row2 = 152;
   let s = "";
-  const box = (x: number, label: string, body: string) =>
-    `<g><clipPath id="c${x}"><rect x="${x}" y="20" width="120" height="120" rx="4"/></clipPath>${rect(x, 20, 120, 120, C.bg, `stroke="${C.outer}" stroke-width="4" rx="4"`)}<g clip-path="url(#c${x})">${body}</g>${text(x + 60, 162, label, { weight: 600 })}</g>`;
-  let grid = "",
-    lines = "",
-    conc = "";
-  for (let k = -120; k < 240; k += 18) {
-    grid += line(20 + k, 20, 20 + k + 120, 140, C.sparse, 'stroke-width="3"') + line(20 + k, 140, 20 + k + 120, 20, C.sparse, 'stroke-width="3"');
-    lines += line(170 + k, 20, 170 + k + 120, 140, C.sparse, 'stroke-width="3"');
+  s += box(14, row1, "grid", family(14, row1, 45, 16) + family(14, row1, -45, 16));
+  s += box(134, row1, "lines", family(134, row1, 45, 11));
+  s += box(254, row1, "cubic", family(254, row1, 0, 22, 4) + family(254, row1, 60, 22, 12) + family(254, row1, 120, 22, 18));
+  let conc = "";
+  for (let r = 0; r < 5; r++) conc += rect(374 + 8 + r * 10, row1 + 8 + r * 10, S - 16 - r * 20, S - 16 - r * 20, "none", `stroke="${C.sparse}" ${sw} rx="3"`);
+  s += box(374, row1, "concentric", conc);
+  // gyroid: faliste linie, co druga w przeciwfazie
+  let gy = "";
+  for (let k = 0; k < 9; k++) {
+    let d = "";
+    for (let i = 0; i <= 40; i++) {
+      const xx = 14 + (i / 40) * S;
+      const yy = row2 + 6 + k * 12 + Math.sin((i / 40) * Math.PI * 4 + (k % 2) * Math.PI) * 4.5;
+      d += `${i ? "L" : "M"}${f(xx)} ${f(yy)}`;
+    }
+    gy += path(d, C.sparse, 2.6);
   }
-  for (let r = 0; r < 6; r++) conc += rect(330 + r * 10, 30 + r * 10, 100 - r * 20, 100 - r * 20, "none", `stroke="${C.sparse}" stroke-width="3" rx="3"`);
-  s += box(20, "grid", grid) + box(170, "lines", lines) + box(320, "concentric", conc);
-  return svg(460, 172, s);
+  s += box(14, row2, "gyroid", gy);
+  // honeycomb
+  let hc = "";
+  const a = 11, w = Math.sqrt(3) * a;
+  for (let j = -1; j < 8; j++)
+    for (let i = -1; i < 7; i++) {
+      const cx = 134 + i * w + (j % 2 ? w / 2 : 0), cy = row2 + j * 1.5 * a;
+      let d = "";
+      for (let k = 0; k < 6; k++) {
+        const ang = Math.PI / 6 + (k * Math.PI) / 3;
+        d += `${k ? "L" : "M"}${f(cx + a * Math.cos(ang))} ${f(cy + a * Math.sin(ang))}`;
+      }
+      hc += path(d + "Z", C.sparse, 2.2);
+    }
+  s += box(134, row2, "honeycomb", hc);
+  // lightning: przekrój z boku – gałęzie od górnej powierzchni do ścian
+  let lt = rect(254, row2, S, 12, C.top);
+  for (const x0 of [270, 290, 304, 318, 338]) lt += path(`M${x0} ${row2 + 12} Q ${x0 < 304 ? 262 : 346} ${row2 + 50} ${x0 < 304 ? 258 : 350} ${row2 + 90}`, C.sparse, 2.4);
+  lt += text(304, row2 + 64, "pusto", { color: C.muted, size: 10 });
+  s += box(254, row2, "lightning (z boku)", lt);
+  // prasowanie w miniaturze
+  let ir = rect(374, row2 + 60, S, 14, C.top);
+  for (let i = 0; i < 25; i++) ir += line(378 + i * 3.8, row2 + 56, 378 + i * 3.8, row2 + 60, "#ff9a9a", 'stroke-width="1"');
+  ir += nozzle(430, row2 + 55, 0.9);
+  s += box(374, row2, "prasowanie", ir);
+  return svg(490, 290, s);
+}
+
+/** Prasowanie. */
+function ironing(): string {
+  let s = arrowDef("a6", C.text) + rect(0, 170, 460, 6, C.bed);
+  for (let r = 0; r < 4; r++) s += rect(40, 150 - r * 16, 380, 15, r === 3 ? C.top : C.model, 'rx="6"');
+  // chropowata vs gładka powierzchnia
+  let rough = "";
+  for (let i = 0; i < 20; i++) rough += `<circle cx="${50 + i * 9}" cy="102" r="3" fill="${C.top}"/>`;
+  s += rough;
+  s += rect(232, 99, 188, 4, "#ff9a9a", 'rx="2"');
+  s += nozzle(232, 98);
+  s += path("M262 70 H330", C.text, 1.5, 'marker-end="url(#a6)"');
+  s += text(140, 60, "po druku: grzbiety linii", { size: 11, color: C.top });
+  s += text(340, 60, "prasowanie: 10–20% przepływu,", { size: 11, color: "#ff9a9a" });
+  s += text(340, 74, "linie co 0,1 mm – gładko", { size: 11, color: "#ff9a9a" });
+  return svg(460, 190, s);
+}
+
+/** Tryb wazy. */
+function vase(): string {
+  let s = rect(0, 196, 300, 6, C.bed);
+  s += rect(90, 184, 120, 12, C.solid, 'rx="4"');
+  let d = "";
+  for (let i = 0; i <= 300; i++) {
+    const t = i / 300;
+    const ang = t * Math.PI * 2 * 9;
+    const y = 182 - t * 150;
+    const r = 60 - 14 * Math.sin(t * Math.PI);
+    d += `${i ? "L" : "M"}${f(150 + r * Math.cos(ang))} ${f(y + 8 * Math.sin(ang))}`;
+  }
+  s += path(d, C.outer, 2);
+  s += text(150, 22, "jedna ciągła spirala, Z rośnie w trakcie okrążenia", { size: 11 });
+  return svg(300, 210, s);
 }
 
 /** Etykiety obiektów i KAMP. */
@@ -361,6 +446,8 @@ export const IMAGES: Record<string, { svg: () => string; caption: string }> = {
   kamp: { svg: kamp, caption: "Etykiety obiektów, adaptacyjna siatka (KAMP) i Smart Park" },
   wall_order: { svg: wallOrder, caption: "Kolejność drukowania obwodów" },
   bridge: { svg: bridge, caption: "Most" },
+  ironing: { svg: ironing, caption: "Prasowanie górnej powierzchni" },
+  vase: { svg: vase, caption: "Tryb wazy (spirala)" },
 };
 
 /** Ilustracja wyświetlana przy opisie ustawienia. */
@@ -394,6 +481,11 @@ export const SETTING_IMAGE: Record<string, string> = {
   brim_width: "adhesion",
   label_objects: "kamp",
   bridge_speed: "bridge",
+  ironing_type: "ironing",
+  ironing_flow: "ironing",
+  ironing_spacing: "ironing",
+  ironing_speed: "ironing",
+  spiral_mode: "vase",
   bridge_flow: "bridge",
   overhang_fan_speed: "bridge",
 };

@@ -207,3 +207,106 @@ fn marlin_labels_with_m486_and_prusa_qoi_thumbnails() {
     assert!(g.contains("M486 T1") && g.contains("M486 S0 A\"A\"") && g.contains("M486 S-1"));
     assert!(!g.contains("EXCLUDE_OBJECT"));
 }
+
+/// Każdy wzór rzadkiego wypełnienia daje ścieżki i rozsądną ilość materiału względem siatki.
+#[test]
+fn all_sparse_patterns_print() {
+    let mesh = cube(30.0, (100.0, 100.0));
+    let fil = |pattern: &str| {
+        let cfg = config(
+            "creality.k1.0.4",
+            &[("sparse_infill_pattern", serde_json::json!(pattern)), ("sparse_infill_density", serde_json::json!(20))],
+        );
+        let result = slicer::slice(&mesh, &cfg).unwrap();
+        assert!(!result.warnings.iter().any(|w| w.contains("nieobsługiwane")), "{pattern}: {:?}", result.warnings);
+        let sparse: f64 = result.layers[40]
+            .paths
+            .iter()
+            .filter(|p| p.role == slicer::Role::SparseInfill)
+            .map(|p| p.length_mm())
+            .sum();
+        (sparse, gcode::generate(&result, &cfg, &job()).stats.filament_mm)
+    };
+    let (grid, grid_total) = fil("grid");
+    for pattern in ["lines", "cubic", "gyroid", "honeycomb"] {
+        let (len, _) = fil(pattern);
+        // Ta sama gęstość ⇒ podobna długość linii na warstwie (±35%).
+        assert!((len / grid - 1.0).abs() < 0.35, "{pattern}: {len:.0} mm vs grid {grid:.0} mm");
+    }
+    // Lightning: kostka ma górę tylko na szczycie – w środku wysokości prawie nic, całość mniej niż grid.
+    let (mid, total) = fil("lightning");
+    assert!(mid < grid * 0.5, "lightning w połowie wysokości: {mid:.0} mm");
+    assert!(total < grid_total * 0.9);
+}
+
+#[test]
+fn ironing_adds_low_flow_pass_on_top() {
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg = config("creality.k1.0.4", &[("ironing_type", serde_json::json!("topmost"))]);
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let top = result.layers.last().unwrap();
+    let last_role = top.paths.last().unwrap().role;
+    assert_eq!(last_role, slicer::Role::Ironing, "prasowanie na końcu warstwy");
+    // Tylko najwyższa warstwa.
+    assert!(
+        result.layers[..result.layers.len() - 1]
+            .iter()
+            .all(|l| l.paths.iter().all(|p| p.role != slicer::Role::Ironing))
+    );
+    let g = gcode::generate(&result, &cfg, &job()).text;
+    assert!(g.contains(";TYPE:Ironing"));
+}
+
+#[test]
+fn spiral_vase_ramps_z_continuously() {
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg = config("creality.k1.0.4", &[("spiral_mode", serde_json::json!(true))]);
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let bottom = cfg.f64("bottom_shell_layers").unwrap() as usize;
+    let l = &result.layers[50];
+    assert!(l.spiral);
+    assert_eq!(l.paths.len(), 1, "jeden obwód");
+    assert_eq!(l.paths[0].role, slicer::Role::OuterWall);
+    assert!(!result.layers[bottom - 1].spiral);
+    let g = gcode::generate(&result, &cfg, &job()).text;
+    // Na warstwach spiralnych: ekstruzja z Z, Z niemalejące, brak retrakcji.
+    let body = &g[g.find(";Z:5").unwrap()..g.find(";Z:15").unwrap()];
+    let mut last_z = 0.0;
+    let mut zs = 0;
+    for line in body.lines().filter(|l| l.starts_with("G1 ") && l.contains(" E")) {
+        if let Some(z) = line.split(' ').find_map(|w| w.strip_prefix('Z')) {
+            let z: f64 = z.parse().unwrap();
+            assert!(z + 1e-9 >= last_z, "Z maleje: {line}");
+            last_z = z;
+            zs += 1;
+        }
+    }
+    assert!(zs > 100);
+    assert!(!body.lines().any(|l| l.starts_with("G1 E-")), "retrakcja w trybie wazy");
+}
+
+#[test]
+fn inner_outer_inner_order() {
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[("wall_sequence", serde_json::json!("inner_outer_inner")), ("wall_loops", serde_json::json!(3))],
+    );
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let roles: Vec<slicer::Role> = result.layers[20].paths.iter().take(3).map(|p| p.role).collect();
+    use slicer::Role::*;
+    assert_eq!(roles, [InnerWall, OuterWall, InnerWall]);
+    // Pierwszy obwód (trzeci od zewnątrz) leży głębiej niż ostatni (drugi).
+    let area = |p: &slicer::ExtrusionPath| {
+        let pts = &p.points;
+        (0..pts.len())
+            .map(|i| {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                (a.x as f64 * b.y as f64 - b.x as f64 * a.y as f64) / 2.0
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    let ps = &result.layers[20].paths;
+    assert!(area(&ps[0]) < area(&ps[2]));
+}

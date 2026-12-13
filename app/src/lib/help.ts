@@ -246,22 +246,27 @@ export const SETTING_HELP: Record<string, string> = {
   // Ściany
   wall_loops: "Liczba obwodów (ścian) wokół każdej warstwy. Więcej obwodów = mocniejszy wydruk. Typowo 2–4.",
   wall_sequence:
-    "Kolejność drukowania obwodów: **inner_outer** – od środka (lepsza powierzchnia, nawisy podparte), **outer_inner** – od zewnątrz (dokładniejsze wymiary). **inner_outer_inner** nie jest jeszcze obsługiwane.",
+    "Kolejność drukowania obwodów: **inner_outer** – od środka (lepsza powierzchnia, nawisy podparte), **outer_inner** – od zewnątrz (dokładniejsze wymiary), **inner_outer_inner** – najpierw obwody od trzeciego w głąb, potem zewnętrzny, na końcu drugi: zewnętrzny ma oparcie, a nie jest wypychany przez sąsiedni (dokładne wymiary i dobra powierzchnia; od 3 obwodów).",
   top_shell_layers: "Liczba pełnych warstw pod górną powierzchnią. Za mało = prześwitujące wypełnienie.",
   bottom_shell_layers: "Liczba pełnych warstw od dołu.",
-  spiral_mode: "Tryb wazy: jedna ciągła spiralna ściana bez szwu. Jeszcze nieobsługiwany.",
+  spiral_mode:
+    "Tryb wazy: po warstwach dolnych ([[bottom_shell_layers]]) drukowany jest tylko jeden obwód zewnętrzny, a dysza wznosi się płynnie w trakcie każdego okrążenia – jedna ciągła spirala bez szwu, retrakcji i przeskoków między warstwami. Bez wypełnienia i górnej powierzchni. Model powinien mieć jeden obrys na każdej wysokości (wazon, doniczka, klosz).",
   brick_layers:
     "Na co drugiej warstwie o jeden obwód mniej, za to szerszy (np. 3 × 0,45 ↔ 2 × 0,65 mm), więc styki obwodów wypadają naprzemiennie jak cegły w murze. Ściany są mocniejsze i trudniej je rozwarstwić. Patrz [[#brick]].",
 
   // Wypełnienie
   sparse_infill_density: "Gęstość wypełnienia wnętrza. 10–20% dla modeli dekoracyjnych, 30–50% dla części użytkowych.",
   sparse_infill_pattern:
-    "Wzór wypełnienia: **grid** – kratka (szybka, mocna), **lines** / **rectilinear** – linie (najszybsze), **concentric** – pętle równoległe do ścian. Wzory gyroid, honeycomb, cubic i lightning nie są jeszcze obsługiwane (zastępuje je grid).",
+    "Wzór wypełnienia:\n\n- **grid** – kratka, szybka i mocna;\n- **lines** / **rectilinear** – linie, najszybsze, najsłabsze w poprzek;\n- **cubic** – trzy kierunki przesuwane z wysokością: w przestrzeni sześciany stojące na wierzchołku, wytrzymałość podobna we wszystkich kierunkach, bez krzyżowania linii w jednej warstwie;\n- **gyroid** – falista powierzchnia minimalna: izotropowy, dobrze znosi obciążenia z każdej strony, dobry do TPU;\n- **honeycomb** – plaster miodu: bardzo sztywny, wolniejszy;\n- **lightning** – tylko tam, gdzie podpiera górne powierzchnie, zbiegając do ścian pod kątem 45° – najmniej materiału i czasu, dla modeli dekoracyjnych;\n- **concentric** – pętle równoległe do ścian.",
   top_surface_pattern: "Wzór górnej powierzchni. **monotonic** daje równą, jednolicie błyszczącą powierzchnię; **concentric** – pętle wzdłuż krawędzi.",
   bottom_surface_pattern: "Wzór dolnej powierzchni (pierwsza warstwa).",
   infill_direction: "Kąt linii wypełnienia względem osi X.",
   infill_wall_overlap: "Jak bardzo wypełnienie zachodzi na wewnętrzny obwód (w % szerokości linii) – lepsze połączenie.",
-  ironing_type: "Prasowanie górnych powierzchni gorącą dyszą. Jeszcze nieobsługiwane.",
+  ironing_type:
+    "Prasowanie: po wydrukowaniu górnej powierzchni dysza przejeżdża po niej drugi raz gęstymi liniami z bardzo małym przepływem i wygładza ją. **top** – wszystkie górne powierzchnie, **topmost** – tylko najwyższe (nad którymi nie ma już nic), **all** – wszystkie pełne powierzchnie. Wydłuża druk.",
+  ironing_flow: "Ile materiału podawać przy prasowaniu, w % zwykłego przepływu. 10–20%: za mało zostawia rowki, za dużo – nadlewki.",
+  ironing_spacing: "Odstęp linii prasowania. Mniejszy = gładsza powierzchnia i dłuższe prasowanie. Typowo 0,1 mm.",
+  ironing_speed: "Prędkość prasowania.",
 
   // Prędkości
   outer_wall_speed: "Prędkość zewnętrznego obwodu. Wolniej = ładniejsza powierzchnia.",

@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Wypełnienie lightning: w każdej warstwie płaskie drzewo linii, które podpiera
+//! pełne powierzchnie warstw wyżej i kończy się na ścianach. Idąc w dół, końce gałęzi
+//! skracają się o wysokość warstwy (nachylenie 45°), więc każda linia leży na linii
+//! pod nią, a pod dużymi płaskimi górami zostaje tylko rzadka sieć gałęzi.
+
+use crate::regions::IslandSurfaces;
+use crate::slice::LayerSpec;
+use core_geom::clip;
+use core_geom::{ExPolygon, Point, Polyline, scaled};
+
+#[derive(Debug, Clone, Copy)]
+struct Node {
+    pos: Point,
+    /// Rodzic w drzewie; `None` = węzeł przy ścianie (korzeń).
+    parent: Option<usize>,
+    alive: bool,
+}
+
+fn dist(a: Point, b: Point) -> f64 {
+    ((a.x - b.x) as f64).hypot((a.y - b.y) as f64)
+}
+
+/// Najbliższy punkt na brzegu regionu.
+fn nearest_boundary(region: &[ExPolygon], p: Point) -> Option<(Point, f64)> {
+    let mut best: Option<(Point, f64)> = None;
+    for ex in region {
+        for poly in std::iter::once(&ex.contour).chain(&ex.holes) {
+            let pts = &poly.points;
+            for i in 0..pts.len() {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                let (abx, aby) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+                let len2 = abx * abx + aby * aby;
+                let t = if len2 > 0.0 {
+                    (((p.x - a.x) as f64 * abx + (p.y - a.y) as f64 * aby) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let q = Point::new(a.x + (abx * t) as i64, a.y + (aby * t) as i64);
+                let d = dist(p, q);
+                if best.is_none_or(|b| d < b.1) {
+                    best = Some((q, d));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Odległość punktu od odcinka.
+fn seg_dist(p: Point, a: Point, b: Point) -> f64 {
+    let (abx, aby) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let len2 = abx * abx + aby * aby;
+    let t =
+        if len2 > 0.0 { (((p.x - a.x) as f64 * abx + (p.y - a.y) as f64 * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    ((p.x - a.x) as f64 - abx * t).hypot((p.y - a.y) as f64 - aby * t)
+}
+
+/// Rzut punktu na odcinek.
+fn project(p: Point, a: Point, b: Point) -> Point {
+    let (abx, aby) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let len2 = abx * abx + aby * aby;
+    let t =
+        if len2 > 0.0 { (((p.x - a.x) as f64 * abx + (p.y - a.y) as f64 * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    Point::new(a.x + (abx * t) as i64, a.y + (aby * t) as i64)
+}
+
+/// Odcinek leży w regionie (sprawdzane w kilku punktach).
+fn inside(a: Point, b: Point, region: &[ExPolygon], step: f64) -> bool {
+    let n = ((dist(a, b) / step).ceil() as usize).clamp(1, 64);
+    (1..n).all(|k| {
+        let t = k as f64 / n as f64;
+        let p = Point::new(a.x + ((b.x - a.x) as f64 * t) as i64, a.y + ((b.y - a.y) as f64 * t) as i64);
+        region.iter().any(|e| e.contains(p))
+    })
+}
+
+/// Linie lightning dla każdej warstwy (przed przycięciem do wysp).
+/// `gap` – odstęp punktów podparcia [mm] (z gęstości), `width` – szerokość linii [mm].
+pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64, width: f64) -> Vec<Vec<Polyline>> {
+    let n = surfaces.len();
+    let mut out = vec![Vec::new(); n];
+    let mut nodes: Vec<Node> = Vec::new();
+    let g = scaled(gap.max(width * 2.0));
+    let step = scaled(width) as f64;
+
+    for li in (0..n).rev() {
+        let sparse: Vec<ExPolygon> =
+            clip::union(&surfaces[li].iter().flat_map(|s| s.sparse.clone()).collect::<Vec<_>>());
+        if sparse.is_empty() {
+            nodes.clear();
+            continue;
+        }
+        // 1. Przycięcie gałęzi o wysokość warstwy (od liści) i usunięcie węzłów poza regionem.
+        let prune = scaled(specs[li].height) as f64;
+        let mut children = vec![0usize; nodes.len()];
+        for nd in nodes.iter().filter(|n| n.alive) {
+            if let Some(p) = nd.parent {
+                children[p] += 1;
+            }
+        }
+        for i in 0..nodes.len() {
+            if !nodes[i].alive || children[i] > 0 {
+                continue;
+            }
+            match nodes[i].parent {
+                Some(p) => {
+                    let (a, b) = (nodes[i].pos, nodes[p].pos);
+                    let d = dist(a, b);
+                    if d <= prune {
+                        nodes[i].alive = false;
+                    } else {
+                        let t = prune / d;
+                        nodes[i].pos =
+                            Point::new(a.x + ((b.x - a.x) as f64 * t) as i64, a.y + ((b.y - a.y) as f64 * t) as i64);
+                    }
+                }
+                None => nodes[i].alive = false,
+            }
+        }
+        for i in 0..nodes.len() {
+            if nodes[i].alive && !sparse.iter().any(|e| e.contains(nodes[i].pos)) {
+                // Węzeł poza obszarem wypełnienia (ściana się przesunęła) – staje się korzeniem przy ścianie
+                // albo znika, jeśli jest liściem.
+                nodes[i].alive = nodes.iter().any(|c| c.alive && c.parent == Some(i));
+                if nodes[i].alive {
+                    nodes[i].parent = None;
+                }
+            }
+        }
+        // Dzieci martwych rodziców podłączamy do ściany.
+        for i in 0..nodes.len() {
+            if let Some(p) = nodes[i].parent
+                && !nodes[p].alive
+            {
+                nodes[i].parent = None;
+            }
+        }
+
+        // 2. Nowe punkty podparcia pod pełnymi powierzchniami warstwy wyżej.
+        if li + 1 < n {
+            let solid: Vec<ExPolygon> = surfaces[li + 1]
+                .iter()
+                .flat_map(|s| [s.solid.clone(), s.top.clone(), s.bridge.clone()].concat())
+                .collect();
+            let need = clip::intersection(&clip::union(&solid), &sparse);
+            let mut fresh: Vec<Point> = Vec::new();
+            for ex in &need {
+                let Some(bb) = core_geom::BoundingBox2::from_points(ex.contour.points.iter().copied()) else {
+                    continue;
+                };
+                let mut any = false;
+                // Globalna siatka (te same punkty na kolejnych warstwach).
+                let mut y = bb.min.y.div_euclid(g) * g + g / 2;
+                while y <= bb.max.y {
+                    let mut x = bb.min.x.div_euclid(g) * g + g / 2;
+                    while x <= bb.max.x {
+                        let p = Point::new(x, y);
+                        if ex.contains(p) {
+                            fresh.push(p);
+                            any = true;
+                        }
+                        x += g;
+                    }
+                    y += g;
+                }
+                if !any {
+                    // Mała powierzchnia: jeden punkt w środku obwiedni, jeśli leży w środku.
+                    let c = Point::new((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2);
+                    if ex.contains(c) {
+                        fresh.push(c);
+                    }
+                }
+            }
+            // Pomijamy punkty, które drzewo już podpiera (w promieniu podparcia od gałęzi).
+            let radius = g as f64 * 1.5;
+            let near = |p: Point, nodes: &[Node]| {
+                nodes.iter().any(|n| {
+                    n.alive
+                        && match n.parent {
+                            Some(q) => seg_dist(p, n.pos, nodes[q].pos) < radius,
+                            None => dist(n.pos, p) < radius,
+                        }
+                })
+            };
+            // Od najdalszych od ściany: najpierw pnie ze środka do ściany, potem bliższe punkty
+            // dołączają do nich jako gałęzie (zamiast osobnej linii do ściany dla każdego punktu).
+            let mut fresh: Vec<(Point, Point, f64)> = fresh
+                .into_iter()
+                .filter(|p| !near(*p, &nodes))
+                .filter_map(|p| nearest_boundary(&sparse, p).map(|(q, d)| (p, q, d)))
+                .collect();
+            fresh.sort_by(|a, b| b.2.total_cmp(&a.2));
+            for (p, wall, dw) in fresh {
+                if near(p, &nodes) {
+                    continue;
+                }
+                // Najbliższy punkt gałęzi (węzeł albo rzut na odcinek) bliżej niż ściana – dołącz tam.
+                let mut best: Option<(usize, Point, f64)> = None;
+                for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.alive) {
+                    let q = match n.parent {
+                        Some(par) => project(p, n.pos, nodes[par].pos),
+                        None => n.pos,
+                    };
+                    let d = dist(p, q);
+                    if d < dw && best.is_none_or(|b| d < b.2) {
+                        best = Some((i, q, d));
+                    }
+                }
+                let parent = match best {
+                    Some((i, q, _)) if inside(p, q, &sparse, step) => {
+                        if dist(q, nodes[i].pos) < step {
+                            Some(i)
+                        } else {
+                            // Rozgałęzienie w środku odcinka: nowy węzeł między `i` a jego rodzicem.
+                            nodes.push(Node { pos: q, parent: nodes[i].parent, alive: true });
+                            let k = nodes.len() - 1;
+                            nodes[i].parent = Some(k);
+                            Some(k)
+                        }
+                    }
+                    _ => {
+                        nodes.push(Node { pos: wall, parent: None, alive: true });
+                        Some(nodes.len() - 1)
+                    }
+                };
+                nodes.push(Node { pos: p, parent, alive: true });
+            }
+        }
+
+        // 3. Linie warstwy: każda gałąź od liścia do ściany (bez powtarzania odcinków).
+        let mut has_child = vec![false; nodes.len()];
+        for nd in nodes.iter().filter(|n| n.alive) {
+            if let Some(p) = nd.parent {
+                has_child[p] = true;
+            }
+        }
+        let mut used = vec![false; nodes.len()];
+        let mut lines = Vec::new();
+        for i in 0..nodes.len() {
+            if !nodes[i].alive || has_child[i] {
+                continue;
+            }
+            let mut pts = vec![nodes[i].pos];
+            let mut cur = i;
+            used[i] = true;
+            while let Some(p) = nodes[cur].parent {
+                pts.push(nodes[p].pos);
+                if used[p] {
+                    break;
+                }
+                used[p] = true;
+                cur = p;
+            }
+            if pts.len() >= 2 {
+                lines.push(Polyline::new(pts));
+            }
+        }
+        out[li] = clip::clip_polylines(&lines, &clip::offset(&sparse, scaled(width / 2.0), clip::Join::Miter));
+        nodes.retain(|_| true);
+        // Kompaktowanie co jakiś czas – martwe węzły nie są potrzebne.
+        if nodes.len() > 4096 && nodes.iter().filter(|n| !n.alive).count() * 2 > nodes.len() {
+            let mut map = vec![usize::MAX; nodes.len()];
+            let mut kept = Vec::new();
+            for (i, nd) in nodes.iter().enumerate() {
+                if nd.alive {
+                    map[i] = kept.len();
+                    kept.push(*nd);
+                }
+            }
+            for nd in &mut kept {
+                nd.parent = nd.parent.and_then(|p| (map[p] != usize::MAX).then_some(map[p]));
+            }
+            nodes = kept;
+        }
+    }
+    out
+}

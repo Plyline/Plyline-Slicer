@@ -5,6 +5,7 @@
 //! → wypełnienie → skirt i brim → kolejność ścieżek i szew.
 
 pub mod infill;
+pub mod lightning;
 pub mod params;
 pub mod plan;
 pub mod regions;
@@ -17,7 +18,7 @@ use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Vec3, scaled};
 use mesh::TriangleMesh;
-use params::{Brim, Params, SolidPattern, SparsePattern, WallSequence, spacing};
+use params::{Brim, Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
 use rayon::prelude::*;
 use regions::{IslandSurfaces, IslandWalls};
@@ -159,14 +160,21 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
     best.0
 }
 
-fn plan_island(
-    walls: &IslandWalls,
-    surf: &IslandSurfaces,
-    below: &[ExPolygon],
-    p: &Params,
+/// Dane warstwy potrzebne przy planowaniu wyspy.
+struct LayerCtx<'a> {
     li: usize,
+    z: f64,
     height: f64,
-) -> IslandPlan {
+    /// Kontury warstwy poniżej (mosty).
+    below: &'a [ExPolygon],
+    /// Rzut wszystkich warstw powyżej (prasowanie `topmost`).
+    above: &'a [ExPolygon],
+    /// Linie lightning całej warstwy.
+    lightning: &'a [core_geom::Polyline],
+}
+
+fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> IslandPlan {
+    let (li, height, below) = (ctx.li, ctx.height, ctx.below);
     let first = li == 0;
     let mut plan =
         IslandPlan { anchor: walls.island.contour.points.first().copied().unwrap_or_default(), ..Default::default() };
@@ -175,6 +183,10 @@ fn plan_island(
     let depths: Vec<usize> = match p.wall_sequence {
         WallSequence::InnerOuter => (0..walls.walls.len()).rev().collect(),
         WallSequence::OuterInner => (0..walls.walls.len()).collect(),
+        WallSequence::InnerOuterInner => {
+            let n = walls.walls.len();
+            if n >= 3 { (2..n).rev().chain([0, 1]).collect() } else { (0..n).rev().collect() }
+        }
     };
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
@@ -260,6 +272,15 @@ fn plan_island(
                     });
                 }
             }
+            SparsePattern::Lightning => {
+                // Drzewa policzone dla całej warstwy – tu tylko część w tej wyspie (do połowy linii w ścianę,
+                // żeby gałęzie były zakotwiczone).
+                let region = clip::offset(&surf.sparse, scaled(w / 2.0), Join::Miter);
+                let lines = clip::clip_polylines(ctx.lightning, &region);
+                if !lines.is_empty() {
+                    plan.free_lines.push((Role::SparseInfill, w, lines));
+                }
+            }
             SparsePattern::Concentric => {
                 plan.loops.push((
                     Role::SparseInfill,
@@ -267,6 +288,63 @@ fn plan_island(
                     infill::concentric(&surf.sparse, scaled(s / p.sparse_density)),
                 ));
             }
+            SparsePattern::Cubic => {
+                let region = inset(&surf.sparse, w);
+                let gap = 3.0 * s / p.sparse_density;
+                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
+                    plan.ordered_lines.push(LineGroup {
+                        role: Role::SparseInfill,
+                        width: w,
+                        lines,
+                        link_area: link_area.clone(),
+                        max_link_mm: (2.0 * gap).min(15.0),
+                    });
+                }
+            }
+            SparsePattern::Gyroid | SparsePattern::Honeycomb => {
+                let region = inset(&surf.sparse, w);
+                // Długość linii na pole = gęstość / odstęp: gyroid ma 2 krzywe na okres, ~1.2× dłuższe od prostej;
+                // plaster miodu o boku a: 4a / (3√3/2·a²) (pionowe ścianki podwójne).
+                let (lines, gap) = if p.sparse_pattern == SparsePattern::Gyroid {
+                    let period = 2.4 * s / p.sparse_density;
+                    (infill::gyroid(&region, period, ctx.z), period / 2.0)
+                } else {
+                    let side = 4.0 / (1.5 * 3f64.sqrt()) * s / p.sparse_density;
+                    (infill::honeycomb(&region, side, w), side)
+                };
+                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                plan.ordered_lines.push(LineGroup {
+                    role: Role::SparseInfill,
+                    width: w,
+                    lines,
+                    link_area,
+                    max_link_mm: (2.0 * gap).min(15.0),
+                });
+            }
+        }
+    }
+
+    // Prasowanie: drugi przejazd po górnej powierzchni gęstymi liniami z małym przepływem.
+    if let Some(ir) = p.ironing.filter(|_| !first) {
+        let area: Vec<ExPolygon> = match ir.kind {
+            Ironing::Top => surf.top.clone(),
+            Ironing::Topmost => clip::difference(&surf.top, ctx.above),
+            Ironing::All => clip::union(&[surf.top.clone(), surf.solid.clone(), surf.bridge.clone()].concat()),
+        };
+        // Pół linii od krawędzi – dysza nie zjeżdża z powierzchni.
+        let region = clip::offset(&area, -scaled(p.top_width / 2.0), Join::Miter);
+        if !region.is_empty() {
+            let angle = base_angle + alt + std::f64::consts::FRAC_PI_4;
+            let lines = infill::lines(&region, scaled(ir.spacing), angle, 0);
+            let link_area = clip::offset(&region, scaled(ir.spacing), Join::Miter);
+            plan.ordered_lines.push(LineGroup {
+                role: Role::Ironing,
+                width: p.top_width,
+                lines,
+                link_area,
+                max_link_mm: 2.0,
+            });
         }
     }
     plan
@@ -310,20 +388,56 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
         *first = clip::offset(first, -scaled(p.elephant_foot), Join::Miter);
     }
 
+    // Tryb wazy: nad warstwami dolnymi jeden obwód, bez wypełnienia i powłok górnych.
+    let spiral_from = if p.spiral { p.bottom_layers.max(1) } else { usize::MAX };
+    let p_spiral = Params { wall_loops: 1, brick_layers: false, ..p.clone() };
+    if p.spiral {
+        let multi = slices.iter().skip(spiral_from).filter(|s| s.len() > 1).count();
+        if multi > 0 {
+            warnings.push(format!(
+                "tryb wazy: {multi} warstw ma kilka osobnych obrysów – spirala jest ciągła tylko dla jednego"
+            ));
+        }
+    }
     let walls: Vec<Vec<IslandWalls>> = slices
         .par_iter()
         .zip(specs.par_iter())
         .enumerate()
         .map(|(li, (islands, spec))| {
             let brick = p.brick_layers && li % 2 == 1;
-            islands.iter().map(|i| regions::make_walls(i, &p, spec.height, li == 0, brick)).collect()
+            let pp = if li >= spiral_from { &p_spiral } else { &p };
+            islands.iter().map(|i| regions::make_walls(i, pp, spec.height, li == 0, brick)).collect()
         })
         .collect();
     let thin: usize = walls.iter().flatten().filter(|w| w.too_thin).count();
     if thin > 0 {
         warnings.push(format!("pominięto {thin} fragmentów węższych niż linia zewnętrznego obwodu"));
     }
-    let surfaces = regions::classify(&walls, &p);
+    let mut surfaces = regions::classify(&walls, &p);
+    for layer in surfaces.iter_mut().skip(spiral_from) {
+        for s in layer.iter_mut() {
+            *s = IslandSurfaces::default();
+        }
+    }
+    let light: Vec<Vec<core_geom::Polyline>> = if p.sparse_pattern == SparsePattern::Lightning && p.sparse_density > 0.0
+    {
+        let s = spacing(p.infill_width, p.layer_height);
+        lightning::generate(&surfaces, &specs, s / p.sparse_density, p.infill_width)
+    } else {
+        vec![Vec::new(); slices.len()]
+    };
+    // Rzut wszystkich warstw powyżej danej (prasowanie tylko najwyższych powierzchni).
+    let above: Vec<Vec<ExPolygon>> = if p.ironing.is_some_and(|i| i.kind == Ironing::Topmost) {
+        let mut acc: Vec<ExPolygon> = Vec::new();
+        let mut out = vec![Vec::new(); slices.len()];
+        for li in (0..slices.len()).rev() {
+            out[li] = acc.clone();
+            acc = clip::union(&[acc, slices[li].clone()].concat());
+        }
+        out
+    } else {
+        vec![Vec::new(); slices.len()]
+    };
 
     let supports = support::generate(&slices, &specs, &p);
     let plans: Vec<Vec<IslandPlan>> = (0..specs.len())
@@ -333,7 +447,17 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
                 .iter()
                 .zip(&surfaces[li])
                 .filter(|(w, _)| !w.too_thin)
-                .map(|(w, s)| plan_island(w, s, if li > 0 { &slices[li - 1] } else { &[] }, &p, li, specs[li].height))
+                .map(|(w, s)| {
+                    let ctx = LayerCtx {
+                        li,
+                        z: specs[li].z,
+                        height: specs[li].height,
+                        below: if li > 0 { &slices[li - 1] } else { &[] },
+                        above: &above[li],
+                        lightning: &light[li],
+                    };
+                    plan_island(w, s, if li >= spiral_from { &p_spiral } else { &p }, &ctx)
+                })
                 .collect();
             plans.extend(support::plan_layer(&supports[li], &p, li, specs[li].height));
             plans
@@ -341,7 +465,9 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
         .collect();
 
     let mut pos = Point::new(0, 0);
-    let mut seam = SeamState { mode: p.seam, previous: None, current: None, layer: 0 };
+    // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
+    let seam_mode = if p.spiral { params::Seam::Aligned } else { p.seam };
+    let mut seam = SeamState { mode: seam_mode, previous: None, current: None, layer: 0 };
     let mut layers = Vec::with_capacity(specs.len());
     for (li, (plan, spec)) in plans.into_iter().zip(&specs).enumerate() {
         let pre = if li == 0 {
@@ -357,7 +483,7 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
         if seam.current.is_some() {
             seam.previous = seam.current.take();
         }
-        layers.push(LayerToolpaths { index: li, z: spec.z, height: spec.height, paths });
+        layers.push(LayerToolpaths { index: li, z: spec.z, height: spec.height, paths, spiral: li >= spiral_from });
     }
     Ok(SliceResult { layers, warnings })
 }

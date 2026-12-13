@@ -100,6 +100,8 @@
     {"key": "infill_direction", "owner": "process", "type": "float", "unit": "°", "min": 0, "max": 360, "default": 45, "category": "process.infill", "level": "advanced", "label": {"en": "Infill direction", "pl": "Kierunek wypełnienia"}},
     {"key": "infill_wall_overlap", "owner": "process", "type": "float", "unit": "%", "min": 0, "max": 100, "default": 15, "category": "process.infill", "level": "advanced", "label": {"en": "Infill/wall overlap", "pl": "Nakładanie wypełnienia na ściany"}},
     {"key": "ironing_type", "owner": "process", "type": "enum", "values": ["none", "top", "topmost", "all"], "default": "none", "category": "process.infill", "level": "advanced", "label": {"en": "Ironing", "pl": "Prasowanie"}},
+    {"key": "ironing_flow", "owner": "process", "type": "float", "unit": "%", "min": 1, "max": 100, "default": 15, "category": "process.infill", "level": "advanced", "label": {"en": "Ironing flow", "pl": "Przepływ prasowania"}},
+    {"key": "ironing_spacing", "owner": "process", "type": "float", "unit": "mm", "min": 0.02, "max": 1, "default": 0.1, "category": "process.infill", "level": "advanced", "label": {"en": "Ironing line spacing", "pl": "Odstęp linii prasowania"}},
 
     {"key": "outer_wall_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 60, "category": "process.speed", "level": "simple", "label": {"en": "Outer wall", "pl": "Zewnętrzna ściana"}},
     {"key": "inner_wall_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 100, "category": "process.speed", "level": "simple", "label": {"en": "Inner wall", "pl": "Wewnętrzne ściany"}},
@@ -112,6 +114,7 @@
     {"key": "support_interface_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 80, "category": "process.speed", "level": "advanced", "label": {"en": "Support interface", "pl": "Interfejs podpór"}},
     {"key": "initial_layer_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 30, "category": "process.speed", "level": "simple", "label": {"en": "First layer", "pl": "Pierwsza warstwa"}},
     {"key": "travel_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 2000, "default": 200, "category": "process.speed", "level": "simple", "label": {"en": "Travel", "pl": "Ruchy jałowe"}},
+    {"key": "ironing_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 1, "max": 1000, "default": 30, "category": "process.speed", "level": "advanced", "label": {"en": "Ironing", "pl": "Prasowanie"}},
     {"key": "bridge_flow", "owner": "process", "type": "float", "min": 0.1, "max": 2, "default": 1.0, "category": "process.speed", "level": "advanced", "label": {"en": "Bridge flow ratio", "pl": "Przepływ na mostach"}},
 
     {"key": "default_acceleration", "owner": "process", "type": "float", "unit": "mm/s²", "min": 0, "max": 100000, "default": 1000, "category": "process.acceleration", "level": "advanced", "label": {"en": "Default acceleration (0 = don't set)", "pl": "Domyślne przyspieszenie (0 = nie ustawiaj)"}},

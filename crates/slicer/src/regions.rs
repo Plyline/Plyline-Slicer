@@ -227,6 +227,8 @@ pub(crate) mod tests {
             max_height: 250.0,
             support: None,
             brick_layers: false,
+            spiral: false,
+            ironing: None,
             unsupported: vec![],
         }
     }

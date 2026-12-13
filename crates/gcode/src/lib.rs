@@ -124,6 +124,8 @@ struct S {
     filament_start: String,
     filament_end: String,
     label_objects: bool,
+    /// Przepływ prasowania (ułamek zwykłego).
+    ironing_flow: f64,
 }
 
 impl S {
@@ -144,6 +146,7 @@ impl S {
             (Role::BridgeInfill, f("bridge_speed")),
             (Role::Support, f("support_speed")),
             (Role::SupportInterface, f("support_interface_speed")),
+            (Role::Ironing, f("ironing_speed")),
         ]);
         let retract_speed = f("retraction_speed");
         S {
@@ -208,6 +211,7 @@ impl S {
             filament_start: s("filament_start_gcode"),
             filament_end: s("filament_end_gcode"),
             label_objects: b("label_objects"),
+            ironing_flow: f("ironing_flow") / 100.0,
         }
     }
 
@@ -249,6 +253,8 @@ struct Emitter<'a> {
     block_roles: Vec<Option<Role>>,
     /// Prędkości ścieżek bieżącej warstwy.
     path_speeds: Vec<f64>,
+    /// Bez retrakcji i z-hopu przy przejazdach (tryb wazy).
+    no_retract: bool,
 }
 
 impl Emitter<'_> {
@@ -361,12 +367,13 @@ impl Emitter<'_> {
         if dist < 1e-4 {
             return;
         }
-        let hop = if self.st.known_xy && dist >= self.s.retract_min_travel && self.s.retract_len > 0.0 {
-            self.retract();
-            self.s.z_hop > 0.0
-        } else {
-            false
-        };
+        let hop =
+            if !self.no_retract && self.st.known_xy && dist >= self.s.retract_min_travel && self.s.retract_len > 0.0 {
+                self.retract();
+                self.s.z_hop > 0.0
+            } else {
+                false
+            };
         let z = self.st.z;
         if hop {
             self.move_z(z + self.s.z_hop);
@@ -406,6 +413,28 @@ impl Emitter<'_> {
         self.st.y = y;
     }
 
+    /// Ekstruzja z jednoczesnym ruchem w Z (tryb wazy).
+    fn extrude_to_z(&mut self, x: f64, y: f64, z: f64, mm_per_mm: f64, speed: f64) {
+        let len = ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt();
+        if len < 1e-4 {
+            return;
+        }
+        let de = len * mm_per_mm;
+        let e = self.e_word(de);
+        self.st.filament_mm += de;
+        let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), num(z, 3));
+        if (speed - self.st.f).abs() > 1e-3 {
+            let _ = write!(l, " F{}", num(speed * 60.0, 0));
+            self.st.f = speed;
+        }
+        self.line(&l);
+        let dz = z - self.st.z;
+        self.push_block(x - self.st.x, y - self.st.y, dz, de, speed, true);
+        self.st.x = x;
+        self.st.y = y;
+        self.st.z = z;
+    }
+
     /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `fan` w %.
     fn layer(
         &mut self,
@@ -426,14 +455,19 @@ impl Emitter<'_> {
         if !before.trim().is_empty() {
             self.line(before.trim_end());
         }
-        if s.retract_layer_change && self.st.known_xy {
+        let spiral = layer.spiral && self.st.z.is_finite();
+        if s.retract_layer_change && self.st.known_xy && !spiral {
             self.retract();
         }
         if !s.relative_e {
             self.line("G92 E0");
             self.st.e = 0.0;
         }
-        self.move_z(layer.z);
+        // Tryb wazy: Z rośnie płynnie w trakcie obwodu (od poprzedniej warstwy do `layer.z`).
+        let spiral_from = self.st.z;
+        if !spiral {
+            self.move_z(layer.z);
+        }
         if s.flavor == "klipper" {
             self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
         }
@@ -458,6 +492,7 @@ impl Emitter<'_> {
                 continue;
             }
             let p0 = path.first();
+            self.no_retract = spiral;
             if !self.objects.is_empty() {
                 let obj = objects::object_of(self.objects, path.role, unscaled(p0.x), unscaled(p0.y));
                 self.set_object(obj);
@@ -496,7 +531,11 @@ impl Emitter<'_> {
             if s.mvs > 0.0 {
                 speed = speed.min(s.mvs / area);
             }
-            let flow = if bridge { s.flow * s.bridge_flow } else { s.flow };
+            let flow = match path.role {
+                Role::BridgeInfill => s.flow * s.bridge_flow,
+                Role::Ironing => s.flow * s.ironing_flow,
+                _ => s.flow,
+            };
             let mm_per_mm = area / s.fil_area * flow;
             self.path_speeds.push(speed);
 
@@ -505,14 +544,31 @@ impl Emitter<'_> {
             } else {
                 Box::new(path.points.iter().skip(1))
             };
-            for p in pts {
-                self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
+            if spiral && path.role == Role::OuterWall {
+                let total = path.length_mm().max(1e-9);
+                let mut done = 0.0;
+                let (mut px, mut py) = (self.st.x, self.st.y);
+                for p in pts {
+                    let (x, y) = (unscaled(p.x), unscaled(p.y));
+                    done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
+                    (px, py) = (x, y);
+                    let z = spiral_from + (layer.z - spiral_from) * (done / total).min(1.0);
+                    self.extrude_to_z(x, y, z, mm_per_mm, speed);
+                }
+            } else {
+                for p in pts {
+                    self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
+                }
             }
             if bridge {
                 self.set_fan(layer_fan);
             }
         }
         self.set_object(None);
+        self.no_retract = false;
+        if spiral {
+            self.st.z = layer.z;
+        }
     }
 }
 
@@ -598,6 +654,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         extruding: Vec::new(),
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
+        no_retract: false,
     };
 
     // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
@@ -667,6 +724,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             extruding: Vec::new(),
             block_roles: Vec::new(),
             path_speeds: Vec::new(),
+            no_retract: false,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);

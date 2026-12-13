@@ -17,6 +17,7 @@ pub enum Role {
     BridgeInfill,
     Support,
     SupportInterface,
+    Ironing,
 }
 
 impl Role {
@@ -32,6 +33,7 @@ impl Role {
             Role::BridgeInfill => "Bridge infill",
             Role::Support => "Support material",
             Role::SupportInterface => "Support material interface",
+            Role::Ironing => "Ironing",
         }
     }
 }
@@ -74,6 +76,8 @@ pub struct LayerToolpaths {
     pub z: f64,
     pub height: f64,
     pub paths: Vec<ExtrusionPath>,
+    /// Warstwa trybu wazy: obwód drukowany z Z rosnącym od poprzedniej warstwy do `z`.
+    pub spiral: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -2,7 +2,7 @@
 //! Generatory wypełnienia.
 
 use core_geom::clip::{self, Join};
-use core_geom::{BoundingBox2, Coord, ExPolygon, Point, Polygon, Polyline, rotate};
+use core_geom::{BoundingBox2, Coord, ExPolygon, Point, Polygon, Polyline, rotate, scaled, unscaled};
 
 /// Linie równoległe pod kątem `angle` (radiany), co `spacing`, przycięte do regionu.
 /// Siatka linii jest zakotwiczona w globalnym układzie (`shift` przesuwa ją
@@ -56,6 +56,112 @@ pub fn concentric(region: &[ExPolygon], spacing: Coord) -> Vec<Polygon> {
     out
 }
 
+/// Okno regionu w mm (min x, min y, max x, max y).
+fn bounds_mm(region: &[ExPolygon]) -> Option<(f64, f64, f64, f64)> {
+    let pts = region.iter().flat_map(|e| e.contour.points.iter().chain(e.holes.iter().flat_map(|h| h.points.iter())));
+    let bb = BoundingBox2::from_points(pts.copied())?;
+    Some((unscaled(bb.min.x), unscaled(bb.min.y), unscaled(bb.max.x), unscaled(bb.max.y)))
+}
+
+fn polyline_mm(pts: impl IntoIterator<Item = (f64, f64)>) -> Polyline {
+    Polyline::new(pts.into_iter().map(|(x, y)| Point::from_mm(x, y)).collect())
+}
+
+/// Cubic: trzy rodziny linii (0°, 60°, 120° od `angle`) co `spacing`, przesuwane z wysokością `z_mm`
+/// (przekrój płaszczyzn nachylonych jak ściany sześcianu stojącego na wierzchołku).
+pub fn cubic(region: &[ExPolygon], spacing: Coord, angle: f64, z_mm: f64) -> Vec<Vec<Polyline>> {
+    let shift = scaled(z_mm / std::f64::consts::SQRT_2).rem_euclid(spacing.max(1));
+    (0..3).map(|k| lines(region, spacing, angle + k as f64 * std::f64::consts::PI / 3.0, shift)).collect()
+}
+
+/// Gyroid: przekrój powierzchni sin x·cos y + sin y·cos z + sin z·cos x = 0 na wysokości `z_mm`,
+/// o okresie `period_mm`. Krzywe są ciągłe: gdy |sin z| ≤ |cos z| liczymy y(x), w przeciwnym razie x(y).
+pub fn gyroid(region: &[ExPolygon], period_mm: f64, z_mm: f64) -> Vec<Polyline> {
+    let Some((x0, y0, x1, y1)) = bounds_mm(region) else {
+        return Vec::new();
+    };
+    if period_mm <= 0.0 {
+        return Vec::new();
+    }
+    let k = std::f64::consts::TAU / period_mm;
+    let z = z_mm * k;
+    let (sz, cz) = z.sin_cos();
+    let step = period_mm / 32.0;
+    let mut raw = Vec::new();
+    let y_of_x = sz.abs() <= cz.abs();
+    // Zakres zmiennej niezależnej (u) i zależnej (v) w mm.
+    let (u0, u1, v0, v1) = if y_of_x { (x0, x1, y0, y1) } else { (y0, y1, x0, x1) };
+    let m0 = (v0 * k / std::f64::consts::TAU).floor() as i64 - 1;
+    let m1 = (v1 * k / std::f64::consts::TAU).ceil() as i64 + 1;
+    let n = ((u1 - u0) / step).ceil() as usize + 2;
+    for branch in [1.0, -1.0] {
+        for m in m0..=m1 {
+            let mut pts = Vec::with_capacity(n);
+            for i in 0..n {
+                let u = u0 - step + i as f64 * step;
+                let a = u * k;
+                let v = if y_of_x {
+                    // sin x·cos y + cos z·sin y = −sin z·cos x  ⇒  R·cos(y − φ) = C
+                    let (sa, ca) = a.sin_cos();
+                    let (aa, bb, cc) = (sa, cz, -sz * ca);
+                    let r = aa.hypot(bb).max(1e-12);
+                    bb.atan2(aa) + branch * (cc / r).clamp(-1.0, 1.0).acos()
+                } else {
+                    // cos y·sin x + sin z·cos x = −sin y·cos z  ⇒  R·sin(x + φ) = C
+                    let (sa, ca) = a.sin_cos();
+                    let (aa, bb, cc) = (ca, sz, -sa * cz);
+                    let r = aa.hypot(bb).max(1e-12);
+                    let s = (cc / r).clamp(-1.0, 1.0).asin();
+                    let phi = bb.atan2(aa);
+                    if branch > 0.0 { s - phi } else { std::f64::consts::PI - s - phi }
+                };
+                let v = (v + m as f64 * std::f64::consts::TAU) / k;
+                pts.push(if y_of_x { (u, v) } else { (v, u) });
+            }
+            // Krzywa całkiem poza oknem – pomiń.
+            let inside = pts.iter().any(|&(x, y)| {
+                x >= x0 - period_mm && x <= x1 + period_mm && y >= y0 - period_mm && y <= y1 + period_mm
+            });
+            if inside {
+                raw.push(polyline_mm(pts));
+            }
+        }
+    }
+    clip::clip_polylines(&raw, region)
+}
+
+/// Plaster miodu (2D, ten sam na każdej warstwie – ściany komórek leżą nad sobą).
+/// Pionowe faliste linie; sąsiednie są lustrzane i dzielą pionowe ścianki, drukowane obok siebie.
+pub fn honeycomb(region: &[ExPolygon], side_mm: f64, width_mm: f64) -> Vec<Polyline> {
+    let Some((x0, y0, x1, y1)) = bounds_mm(region) else {
+        return Vec::new();
+    };
+    if side_mm <= 0.0 {
+        return Vec::new();
+    }
+    let a = side_mm;
+    let w = 3f64.sqrt() * a;
+    let half = (width_mm / 2.0).min(w / 8.0);
+    let j0 = ((y0 - a) / (1.5 * a)).floor() as i64;
+    let j1 = ((y1 + a) / (1.5 * a)).ceil() as i64;
+    let m0 = (x0 / (w / 2.0)).floor() as i64 - 1;
+    let m1 = (x1 / (w / 2.0)).ceil() as i64 + 1;
+    let mut raw = Vec::new();
+    for m in m0..=m1 {
+        let left = m as f64 * w / 2.0 + half;
+        let right = (m + 1) as f64 * w / 2.0 - half;
+        let mut pts = Vec::new();
+        for j in j0..=j1 {
+            let x = if (m + j).rem_euclid(2) == 1 { left } else { right };
+            let yc = j as f64 * 1.5 * a;
+            pts.push((x, yc - a / 2.0));
+            pts.push((x, yc + a / 2.0));
+        }
+        raw.push(polyline_mm(pts));
+    }
+    clip::clip_polylines(&raw, region)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +204,55 @@ mod tests {
     fn concentric_loops() {
         let loops = concentric(&square(10.0), scaled(1.0));
         assert_eq!(loops.len(), 5);
+    }
+
+    fn length_mm(lines: &[Polyline]) -> f64 {
+        lines.iter().map(|l| l.points.windows(2).map(|w| w[0].distance_to(w[1])).sum::<f64>()).sum::<f64>()
+            / core_geom::SCALE
+    }
+
+    #[test]
+    fn gyroid_covers_region_and_changes_with_z() {
+        let r = square(20.0);
+        let a = gyroid(&r, 6.0, 0.2);
+        let b = gyroid(&r, 6.0, 1.7);
+        assert!(!a.is_empty() && !b.is_empty());
+        // Dwie krzywe na okres, każda dłuższa od prostej: ok. 2·1.2·20/6 linii po 20 mm.
+        let len = length_mm(&a);
+        assert!(len > 2.0 * 20.0 * 20.0 / 6.0 && len < 3.5 * 20.0 * 20.0 / 6.0, "{len}");
+        assert_ne!(a, b);
+        // Wszystko w kwadracie.
+        for l in a.iter().chain(&b) {
+            for p in &l.points {
+                assert!(p.x >= -10 && p.y >= -10 && p.x <= scaled(20.0) + 10 && p.y <= scaled(20.0) + 10);
+            }
+        }
+        // Krzywe ciągłe: brak skoków dłuższych niż okres.
+        for l in &a {
+            for w in l.points.windows(2) {
+                assert!(w[0].distance_to(w[1]) / core_geom::SCALE < 3.0);
+            }
+        }
+    }
+
+    #[test]
+    fn honeycomb_has_expected_density() {
+        let r = square(30.0);
+        let a = 3.0;
+        let hc = honeycomb(&r, a, 0.45);
+        // Długość na pole ≈ 4a / (3√3/2·a²) (pionowe ścianki podwójne).
+        let expect = 4.0 * a / (1.5 * 3f64.sqrt() * a * a) * 900.0;
+        let len = length_mm(&hc);
+        assert!((len / expect - 1.0).abs() < 0.12, "{len} vs {expect}");
+    }
+
+    #[test]
+    fn cubic_shifts_with_height() {
+        let r = square(20.0);
+        let a = cubic(&r, scaled(3.0), 0.0, 0.2);
+        let b = cubic(&r, scaled(3.0), 0.0, 1.2);
+        assert_eq!(a.len(), 3);
+        assert!(a.iter().all(|f| !f.is_empty()));
+        assert_ne!(a[0], b[0]);
     }
 }
