@@ -24,7 +24,7 @@
   import type { Bed, PlateObject } from "$lib/scene";
   import { arrange, bedRect, fitsBed, freeSpot, placement } from "$lib/scene";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
-  import { buildPreview } from "$lib/preview";
+  import { buildPreview, nozzleAt } from "$lib/preview";
 
   const MODEL_EXT = ["stl", "obj", "3mf"];
   const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = [
@@ -606,6 +606,7 @@
           bind:layerHi
           bind:move
           filamentDensity={Number(value("filament_density") ?? 0)}
+          nozzle={nozzleAt(previewGeom, layerHi, move)}
         />
       {:else if !busy}
         <div class="empty">
@@ -667,9 +668,11 @@
 
 <style>
   .app {
-    display: grid;
-    grid-template-rows: auto auto 1fr;
-    height: 100vh;
+    /* Przypięte do krawędzi okna – działa też po maksymalizacji i zmianie DPI. */
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
   }
   header {
     display: flex;
@@ -742,8 +745,10 @@
     overflow-y: auto;
   }
   main {
+    flex: 1;
     display: grid;
-    grid-template-columns: 400px 1fr;
+    grid-template-columns: 400px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
   aside {
@@ -1014,7 +1019,7 @@
   .notice {
     position: absolute;
     left: 50%;
-    bottom: 60px;
+    bottom: 100px;
     transform: translateX(-50%);
     display: flex;
     gap: 10px;

@@ -48,6 +48,15 @@ function metric(mode: ColorMode, p: PreviewPath, l: PreviewLayer): number {
   }
 }
 
+export interface PathMeta {
+  x: number;
+  y: number;
+  z: number;
+  role: Role;
+  speed: number;
+  width: number;
+}
+
 export interface PreviewGeometry {
   mesh: THREE.BufferGeometry;
   travel: THREE.BufferGeometry;
@@ -58,6 +67,8 @@ export interface PreviewGeometry {
   pathEnds: number[][];
   travelStart: number[];
   travelEnd: number[];
+  /** Widoczne ścieżki każdej warstwy: koniec ścieżki (pozycja dyszy po niej) i jej parametry. */
+  paths: PathMeta[][];
   /** Zakres wartości dla legendy gradientu. */
   range: [number, number];
 }
@@ -118,11 +129,13 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
   const pathEnds: number[][] = [];
   const travelStart: number[] = [];
   const travelEnd: number[] = [];
+  const metas: PathMeta[][] = [];
 
   for (const l of layers) {
     layerStart.push(v);
     travelStart.push(tv);
     const ends: number[] = [];
+    const meta: PathMeta[] = [];
     const zt = l.z;
     const zb = l.z - l.height * 0.9;
     let last: [number, number] | null = null;
@@ -181,10 +194,12 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
       }
       if (pts.length >= 2) last = [pts[pts.length - 2], pts[pts.length - 1]];
       ends.push(v);
+      meta.push({ x: last?.[0] ?? 0, y: last?.[1] ?? 0, z: zt, role: p.role, speed: p.speed, width: p.width });
     }
     layerEnd.push(v);
     travelEnd.push(tv);
     pathEnds.push(ends);
+    metas.push(meta);
   }
 
   const mesh = new THREE.BufferGeometry();
@@ -193,5 +208,14 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
   mesh.setAttribute("color", new THREE.BufferAttribute(col, 3));
   const travel = new THREE.BufferGeometry();
   travel.setAttribute("position", new THREE.BufferAttribute(tpos, 3));
-  return { mesh, travel, layerStart, layerEnd, pathEnds, travelStart, travelEnd, range: [lo, hi] };
+  return { mesh, travel, layerStart, layerEnd, pathEnds, travelStart, travelEnd, paths: metas, range: [lo, hi] };
+}
+
+/** Pozycja dyszy po ostatniej widocznej ścieżce (warstwa `hi`, `move` ścieżek; -1 = cała warstwa). */
+export function nozzleAt(g: PreviewGeometry, hi: number, move: number): PathMeta | null {
+  const layer = g.paths[Math.max(0, Math.min(hi, g.paths.length - 1))];
+  if (!layer || layer.length === 0) return null;
+  if (move === 0) return null;
+  const k = move < 0 || move > layer.length ? layer.length - 1 : move - 1;
+  return layer[k];
 }

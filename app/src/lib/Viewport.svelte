@@ -9,6 +9,7 @@
   import type { Bed, PlateObject } from "./scene";
   import { fitsBed, placement } from "./scene";
   import type { PreviewGeometry } from "./preview";
+  import { nozzleAt } from "./preview";
 
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat";
   export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale">>;
@@ -41,6 +42,23 @@
   const meshes = new Map<number, THREE.Mesh>();
   let previewMesh: THREE.Mesh | undefined;
   let travelLines: THREE.LineSegments | undefined;
+  let nozzle: THREE.Group | undefined;
+
+  /** Model dyszy: stożek z końcówką w punkcie (0,0,0), oś w górę. */
+  function makeNozzle(): THREE.Group {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: "#c9ced6", metalness: 0.6, roughness: 0.35, emissive: "#3a3f48" });
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(1.2, 3, 24), mat);
+    tip.rotation.x = -Math.PI / 2; // wierzchołek stożka w dół
+    tip.position.z = 1.5;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 6, 6), mat);
+    body.rotation.x = Math.PI / 2;
+    body.position.z = 6;
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), new THREE.MeshBasicMaterial({ color: "#ffffff" }));
+    g.add(tip, body, dot);
+    g.renderOrder = 10;
+    return g;
+  }
 
   function css(name: string): string {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
@@ -209,7 +227,10 @@
         scene.add(previewMesh, travelLines);
       }
     }
-    if (!preview || !previewMesh || !travelLines) return;
+    if (!preview || !previewMesh || !travelLines) {
+      if (nozzle) nozzle.visible = false;
+      return;
+    }
     const n = preview.layerStart.length;
     const lo = Math.max(0, Math.min(layerLo, n - 1));
     const hi = Math.max(lo, Math.min(layerHi, n - 1));
@@ -219,6 +240,13 @@
     travelLines.geometry.setDrawRange(preview.travelStart[lo], Math.max(0, preview.travelEnd[hi] - preview.travelStart[lo]));
     previewMesh.visible = mode === "preview";
     travelLines.visible = mode === "preview" && showTravel;
+    if (!nozzle) {
+      nozzle = makeNozzle();
+      scene.add(nozzle);
+    }
+    const at = nozzleAt(preview, hi, move);
+    nozzle.visible = mode === "preview" && !!at;
+    if (at) nozzle.position.set(at.x, at.y, at.z);
   }
 
   // ---------- wskazywanie myszą ----------
@@ -294,7 +322,8 @@
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = host;
       if (!w || !h || !renderer || !camera) return;
-      renderer.setSize(w, h);
+      // Bez ustawiania stylu: płótno ma 100% rozmiaru kontenera z CSS.
+      renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     };
@@ -352,9 +381,12 @@
   .view {
     position: absolute;
     inset: 0;
+    overflow: hidden;
   }
   .view :global(canvas) {
     display: block;
+    width: 100%;
+    height: 100%;
     outline: none;
   }
 </style>

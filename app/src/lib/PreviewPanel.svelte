@@ -4,7 +4,7 @@
 <script lang="ts">
   import type { Role, SliceSummary } from "./api";
   import { ROLE_INFO, formatTime } from "./api";
-  import type { ColorMode } from "./preview";
+  import type { ColorMode, PathMeta } from "./preview";
   import { COLOR_MODES, GRADIENT } from "./preview";
 
   interface Props {
@@ -17,6 +17,8 @@
     layerHi: number;
     move: number;
     filamentDensity: number;
+    /** Pozycja dyszy i bieżąca ścieżka (null = przed pierwszą ścieżką warstwy). */
+    nozzle: PathMeta | null;
   }
   let {
     sliced,
@@ -28,6 +30,7 @@
     layerHi = $bindable(),
     move = $bindable(),
     filamentDensity,
+    nozzle,
   }: Props = $props();
 
   const n = $derived(sliced.layers.length);
@@ -133,6 +136,19 @@
     oninput={(e) => { const v = Number(e.currentTarget.value); move = v >= pathsInTop ? -1 : v; }} />
   <span>{move < 0 ? pathsInTop : move} / {pathsInTop} ścieżek · warstwa {formatTime(sliced.layers[layerHi]?.time_s ?? 0)}</span>
 </div>
+
+{#if nozzle}
+  <div class="nozzle">
+    <span class="lbl">Dysza</span>
+    <span>X <b>{nozzle.x.toFixed(2)}</b></span>
+    <span>Y <b>{nozzle.y.toFixed(2)}</b></span>
+    <span>Z <b>{nozzle.z.toFixed(2)}</b></span>
+    <span class="sep"></span>
+    <span><i style:background={ROLE_INFO[nozzle.role].color}></i>{ROLE_INFO[nozzle.role].label}</span>
+    <span>{nozzle.speed.toFixed(0)} mm/s</span>
+    <span>{nozzle.width.toFixed(2)} mm</span>
+  </div>
+{/if}
 
 <style>
   .legend {
@@ -271,6 +287,33 @@
   }
   input.v.lo {
     accent-color: #7da8d8;
+  }
+  .nozzle {
+    position: absolute;
+    left: 50%;
+    bottom: 56px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 5px 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .nozzle b {
+    font-family: var(--mono);
+    font-weight: 500;
+  }
+  .nozzle .lbl {
+    color: var(--muted);
+  }
+  .nozzle .sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line);
   }
   .hslider {
     position: absolute;
