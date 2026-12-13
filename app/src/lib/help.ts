@@ -88,6 +88,18 @@ Znak **?** przy nazwie ustawienia otwiera jego opis w tym oknie.`,
 Najważniejsze parametry: [[support_threshold_angle]] (od jakiego kąta nawis wymaga podpory), [[support_top_z_distance]] (szczelina, dzięki której podporę da się oderwać), [[support_object_xy_distance]] i [[support_on_build_plate_only]].`,
   },
   {
+    id: "modifiers",
+    title: "Modyfikatory i zakresy wysokości",
+    body: `Każdy obiekt może mieć **własne ustawienia**, inne niż reszta płyty. Zaznacz obiekt – w prawym dolnym rogu widoku pojawi się panel **Modyfikatory obiektu**.
+
+- **Ustawienia obiektu** – np. 4 obwody i 40% wypełnienia tylko dla tej części, a reszta płyty zostaje bez zmian. Dostępne są ustawienia jakości, ścian i wypełnienia ([[wall_loops]], [[sparse_infill_density]], [[sparse_infill_pattern]], [[top_shell_layers]], szerokości linii, [[ironing_type]]…).
+- **Zakresy wysokości** – ustawienia tylko od jednej do drugiej wysokości obiektu (w mm od stołu), np. gęstsze wypełnienie pod gwintem albo cieńsze warstwy ([[layer_height]]) na zaokrąglonej górze. Warstwy są wspólne dla całej płyty, więc wysokość warstwy z zakresu obowiązuje na tej wysokości dla wszystkich obiektów.
+
+Obiekt z modyfikatorami ma na liście znak ⚙. Modyfikatory zapisują się w projekcie (Ctrl+S). Ustawienia dotyczące całego wydruku – pierwsza warstwa, podpory, skirt, szew, prędkości, temperatury – są zawsze wspólne.
+
+Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część zostanie wydrukowana dwa razy – program o tym ostrzeże.`,
+  },
+  {
     id: "brick",
     title: "Warstwy cegiełkowe",
     body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.

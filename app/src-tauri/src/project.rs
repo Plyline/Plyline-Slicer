@@ -21,11 +21,31 @@ pub struct ObjectPlacement {
     pub scale: [f64; 3],
 }
 
+/// Zakres wysokości obiektu z innymi ustawieniami.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RangeSettings {
+    pub from_z: f64,
+    pub to_z: f64,
+    #[serde(default)]
+    pub changes: IndexMap<String, serde_json::Value>,
+}
+
+/// Położenie i własne ustawienia obiektu.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ObjectState {
+    #[serde(flatten)]
+    pub placement: ObjectPlacement,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub changes: IndexMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<RangeSettings>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectObject {
     pub name: String,
     #[serde(flatten)]
-    pub placement: ObjectPlacement,
+    pub state: ObjectState,
 }
 
 /// Ustawienia zapisane w projekcie.
@@ -57,7 +77,7 @@ pub struct SaveObject {
     id: u32,
     name: String,
     #[serde(flatten)]
-    placement: ObjectPlacement,
+    state: ObjectState,
     /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
     matrix: [f64; 16],
 }
@@ -69,7 +89,7 @@ fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
 
 /// Buduje archiwum projektu.
 pub fn build_project(
-    meshes: &[(String, mesh::TriangleMesh, [f64; 16], ObjectPlacement)],
+    meshes: &[(String, mesh::TriangleMesh, [f64; 16], ObjectState)],
     settings: &ProjectSettings,
 ) -> Result<Vec<u8>, String> {
     let items: Vec<mesh::threemf::BuildItem> = meshes
@@ -86,7 +106,7 @@ pub fn build_project(
         settings: settings.clone(),
         objects: meshes
             .iter()
-            .map(|(name, _, _, placement)| ProjectObject { name: name.clone(), placement: placement.clone() })
+            .map(|(name, _, _, state)| ProjectObject { name: name.clone(), state: state.clone() })
             .collect(),
     };
     let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
@@ -159,7 +179,7 @@ pub fn save_project(
             .into_iter()
             .map(|o| {
                 let m = store.meshes.get(&o.id).cloned().ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
-                Ok((o.name, m, o.matrix, o.placement))
+                Ok((o.name, m, o.matrix, o.state))
             })
             .collect::<CmdResult<Vec<_>>>()?
     };
@@ -206,13 +226,20 @@ mod tests {
         mat[15] = 1.0;
         mat[12] = 120.0;
         mat[13] = 80.0;
-        let bytes = build_project(&[("kostka".into(), cube(), mat, pl.clone())], &settings).unwrap();
+        let mut obj_changes = IndexMap::new();
+        obj_changes.insert("wall_loops".to_string(), serde_json::json!(5));
+        let state = ObjectState {
+            placement: pl.clone(),
+            changes: obj_changes,
+            ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
+        };
+        let bytes = build_project(&[("kostka".into(), cube(), mat, state.clone())], &settings).unwrap();
         let archive = mesh::threemf::read(&bytes).unwrap();
         assert!(archive.extra.contains_key("Metadata/thumbnail.png"));
         let (s, objs) = read_project(&archive).unwrap().unwrap();
         assert_eq!(s.printer, "creality.k1.0.4");
         assert_eq!(s.changes["sparse_infill_density"], serde_json::json!(35));
-        assert_eq!(objs[0].placement, pl);
+        assert_eq!(objs[0].state, state);
         assert_eq!(objs[0].name, "kostka");
         assert_eq!(archive.items[0].transform[9], 120.0);
         assert_eq!(archive.items[0].transform[8], 2.0);

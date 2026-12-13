@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Obiekty na płycie: transformacje, obrysy i automatyczne rozmieszczanie.
 import * as THREE from "three";
+import type { Changes, RangeSettings } from "./api";
 
 export interface PlateObject {
   id: number;
@@ -16,6 +17,9 @@ export interface PlateObject {
   rot: [number, number, number];
   /** Skala w osiach obiektu (1 = 100%). */
   scale: [number, number, number];
+  /** Modyfikatory: własne ustawienia obiektu i zakresy wysokości. */
+  changes?: Changes;
+  ranges?: RangeSettings[];
 }
 
 export interface Placement {

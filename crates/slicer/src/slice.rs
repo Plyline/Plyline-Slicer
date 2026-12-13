@@ -17,6 +17,17 @@ pub struct LayerSpec {
 
 /// Wysokości warstw dla obiektu o wysokości `object_height` (dół obiektu na z = 0).
 pub fn layer_specs(first_layer_height: f64, layer_height: f64, object_height: f64) -> Vec<LayerSpec> {
+    layer_specs_with(first_layer_height, layer_height, object_height, |_| None)
+}
+
+/// Jak [`layer_specs`], ale grubość kolejnej warstwy może zależeć od wysokości jej dołu
+/// (`height_at(z)`, np. zakresy wysokości z inną wysokością warstwy).
+pub fn layer_specs_with(
+    first_layer_height: f64,
+    layer_height: f64,
+    object_height: f64,
+    height_at: impl Fn(f64) -> Option<f64>,
+) -> Vec<LayerSpec> {
     let mut out = Vec::new();
     if object_height <= 0.0 || first_layer_height <= 0.0 || layer_height <= 0.0 {
         return out;
@@ -24,10 +35,14 @@ pub fn layer_specs(first_layer_height: f64, layer_height: f64, object_height: f6
     let first = first_layer_height.min(object_height);
     out.push(LayerSpec { z: first, height: first, slice_z: first / 2.0 });
     let mut z = first;
-    // Ostatnią warstwę dodajemy, jeśli co najmniej połowa jej grubości leży w obiekcie.
-    while z + layer_height / 2.0 < object_height - 1e-9 {
-        let top = z + layer_height;
-        out.push(LayerSpec { z: top, height: layer_height, slice_z: z + layer_height / 2.0 });
+    loop {
+        let h = height_at(z + 1e-6).filter(|h| *h > 0.01).unwrap_or(layer_height);
+        // Ostatnią warstwę dodajemy, jeśli co najmniej połowa jej grubości leży w obiekcie.
+        if z + h / 2.0 >= object_height - 1e-9 {
+            break;
+        }
+        let top = z + h;
+        out.push(LayerSpec { z: top, height: h, slice_z: z + h / 2.0 });
         z = top;
     }
     out

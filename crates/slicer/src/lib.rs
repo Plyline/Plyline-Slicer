@@ -350,28 +350,80 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     plan
 }
 
-/// Tnie siatkę ustawioną już na stole (współrzędne drukarki, mm).
-/// Model jest opuszczany tak, by jego dół leżał na z = 0.
+/// Zakres wysokości obiektu z innymi ustawieniami (od `from_z` do `to_z` nad stołem, mm).
+pub struct HeightRange<'a> {
+    pub from_z: f64,
+    pub to_z: f64,
+    pub config: &'a ResolvedConfig,
+}
+
+/// Obiekt płyty: siatka (we współrzędnych drukarki), opcjonalnie własne ustawienia
+/// i zakresy wysokości. Ustawienia całej płyty (warstwy, podpory, skirt, szew, stół) są wspólne.
+pub struct SliceObject<'a> {
+    pub mesh: &'a TriangleMesh,
+    pub config: Option<&'a ResolvedConfig>,
+    pub ranges: Vec<HeightRange<'a>>,
+}
+
+/// Parametry regionu: bazowe i zakresy wysokości (późniejszy zakres wygrywa).
+struct RegionParams {
+    base: Params,
+    ranges: Vec<(f64, f64, Params)>,
+}
+
+impl RegionParams {
+    /// Parametry warstwy, której środek leży na wysokości `z`.
+    fn at(&self, z: f64) -> &Params {
+        self.ranges.iter().rev().find(|(a, b, _)| z >= *a && z < *b).map(|r| &r.2).unwrap_or(&self.base)
+    }
+}
+
+/// Grupa obiektów cięta razem (te same ustawienia).
+struct Group<'a> {
+    meshes: Vec<&'a TriangleMesh>,
+    params: RegionParams,
+}
+
+/// Tnie jedną siatkę z jedną konfiguracją.
 pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
-    if mesh.is_empty() {
+    slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new() }], cfg)
+}
+
+/// Tnie płytę z obiektami o własnych ustawieniach i zakresach wysokości.
+pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
+    if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
     let p = Params::from_config(cfg);
     check_params(&p)?;
     let mut warnings: Vec<String> = p.unsupported.iter().map(|u| format!("nieobsługiwane: {u}")).collect();
 
-    let bb = mesh.bounding_box().ok_or(SliceError::EmptyMesh)?;
-    let dropped;
-    let mesh = if bb.min.z.abs() > 1e-9 {
-        let mut m = mesh.clone();
-        m.translate(Vec3::new(0.0, 0.0, -bb.min.z));
-        dropped = m;
-        &dropped
+    // Cała płyta: dół na z = 0, kontrola stołu i szczelności.
+    let mut plate = TriangleMesh::default();
+    for o in objects {
+        let base = plate.vertices.len() as u32;
+        plate.vertices.extend(&o.mesh.vertices);
+        plate.triangles.extend(o.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+    }
+    let bb = plate.bounding_box().ok_or(SliceError::EmptyMesh)?;
+    let dz = -bb.min.z;
+    let shifted: Vec<TriangleMesh>;
+    let meshes: Vec<&TriangleMesh> = if dz.abs() > 1e-9 {
+        plate.translate(Vec3::new(0.0, 0.0, dz));
+        shifted = objects
+            .iter()
+            .map(|o| {
+                let mut m = o.mesh.clone();
+                m.translate(Vec3::new(0.0, 0.0, dz));
+                m
+            })
+            .collect();
+        shifted.iter().collect()
     } else {
-        mesh
+        objects.iter().map(|o| o.mesh).collect()
     };
-    check_bounds(mesh, &p)?;
-    let stats = mesh.stats();
+    check_bounds(&plate, &p)?;
+    let stats = plate.stats();
     if !stats.is_watertight() {
         warnings.push(format!(
             "siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {}) – wynik może mieć błędy",
@@ -379,18 +431,86 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
         ));
     }
 
-    let height = mesh.bounding_box().map(|b| b.max.z).unwrap_or(0.0);
-    let specs = slice::layer_specs(p.first_layer_height, p.layer_height, height);
-    let mut slices = slice::slice_mesh(mesh, &specs, p.resolution);
-    if p.elephant_foot > 0.0
-        && let Some(first) = slices.first_mut()
-    {
-        *first = clip::offset(first, -scaled(p.elephant_foot), Join::Miter);
+    // Grupy: obiekty bez własnych ustawień razem, pozostałe osobno.
+    let mut groups: Vec<Group> = Vec::new();
+    let mut plain: Vec<&TriangleMesh> = Vec::new();
+    for (o, m) in objects.iter().zip(&meshes) {
+        if m.is_empty() {
+            continue;
+        }
+        if o.config.is_none() && o.ranges.is_empty() {
+            plain.push(m);
+            continue;
+        }
+        let base = o.config.map(Params::from_config).unwrap_or_else(|| p.clone());
+        check_params(&base)?;
+        let mut ranges = Vec::new();
+        for r in &o.ranges {
+            let rp = Params::from_config(r.config);
+            check_params(&rp)?;
+            ranges.push((r.from_z + dz, r.to_z + dz, rp));
+        }
+        groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges } });
+    }
+    if !plain.is_empty() {
+        groups.insert(0, Group { meshes: plain, params: RegionParams { base: p.clone(), ranges: Vec::new() } });
+    }
+
+    // Warstwy wspólne dla płyty; zakres z inną wysokością warstwy zmienia ją na tej wysokości.
+    let height = plate.bounding_box().map(|b| b.max.z).unwrap_or(0.0);
+    let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
+        groups
+            .iter()
+            .flat_map(|g| &g.params.ranges)
+            .rev()
+            .find(|(a, b, _)| z >= *a && z < *b)
+            .map(|r| r.2.layer_height)
+    });
+    let n = specs.len();
+
+    // Kontury każdej grupy i suma płyty (mosty, podpory, skirt, prasowanie).
+    let group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
+        .iter()
+        .map(|g| {
+            let mut gm = TriangleMesh::default();
+            for m in &g.meshes {
+                let base = gm.vertices.len() as u32;
+                gm.vertices.extend(&m.vertices);
+                gm.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
+            }
+            let mut s = slice::slice_mesh(&gm, &specs, p.resolution);
+            if p.elephant_foot > 0.0
+                && let Some(first) = s.first_mut()
+            {
+                *first = clip::offset(first, -scaled(p.elephant_foot), Join::Miter);
+            }
+            s
+        })
+        .collect();
+    let slices: Vec<Vec<ExPolygon>> = if group_slices.len() == 1 {
+        group_slices[0].clone()
+    } else {
+        (0..n)
+            .map(|li| clip::union(&group_slices.iter().flat_map(|g| g[li].iter().cloned()).collect::<Vec<_>>()))
+            .collect()
+    };
+    if groups.len() > 1 {
+        let overlap = (0..n).any(|li| {
+            (0..groups.len()).any(|a| {
+                (a + 1..groups.len())
+                    .any(|b| clip::area_mm2(&clip::intersection(&group_slices[a][li], &group_slices[b][li])) > 0.01)
+            })
+        });
+        if overlap {
+            warnings.push(
+                "obiekty z różnymi ustawieniami nachodzą na siebie – część wspólna zostanie wydrukowana dwa razy"
+                    .into(),
+            );
+        }
     }
 
     // Tryb wazy: nad warstwami dolnymi jeden obwód, bez wypełnienia i powłok górnych.
     let spiral_from = if p.spiral { p.bottom_layers.max(1) } else { usize::MAX };
-    let p_spiral = Params { wall_loops: 1, brick_layers: false, ..p.clone() };
     if p.spiral {
         let multi = slices.iter().skip(spiral_from).filter(|s| s.len() > 1).count();
         if multi > 0 {
@@ -399,76 +519,103 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
             ));
         }
     }
-    let walls: Vec<Vec<IslandWalls>> = slices
-        .par_iter()
-        .zip(specs.par_iter())
-        .enumerate()
-        .map(|(li, (islands, spec))| {
-            let brick = p.brick_layers && li % 2 == 1;
-            let pp = if li >= spiral_from { &p_spiral } else { &p };
-            islands.iter().map(|i| regions::make_walls(i, pp, spec.height, li == 0, brick)).collect()
-        })
-        .collect();
-    let thin: usize = walls.iter().flatten().filter(|w| w.too_thin).count();
-    if thin > 0 {
-        warnings.push(format!("pominięto {thin} fragmentów węższych niż linia zewnętrznego obwodu"));
-    }
-    let mut surfaces = regions::classify(&walls, &p);
-    for layer in surfaces.iter_mut().skip(spiral_from) {
-        for s in layer.iter_mut() {
-            *s = IslandSurfaces::default();
-        }
-    }
-    let light: Vec<Vec<core_geom::Polyline>> = if p.sparse_pattern == SparsePattern::Lightning && p.sparse_density > 0.0
-    {
-        let s = spacing(p.infill_width, p.layer_height);
-        lightning::generate(&surfaces, &specs, s / p.sparse_density, p.infill_width)
-    } else {
-        vec![Vec::new(); slices.len()]
-    };
     // Rzut wszystkich warstw powyżej danej (prasowanie tylko najwyższych powierzchni).
-    let above: Vec<Vec<ExPolygon>> = if p.ironing.is_some_and(|i| i.kind == Ironing::Topmost) {
+    let topmost = groups.iter().any(|g| {
+        std::iter::once(&g.params.base)
+            .chain(g.params.ranges.iter().map(|r| &r.2))
+            .any(|q| q.ironing.is_some_and(|i| i.kind == Ironing::Topmost))
+    });
+    let above: Vec<Vec<ExPolygon>> = if topmost {
         let mut acc: Vec<ExPolygon> = Vec::new();
-        let mut out = vec![Vec::new(); slices.len()];
-        for li in (0..slices.len()).rev() {
+        let mut out = vec![Vec::new(); n];
+        for li in (0..n).rev() {
             out[li] = acc.clone();
             acc = clip::union(&[acc, slices[li].clone()].concat());
         }
         out
     } else {
-        vec![Vec::new(); slices.len()]
+        vec![Vec::new(); n]
     };
 
+    // Parametry warstwy li w grupie (zakresy, tryb wazy).
+    let spiral_params: Vec<Params> =
+        groups.iter().map(|g| Params { wall_loops: 1, brick_layers: false, ..g.params.base.clone() }).collect();
+    let params_at = |gi: usize, li: usize| -> &Params {
+        if li >= spiral_from { &spiral_params[gi] } else { groups[gi].params.at(specs[li].slice_z) }
+    };
+
+    let mut group_plans: Vec<Vec<Vec<IslandPlan>>> = Vec::with_capacity(groups.len());
+    let mut thin = 0;
+    for (gi, g) in groups.iter().enumerate() {
+        let gs = &group_slices[gi];
+        let walls: Vec<Vec<IslandWalls>> = gs
+            .par_iter()
+            .zip(specs.par_iter())
+            .enumerate()
+            .map(|(li, (islands, spec))| {
+                let pp = params_at(gi, li);
+                let brick = pp.brick_layers && li % 2 == 1;
+                islands.iter().map(|i| regions::make_walls(i, pp, spec.height, li == 0, brick)).collect()
+            })
+            .collect();
+        thin += walls.iter().flatten().filter(|w| w.too_thin).count();
+        let mut surfaces = regions::classify(&walls, &g.params.base);
+        for layer in surfaces.iter_mut().skip(spiral_from) {
+            for s in layer.iter_mut() {
+                *s = IslandSurfaces::default();
+            }
+        }
+        let base = &g.params.base;
+        let light: Vec<Vec<core_geom::Polyline>> =
+            if base.sparse_pattern == SparsePattern::Lightning && base.sparse_density > 0.0 {
+                let s = spacing(base.infill_width, base.layer_height);
+                lightning::generate(&surfaces, &specs, s / base.sparse_density, base.infill_width)
+            } else {
+                vec![Vec::new(); n]
+            };
+        let plans: Vec<Vec<IslandPlan>> = (0..n)
+            .into_par_iter()
+            .map(|li| {
+                walls[li]
+                    .iter()
+                    .zip(&surfaces[li])
+                    .filter(|(w, _)| !w.too_thin)
+                    .map(|(w, s)| {
+                        let ctx = LayerCtx {
+                            li,
+                            z: specs[li].z,
+                            height: specs[li].height,
+                            below: if li > 0 { &slices[li - 1] } else { &[] },
+                            above: &above[li],
+                            lightning: &light[li],
+                        };
+                        plan_island(w, s, params_at(gi, li), &ctx)
+                    })
+                    .collect()
+            })
+            .collect();
+        group_plans.push(plans);
+    }
+    if thin > 0 {
+        warnings.push(format!("pominięto {thin} fragmentów węższych niż linia zewnętrznego obwodu"));
+    }
+
     let supports = support::generate(&slices, &specs, &p);
-    let plans: Vec<Vec<IslandPlan>> = (0..specs.len())
-        .into_par_iter()
-        .map(|li| {
-            let mut plans: Vec<IslandPlan> = walls[li]
-                .iter()
-                .zip(&surfaces[li])
-                .filter(|(w, _)| !w.too_thin)
-                .map(|(w, s)| {
-                    let ctx = LayerCtx {
-                        li,
-                        z: specs[li].z,
-                        height: specs[li].height,
-                        below: if li > 0 { &slices[li - 1] } else { &[] },
-                        above: &above[li],
-                        lightning: &light[li],
-                    };
-                    plan_island(w, s, if li >= spiral_from { &p_spiral } else { &p }, &ctx)
-                })
-                .collect();
-            plans.extend(support::plan_layer(&supports[li], &p, li, specs[li].height));
-            plans
-        })
-        .collect();
+    let mut plans: Vec<Vec<IslandPlan>> = (0..n).map(|_| Vec::new()).collect();
+    for gp in group_plans {
+        for (li, l) in gp.into_iter().enumerate() {
+            plans[li].extend(l);
+        }
+    }
+    for (li, l) in plans.iter_mut().enumerate() {
+        l.extend(support::plan_layer(&supports[li], &p, li, specs[li].height));
+    }
 
     let mut pos = Point::new(0, 0);
     // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
     let seam_mode = if p.spiral { params::Seam::Aligned } else { p.seam };
     let mut seam = SeamState { mode: seam_mode, previous: None, current: None, layer: 0 };
-    let mut layers = Vec::with_capacity(specs.len());
+    let mut layers = Vec::with_capacity(n);
     for (li, (plan, spec)) in plans.into_iter().zip(&specs).enumerate() {
         let pre = if li == 0 {
             // Skirt obejmuje także podpory na stole.

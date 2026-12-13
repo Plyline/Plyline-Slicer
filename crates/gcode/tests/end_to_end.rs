@@ -310,3 +310,73 @@ fn inner_outer_inner_order() {
     let ps = &result.layers[20].paths;
     assert!(area(&ps[0]) < area(&ps[2]));
 }
+
+/// Dwa obiekty: drugi z własnym wypełnieniem 100% i więcej obwodów.
+#[test]
+fn per_object_settings() {
+    let a = cube(20.0, (60.0, 100.0));
+    let b = cube(20.0, (140.0, 100.0));
+    let cfg = config("creality.k1.0.4", &[("sparse_infill_density", serde_json::json!(15))]);
+    let dense = config(
+        "creality.k1.0.4",
+        &[("sparse_infill_density", serde_json::json!(100)), ("wall_loops", serde_json::json!(4))],
+    );
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
+        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![] },
+    ];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    let l = &result.layers[50];
+    // Długość wypełnienia i liczba obwodów po lewej (x < 100) i po prawej.
+    let side = |right: bool, role: slicer::Role| -> (usize, f64) {
+        let ps: Vec<_> = l
+            .paths
+            .iter()
+            .filter(|p| p.role == role && (core_geom::unscaled(p.points[0].x) > 100.0) == right)
+            .collect();
+        (ps.len(), ps.iter().map(|p| p.length_mm()).sum())
+    };
+    use slicer::Role::*;
+    let (walls_a, _) = side(false, InnerWall);
+    let (walls_b, _) = side(true, InnerWall);
+    assert!(walls_a < walls_b, "{walls_a} vs {walls_b}");
+    assert_eq!(walls_b + 1, 4);
+    let (_, fill_a) = side(false, SparseInfill);
+    let (_, fill_b) = side(true, SparseInfill);
+    let (_, solid_b) = side(true, SolidInfill);
+    assert!(fill_a > 0.0);
+    // 100% → pełne linie (rzadkie przy gęstości 100% liczone jak pełne) – dużo więcej materiału.
+    assert!(fill_b + solid_b > 4.0 * fill_a, "a={fill_a:.0} b={:.0}", fill_b + solid_b);
+    // Bez zmian ustawień wynik identyczny jak z `slice`.
+    let plain = [slicer::SliceObject { mesh: &a, config: None, ranges: vec![] }];
+    let r1 = slicer::slice_objects(&plain, &cfg).unwrap();
+    let r2 = slicer::slice(&a, &cfg).unwrap();
+    assert_eq!(
+        gcode::generate(&r1, &cfg, &job()).text.lines().skip(1).collect::<Vec<_>>(),
+        gcode::generate(&r2, &cfg, &job()).text.lines().skip(1).collect::<Vec<_>>()
+    );
+}
+
+/// Zakres wysokości: od 10 mm warstwa 0.1 mm i 0% wypełnienia.
+#[test]
+fn height_range_changes_layer_height_and_infill() {
+    let a = cube(20.0, (100.0, 100.0));
+    let cfg = config("creality.k1.0.4", &[]);
+    let range = config(
+        "creality.k1.0.4",
+        &[("layer_height", serde_json::json!(0.1)), ("sparse_infill_density", serde_json::json!(0))],
+    );
+    let objs = [slicer::SliceObject {
+        mesh: &a,
+        config: None,
+        ranges: vec![slicer::HeightRange { from_z: 10.0, to_z: 20.0, config: &range }],
+    }];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    // 0–10 mm po 0.2 (50 warstw), 10–20 mm po 0.1 (100 warstw).
+    assert_eq!(result.layers.len(), 150);
+    assert!((result.layers[49].z - 10.0).abs() < 1e-6);
+    assert!((result.layers[60].height - 0.1).abs() < 1e-9);
+    let sparse = |l: &slicer::LayerToolpaths| l.paths.iter().filter(|p| p.role == slicer::Role::SparseInfill).count();
+    assert!(sparse(&result.layers[20]) > 0);
+    assert_eq!(sparse(&result.layers[80]), 0);
+}

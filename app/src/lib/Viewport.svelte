@@ -12,7 +12,7 @@
   import { nozzleAt } from "./preview";
 
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat";
-  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale">>;
+  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges">>;
 
   interface Props {
     bed: Bed;

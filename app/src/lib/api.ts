@@ -82,8 +82,19 @@ export interface LoadedObject {
   triangles: number;
   volume_cm3: number;
   warnings: string[];
-  /** Położenie zapisane w projekcie (tylko przy otwieraniu projektu). */
-  placement: ObjectPlacement | null;
+  /** Położenie i ustawienia zapisane w projekcie (tylko przy otwieraniu projektu). */
+  state: ObjectState | null;
+}
+
+export interface RangeSettings {
+  from_z: number;
+  to_z: number;
+  changes: Changes;
+}
+
+export interface ObjectState extends ObjectPlacement {
+  changes?: Changes;
+  ranges?: RangeSettings[];
 }
 
 export interface ObjectPlacement {
@@ -107,7 +118,7 @@ export interface LoadedModel {
   project: ProjectSettings | null;
 }
 
-export interface ProjectObjectSave extends ObjectPlacement {
+export interface ProjectObjectSave extends ObjectState {
   id: number;
   name: string;
   matrix: number[];
@@ -167,6 +178,8 @@ export interface PlacedObject {
   id: number;
   name: string;
   matrix: number[];
+  changes?: Changes;
+  ranges?: RangeSettings[];
 }
 
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {

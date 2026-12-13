@@ -9,6 +9,7 @@
   import type { ObjectChange, Tool } from "$lib/Viewport.svelte";
   import SettingsPanel from "$lib/SettingsPanel.svelte";
   import ObjectPanel from "$lib/ObjectPanel.svelte";
+  import ObjectSettings from "$lib/ObjectSettings.svelte";
   import PreviewPanel from "$lib/PreviewPanel.svelte";
   import PresetDialog from "$lib/PresetDialog.svelte";
   import DevicePanel from "$lib/DevicePanel.svelte";
@@ -262,7 +263,7 @@
   let savedState = $state("[]");
   const projectState = $derived(
     JSON.stringify([
-      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale]),
+      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? []]),
       printer,
       filament,
       process,
@@ -314,6 +315,8 @@
         y: o.y,
         rot: o.rot,
         scale: o.scale,
+        changes: $state.snapshot(o.changes) ?? {},
+        ranges: $state.snapshot(o.ranges) ?? [],
         matrix: Array.from(placement(o).matrix.elements),
       }));
       await api.saveProject(path, settings, objs);
@@ -403,10 +406,12 @@
               positions: new Float32Array(l.positions),
               triangles: l.triangles,
               volume_cm3: l.volume_cm3,
-              x: l.placement?.x ?? 0,
-              y: l.placement?.y ?? 0,
-              rot: l.placement?.rot ?? [0, 0, 0],
-              scale: l.placement?.scale ?? [1, 1, 1],
+              x: l.state?.x ?? 0,
+              y: l.state?.y ?? 0,
+              rot: l.state?.rot ?? [0, 0, 0],
+              scale: l.state?.scale ?? [1, 1, 1],
+              changes: l.state?.changes ?? {},
+              ranges: l.state?.ranges ?? [],
             });
           }
           projectPath = path;
@@ -520,7 +525,13 @@
     busy = "Cięcie…";
     notice = "";
     try {
-      const placed = objects.map((o) => ({ id: o.id, name: o.name, matrix: Array.from(placement(o).matrix.elements) }));
+      const placed = objects.map((o) => ({
+        id: o.id,
+        name: o.name,
+        matrix: Array.from(placement(o).matrix.elements),
+        changes: $state.snapshot(o.changes) ?? {},
+        ranges: $state.snapshot(o.ranges) ?? [],
+      }));
       const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes), placed);
       sliced = s;
       slicedPrinter = printer;
@@ -713,7 +724,7 @@
               {@const ok = fitsBed(pl, bed)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
-                  <span class="name" class:bad={!ok}>{o.name}</span>
+                  <span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title="Obiekt ma własne ustawienia lub zakresy wysokości"> ⚙</b>{/if}</span>
                   <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
                 </button>
                 <button class="icon" title="Usuń" onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
@@ -805,6 +816,13 @@
 
         {#if selectedObject}
           <ObjectPanel object={selectedObject} onchange={(ch) => changeObject(selectedObject.id, ch)} oncenter={centerSelected} />
+          <ObjectSettings
+            object={selectedObject}
+            {schema}
+            plateValue={value}
+            onchange={(ch) => changeObject(selectedObject.id, ch)}
+            onhelp={(k) => (help = k)}
+          />
         {/if}
 
         {#if objects.length === 0 && !busy}
@@ -1045,6 +1063,10 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--muted);
+  }
+  .mod {
+    color: var(--accent);
+    font-weight: 400;
   }
   .dot {
     color: var(--accent);

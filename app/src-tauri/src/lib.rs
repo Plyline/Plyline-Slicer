@@ -162,8 +162,8 @@ struct LoadedObject {
     triangles: usize,
     volume_cm3: f64,
     warnings: Vec<String>,
-    /// Położenie zapisane w projekcie (tylko przy otwieraniu projektu tej aplikacji).
-    placement: Option<project::ObjectPlacement>,
+    /// Położenie i ustawienia zapisane w projekcie (tylko przy otwieraniu projektu tej aplikacji).
+    state: Option<project::ObjectState>,
 }
 
 #[derive(Serialize)]
@@ -174,7 +174,7 @@ struct LoadedModel {
 }
 
 /// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
-type Loaded = (Vec<(String, mesh::TriangleMesh, Option<project::ObjectPlacement>)>, Option<project::ProjectSettings>);
+type Loaded = (Vec<(String, mesh::TriangleMesh, Option<project::ObjectState>)>, Option<project::ProjectSettings>);
 
 fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
@@ -184,7 +184,7 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let archive = mesh::threemf::read(&bytes)?;
     if let Some((settings, objs)) = project::read_project(&archive)? {
-        let meshes = archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.placement))).collect();
+        let meshes = archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.state))).collect();
         return Ok((meshes, Some(settings)));
     }
     // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI).
@@ -200,7 +200,7 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (name, mut m, placement) in loaded {
+    for (name, mut m, obj_state) in loaded {
         if m.is_empty() {
             continue;
         }
@@ -234,7 +234,7 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
             triangles: m.triangles.len(),
             volume_cm3: m.volume().abs() / 1000.0,
             warnings,
-            placement,
+            state: obj_state,
         });
         objects.meshes.insert(id, m);
     }
@@ -272,6 +272,12 @@ struct PlacedObject {
     name: String,
     /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
     matrix: [f64; 16],
+    /// Ustawienia obiektu (nadpisują ustawienia płyty).
+    #[serde(default)]
+    changes: IndexMap<String, serde_json::Value>,
+    /// Zakresy wysokości z innymi ustawieniami.
+    #[serde(default)]
+    ranges: Vec<project::RangeSettings>,
 }
 
 #[derive(Serialize)]
@@ -332,8 +338,38 @@ async fn slice_model(
     changes: IndexMap<String, serde_json::Value>,
     objects: Vec<PlacedObject>,
 ) -> CmdResult<SliceSummary> {
-    let (cfg, mut job) = {
+    // Konfiguracje obiektów i zakresów: ustawienia płyty + obiektu (+ zakresu).
+    struct ObjCfg {
+        config: Option<ResolvedConfig>,
+        ranges: Vec<(f64, f64, ResolvedConfig)>,
+    }
+    let (cfg, mut job, obj_cfgs) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
+        let resolve_with = |extra: &[&IndexMap<String, serde_json::Value>]| -> CmdResult<ResolvedConfig> {
+            let mut ch = changes.clone();
+            for e in extra {
+                ch.extend(e.iter().map(|(k, v)| (k.clone(), v.clone())));
+            }
+            let c =
+                resolve(&lib, Schema::builtin(), &selection(printer.clone(), filaments.clone(), process.clone(), ch))
+                    .map_err(|e| e.to_string())?;
+            if c.has_errors() {
+                let msgs: Vec<String> = c.diagnostics.iter().map(|d| d.to_string()).collect();
+                return Err(format!("ustawienia obiektu zawierają błędy: {}", msgs.join("; ")));
+            }
+            Ok(c)
+        };
+        let mut obj_cfgs = Vec::new();
+        for o in &objects {
+            let config = if o.changes.is_empty() { None } else { Some(resolve_with(&[&o.changes])?) };
+            let mut ranges = Vec::new();
+            for r in &o.ranges {
+                if r.to_z > r.from_z {
+                    ranges.push((r.from_z, r.to_z, resolve_with(&[&o.changes, &r.changes])?));
+                }
+            }
+            obj_cfgs.push(ObjCfg { config, ranges });
+        }
         let name = |id: Option<&String>| id.and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default();
         let job = gcode::JobInfo {
             printer: name(Some(&printer)),
@@ -343,7 +379,7 @@ async fn slice_model(
         };
         let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes))
             .map_err(|e| e.to_string())?;
-        (cfg, job)
+        (cfg, job, obj_cfgs)
     };
     if cfg.has_errors() {
         let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
@@ -352,8 +388,9 @@ async fn slice_model(
     if objects.is_empty() {
         return Err("płyta jest pusta – dodaj model".into());
     }
-    // Scalenie wszystkich obiektów płyty w jedną siatkę we współrzędnych drukarki.
+    // Obiekty we współrzędnych drukarki; scalona siatka do miniatur.
     let mut merged = mesh::TriangleMesh::default();
+    let mut placed_all = Vec::new();
     {
         let store = state.objects.lock().map_err(|e| e.to_string())?;
         for o in &objects {
@@ -362,15 +399,29 @@ async fn slice_model(
             let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
             job.objects.push(gcode::objects::ObjectInfo::from_mesh(&label, &placed));
             let base = merged.vertices.len() as u32;
-            merged.vertices.extend(placed.vertices);
+            merged.vertices.extend(placed.vertices.iter().copied());
             merged.triangles.extend(placed.triangles.iter().map(|t| t.map(|i| i + base)));
+            placed_all.push(placed);
         }
     }
 
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
     let (summary, text) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String)> {
-        let result = slicer::slice(&merged, &cfg).map_err(|e| e.to_string())?;
+        let objs: Vec<slicer::SliceObject> = placed_all
+            .iter()
+            .zip(&obj_cfgs)
+            .map(|(m, c)| slicer::SliceObject {
+                mesh: m,
+                config: c.config.as_ref(),
+                ranges: c
+                    .ranges
+                    .iter()
+                    .map(|(a, b, rc)| slicer::HeightRange { from_z: *a, to_z: *b, config: rc })
+                    .collect(),
+            })
+            .collect();
+        let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;
         let out = gcode::generate(&result, &cfg, &job);
         let layers = result
             .layers
