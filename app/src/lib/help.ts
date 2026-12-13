@@ -187,8 +187,9 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 - **PrusaLink** – status, wysyłka, pauza, wznowienie, anulowanie.
 - **Bambu Lab (LAN)** – status (z warstwami, temperaturą komory i komunikatami HMS), wysyłka ze startem druku, pauza, wznowienie, anulowanie, konsola G-code i sterowanie. Potrzebny numer seryjny i kod dostępu z ekranu drukarki; nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim. G-code jest wysyłany jako \`.gcode.3mf\` przez FTPS i uruchamiany bez AMS (z zewnętrznej szpuli), więc profil drukarki musi mieć start G-code przeznaczony dla Bambu.
 - **Creality (fabryczne oprogramowanie)** – K1/K2/Ender-3 V3/Hi bez roota: status, wysyłka ze startem, pauza, wznowienie, anulowanie, konsola G-code, kamera (MJPEG, port 8080). Bez hasła – jak Creality Print w sieci lokalnej. Drukarkę z rootem i Moonrakerem dodaj jako Klipper.
+- **Marlin przez USB** – drukarka na kablu: G-code jest wysyłany linia po linii z numerami i sumami kontrolnymi (powtórzenia przy błędach transmisji), status z temperaturami, warstwą i postępem, konsola z odpowiedziami, pauza (wstrzymanie wysyłania), anulowanie (wyłącza grzanie), awaryjny STOP. Program musi być otwarty do końca wydruku; nie zmieniaj ustawień tej drukarki w trakcie druku.
 
-**Dodawanie:** „+ Dodaj” → „Wyszukaj drukarki w sieci” (mDNS, skan podsieci z portem Creality 9999 i ogłoszenia Bambu Lab) albo wpisz adres IP. Klucz API i hasło są zapisywane w systemowym magazynie haseł, nie w pliku.
+**Dodawanie:** „+ Dodaj” → „Wyszukaj drukarki w sieci” (mDNS, skan podsieci z portem Creality 9999, ogłoszenia Bambu Lab i porty USB) albo wpisz adres IP. Klucz API i hasło są zapisywane w systemowym magazynie haseł, nie w pliku.
 
 **Wysyłka:** po pocięciu użyj „Wyślij do drukarki…”. Jeśli drukarka ma przypisany preset inny niż użyty do cięcia, program ostrzeże przed wysłaniem.
 

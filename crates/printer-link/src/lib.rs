@@ -6,7 +6,8 @@
 //! - [`octoprint`] – OctoPrint,
 //! - [`prusalink`] – PrusaLink (MK4/MK4S, MK3.9, MINI+, XL, CORE One),
 //! - [`bambu`] – Bambu Lab w trybie LAN (MQTT + FTPS),
-//! - [`creality`] – Creality OS bez roota (WebSocket 9999 + HTTP).
+//! - [`creality`] – Creality OS bez roota (WebSocket 9999 + HTTP),
+//! - [`marlin`] – Marlin przez USB (strumieniowanie G-code z portu szeregowego).
 //!
 //! Status HTTP odczytywany jest odpytywaniem (polling); Bambu Lab trzyma stałe połączenie MQTT.
 
@@ -14,6 +15,7 @@ pub mod bambu;
 pub mod creality;
 pub mod digest;
 pub mod discovery;
+pub mod marlin;
 pub mod moonraker;
 pub mod octoprint;
 pub mod prusalink;
@@ -30,6 +32,7 @@ pub enum Kind {
     Prusalink,
     Bambu,
     Creality,
+    Marlin,
 }
 
 /// Dane połączenia. `secret` to klucz API (Moonraker, OctoPrint, PrusaLink),
@@ -169,6 +172,16 @@ impl Kind {
                 camera: true,
                 emergency_stop: false,
             },
+            Kind::Marlin => Capabilities {
+                console: true,
+                console_log: true,
+                motion: true,
+                files: false,
+                macros: false,
+                history: false,
+                camera: false,
+                emergency_stop: true,
+            },
         }
     }
 }
@@ -300,6 +313,8 @@ pub struct Printer {
     bambu: std::sync::Mutex<Option<std::sync::Arc<bambu::Session>>>,
     /// Stałe połączenie WebSocket (Creality OS).
     creality: std::sync::Mutex<Option<std::sync::Arc<creality::Session>>>,
+    /// Otwarty port szeregowy (Marlin USB).
+    marlin: std::sync::Mutex<Option<std::sync::Arc<marlin::Session>>>,
     /// Port wysyłki plików, gdy inny niż domyślny (FTPS Bambu, HTTP Creality).
     file_port: Option<u16>,
 }
@@ -316,6 +331,7 @@ impl Printer {
             objects: std::sync::Mutex::new(None),
             bambu: std::sync::Mutex::new(None),
             creality: std::sync::Mutex::new(None),
+            marlin: std::sync::Mutex::new(None),
             file_port: None,
         }
     }
@@ -338,6 +354,7 @@ impl Printer {
             Kind::Prusalink => prusalink::info(self).await,
             Kind::Bambu => bambu::info(self).await,
             Kind::Creality => creality::info(self).await,
+            Kind::Marlin => marlin::info(self).await,
         }
     }
 
@@ -348,6 +365,7 @@ impl Printer {
             Kind::Prusalink => prusalink::status(self).await,
             Kind::Bambu => bambu::status(self).await,
             Kind::Creality => creality::status(self).await,
+            Kind::Marlin => marlin::status(self).await,
         }
     }
 
@@ -359,6 +377,7 @@ impl Printer {
             Kind::Prusalink => prusalink::upload(self, filename, data, start).await,
             Kind::Bambu => bambu::upload(self, filename, data, start).await,
             Kind::Creality => creality::upload(self, filename, data, start).await,
+            Kind::Marlin => marlin::upload(self, filename, data, start).await,
         }
     }
 
@@ -369,6 +388,7 @@ impl Printer {
             Kind::Prusalink => prusalink::command(self, cmd).await,
             Kind::Bambu => bambu::command(self, cmd).await,
             Kind::Creality => creality::command(self, cmd).await,
+            Kind::Marlin => marlin::command(self, cmd).await,
         }
     }
 
@@ -379,6 +399,7 @@ impl Printer {
             Kind::Octoprint => octoprint::gcode(self, script).await,
             Kind::Bambu => bambu::gcode(self, script).await,
             Kind::Creality => creality::gcode(self, script).await,
+            Kind::Marlin => marlin::gcode(self, script).await,
             Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
         }
     }
@@ -387,6 +408,7 @@ impl Printer {
     pub async fn console_log(&self, since: f64) -> Result<Vec<ConsoleLine>> {
         match self.conn.kind {
             Kind::Moonraker => moonraker::console_log(self, since).await,
+            Kind::Marlin => marlin::console_log(self, since).await,
             _ => Err(Error::Unsupported(self.name())),
         }
     }
@@ -396,7 +418,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::files(self).await,
             Kind::Octoprint => octoprint::files(self).await,
-            Kind::Prusalink | Kind::Bambu | Kind::Creality => Err(Error::Unsupported(self.name())),
+            Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -404,7 +426,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::start_file(self, path).await,
             Kind::Octoprint => octoprint::start_file(self, path).await,
-            Kind::Prusalink | Kind::Bambu | Kind::Creality => Err(Error::Unsupported(self.name())),
+            Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -412,7 +434,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::delete_file(self, path).await,
             Kind::Octoprint => octoprint::delete_file(self, path).await,
-            Kind::Prusalink | Kind::Bambu | Kind::Creality => Err(Error::Unsupported(self.name())),
+            Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -436,7 +458,7 @@ impl Printer {
             Kind::Moonraker => moonraker::webcams(self).await,
             Kind::Octoprint => octoprint::webcams(self).await,
             Kind::Creality => creality::webcams(self).await,
-            Kind::Prusalink | Kind::Bambu => Err(Error::Unsupported(self.name())),
+            Kind::Prusalink | Kind::Bambu | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -447,6 +469,7 @@ impl Printer {
             Kind::Prusalink => "PrusaLink",
             Kind::Bambu => "Bambu Lab",
             Kind::Creality => "Creality OS",
+            Kind::Marlin => "Marlin USB",
         }
     }
 

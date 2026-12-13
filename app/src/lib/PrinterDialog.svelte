@@ -135,7 +135,7 @@
 
     <label>
       <span>Adres</span>
-      <input type="text" bind:value={host} placeholder={kind === "moonraker" ? "192.168.1.50:7125" : "192.168.1.50"} />
+      <input type="text" bind:value={host} placeholder={kind === "moonraker" ? "192.168.1.50:7125" : kind === "marlin" ? "COM3" : "192.168.1.50"} />
     </label>
     <label>
       <span>Nazwa</span>
@@ -160,7 +160,7 @@
         </label>
       {/if}
     {/if}
-    {#if kind !== "creality"}
+    {#if kind !== "creality" && kind !== "marlin"}
       <label>
         <span>{secretLabel}</span>
         <input

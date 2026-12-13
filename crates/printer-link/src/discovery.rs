@@ -4,6 +4,7 @@
 //! - skan podsieci /24 komputera: Moonraker na porcie 7125, OctoPrint i PrusaLink
 //!   przez `/api/version` na porcie 80 (wiele instalacji Klippera nie ogłasza się w mDNS),
 //! - Creality OS: otwarty port WebSocket 9999 (bez Moonrakera pod tym samym adresem),
+//! - porty szeregowe USB (Marlin; tylko lista, porty nie są otwierane),
 //! - SSDP Bambu Lab (ogłoszenia `urn:bambulab-com:device:3dprinter:1` na portach 2021 i 1990).
 
 use crate::Kind;
@@ -198,7 +199,13 @@ pub async fn discover() -> Vec<Found> {
     );
     let mut by_key: HashMap<(String, String), Found> = HashMap::new();
     // Najpierw skan, potem mDNS – nazwa z mDNS jest czytelniejsza.
-    for f in s.into_iter().chain(m).chain(b) {
+    let usb = crate::marlin::usb_ports().into_iter().map(|(port, label)| Found {
+        kind: Kind::Marlin,
+        name: format!("{label} ({port})"),
+        host: port,
+        user: None,
+    });
+    for f in s.into_iter().chain(m).chain(b).chain(usb) {
         let ip = f.host.split(':').next().unwrap_or_default().to_string();
         by_key.insert((ip, format!("{:?}", f.kind)), f);
     }
@@ -210,7 +217,7 @@ pub async fn discover() -> Vec<Found> {
     let mut out: Vec<Found> = by_key.into_values().collect();
     out.sort_by_key(|f| {
         let ip: Ipv4Addr = f.host.split(':').next().and_then(|h| h.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED);
-        (ip, format!("{:?}", f.kind))
+        (ip, format!("{:?}", f.kind), f.host.clone())
     });
     out
 }

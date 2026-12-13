@@ -316,7 +316,7 @@ export const api = {
   discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
 
-export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "creality";
+export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "creality" | "marlin";
 
 export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
   moonraker: {
@@ -338,6 +338,10 @@ export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }>
   creality: {
     label: "Creality (fabryczne oprogramowanie)",
     hint: "K1, K1C, K1 Max, K2 Plus, Ender-3 V3, Hi bez roota – jak Creality Print w sieci lokalnej (WebSocket 9999). Drukarka z rootem i Moonrakerem: wybierz „Klipper (Moonraker)”.",
+  },
+  marlin: {
+    label: "Marlin przez USB",
+    hint: "Drukarka podłączona kablem USB (Ender, Prusa MK3, Anycubic…). Adres to port, np. COM3, z prędkością po dwukropku, gdy inna niż 115200 (COM3:250000). G-code jest wysyłany na bieżąco – program musi być otwarty do końca wydruku.",
   },
 };
 
