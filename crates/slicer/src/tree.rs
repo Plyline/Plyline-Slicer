@@ -19,6 +19,9 @@ use crate::support::{SupportLayer, gap_layers, overhangs};
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, SCALE, scaled};
 
+/// Nawis węższy niż to (mm) nie dostaje interfejsu – podpierają go same czubki.
+const WIDE_MM: f64 = 2.0;
+
 #[derive(Debug, Clone)]
 struct Node {
     x: f64,
@@ -194,8 +197,14 @@ pub fn generate(
     let influence = 3.0 * tp.tip_distance;
     let obstacles: Vec<Obstacle> = slices.iter().map(|s| Obstacle::new(s)).collect();
 
+    // Interfejs tylko pod szerokimi (płaskimi) nawisami; wąskie paski na skosach
+    // podpierają bezpośrednio czubki gałęzi – interfejs byłby tam schodkowymi
+    // paskami w powietrzu.
+    let wide: Vec<Vec<ExPolygon>> = over.iter().map(|o| clip::opening(o, scaled(WIDE_MM / 2.0))).collect();
+    let thin: Vec<Vec<ExPolygon>> = over.iter().zip(&wide).map(|(o, w)| clip::difference(o, w)).collect();
     // Warstwa, na której zaczynają się czubki dla nawisu warstwy `o`.
-    let tip_layer = |o: usize| o.checked_sub(1 + top_gap + sp.interface_layers);
+    let tip_layer_wide = |o: usize| o.checked_sub(1 + top_gap + sp.interface_layers);
+    let tip_layer_thin = |o: usize| o.checked_sub(1 + top_gap);
 
     let mut layers: Vec<Vec<Node>> = vec![Vec::new(); n];
     for k in (0..n).rev() {
@@ -268,10 +277,16 @@ pub fn generate(
         }
 
         // 5. Nowe czubki pod nawisami (pomijane, gdy w pobliżu jest już gałąź).
-        for (o, area) in over.iter().enumerate().skip(k + 1) {
-            if tip_layer(o) != Some(k) || area.is_empty() {
-                continue;
+        let mut sources: Vec<&Vec<ExPolygon>> = Vec::new();
+        for o in k + 1..n {
+            if tip_layer_wide(o) == Some(k) && !wide[o].is_empty() {
+                sources.push(&wide[o]);
             }
+            if tip_layer_thin(o) == Some(k) && !thin[o].is_empty() {
+                sources.push(&thin[o]);
+            }
+        }
+        for area in sources {
             for (x, y) in tips(area, tp.tip_distance) {
                 if cur.iter().any(|c| (c.x - x).hypot(c.y - y) < tp.tip_distance / 2.0) {
                     continue;
@@ -332,7 +347,7 @@ pub fn generate(
             // Interfejs: nawisy z warstw tuż nad tą (pod odstępem Z).
             let mut contact = Vec::new();
             for j in 0..sp.interface_layers {
-                if let Some(o) = over.get(k + 1 + top_gap + j) {
+                if let Some(o) = wide.get(k + 1 + top_gap + j) {
                     contact.extend(o.iter().cloned());
                 }
             }
@@ -424,6 +439,18 @@ mod tests {
         let tips_area = clip::area_mm2(&sup[cap - 4].base);
         let bed_area = clip::area_mm2(&sup[0].base);
         assert!(bed_area < 400.0, "pole na stole {bed_area}, pod nawisem {tips_area}");
+    }
+
+    #[test]
+    fn slope_has_tips_but_no_interface() {
+        // Odwrócony stożek schodkowy (skos ~30°): nawisy to wąskie pierścienie.
+        let specs = layer_specs(0.2, 0.2, 10.0);
+        let slices: Vec<Vec<ExPolygon>> =
+            specs.iter().enumerate().map(|(i, _)| square(50.0, 50.0, 2.0 + 0.35 * i as f64)).collect();
+        let sup = run(&slices, &specs, &params(false));
+        assert!(sup.iter().all(|l| l.interface.is_empty()), "bez interfejsu na skosie");
+        assert!(sup.iter().any(|l| !l.base.is_empty()), "czubki pod skosem");
+        assert!(!sup[0].base.is_empty(), "gałęzie do stołu");
     }
 
     #[test]
