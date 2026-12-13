@@ -80,6 +80,22 @@
   );
   const errors = $derived((config?.diagnostics ?? []).filter((d) => d.severity === "error"));
 
+  const SELECTION_KEY = "slicer.selection";
+
+  function loadSelection(): { printer?: string; filament?: string; process?: string } {
+    try {
+      return JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "{}");
+    } catch {
+      return {};
+    }
+  }
+
+  // Zapamiętanie wyboru po każdej zmianie.
+  $effect(() => {
+    const sel = { printer, filament, process };
+    if (sel.printer) localStorage.setItem(SELECTION_KEY, JSON.stringify(sel));
+  });
+
   async function loadLibrary() {
     library = await api.presets();
   }
@@ -87,7 +103,11 @@
   onMount(async () => {
     try {
       [schema] = await Promise.all([api.schema(), loadLibrary()]);
-      printer = printers[0]?.id ?? "";
+      // Ostatni wybór z poprzedniej sesji (jeśli presety nadal istnieją).
+      const saved = loadSelection();
+      printer = saved.printer && byId.get(saved.printer)?.kind === "printer" ? saved.printer : (printers[0]?.id ?? "");
+      if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
+      if (saved.process && byId.has(saved.process)) process = saved.process;
     } catch (e) {
       error = String(e);
     }
