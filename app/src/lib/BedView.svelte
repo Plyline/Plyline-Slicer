@@ -83,11 +83,20 @@
     if (!preview || preview.length === 0) return;
 
     let segments = 0;
-    for (const l of preview) for (const p of l.paths) if (roles[p.role]) segments += Math.max(0, p.points.length / 2 - 1);
-    const VERTS = 18; // 3 ściany × 2 trójkąty × 3 wierzchołki
-    const pos = new Float32Array(segments * VERTS * 3);
-    const nor = new Float32Array(segments * VERTS * 3);
-    const col = new Float32Array(segments * VERTS * 3);
+    let joints = 0;
+    for (const l of preview)
+      for (const p of l.paths)
+        if (roles[p.role]) {
+          segments += Math.max(0, p.points.length / 2 - 1);
+          joints += p.points.length / 2;
+        }
+    const VERTS = 18; // odcinek: 3 ściany × 2 trójkąty × 3 wierzchołki
+    const CAP = 8; // złącze: wielokąt foremny z CAP trójkątów
+    const total = segments * VERTS + joints * CAP * 3;
+    const pos = new Float32Array(total * 3);
+    const nor = new Float32Array(total * 3);
+    const col = new Float32Array(total * 3);
+    const capDirs = Array.from({ length: CAP + 1 }, (_, k) => [Math.cos((2 * Math.PI * k) / CAP), Math.sin((2 * Math.PI * k) / CAP)]);
     let v = 0;
     const c = new THREE.Color();
     const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number) => {
@@ -123,13 +132,22 @@
             continue;
           }
           const dx = (x1 - x0) / len, dy = (y1 - y0) / len;
-          // Wydłużenie o pół szerokości zasłania szczeliny na złączach.
-          const ax = x0 - dx * hw, ay = y0 - dy * hw, bx = x1 + dx * hw, by = y1 + dy * hw;
+          const ax = x0, ay = y0, bx = x1, by = y1;
           const nx = -dy * hw, ny = dx * hw;
           const L0 = [ax + nx, ay + ny], R0 = [ax - nx, ay - ny], L1 = [bx + nx, by + ny], R1 = [bx - nx, by - ny];
           quad([R0[0], R0[1], zt], [R1[0], R1[1], zt], [L1[0], L1[1], zt], [L0[0], L0[1], zt], [0, 0, 1], 1);
           quad([L0[0], L0[1], zb], [L0[0], L0[1], zt], [L1[0], L1[1], zt], [L1[0], L1[1], zb], [-dy, dx, 0], 0.75);
           quad([R1[0], R1[1], zb], [R1[0], R1[1], zt], [R0[0], R0[1], zt], [R0[0], R0[1], zb], [dy, -dx, 0], 0.75);
+        }
+        // Zaokrąglone złącza (jak rozpłaszczony materiał) – bez szczelin i wystających rogów.
+        const r = hw;
+        for (let i = 0; i + 1 < pts.length; i += 2) {
+          const x = pts[i], y = pts[i + 1];
+          for (let k = 0; k < CAP; k++) {
+            put(x, y, zt, 0, 0, 1, 1);
+            put(x + capDirs[k][0] * r, y + capDirs[k][1] * r, zt, 0, 0, 1, 1);
+            put(x + capDirs[k + 1][0] * r, y + capDirs[k + 1][1] * r, zt, 0, 0, 1, 1);
+          }
         }
       }
       layerEnds.push(v);
