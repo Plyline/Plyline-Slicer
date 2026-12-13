@@ -4,6 +4,7 @@
   import { tick } from "svelte";
   import type { SettingDef } from "./api";
   import { CATEGORY, renderHelp, SETTING_HELP, TOPICS } from "./help";
+  import { figure, SETTING_IMAGE } from "./help-images";
 
   interface Props {
     schema: SettingDef[];
@@ -76,6 +77,15 @@
     e.preventDefault();
     if (a.dataset.key) go(a.dataset.key);
     else if (a.dataset.topic) go(`#${a.dataset.topic}`);
+  }
+
+  /** Ilustracja tylko przy pierwszym ustawieniu kategorii, które ją ma (bez powtórzeń). */
+  function showImage(cat: string, key: string, focus?: string): boolean {
+    const img = SETTING_IMAGE[key];
+    if (!img) return false;
+    // Wskazane ustawienie (F1 / odnośnik) dostaje rysunek u siebie, bez powtórzenia wyżej.
+    if (focus && SETTING_IMAGE[focus] === img) return key === focus;
+    return (categories.get(cat) ?? []).find((k) => SETTING_IMAGE[k] === img) === key;
   }
 
   function meta(d: SettingDef): string {
@@ -171,6 +181,7 @@
                 <div class="text">
                   {#if SETTING_HELP[k]}{@html html(SETTING_HELP[k])}{:else}<p class="muted">Brak opisu.</p>{/if}
                 </div>
+                {#if showImage(cat, k, focus)}{@html figure(SETTING_IMAGE[k])}{/if}
               </section>
             {/if}
           {/each}
@@ -291,6 +302,25 @@
     color: var(--accent);
     text-decoration: none;
     border-bottom: 1px dotted var(--accent);
+  }
+  .content :global(.help-fig) {
+    margin: 8px 0 14px;
+    padding: 12px 14px 8px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    max-width: 560px;
+  }
+  .content :global(.help-fig svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .content :global(figcaption) {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
   }
   .setting {
     padding: 12px 14px;

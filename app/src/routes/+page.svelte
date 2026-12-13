@@ -158,6 +158,7 @@
       if (saved.process && byId.has(saved.process)) process = saved.process;
       const args = await api.startupArgs();
       if (args.device) tab = "device";
+      if (args.help != null) help = args.help;
       if (args.files.length) {
         await waitForConfig();
         await addFiles(args.files);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pomoc (F1): tematy i opisy ustawień. Składnia tekstu: akapity rozdzielone pustą linią,
-// linie „- ” to lista, **pogrubienie**, `kod`, [[klucz_ustawienia]] i [[#temat]] to odnośniki.
+// linie „- ” to lista, **pogrubienie**, `kod`, [[klucz_ustawienia]] i [[#temat]] to odnośniki,
+// akapit [[img:nazwa]] to ilustracja z help-images.ts.
+
+import { figure } from "./help-images";
 
 export const CATEGORY: Record<string, string> = {
   "printer.general": "Ogólne",
@@ -74,12 +77,20 @@ Znak **?** przy nazwie ustawienia otwiera jego opis w tym oknie.`,
 - **normal** – klasyczne podpory pionowe pod nawisami: gęsty interfejs bezpośrednio pod modelem i rzadsza podstawa.
 - **tree** – podpory drzewiaste: gałęzie zbiegają się w pnie, omijają model i zużywają mniej materiału. Interfejs powstaje tylko pod szerokimi nawisami; łagodne zbocza dostają same czubki gałęzi.
 
+[[img:support_types]]
+
+[[img:overhang]]
+
+[[img:support_gap]]
+
 Najważniejsze parametry: [[support_threshold_angle]] (od jakiego kąta nawis wymaga podpory), [[support_top_z_distance]] (szczelina, dzięki której podporę da się oderwać), [[support_object_xy_distance]] i [[support_on_build_plate_only]].`,
   },
   {
     id: "brick",
     title: "Warstwy cegiełkowe",
     body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.
+
+[[img:brick]]
 
 Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstwie drukowany jest **o jeden obwód mniej**, za to szerszy. Np. 3 × 0,45 mm przechodzi na przemian w 2 × ~0,65 mm. Szerokość jest dobrana tak, żeby zewnętrzna powierzchnia i granica wypełnienia zostały na swoim miejscu. Styki obwodów wypadają wtedy naprzemiennie, jak spoiny w murze.
 
@@ -96,6 +107,8 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 - miniaturę modelu – rozmiary i formaty z [[thumbnails]], np. \`96x96/PNG, 300x300/PNG\` (Creality/Klipper) albo \`16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 300x300/PNG\` (Prusa MK4/Core One); obsługiwane są PNG i QOI;
 - szacowany czas, zużycie filamentu (mm i g), typ i nazwę filamentu, wysokość warstwy i pierwszej warstwy, temperatury pierwszej warstwy, średnicę dyszy i wysokość obiektu;
 - liczbę warstw: w odmianie **klipper** dodawane są polecenia \`SET_PRINT_STATS_INFO TOTAL_LAYER\` / \`CURRENT_LAYER\`, więc Mainsail i Fluidd pokazują „warstwa X z Y”.
+
+[[img:kamp]]
 
 **Etykiety obiektów** ([[label_objects]]) – każdy obiekt płyty dostaje nazwę i obrys:
 
@@ -316,6 +329,8 @@ export function renderHelp(text: string, label: (key: string) => string, topic: 
   return text
     .split(/\n\s*\n/)
     .map((block) => {
+      const img = block.trim().match(/^\[\[img:([\w-]+)\]\]$/);
+      if (img) return figure(img[1]);
       const lines = block.split("\n");
       if (lines.every((l) => l.trim().startsWith("- "))) {
         return `<ul>${lines.map((l) => `<li>${inline(l.trim().slice(2))}</li>`).join("")}</ul>`;

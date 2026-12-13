@@ -73,6 +73,12 @@ export interface PreviewGeometry {
   range: [number, number];
 }
 
+/** Normalne (składowa pozioma, pionowa) i przyciemnienie na krawędzi i spodzie przekroju linii. */
+const EDGE_N = [0.94, 0.34];
+const BOTTOM_N = [0.5, -0.87];
+const EDGE_SHADE = 0.78;
+const BOTTOM_SHADE = 0.5;
+
 export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Record<Role, boolean>): PreviewGeometry {
   // Zakres wartości (tylko widoczne typy linii).
   let lo = Infinity, hi = -Infinity;
@@ -89,7 +95,8 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
   const span = hi - lo > 1e-9 ? hi - lo : 1;
 
   const CAP = 8;
-  const SEG = 18;
+  // Przekrój linii: środek góry → krawędź w połowie wysokości → spód (z każdej strony).
+  const SEG = 24;
   let verts = 0;
   let travels = 0;
   for (const l of layers) {
@@ -137,7 +144,8 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
     const ends: number[] = [];
     const meta: PathMeta[] = [];
     const zt = l.z;
-    const zb = l.z - l.height * 0.9;
+    const zb = l.z - l.height * 0.95;
+    const zm = l.z - l.height * 0.45;
     let last: [number, number] | null = null;
     for (const p of l.paths) {
       if (!roles[p.role]) continue;
@@ -161,35 +169,40 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
         const nx = -dy * hw, ny = dx * hw;
         const L0x = x0 + nx, L0y = y0 + ny, R0x = x0 - nx, R0y = y0 - ny;
         const L1x = x1 + nx, L1y = y1 + ny, R1x = x1 - nx, R1y = y1 - ny;
-        // Góra.
-        put(R0x, R0y, zt, 0, 0, 1, 1);
-        put(R1x, R1y, zt, 0, 0, 1, 1);
-        put(L1x, L1y, zt, 0, 0, 1, 1);
-        put(R0x, R0y, zt, 0, 0, 1, 1);
-        put(L1x, L1y, zt, 0, 0, 1, 1);
-        put(L0x, L0y, zt, 0, 0, 1, 1);
-        // Bok lewy.
-        put(L0x, L0y, zb, -dy, dx, 0, 0.72);
-        put(L0x, L0y, zt, -dy, dx, 0, 0.72);
-        put(L1x, L1y, zt, -dy, dx, 0, 0.72);
-        put(L0x, L0y, zb, -dy, dx, 0, 0.72);
-        put(L1x, L1y, zt, -dy, dx, 0, 0.72);
-        put(L1x, L1y, zb, -dy, dx, 0, 0.72);
-        // Bok prawy.
-        put(R1x, R1y, zb, dy, -dx, 0, 0.72);
-        put(R1x, R1y, zt, dy, -dx, 0, 0.72);
-        put(R0x, R0y, zt, dy, -dx, 0, 0.72);
-        put(R1x, R1y, zb, dy, -dx, 0, 0.72);
-        put(R0x, R0y, zt, dy, -dx, 0, 0.72);
-        put(R0x, R0y, zb, dy, -dx, 0, 0.72);
+        // Zaokrąglony przekrój: jasny środek, ciemniejsze krawędzie i spód – sąsiednie linie
+        // i kolejne warstwy są rozróżnialne (jak w podglądzie Orca/PrusaSlicer).
+        for (const side of [1, -1]) {
+          const px = -dy * side, py = dx * side;
+          const ex0 = x0 + px * hw, ey0 = y0 + py * hw, ex1 = x1 + px * hw, ey1 = y1 + py * hw;
+          const bx0 = x0 + px * hw * 0.8, by0 = y0 + py * hw * 0.8, bx1 = x1 + px * hw * 0.8, by1 = y1 + py * hw * 0.8;
+          const enx = px * EDGE_N[0], eny = py * EDGE_N[0];
+          const bnx = px * BOTTOM_N[0], bny = py * BOTTOM_N[0];
+          // Górna połowa: oś linii → krawędź.
+          put(x0, y0, zt, 0, 0, 1, 1);
+          put(ex0, ey0, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+          put(ex1, ey1, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+          put(x0, y0, zt, 0, 0, 1, 1);
+          put(ex1, ey1, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+          put(x1, y1, zt, 0, 0, 1, 1);
+          // Dolna połowa: krawędź → spód.
+          put(ex0, ey0, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+          put(bx0, by0, zb, bnx, bny, BOTTOM_N[1], BOTTOM_SHADE);
+          put(bx1, by1, zb, bnx, bny, BOTTOM_N[1], BOTTOM_SHADE);
+          put(ex0, ey0, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+          put(bx1, by1, zb, bnx, bny, BOTTOM_N[1], BOTTOM_SHADE);
+          put(ex1, ey1, zm, enx, eny, EDGE_N[1], EDGE_SHADE);
+        }
       }
       // Zaokrąglone złącza.
       for (let i = 0; i + 1 < pts.length; i += 2) {
         const x = pts[i], y = pts[i + 1];
+        // Kopułka: ten sam profil co linia, bez płaskich krążków na złączach.
         for (let k = 0; k < CAP; k++) {
+          const [ax, ay] = capDirs[k];
+          const [bx, by] = capDirs[k + 1];
           put(x, y, zt, 0, 0, 1, 1);
-          put(x + capDirs[k][0] * hw, y + capDirs[k][1] * hw, zt, 0, 0, 1, 1);
-          put(x + capDirs[k + 1][0] * hw, y + capDirs[k + 1][1] * hw, zt, 0, 0, 1, 1);
+          put(x + ax * hw, y + ay * hw, zm, ax * EDGE_N[0], ay * EDGE_N[0], EDGE_N[1], EDGE_SHADE);
+          put(x + bx * hw, y + by * hw, zm, bx * EDGE_N[0], by * EDGE_N[0], EDGE_N[1], EDGE_SHADE);
         }
       }
       if (pts.length >= 2) last = [pts[pts.length - 2], pts[pts.length - 1]];

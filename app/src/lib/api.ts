@@ -170,7 +170,7 @@ export const api = {
     invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
-  startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean }>("startup_args"),
+  startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean; help: string | null }>("startup_args"),
   loadModel: (path: string) => invoke<LoadedObject[]>("load_model", { path }),
   duplicateObject: (id: number) => invoke<number>("duplicate_object", { id }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),

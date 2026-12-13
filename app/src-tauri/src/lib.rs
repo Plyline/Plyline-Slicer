@@ -393,6 +393,8 @@ struct StartupArgs {
     slice: bool,
     /// `--device`: otwórz zakładkę Urządzenie.
     device: bool,
+    /// `--help=<klucz|#temat>`: otwórz pomoc (F1) na danym opisie.
+    help: Option<String>,
 }
 
 #[tauri::command]
@@ -406,7 +408,12 @@ fn startup_args() -> StartupArgs {
         })
         .cloned()
         .collect();
-    StartupArgs { files, slice: args.iter().any(|a| a == "--slice"), device: args.iter().any(|a| a == "--device") }
+    StartupArgs {
+        files,
+        slice: args.iter().any(|a| a == "--slice"),
+        device: args.iter().any(|a| a == "--device"),
+        help: args.iter().find_map(|a| a.strip_prefix("--help=").map(str::to_string)),
+    }
 }
 
 fn system_profiles_dir(app: &tauri::App) -> PathBuf {
