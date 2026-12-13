@@ -85,6 +85,143 @@ fn push_loop(out: &mut Vec<ExtrusionPath>, role: Role, width: f64, height: f64, 
     out.push(ExtrusionPath { role, points: pts, closed: true, width, height });
 }
 
+/// Numer rzędu (linii skanowania) każdego odcinka, gdy wszystkie są prostymi równoległymi
+/// odcinkami; `None` dla krzywych (gyroid, plaster miodu).
+fn scan_rows(lines: &[Polyline], width: f64) -> Option<Vec<usize>> {
+    if lines.is_empty() || lines.iter().any(|l| l.points.len() != 2) {
+        return None;
+    }
+    let longest = lines.iter().max_by_key(|l| dist2(l.points[0], l.points[1]))?;
+    let (dx, dy) =
+        ((longest.points[1].x - longest.points[0].x) as f64, (longest.points[1].y - longest.points[0].y) as f64);
+    let len = dx.hypot(dy);
+    if len == 0.0 {
+        return None;
+    }
+    let (nx, ny) = (-dy / len, dx / len);
+    // Wszystkie odcinki równoległe (inaczej to nie jest jedna rodzina linii).
+    if lines.iter().any(|l| {
+        let (ex, ey) = ((l.points[1].x - l.points[0].x) as f64, (l.points[1].y - l.points[0].y) as f64);
+        (ex * nx + ey * ny).abs() > 0.05 * ex.hypot(ey) + 10.0
+    }) {
+        return None;
+    }
+    let key: Vec<f64> = lines
+        .iter()
+        .map(|l| ((l.points[0].x + l.points[1].x) as f64 * nx + (l.points[0].y + l.points[1].y) as f64 * ny) / 2.0)
+        .collect();
+    let mut idx: Vec<usize> = (0..lines.len()).collect();
+    idx.sort_by(|&a, &b| key[a].total_cmp(&key[b]));
+    let tol = scaled(width) as f64 * 0.3;
+    let mut rows = vec![0; lines.len()];
+    let mut row = 0;
+    for w in 0..idx.len() {
+        if w > 0 && key[idx[w]] - key[idx[w - 1]] > tol {
+            row += 1;
+        }
+        rows[idx[w]] = row;
+    }
+    Some(rows)
+}
+
+/// Kolejność monotoniczna: od skrajnego rzędu przy bieżącej pozycji rząd po rzędzie do końca.
+/// Gdy kolejny rząd jest rozcięty (dziura), idziemy dalej jedną stroną, a pozostałe kawałki
+/// drukujemy potem tak samo – zawsze od najniższego niedrukowanego rzędu.
+fn monotonic_order(lines: &[Polyline], rows: &[usize], from: Point) -> Vec<(usize, bool)> {
+    let n_rows = rows.iter().max().map_or(0, |m| m + 1);
+    let end_dist = |j: usize, p: Point| {
+        let a = dist2(lines[j].points[0], p);
+        let b = dist2(lines[j].points[1], p);
+        if b < a { (true, b) } else { (false, a) }
+    };
+    // Kierunek: od tego skrajnego rzędu, którego koniec jest bliżej.
+    let nearest_in = |r: usize| (0..lines.len()).filter(|&j| rows[j] == r).map(|j| end_dist(j, from).1).min();
+    let reverse = match (nearest_in(0), nearest_in(n_rows - 1)) {
+        (Some(a), Some(b)) => b < a,
+        _ => false,
+    };
+    let row_of = |j: usize| if reverse { n_rows - 1 - rows[j] } else { rows[j] };
+    let mut by_row: Vec<Vec<usize>> = vec![Vec::new(); n_rows];
+    for j in 0..lines.len() {
+        by_row[row_of(j)].push(j);
+    }
+    let mut done = vec![false; lines.len()];
+    // Kawałek gotowy do druku: wszystkie nachodzące na niego kawałki rzędu niżej są już wydrukowane
+    // (każda linia kładzie się obok gotowej sąsiadki z tej samej strony – równa powierzchnia).
+    let ready = |j: usize, r: usize, done: &[bool]| {
+        r == 0 || by_row[r - 1].iter().all(|&k| done[k] || !overlaps(&lines[k], &lines[j]))
+    };
+    let mut order = Vec::with_capacity(lines.len());
+    let mut pos = from;
+    while order.len() < lines.len() {
+        // Początek pasa: najniższy rząd z gotowym kawałkiem, w nim najbliższy.
+        let (mut r, mut cur) = (0..n_rows)
+            .find_map(|r| {
+                by_row[r]
+                    .iter()
+                    .copied()
+                    .filter(|&j| !done[j] && ready(j, r, &done))
+                    .min_by_key(|&j| end_dist(j, pos).1)
+                    .map(|j| (r, j))
+            })
+            .unwrap();
+        loop {
+            let (rev, _) = end_dist(cur, pos);
+            done[cur] = true;
+            order.push((cur, rev));
+            pos = if rev { lines[cur].points[0] } else { lines[cur].points[1] };
+            // Następny rząd: kawałek nachodzący na bieżący (najbliższy koniec).
+            if r + 1 >= n_rows {
+                break;
+            }
+            let next = by_row[r + 1]
+                .iter()
+                .copied()
+                .filter(|&j| !done[j] && overlaps(&lines[j], &lines[cur]) && ready(j, r + 1, &done))
+                .min_by_key(|&j| end_dist(j, pos).1);
+            match next {
+                Some(j) => {
+                    cur = j;
+                    r += 1;
+                }
+                None => break,
+            }
+        }
+    }
+    order
+}
+
+/// Rzuty dwóch równoległych odcinków na ich kierunek zachodzą na siebie.
+fn overlaps(a: &Polyline, b: &Polyline) -> bool {
+    let (dx, dy) = ((b.points[1].x - b.points[0].x) as f64, (b.points[1].y - b.points[0].y) as f64);
+    let proj = |p: Point| p.x as f64 * dx + p.y as f64 * dy;
+    let (a0, a1) = (proj(a.points[0]), proj(a.points[1]));
+    let (b0, b1) = (proj(b.points[0]), proj(b.points[1]));
+    a0.min(a1) <= b0.max(b1) && b0.min(b1) <= a0.max(a1)
+}
+
+/// Kolejność zachłanna (najbliższy koniec) – dla linii krzywych.
+fn greedy_order(lines: &[Polyline], from: Point) -> Vec<(usize, bool)> {
+    let mut done = vec![false; lines.len()];
+    let mut order = Vec::with_capacity(lines.len());
+    let mut pos = from;
+    for _ in 0..lines.len() {
+        let (j, rev, _) = (0..lines.len())
+            .filter(|&j| !done[j])
+            .map(|j| {
+                let a = dist2(lines[j].points[0], pos);
+                let b = dist2(*lines[j].points.last().unwrap(), pos);
+                if b < a { (j, true, b) } else { (j, false, a) }
+            })
+            .min_by_key(|t| t.2)
+            .unwrap();
+        done[j] = true;
+        order.push((j, rev));
+        pos = if rev { lines[j].points[0] } else { *lines[j].points.last().unwrap() };
+    }
+    order
+}
+
 /// Ustala kolejność: wyspy od najbliższej, w wyspie pętle → linie uporządkowane → pozostałe.
 pub fn order_layer(
     islands: Vec<IslandPlan>,
@@ -124,22 +261,17 @@ pub fn order_layer(
         }
 
         for LineGroup { role, width, lines, link_area, max_link_mm } in island.ordered_lines {
-            // Zachłannie: zawsze najbliższy koniec pozostałej linii. Sąsiednie linie
-            // łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
+            // Linie łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
             // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
             let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
-            let mut todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
+            let todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
+            let order = match scan_rows(&todo, width) {
+                Some(rows) => monotonic_order(&todo, &rows, *pos),
+                None => greedy_order(&todo, *pos),
+            };
             let mut prev_end: Option<usize> = None;
-            while !todo.is_empty() {
-                let (j, rev, _) = (0..todo.len())
-                    .map(|j| {
-                        let a = dist2(todo[j].points[0], *pos);
-                        let b = dist2(*todo[j].points.last().unwrap(), *pos);
-                        if b < a { (j, true, b) } else { (j, false, a) }
-                    })
-                    .min_by_key(|t| t.2)
-                    .unwrap();
-                let mut l = todo.swap_remove(j);
+            for (j, rev) in order {
+                let mut l = todo[j].clone();
                 if rev {
                     l.reverse();
                 }
@@ -179,4 +311,54 @@ pub fn order_layer(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod monotonic_tests {
+    use super::*;
+
+    fn seg(x0: f64, x1: f64, y: f64) -> Polyline {
+        Polyline::new(vec![Point::from_mm(x0, y), Point::from_mm(x1, y)])
+    }
+
+    /// Poziome rzędy co 0,5 mm; w rzędach 4–7 dziura dzieli linię na lewą i prawą część.
+    #[test]
+    fn rows_in_order_and_neighbour_below_always_done() {
+        let mut lines = Vec::new();
+        for r in 0..12 {
+            let y = r as f64 * 0.5;
+            if (4..8).contains(&r) {
+                lines.push(seg(0.0, 4.0, y));
+                lines.push(seg(6.0, 10.0, y));
+            } else {
+                lines.push(seg(0.0, 10.0, y));
+            }
+        }
+        let rows = scan_rows(&lines, 0.45).unwrap();
+        assert_eq!(rows.iter().max(), Some(&11));
+        // Start przy rogu (0, 0).
+        let order = monotonic_order(&lines, &rows, Point::from_mm(-1.0, -1.0));
+        assert_eq!(order.len(), lines.len());
+        assert_eq!(rows[order[0].0], 0, "start od skrajnego rzędu przy pozycji");
+        let mut done = vec![false; lines.len()];
+        for &(j, _) in &order {
+            if rows[j] > 0 {
+                for k in 0..lines.len() {
+                    if rows[k] + 1 == rows[j] && overlaps(&lines[k], &lines[j]) {
+                        assert!(done[k], "linia {j} przed sąsiadką z rzędu niżej {k}");
+                    }
+                }
+            }
+            done[j] = true;
+        }
+        // Start od drugiej strony – rzędy od góry.
+        let order = monotonic_order(&lines, &rows, Point::from_mm(11.0, 7.0));
+        assert_eq!(rows[order[0].0], 11);
+    }
+
+    #[test]
+    fn curved_lines_are_not_monotonic() {
+        let l = Polyline::new(vec![Point::from_mm(0.0, 0.0), Point::from_mm(1.0, 1.0), Point::from_mm(2.0, 0.0)]);
+        assert!(scan_rows(&[l], 0.45).is_none());
+    }
 }
