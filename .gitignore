@@ -1,0 +1,14 @@
+/target
+node_modules/
+/app/dist/
+/app/build/
+/app/.svelte-kit/
+/app/src-tauri/target/
+/app/src-tauri/gen/
+*.gcode
+.DS_Store
+Thumbs.db
+.env
+.env.*
+.claude/settings.local.json
+vite.config.js.timestamp-*

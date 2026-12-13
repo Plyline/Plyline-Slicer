@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.printer.common",
+  "type": "printer",
+  "name": "Bambu Lab common",
+  "inherits": "fdm.printer.common",
+  "instantiable": false,
+  "origin": "system",
+  "tags": [
+    "vendor:bambu"
+  ],
+  "settings": {
+    "gcode_flavor": "bambu",
+    "kinematics": "cartesian",
+    "machine_max_speed_x": 500,
+    "machine_max_speed_y": 500,
+    "machine_max_acceleration_x": 12000,
+    "machine_max_acceleration_y": 12000,
+    "machine_max_acceleration_extruding": 12000,
+    "machine_max_acceleration_travel": 12000,
+    "retraction_length": 0.8,
+    "z_hop": 0.4
+  },
+  "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
+}

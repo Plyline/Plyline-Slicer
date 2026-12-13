@@ -1,0 +1,20 @@
+Slicer (nazwa robocza)
+Copyright (C) 2026 współtwórcy projektu
+
+Ten program jest wolnym oprogramowaniem: możesz go rozpowszechniać i/lub
+modyfikować na warunkach GNU Affero General Public License w wersji 3
+lub (według twojego wyboru) dowolnej późniejszej, opublikowanej przez
+Free Software Foundation. Pełny tekst licencji: plik LICENSE.
+
+Materiały stron trzecich
+------------------------
+Na tym etapie projekt nie zawiera kodu ani presetów przeniesionych z innych
+slicerów. Gdy się pojawią (planowany import z PrusaSlicer, OrcaSlicer
+i Bambu Studio, wszystkie na AGPL-3.0), zostaną wymienione tutaj,
+a każdy preset będzie miał pochodzenie zapisane w polu `source`.
+
+Zależności (licencje własne, zgodne z AGPL-3.0):
+- Tauri (MIT / Apache-2.0)
+- Svelte, SvelteKit, Vite (MIT)
+- three.js (MIT)
+- serde, serde_json, indexmap, thiserror, clap (MIT / Apache-2.0)

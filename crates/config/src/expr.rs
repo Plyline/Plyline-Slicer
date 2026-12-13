@@ -1,0 +1,570 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Mały język wyrażeń, wspólny dla:
+//! - warunków kompatybilności presetów (`has_tag('vendor:prusa') and nozzle_diameter[0] == 0.4`),
+//! - formuł w wartościach ustawień (`=nozzle_diameter[0] * 1.125`).
+//!
+//! Składnia: liczby, napisy w `'...'` lub `"..."`, `true`/`false`, identyfikatory
+//! (klucze ustawień), indeksowanie `x[0]`, wywołania funkcji `f(a, b)`,
+//! operatory `or`/`||`, `and`/`&&`, `not`/`!`, `== != < <= > >=`, `+ - * /`.
+
+use crate::value::Value;
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum ExprError {
+    #[error("błąd składni na pozycji {pos}: {msg}")]
+    Syntax { pos: usize, msg: String },
+    #[error("nieznana zmienna `{0}`")]
+    UnknownVariable(String),
+    #[error("nieznana funkcja `{0}`")]
+    UnknownFunction(String),
+    #[error("{0}")]
+    Type(String),
+    #[error("cykl w formułach: {0}")]
+    Cycle(String),
+}
+
+/// Źródło zmiennych dla ewaluacji.
+pub trait EvalContext {
+    fn var(&self, name: &str) -> Result<Value, ExprError>;
+    fn has_tag(&self, _tag: &str) -> bool {
+        false
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Lit(Value),
+    Var(String),
+    Index(Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BinOp {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+// ---------------------------------------------------------------- lexer
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64, bool), // (wartość, czy całkowita)
+    Str(String),
+    Ident(String),
+    Op(&'static str),
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    Comma,
+}
+
+fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let err = |pos, msg: &str| ExprError::Syntax { pos, msg: msg.to_string() };
+    while i < chars.len() {
+        let c = chars[i];
+        let start = i;
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                i += 1;
+            }
+            let text: String = chars[start..i].iter().collect();
+            let n: f64 = text.parse().map_err(|_| err(start, "niepoprawna liczba"))?;
+            out.push((start, Tok::Num(n, !text.contains('.'))));
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            i += 1;
+            let mut s = String::new();
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 1;
+                }
+                s.push(chars[i]);
+                i += 1;
+            }
+            if i >= chars.len() {
+                return Err(err(start, "niezamknięty napis"));
+            }
+            i += 1;
+            out.push((start, Tok::Str(s)));
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            out.push((start, Tok::Ident(chars[start..i].iter().collect())));
+            continue;
+        }
+        let two: String = chars[i..(i + 2).min(chars.len())].iter().collect();
+        let op2 = ["==", "!=", "<=", ">=", "&&", "||"].into_iter().find(|o| *o == two);
+        if let Some(op) = op2 {
+            out.push((start, Tok::Op(op)));
+            i += 2;
+            continue;
+        }
+        let tok = match c {
+            '(' => Tok::LParen,
+            ')' => Tok::RParen,
+            '[' => Tok::LBracket,
+            ']' => Tok::RBracket,
+            ',' => Tok::Comma,
+            '<' => Tok::Op("<"),
+            '>' => Tok::Op(">"),
+            '+' => Tok::Op("+"),
+            '-' => Tok::Op("-"),
+            '*' => Tok::Op("*"),
+            '/' => Tok::Op("/"),
+            '!' => Tok::Op("!"),
+            _ => return Err(err(start, &format!("nieoczekiwany znak `{c}`"))),
+        };
+        out.push((start, tok));
+        i += 1;
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- parser
+
+struct Parser {
+    toks: Vec<(usize, Tok)>,
+    pos: usize,
+    len: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos).map(|(_, t)| t)
+    }
+    fn here(&self) -> usize {
+        self.toks.get(self.pos).map(|(p, _)| *p).unwrap_or(self.len)
+    }
+    fn bump(&mut self) -> Option<Tok> {
+        let t = self.toks.get(self.pos).map(|(_, t)| t.clone());
+        self.pos += 1;
+        t
+    }
+    fn err(&self, msg: &str) -> ExprError {
+        ExprError::Syntax { pos: self.here(), msg: msg.to_string() }
+    }
+    fn is_word(&self, w: &str) -> bool {
+        matches!(self.peek(), Some(Tok::Ident(s)) if s == w)
+    }
+    fn is_op(&self, o: &str) -> bool {
+        matches!(self.peek(), Some(Tok::Op(s)) if *s == o)
+    }
+
+    fn or(&mut self) -> Result<Expr, ExprError> {
+        let mut lhs = self.and()?;
+        while self.is_word("or") || self.is_op("||") {
+            self.bump();
+            lhs = Expr::Bin(BinOp::Or, Box::new(lhs), Box::new(self.and()?));
+        }
+        Ok(lhs)
+    }
+    fn and(&mut self) -> Result<Expr, ExprError> {
+        let mut lhs = self.not()?;
+        while self.is_word("and") || self.is_op("&&") {
+            self.bump();
+            lhs = Expr::Bin(BinOp::And, Box::new(lhs), Box::new(self.not()?));
+        }
+        Ok(lhs)
+    }
+    fn not(&mut self) -> Result<Expr, ExprError> {
+        if self.is_word("not") || self.is_op("!") {
+            self.bump();
+            return Ok(Expr::Not(Box::new(self.not()?)));
+        }
+        self.cmp()
+    }
+    fn cmp(&mut self) -> Result<Expr, ExprError> {
+        let lhs = self.add()?;
+        let op = match self.peek() {
+            Some(Tok::Op("==")) => BinOp::Eq,
+            Some(Tok::Op("!=")) => BinOp::Ne,
+            Some(Tok::Op("<")) => BinOp::Lt,
+            Some(Tok::Op("<=")) => BinOp::Le,
+            Some(Tok::Op(">")) => BinOp::Gt,
+            Some(Tok::Op(">=")) => BinOp::Ge,
+            _ => return Ok(lhs),
+        };
+        self.bump();
+        Ok(Expr::Bin(op, Box::new(lhs), Box::new(self.add()?)))
+    }
+    fn add(&mut self) -> Result<Expr, ExprError> {
+        let mut lhs = self.mul()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Op("+")) => BinOp::Add,
+                Some(Tok::Op("-")) => BinOp::Sub,
+                _ => return Ok(lhs),
+            };
+            self.bump();
+            lhs = Expr::Bin(op, Box::new(lhs), Box::new(self.mul()?));
+        }
+    }
+    fn mul(&mut self) -> Result<Expr, ExprError> {
+        let mut lhs = self.unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Op("*")) => BinOp::Mul,
+                Some(Tok::Op("/")) => BinOp::Div,
+                _ => return Ok(lhs),
+            };
+            self.bump();
+            lhs = Expr::Bin(op, Box::new(lhs), Box::new(self.unary()?));
+        }
+    }
+    fn unary(&mut self) -> Result<Expr, ExprError> {
+        if self.is_op("-") {
+            self.bump();
+            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        self.postfix()
+    }
+    fn postfix(&mut self) -> Result<Expr, ExprError> {
+        let mut e = self.primary()?;
+        while self.peek() == Some(&Tok::LBracket) {
+            self.bump();
+            let idx = self.or()?;
+            if self.bump() != Some(Tok::RBracket) {
+                return Err(self.err("oczekiwano `]`"));
+            }
+            e = Expr::Index(Box::new(e), Box::new(idx));
+        }
+        Ok(e)
+    }
+    fn primary(&mut self) -> Result<Expr, ExprError> {
+        match self.bump() {
+            Some(Tok::Num(n, true)) if n.abs() < i64::MAX as f64 => Ok(Expr::Lit(Value::Int(n as i64))),
+            Some(Tok::Num(n, _)) => Ok(Expr::Lit(Value::Float(n))),
+            Some(Tok::Str(s)) => Ok(Expr::Lit(Value::Str(s))),
+            Some(Tok::LParen) => {
+                let e = self.or()?;
+                if self.bump() != Some(Tok::RParen) {
+                    return Err(self.err("oczekiwano `)`"));
+                }
+                Ok(e)
+            }
+            Some(Tok::Ident(name)) => match name.as_str() {
+                "true" => Ok(Expr::Lit(Value::Bool(true))),
+                "false" => Ok(Expr::Lit(Value::Bool(false))),
+                _ if self.peek() == Some(&Tok::LParen) => {
+                    self.bump();
+                    let mut args = Vec::new();
+                    if self.peek() != Some(&Tok::RParen) {
+                        loop {
+                            args.push(self.or()?);
+                            if self.peek() == Some(&Tok::Comma) {
+                                self.bump();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if self.bump() != Some(Tok::RParen) {
+                        return Err(self.err("oczekiwano `)`"));
+                    }
+                    Ok(Expr::Call(name, args))
+                }
+                _ => Ok(Expr::Var(name)),
+            },
+            _ => {
+                self.pos -= 1;
+                Err(self.err("oczekiwano wartości"))
+            }
+        }
+    }
+}
+
+pub fn parse(src: &str) -> Result<Expr, ExprError> {
+    let toks = lex(src)?;
+    let mut p = Parser { toks, pos: 0, len: src.len() };
+    let e = p.or()?;
+    if p.pos < p.toks.len() {
+        return Err(p.err("nadmiarowe znaki po końcu wyrażenia"));
+    }
+    Ok(e)
+}
+
+impl Expr {
+    /// Wszystkie zmienne użyte w wyrażeniu (do analizy zależności i walidacji).
+    pub fn variables(&self, out: &mut Vec<String>) {
+        match self {
+            Expr::Lit(_) => {}
+            Expr::Var(v) => out.push(v.clone()),
+            Expr::Index(a, b) | Expr::Bin(_, a, b) => {
+                a.variables(out);
+                b.variables(out);
+            }
+            Expr::Call(_, args) => args.iter().for_each(|a| a.variables(out)),
+            Expr::Not(a) | Expr::Neg(a) => a.variables(out),
+        }
+    }
+
+    pub fn eval(&self, ctx: &dyn EvalContext) -> Result<Value, ExprError> {
+        match self {
+            Expr::Lit(v) => Ok(v.clone()),
+            Expr::Var(name) => ctx.var(name),
+            Expr::Index(target, idx) => {
+                let t = target.eval(ctx)?;
+                let i = num(&idx.eval(ctx)?)?;
+                if i < 0.0 || i.fract() != 0.0 {
+                    return Err(ExprError::Type(format!("niepoprawny indeks {i}")));
+                }
+                let i = i as usize;
+                match t {
+                    Value::List(items) => items
+                        .get(i)
+                        .cloned()
+                        .ok_or_else(|| ExprError::Type(format!("indeks {i} poza zakresem (długość {})", items.len()))),
+                    // Skalar jak lista jednoelementowa: `nozzle_diameter[0]` działa też dla 1 ekstrudera.
+                    scalar if i == 0 => Ok(scalar),
+                    _ => Err(ExprError::Type(format!("indeks {i} dla wartości skalarnej"))),
+                }
+            }
+            Expr::Not(e) => Ok(Value::Bool(!truthy(&e.eval(ctx)?)?)),
+            Expr::Neg(e) => match e.eval(ctx)? {
+                Value::Int(i) => Ok(Value::Int(-i)),
+                v => Ok(Value::Float(-num(&v)?)),
+            },
+            Expr::Bin(BinOp::Or, a, b) => Ok(Value::Bool(truthy(&a.eval(ctx)?)? || truthy(&b.eval(ctx)?)?)),
+            Expr::Bin(BinOp::And, a, b) => Ok(Value::Bool(truthy(&a.eval(ctx)?)? && truthy(&b.eval(ctx)?)?)),
+            Expr::Bin(op, a, b) => binop(*op, a.eval(ctx)?, b.eval(ctx)?),
+            Expr::Call(name, args) => call(name, args, ctx),
+        }
+    }
+}
+
+fn num(v: &Value) -> Result<f64, ExprError> {
+    match v {
+        Value::Int(_) | Value::Float(_) => Ok(v.as_f64().unwrap()),
+        _ => Err(ExprError::Type(format!("oczekiwano liczby, jest {} `{v}`", v.type_name()))),
+    }
+}
+
+fn truthy(v: &Value) -> Result<bool, ExprError> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        _ => Err(ExprError::Type(format!("oczekiwano wartości logicznej, jest {} `{v}`", v.type_name()))),
+    }
+}
+
+const EPS: f64 = 1e-9;
+
+fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
+    use BinOp::*;
+    match op {
+        Eq | Ne => {
+            let eq = match (&a, &b) {
+                (Value::Str(x), Value::Str(y)) => x == y,
+                (Value::Bool(x), Value::Bool(y)) => x == y,
+                _ => (num(&a)? - num(&b)?).abs() < EPS,
+            };
+            Ok(Value::Bool(if op == Eq { eq } else { !eq }))
+        }
+        Lt | Le | Gt | Ge => {
+            let (x, y) = (num(&a)?, num(&b)?);
+            Ok(Value::Bool(match op {
+                Lt => x < y - EPS,
+                Le => x <= y + EPS,
+                Gt => x > y + EPS,
+                _ => x >= y - EPS,
+            }))
+        }
+        Add if matches!((&a, &b), (Value::Str(_), Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
+        Add | Sub | Mul => {
+            if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
+                let r = match op {
+                    Add => x.checked_add(*y),
+                    Sub => x.checked_sub(*y),
+                    _ => x.checked_mul(*y),
+                };
+                if let Some(r) = r {
+                    return Ok(Value::Int(r));
+                }
+            }
+            let (x, y) = (num(&a)?, num(&b)?);
+            Ok(Value::Float(match op {
+                Add => x + y,
+                Sub => x - y,
+                _ => x * y,
+            }))
+        }
+        Div => {
+            let (x, y) = (num(&a)?, num(&b)?);
+            if y == 0.0 {
+                return Err(ExprError::Type("dzielenie przez zero".into()));
+            }
+            Ok(Value::Float(x / y))
+        }
+        Or | And => unreachable!("obsłużone z leniwą ewaluacją"),
+    }
+}
+
+fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprError> {
+    let vals = || args.iter().map(|a| a.eval(ctx)).collect::<Result<Vec<_>, _>>();
+    let arity = |n: usize| {
+        if args.len() == n {
+            Ok(())
+        } else {
+            Err(ExprError::Type(format!("`{name}` wymaga {n} argumentów, podano {}", args.len())))
+        }
+    };
+    match name {
+        "has_tag" => {
+            arity(1)?;
+            let v = args[0].eval(ctx)?;
+            let tag = v.as_str().ok_or_else(|| ExprError::Type("has_tag wymaga napisu".into()))?;
+            Ok(Value::Bool(ctx.has_tag(tag)))
+        }
+        "min" | "max" => {
+            let v = vals()?;
+            if v.is_empty() {
+                return Err(ExprError::Type(format!("`{name}` wymaga argumentów")));
+            }
+            let mut best = v[0].clone();
+            for x in &v[1..] {
+                let better = if name == "min" { num(x)? < num(&best)? } else { num(x)? > num(&best)? };
+                if better {
+                    best = x.clone();
+                }
+            }
+            Ok(best)
+        }
+        "abs" => {
+            arity(1)?;
+            match args[0].eval(ctx)? {
+                Value::Int(i) => Ok(Value::Int(i.abs())),
+                v => Ok(Value::Float(num(&v)?.abs())),
+            }
+        }
+        "round" | "floor" | "ceil" => {
+            arity(1)?;
+            let x = num(&args[0].eval(ctx)?)?;
+            let r = match name {
+                "round" => x.round(),
+                "floor" => x.floor(),
+                _ => x.ceil(),
+            };
+            Ok(Value::Int(r as i64))
+        }
+        "len" => {
+            arity(1)?;
+            match args[0].eval(ctx)? {
+                Value::List(l) => Ok(Value::Int(l.len() as i64)),
+                Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
+                _ => Ok(Value::Int(1)),
+            }
+        }
+        "contains" => {
+            arity(2)?;
+            let v = vals()?;
+            Ok(Value::Bool(match (&v[0], &v[1]) {
+                (Value::Str(h), Value::Str(n)) => h.contains(n.as_str()),
+                (Value::List(items), needle) => items.contains(needle),
+                _ => return Err(ExprError::Type("contains(napis|lista, wartość)".into())),
+            }))
+        }
+        _ => Err(ExprError::UnknownFunction(name.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct Ctx(HashMap<&'static str, Value>, Vec<&'static str>);
+    impl EvalContext for Ctx {
+        fn var(&self, name: &str) -> Result<Value, ExprError> {
+            self.0.get(name).cloned().ok_or_else(|| ExprError::UnknownVariable(name.into()))
+        }
+        fn has_tag(&self, tag: &str) -> bool {
+            self.1.contains(&tag)
+        }
+    }
+
+    fn ctx() -> Ctx {
+        let mut m = HashMap::new();
+        m.insert("nozzle_diameter", Value::List(vec![Value::Float(0.4), Value::Float(0.6)]));
+        m.insert("layer_height", Value::Float(0.2));
+        m.insert("wall_loops", Value::Int(2));
+        m.insert("gcode_flavor", Value::Str("klipper".into()));
+        Ctx(m, vec!["vendor:prusa", "nozzle:0.4"])
+    }
+
+    fn ev(s: &str) -> Value {
+        parse(s).unwrap().eval(&ctx()).unwrap()
+    }
+
+    #[test]
+    fn arithmetic_and_precedence() {
+        assert_eq!(ev("1 + 2 * 3"), Value::Int(7));
+        assert_eq!(ev("(1 + 2) * 3"), Value::Int(9));
+        assert_eq!(ev("-wall_loops + 1"), Value::Int(-1));
+        assert_eq!(ev("7 / 2"), Value::Float(3.5));
+        assert_eq!(ev("nozzle_diameter[0] * 1.125").as_f64().unwrap(), 0.45);
+    }
+
+    #[test]
+    fn compatibility_conditions() {
+        assert_eq!(ev("has_tag('vendor:prusa') and nozzle_diameter[0] == 0.4"), Value::Bool(true));
+        assert_eq!(ev("has_tag(\"vendor:bambu\") or not (layer_height > 0.1)"), Value::Bool(false));
+        assert_eq!(ev("gcode_flavor == 'klipper' && nozzle_diameter[1] >= 0.6"), Value::Bool(true));
+        assert_eq!(ev("contains(nozzle_diameter, 0.6)"), Value::Bool(true));
+    }
+
+    #[test]
+    fn index_of_scalar_zero_is_scalar() {
+        assert_eq!(ev("layer_height[0]"), Value::Float(0.2));
+        assert!(parse("layer_height[1]").unwrap().eval(&ctx()).is_err());
+    }
+
+    #[test]
+    fn functions() {
+        assert_eq!(ev("max(1, 2.5, 2)"), Value::Float(2.5));
+        assert_eq!(ev("round(2.6)"), Value::Int(3));
+        assert_eq!(ev("len(nozzle_diameter)"), Value::Int(2));
+    }
+
+    #[test]
+    fn errors() {
+        assert!(matches!(parse("1 +"), Err(ExprError::Syntax { .. })));
+        assert!(matches!(parse("(1"), Err(ExprError::Syntax { .. })));
+        assert!(matches!(parse("a b"), Err(ExprError::Syntax { .. })));
+        assert!(matches!(parse("x").unwrap().eval(&ctx()), Err(ExprError::UnknownVariable(_))));
+        assert!(matches!(parse("foo(1)").unwrap().eval(&ctx()), Err(ExprError::UnknownFunction(_))));
+        assert!(matches!(parse("1 and true").unwrap().eval(&ctx()), Err(ExprError::Type(_))));
+    }
+
+    #[test]
+    fn variables_listed() {
+        let mut v = Vec::new();
+        parse("a[0] * b + min(c, 1)").unwrap().variables(&mut v);
+        assert_eq!(v, vec!["a", "b", "c"]);
+    }
+}

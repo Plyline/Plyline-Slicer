@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+:root {
+  color-scheme: dark;
+  --bg: #16181c;
+  --panel: #1d2026;
+  --line: #2b2f37;
+  --hover: #242830;
+  --chip: #2a2e36;
+  --text: #e6e8eb;
+  --muted: #9097a3;
+  --accent: #f0a04b;
+  --accent-bg: #3a2c1b;
+  --danger: #ef6b6b;
+  --warn: #e3c35a;
+  --src-printer: #8fb8f0;
+  --src-printer-bg: #1f2c40;
+  --src-filament: #9ad9a4;
+  --src-filament-bg: #1e3326;
+  --src-process: #c9a7f2;
+  --src-process-bg: #2d2340;
+  --viewport: #1a1d22;
+  --bed: #2f343d;
+  --grid-minor: #3a404b;
+  --grid-major: #545c6a;
+  --volume: #6b7584;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+input[type="text"],
+input[type="search"],
+select,
+textarea {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  outline: none;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}

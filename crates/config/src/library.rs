@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Biblioteka presetów: wczytywanie, dziedziczenie, kompatybilność, walidacja,
+//! tworzenie presetów użytkownika.
+
+use crate::diag::{ConfigError, Diagnostic};
+use crate::expr::{self, EvalContext, ExprError};
+use crate::preset::{Defined, FlatPreset, Origin, PRESET_SCHEMA, PresetFile, PresetType};
+use crate::resolve::{ResolvedConfig, Selection, resolve};
+use crate::schema::Schema;
+use crate::value::Value;
+use indexmap::IndexMap;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct Preset {
+    pub file: PresetFile,
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Debug, Default)]
+pub struct PresetLibrary {
+    presets: IndexMap<String, Preset>,
+}
+
+impl PresetLibrary {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, file: PresetFile, path: Option<PathBuf>) -> Result<(), ConfigError> {
+        if file.schema != PRESET_SCHEMA {
+            return Err(ConfigError::UnsupportedSchema { id: file.id, found: file.schema, supported: PRESET_SCHEMA });
+        }
+        if self.presets.contains_key(&file.id) {
+            return Err(ConfigError::DuplicateId(file.id));
+        }
+        self.presets.insert(file.id.clone(), Preset { file, path });
+        Ok(())
+    }
+
+    /// Zastępuje istniejący preset (np. po edycji presetu użytkownika) albo dodaje nowy.
+    pub fn upsert(&mut self, file: PresetFile, path: Option<PathBuf>) {
+        self.presets.insert(file.id.clone(), Preset { file, path });
+    }
+
+    pub fn remove(&mut self, id: &str) -> Option<Preset> {
+        self.presets.shift_remove(id)
+    }
+
+    /// Wczytuje rekurencyjnie wszystkie `*.json` z katalogu. Pole `origin`
+    /// jest ustawiane na `origin` niezależnie od zawartości pliku, żeby preset
+    /// użytkownika nie mógł udawać systemowego. Błędy pojedynczych plików
+    /// trafiają do diagnostyki, a reszta plików wczytuje się dalej.
+    pub fn load_dir(&mut self, dir: &Path, origin: Origin) -> Vec<Diagnostic> {
+        let mut diags = Vec::new();
+        let mut files = Vec::new();
+        collect_json(dir, &mut files, &mut diags);
+        files.sort();
+        for path in files {
+            if let Err(e) = self.load_file(&path, origin) {
+                diags.push(Diagnostic::error(None, None, e.to_string()));
+            }
+        }
+        diags
+    }
+
+    pub fn load_file(&mut self, path: &Path, origin: Origin) -> Result<(), ConfigError> {
+        let src = std::fs::read_to_string(path).map_err(|source| ConfigError::Io { path: path.into(), source })?;
+        let mut file = PresetFile::from_json(&src).map_err(|source| ConfigError::Json { path: path.into(), source })?;
+        file.origin = origin;
+        self.add(file, Some(path.into()))
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Preset> {
+        self.presets.get(id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.presets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.presets.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Preset> {
+        self.presets.values()
+    }
+
+    pub fn of_kind(&self, kind: PresetType) -> impl Iterator<Item = &Preset> {
+        self.presets.values().filter(move |p| p.file.kind == kind)
+    }
+
+    /// Rozwija łańcuch `inherits`. Ustawienia z presetów bliżej liścia nadpisują
+    /// ustawienia rodziców; tagi są sumowane; `compatible` i `printer_model`
+    /// biorą wartość najbliższą liściowi.
+    pub fn flatten(&self, id: &str) -> Result<FlatPreset, ConfigError> {
+        let mut chain: Vec<&PresetFile> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cur = id.to_string();
+        loop {
+            if !seen.insert(cur.clone()) {
+                let mut ids: Vec<String> = chain.iter().map(|p| p.id.clone()).collect();
+                ids.push(cur);
+                return Err(ConfigError::InheritanceCycle(ids));
+            }
+            let p = &self.presets.get(&cur).ok_or_else(|| ConfigError::NotFound(cur.clone()))?.file;
+            if let Some(child) = chain.last()
+                && child.kind != p.kind
+            {
+                return Err(ConfigError::ParentKindMismatch {
+                    child: child.id.clone(),
+                    child_kind: child.kind.to_string(),
+                    parent: p.id.clone(),
+                    parent_kind: p.kind.to_string(),
+                });
+            }
+            chain.push(p);
+            match &p.inherits {
+                Some(parent) => cur = parent.clone(),
+                None => break,
+            }
+        }
+
+        let leaf = chain[0];
+        let mut flat = FlatPreset {
+            id: leaf.id.clone(),
+            name: leaf.name.clone(),
+            kind: leaf.kind,
+            origin: leaf.origin,
+            instantiable: leaf.instantiable,
+            chain: chain.iter().map(|p| p.id.clone()).collect(),
+            tags: Vec::new(),
+            compatible: None,
+            printer_model: None,
+            settings: IndexMap::new(),
+            overrides: IndexMap::new(),
+        };
+        for p in chain.iter().rev() {
+            for (k, v) in &p.settings {
+                flat.settings.insert(k.clone(), Defined { raw: v.clone(), defined_in: p.id.clone() });
+            }
+            for (k, v) in &p.overrides {
+                flat.overrides.insert(k.clone(), Defined { raw: v.clone(), defined_in: p.id.clone() });
+            }
+            for t in &p.tags {
+                if !flat.tags.contains(t) {
+                    flat.tags.push(t.clone());
+                }
+            }
+            if p.compatible.is_some() {
+                flat.compatible = p.compatible.clone();
+            }
+            if p.printer_model.is_some() {
+                flat.printer_model = p.printer_model.clone();
+            }
+        }
+        Ok(flat)
+    }
+
+    /// Czy filament/process `preset_id` pasuje do drukarki `printer_id`.
+    pub fn is_compatible(&self, schema: &Schema, preset_id: &str, printer_id: &str) -> Result<bool, String> {
+        let preset = self.flatten(preset_id).map_err(|e| e.to_string())?;
+        let Some(cond) = preset.compatible else {
+            return Ok(true);
+        };
+        let printer = self.flatten(printer_id).map_err(|e| e.to_string())?;
+        let cfg = resolve(self, schema, &Selection::printer_only(printer_id)).map_err(|e| e.to_string())?;
+        eval_compat(&cond, &cfg, &printer.tags).map_err(|e| format!("warunek kompatybilności `{preset_id}`: {e}"))
+    }
+
+    /// Wybieralne presety danego typu, pasujące do drukarki, posortowane po nazwie.
+    /// Presety z błędnym warunkiem są pomijane (walidacja je zgłasza).
+    pub fn compatible_presets(&self, schema: &Schema, kind: PresetType, printer_id: &str) -> Vec<&Preset> {
+        let Ok(printer) = self.flatten(printer_id) else {
+            return Vec::new();
+        };
+        let Ok(cfg) = resolve(self, schema, &Selection::printer_only(printer_id)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<&Preset> = self
+            .of_kind(kind)
+            .filter(|p| p.file.instantiable)
+            .filter(|p| match self.flatten(&p.file.id).map(|f| f.compatible) {
+                Ok(None) => true,
+                Ok(Some(cond)) => eval_compat(&cond, &cfg, &printer.tags).unwrap_or(false),
+                Err(_) => false,
+            })
+            .collect();
+        out.sort_by(|a, b| a.file.name.cmp(&b.file.name));
+        out
+    }
+
+    /// Tworzy preset użytkownika dziedziczący po `parent_id`, zapisując tylko
+    /// wartości różne od rodzica (lub od domyślnych ze schematu).
+    pub fn derive_user_preset(
+        &self,
+        schema: &Schema,
+        parent_id: &str,
+        new_id: &str,
+        name: &str,
+        values: &IndexMap<String, serde_json::Value>,
+    ) -> Result<PresetFile, String> {
+        let parent = self.flatten(parent_id).map_err(|e| e.to_string())?;
+        let mut file = PresetFile::new(new_id, parent.kind, name);
+        file.inherits = Some(parent_id.to_string());
+        for (key, raw) in values {
+            let def = schema.get(key).ok_or_else(|| format!("nieznany klucz `{key}`"))?;
+            let new = schema.coerce(def, raw).map_err(|e| format!("`{key}`: {e}"))?;
+            let inherited = parent.settings.get(key).map(|d| &d.raw).unwrap_or(&def.default);
+            if schema.coerce(def, inherited).ok().as_ref() != Some(&new) {
+                file.settings.insert(key.clone(), new.to_json());
+            }
+        }
+        Ok(file)
+    }
+
+    /// „Odłącza” preset od rodziców: pełna kopia bez `inherits`.
+    pub fn detach(&self, id: &str, new_id: &str, name: &str) -> Result<PresetFile, ConfigError> {
+        let flat = self.flatten(id)?;
+        let mut file = PresetFile::new(new_id, flat.kind, name);
+        file.tags = flat.tags;
+        file.compatible = flat.compatible;
+        file.printer_model = flat.printer_model;
+        file.settings = flat.settings.into_iter().map(|(k, d)| (k, d.raw)).collect();
+        file.overrides = flat.overrides.into_iter().map(|(k, d)| (k, d.raw)).collect();
+        Ok(file)
+    }
+
+    /// Pełna walidacja biblioteki (do CI repo presetów i komendy `validate`).
+    pub fn validate(&self, schema: &Schema) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        for p in self.presets.values() {
+            self.validate_preset(schema, &p.file, &mut out);
+        }
+        out
+    }
+
+    fn validate_preset(&self, schema: &Schema, f: &PresetFile, out: &mut Vec<Diagnostic>) {
+        let id = Some(f.id.as_str());
+        let flat = match self.flatten(&f.id) {
+            Ok(flat) => flat,
+            Err(e) => {
+                out.push(Diagnostic::error(id, None, e.to_string()));
+                return;
+            }
+        };
+
+        if f.kind == PresetType::PrinterModel {
+            if !f.settings.is_empty() || !f.overrides.is_empty() {
+                out.push(Diagnostic::error(id, None, "model drukarki nie może mieć `settings` ani `overrides`"));
+            }
+            return;
+        }
+
+        for (key, raw) in &f.settings {
+            let Some(def) = schema.get(key) else {
+                out.push(Diagnostic::warning(id, Some(key), "nieznany klucz (pominięty)"));
+                continue;
+            };
+            if def.owner != f.kind {
+                out.push(Diagnostic::error(id, Some(key), format!("klucz należy do presetu typu {}", def.owner)));
+                continue;
+            }
+            match schema.coerce(def, raw) {
+                Err(e) => out.push(Diagnostic::error(id, Some(key), e)),
+                Ok(crate::schema::SettingValue::Literal(v)) => {
+                    if let Some(w) = schema.range_warning(def, &v) {
+                        out.push(Diagnostic::warning(id, Some(key), format!("poza zakresem: {w}")));
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+
+        if !f.overrides.is_empty() && f.kind != PresetType::Filament {
+            out.push(Diagnostic::error(id, None, "`overrides` są dozwolone tylko w filamentach"));
+        }
+        for (key, raw) in &f.overrides {
+            match schema.get(key) {
+                None => out.push(Diagnostic::warning(id, Some(key), "nieznany klucz w overrides")),
+                Some(def) if !def.filament_overridable => {
+                    out.push(Diagnostic::error(id, Some(key), "tego klucza filament nie może nadpisać"))
+                }
+                Some(def) => {
+                    if let Err(e) = schema.coerce(def, raw) {
+                        out.push(Diagnostic::error(id, Some(key), e));
+                    }
+                }
+            }
+        }
+
+        if let Some(cond) = &f.compatible {
+            if !matches!(f.kind, PresetType::Filament | PresetType::Process) {
+                out.push(Diagnostic::error(id, None, "`compatible` ma sens tylko dla filamentu i procesu"));
+            }
+            match expr::parse(cond) {
+                Err(e) => out.push(Diagnostic::error(id, None, format!("warunek kompatybilności: {e}"))),
+                Ok(e) => {
+                    let mut vars = Vec::new();
+                    e.variables(&mut vars);
+                    for v in vars {
+                        match schema.get(&v) {
+                            Some(def) if def.owner == PresetType::Printer => {}
+                            Some(_) => out.push(Diagnostic::warning(
+                                id,
+                                None,
+                                format!("warunek używa `{v}`, który nie jest ustawieniem drukarki"),
+                            )),
+                            None => out.push(Diagnostic::error(id, None, format!("warunek używa nieznanego `{v}`"))),
+                        }
+                    }
+                }
+            }
+        }
+
+        match f.kind {
+            PresetType::Printer => {
+                if let Some(model) = &flat.printer_model {
+                    match self.presets.get(model) {
+                        Some(m) if m.file.kind == PresetType::PrinterModel => {}
+                        _ => out.push(Diagnostic::warning(id, None, format!("brak modelu drukarki `{model}`"))),
+                    }
+                }
+                if f.instantiable {
+                    match resolve(self, schema, &Selection::printer_only(&f.id)) {
+                        Ok(cfg) => out.extend(cfg.diagnostics.into_iter().filter(|d| d.preset.as_deref() == id)),
+                        Err(e) => out.push(Diagnostic::error(id, None, e.to_string())),
+                    }
+                }
+            }
+            PresetType::Filament | PresetType::Process if f.instantiable => {
+                let any = self
+                    .of_kind(PresetType::Printer)
+                    .filter(|p| p.file.instantiable)
+                    .any(|p| self.is_compatible(schema, &f.id, &p.file.id).unwrap_or(false));
+                if !any {
+                    out.push(Diagnostic::warning(id, None, "nie pasuje do żadnej drukarki w bibliotece"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn eval_compat(cond: &str, cfg: &ResolvedConfig, tags: &[String]) -> Result<bool, ExprError> {
+    struct Ctx<'a> {
+        cfg: &'a ResolvedConfig,
+        tags: &'a [String],
+    }
+    impl EvalContext for Ctx<'_> {
+        fn var(&self, name: &str) -> Result<Value, ExprError> {
+            self.cfg.get(name).ok_or_else(|| ExprError::UnknownVariable(name.to_string()))
+        }
+        fn has_tag(&self, tag: &str) -> bool {
+            self.tags.iter().any(|t| t == tag)
+        }
+    }
+    let v = expr::parse(cond)?.eval(&Ctx { cfg, tags })?;
+    v.as_bool().ok_or_else(|| ExprError::Type(format!("warunek zwrócił {} zamiast bool", v.type_name())))
+}
+
+fn collect_json(dir: &Path, out: &mut Vec<PathBuf>, diags: &mut Vec<Diagnostic>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            diags.push(Diagnostic::error(None, None, format!("nie można odczytać {}: {e}", dir.display())));
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_json(&path, out, diags);
+        } else if path.extension().is_some_and(|e| e == "json") {
+            out.push(path);
+        }
+    }
+}
+
+/// Zapisuje preset jako `<dir>/<typ>/<id>.json` i zwraca ścieżkę.
+pub fn write_preset(dir: &Path, file: &PresetFile) -> std::io::Result<PathBuf> {
+    let safe: String =
+        file.id.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    let sub = dir.join(file.kind.to_string());
+    std::fs::create_dir_all(&sub)?;
+    let path = sub.join(format!("{safe}.json"));
+    std::fs::write(&path, file.to_json_pretty() + "\n")?;
+    Ok(path)
+}

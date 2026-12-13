@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-geom",
+    "crates/mesh",
+    "crates/config",
+    "crates/cli",
+    "app/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+indexmap = { version = "2", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+
+core-geom = { path = "crates/core-geom" }
+mesh = { path = "crates/mesh" }
+config = { path = "crates/config" }
+
+[profile.release]
+lto = "thin"

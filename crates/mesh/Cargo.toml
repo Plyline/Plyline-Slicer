@@ -1,0 +1,11 @@
+[package]
+name = "mesh"
+description = "Siatki trójkątów: wczytywanie STL, statystyki, kontrola poprawności"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+core-geom.workspace = true
+thiserror.workspace = true

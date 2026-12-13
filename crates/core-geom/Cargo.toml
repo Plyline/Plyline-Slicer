@@ -1,0 +1,9 @@
+[package]
+name = "core-geom"
+description = "Podstawowa geometria 2D/3D (współrzędne całkowite dla warstw)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
