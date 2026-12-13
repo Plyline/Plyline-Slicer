@@ -7,6 +7,7 @@
 mod cond;
 mod map;
 pub mod opc;
+pub mod prusa;
 
 use config::{Origin, PresetFile, PresetType, Schema};
 use indexmap::IndexMap;
@@ -35,9 +36,36 @@ impl Kind {
     }
 }
 
-/// Preset Orca w postaci źródłowej: własne wartości (bez odziedziczonych).
+/// Program, z którego pochodzi preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum App {
+    #[default]
+    Orca,
+    Prusa,
+}
+
+impl App {
+    /// Przedrostek identyfikatorów i tagów presetów.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            App::Orca => "orca",
+            App::Prusa => "prusa",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            App::Orca => "OrcaSlicer",
+            App::Prusa => "PrusaSlicer",
+        }
+    }
+}
+
+/// Preset Orca/PrusaSlicera w postaci źródłowej: własne wartości (bez odziedziczonych),
+/// klucze w nazewnictwie Orca (PrusaSlicer jest tłumaczony przy wczytywaniu).
 #[derive(Debug, Clone)]
 pub struct OrcaPreset {
+    pub app: App,
     pub kind: Kind,
     pub name: String,
     pub inherits: Option<String>,
@@ -54,6 +82,7 @@ pub struct OrcaPreset {
 /// Drukarka do wyboru w imporcie.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PrinterEntry {
+    pub app: App,
     pub name: String,
     pub vendor: String,
     /// Preset użytkownika (np. kopia drukarki systemowej z własnymi zmianami).
@@ -64,6 +93,7 @@ pub struct PrinterEntry {
 /// Własny filament lub proces do wyboru w imporcie.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UserPresetEntry {
+    pub app: App,
     pub kind: Kind,
     pub name: String,
     /// „Użytkownik” albo „Plik: …”.
@@ -274,7 +304,12 @@ impl OrcaLibrary {
         }
         let p = self.get(kind, name).ok_or_else(|| format!("brak presetu „{name}”"))?;
         if let Some(parent) = &p.inherits {
-            self.flatten_into(kind, parent, out, depth + 1)?;
+            // Presety użytkownika PrusaSlicera zawierają pełne ustawienia – brak rodzica
+            // (profile producenta niezainstalowane) nie przeszkadza.
+            let full = p.app == App::Prusa && p.user;
+            if !(full && self.get(kind, parent).is_none()) {
+                self.flatten_into(kind, parent, out, depth + 1)?;
+            }
         }
         for inc in &p.includes {
             self.flatten_into(kind, inc, out, depth + 1)?;
@@ -310,8 +345,17 @@ impl OrcaLibrary {
             .presets
             .values()
             .filter(|p| p.kind == Kind::Machine && p.instantiable)
-            .map(|p| {
+            .filter_map(|p| {
                 let flat = self.flatten(Kind::Machine, &p.name).unwrap_or_default();
+                if p.app == App::Prusa {
+                    // Drukarki żywiczne (SLA) i szablony bez modelu pomijamy.
+                    if first_str(flat.get("printer_technology")) == "SLA" {
+                        return None;
+                    }
+                    if !p.user && first_str(flat.get("printer_model")).is_empty() {
+                        return None;
+                    }
+                }
                 let vendor = if p.user {
                     // Drukarka użytkownika: producent jej systemowego przodka.
                     self.lineage(Kind::Machine, &p.name)
@@ -323,15 +367,16 @@ impl OrcaLibrary {
                 } else {
                     p.vendor.clone()
                 };
-                PrinterEntry {
+                Some(PrinterEntry {
+                    app: p.app,
                     name: p.name.clone(),
                     vendor,
                     user: p.user,
                     nozzle: first_str(flat.get("nozzle_diameter")),
-                }
+                })
             })
             .collect();
-        out.sort_by(|a, b| (!a.user, &a.vendor, &a.name).cmp(&(!b.user, &b.vendor, &b.name)));
+        out.sort_by(|a, b| (!a.user, a.app, &a.vendor, &a.name).cmp(&(!b.user, b.app, &b.vendor, &b.name)));
         out
     }
 
@@ -358,7 +403,14 @@ impl OrcaLibrary {
         if condition.is_empty() {
             return true;
         }
-        let pflat = self.flatten(Kind::Machine, printer).unwrap_or_default();
+        let mut pflat = self.flatten(Kind::Machine, printer).unwrap_or_default();
+        if !pflat.contains_key("num_extruders") {
+            let n = match pflat.get("nozzle_diameter") {
+                Some(Value::Array(a)) => a.len().max(1),
+                _ => 1,
+            };
+            pflat.insert("num_extruders".into(), Value::String(n.to_string()));
+        }
         // Warunek, którego nie umiemy policzyć, nie wyklucza presetu.
         cond::eval(condition, &pflat).unwrap_or(true)
     }
@@ -370,13 +422,14 @@ impl OrcaLibrary {
             .values()
             .filter(|p| p.user && p.instantiable && p.kind != Kind::Machine)
             .map(|p| UserPresetEntry {
+                app: p.app,
                 kind: p.kind,
                 name: p.name.clone(),
                 source: p.vendor.clone(),
                 inherits: p.inherits.clone(),
             })
             .collect();
-        out.sort_by(|a, b| (a.kind, &a.source, &a.name).cmp(&(b.kind, &b.source, &b.name)));
+        out.sort_by(|a, b| (a.kind, a.app, &a.source, &a.name).cmp(&(b.kind, b.app, &b.source, &b.name)));
         out
     }
 
@@ -392,7 +445,20 @@ impl OrcaLibrary {
                     continue;
                 }
             };
-            let res = if bytes.starts_with(b"PK") {
+            let ini = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini"));
+            let res = if ini {
+                let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                prusa::parse_ini(&String::from_utf8_lossy(&bytes), &label, true, None, &stem).map(
+                    |(vendor, presets)| {
+                        if let Some((name, version)) = vendor {
+                            self.vendors.insert(name, version);
+                        }
+                        let n = presets.len();
+                        presets.into_iter().for_each(|p| self.add(p));
+                        n
+                    },
+                )
+            } else if bytes.starts_with(b"PK") {
                 self.load_bundle(&bytes, &label)
             } else {
                 parse_json_preset(&bytes, Kind::Filament, &label, true).and_then(|p| {
@@ -468,6 +534,7 @@ fn parse_json_preset(bytes: &[u8], kind: Kind, vendor: &str, user: bool) -> Resu
     };
     let config = obj.into_iter().filter(|(k, _)| !META.contains(&k.as_str())).collect();
     Ok(Some(OrcaPreset {
+        app: App::Orca,
         kind,
         name,
         inherits,
@@ -549,8 +616,8 @@ pub fn slug(name: &str) -> String {
     s.trim_end_matches('_').to_string()
 }
 
-pub fn printer_tag(name: &str) -> String {
-    format!("orca:{}", slug(name))
+pub fn printer_tag(app: App, name: &str) -> String {
+    format!("{}:{}", app.prefix(), slug(name))
 }
 
 /// Importuje wybrane drukarki z pasującymi filamentami i procesami.
@@ -569,7 +636,7 @@ pub fn import(
 
     for printer in &opts.printers {
         let Some(p) = lib.get(Kind::Machine, printer) else {
-            report.errors.push(format!("brak drukarki „{printer}” w profilach Orca"));
+            report.errors.push(format!("brak drukarki „{printer}” w znalezionych profilach"));
             continue;
         };
         let flat = match lib.flatten(Kind::Machine, printer) {
@@ -587,8 +654,9 @@ pub fn import(
             Some(Value::String(s)) => vec![s.clone()],
             _ => Vec::new(),
         };
-        let mut file = map::printer(schema, printer, &vendor, &flat, &mut report);
-        file.source = Some(source(lib, &vendor, printer));
+        let app = p.app;
+        let mut file = map::printer(schema, app, printer, &vendor, &flat, &mut report);
+        file.source = Some(source(lib, app, &vendor, printer));
         presets.push(file);
 
         for kind in [Kind::Filament, Kind::Process] {
@@ -596,8 +664,11 @@ pub fn import(
                 if q.user {
                     // Własne presety: automatycznie tylko bez jawnej listy.
                     if opts.user_presets.is_none() && lib.compatible(kind, &q.name, printer) {
-                        compat.entry((kind, q.name.clone())).or_default().insert(printer_tag(printer));
+                        compat.entry((kind, q.name.clone())).or_default().insert(printer_tag(app, printer));
                     }
+                    continue;
+                }
+                if q.app != app {
                     continue;
                 }
                 let wanted = q.vendor == vendor
@@ -610,7 +681,7 @@ pub fn import(
                                 .any(|s| s == alias(&q.name) || q.renamed_from.contains(s))))
                     || (kind == Kind::Process && q.vendor != "Custom" && q.vendor == vendor);
                 if wanted && lib.compatible(kind, &q.name, printer) {
-                    compat.entry((kind, q.name.clone())).or_default().insert(printer_tag(printer));
+                    compat.entry((kind, q.name.clone())).or_default().insert(printer_tag(app, printer));
                 }
             }
         }
@@ -628,13 +699,14 @@ pub fn import(
         let tags: BTreeSet<String> = opts
             .printers
             .iter()
-            .filter(|pr| lib.get(Kind::Machine, pr).is_some() && lib.compatible(r.kind, &q.name, pr))
-            .map(|pr| printer_tag(pr))
+            .filter_map(|pr| lib.get(Kind::Machine, pr).map(|m| (m.app, pr)))
+            .filter(|(app, pr)| *app == q.app && lib.compatible(r.kind, &q.name, pr))
+            .map(|(app, pr)| printer_tag(app, pr))
             .collect();
         if tags.is_empty() {
             let flat = lib.flatten(r.kind, &q.name).unwrap_or_default();
             let listed: BTreeSet<String> = match flat.get("compatible_printers") {
-                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(printer_tag).collect(),
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|n| printer_tag(q.app, n)).collect(),
                 _ => BTreeSet::new(),
             };
             if listed.is_empty() {
@@ -659,8 +731,8 @@ pub fn import(
         };
         let q = lib.get(kind, &name).unwrap();
         let mut file = match kind {
-            Kind::Filament => map::filament(schema, &name, &flat, &mut report),
-            _ => map::process(schema, &name, &flat, nozzle, &mut report),
+            Kind::Filament => map::filament(schema, q.app, &name, &flat, &mut report),
+            _ => map::process(schema, q.app, &name, &flat, nozzle, &mut report),
         };
         // Warunek zgodności: tagi drukarek z importu (z poprzednimi, jeśli preset już był).
         let mut all = tags;
@@ -674,26 +746,36 @@ pub fn import(
         } else {
             Some(all.iter().map(|t| format!("has_tag('{t}')")).collect::<Vec<_>>().join(" or "))
         };
-        file.source = Some(source(lib, &q.vendor, &name));
+        file.source = Some(source(lib, q.app, &q.vendor, &name));
         presets.push(file);
     }
     report.count(&presets);
     ImportResult { presets, report }
 }
 
-fn source(lib: &OrcaLibrary, vendor: &str, name: &str) -> String {
+fn source(lib: &OrcaLibrary, app: App, vendor: &str, name: &str) -> String {
+    let label = app.label();
     match lib.vendors.get(vendor) {
-        Some(v) => format!("OrcaSlicer, profile {vendor} {v}: {name}"),
-        None => format!("OrcaSlicer, {vendor}: {name}"),
+        Some(v) => format!("{label}, profile {vendor} {v}: {name}"),
+        None => format!("{label}, {vendor}: {name}"),
     }
 }
 
-/// Szkielet presetu tej aplikacji.
-pub(crate) fn preset_file(kind: PresetType, id: String, name: &str, inherits: &str) -> PresetFile {
-    let mut f = PresetFile::new(id, kind, name);
+/// Szkielet presetu tej aplikacji: identyfikator `<orca|prusa>.<rodzaj>.<nazwa>`,
+/// dziedziczy po wspólnym presecie danego rodzaju.
+pub(crate) fn preset_file(app: App, kind: PresetType, name: &str) -> PresetFile {
+    let (k, inherits) = match kind {
+        PresetType::Printer => ("printer", "fdm.printer.common"),
+        PresetType::Filament => ("filament", "fdm.filament.common"),
+        _ => ("process", "fdm.process.common"),
+    };
+    let mut f = PresetFile::new(format!("{}.{k}.{}", app.prefix(), slug(name)), kind, name);
     f.inherits = Some(inherits.to_string());
     f.origin = Origin::User;
-    f.tags = vec!["source:orca".into()];
+    f.tags = vec![match app {
+        App::Orca => "source:orca".into(),
+        App::Prusa => "source:prusaslicer".into(),
+    }];
     f
 }
 
@@ -704,6 +786,7 @@ mod tests {
 
     fn preset(kind: Kind, name: &str, inherits: Option<&str>, vendor: &str, cfg: Value) -> OrcaPreset {
         OrcaPreset {
+            app: App::Orca,
             kind,
             name: name.into(),
             inherits: inherits.map(str::to_string),
@@ -918,7 +1001,7 @@ mod tests {
                 "START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer} BED_TEMP={bed_temperature_initial_layer_single}"
             )
         );
-        assert!(pr.tags.contains(&printer_tag("Acme One 0.4 - moja")));
+        assert!(pr.tags.contains(&printer_tag(App::Orca, "Acme One 0.4 - moja")));
         let fil = by("Acme PLA");
         assert_eq!(fil.settings["nozzle_temperature"].as_f64(), Some(210.0));
         assert_eq!(fil.settings["bed_temperature"].as_f64(), Some(60.0));

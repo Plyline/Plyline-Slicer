@@ -208,7 +208,11 @@ export function formatTime(s: number): string {
   return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
 }
 
+/** Program, z którego pochodzi preset do importu. */
+export type ImportApp = "orca" | "prusa";
+
 export interface OrcaPrinter {
+  app: ImportApp;
   name: string;
   vendor: string;
   user: boolean;
@@ -216,6 +220,7 @@ export interface OrcaPrinter {
 }
 
 export interface OrcaUserPreset {
+  app: ImportApp;
   kind: "filament" | "process";
   name: string;
   source: string;
@@ -225,6 +230,7 @@ export interface OrcaUserPreset {
 export interface OrcaScan {
   system_dirs: string[];
   user_dir: string | null;
+  prusa_data: string | null;
   vendors: [string, string][];
   printers: OrcaPrinter[];
   user_presets: OrcaUserPreset[];

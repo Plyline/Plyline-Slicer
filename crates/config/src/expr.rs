@@ -5,7 +5,9 @@
 //!
 //! Składnia: liczby, napisy w `'...'` lub `"..."`, `true`/`false`, identyfikatory
 //! (klucze ustawień), indeksowanie `x[0]`, wywołania funkcji `f(a, b)`,
-//! operatory `or`/`||`, `and`/`&&`, `not`/`!`, `== != < <= > >=`, `+ - * /`.
+//! operatory `or`/`||`, `and`/`&&`, `not`/`!`, `== != < <= > >=`, `+ - * /`,
+//! jak w PrusaSlicerze/Orca: `a ? b : c`, dopasowanie `x =~ /wzorzec/` i `x !~ /wzorzec/`
+//! (całego napisu), indeks `x{i}` (= `x[i]`) i krotki `(a, b)` (np. w `interpolate_table`).
 
 use crate::value::Value;
 use thiserror::Error;
@@ -41,6 +43,10 @@ pub enum Expr {
     Not(Box<Expr>),
     Neg(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
+    /// `warunek ? tak : nie`
+    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    /// Krotka `(a, b, …)` – lista wartości.
+    Tuple(Vec<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,6 +63,8 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Match,
+    NotMatch,
 }
 
 // ---------------------------------------------------------------- lexer
@@ -119,8 +127,26 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
             out.push((start, Tok::Ident(chars[start..i].iter().collect())));
             continue;
         }
+        // Wzorzec `/…/` po `=~` / `!~`.
+        if c == '/' && matches!(out.last(), Some((_, Tok::Op("=~" | "!~")))) {
+            i += 1;
+            let mut s = String::new();
+            while i < chars.len() && chars[i] != '/' {
+                if chars[i] == '\\' && chars.get(i + 1) == Some(&'/') {
+                    i += 1;
+                }
+                s.push(chars[i]);
+                i += 1;
+            }
+            if i >= chars.len() {
+                return Err(err(start, "niezamknięty wzorzec"));
+            }
+            i += 1;
+            out.push((start, Tok::Str(s)));
+            continue;
+        }
         let two: String = chars[i..(i + 2).min(chars.len())].iter().collect();
-        let op2 = ["==", "!=", "<=", ">=", "&&", "||"].into_iter().find(|o| *o == two);
+        let op2 = ["==", "!=", "<=", ">=", "&&", "||", "=~", "!~"].into_iter().find(|o| *o == two);
         if let Some(op) = op2 {
             out.push((start, Tok::Op(op)));
             i += 2;
@@ -129,9 +155,12 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
         let tok = match c {
             '(' => Tok::LParen,
             ')' => Tok::RParen,
-            '[' => Tok::LBracket,
-            ']' => Tok::RBracket,
+            // `x{i}` – dawna składnia indeksu PrusaSlicera.
+            '[' | '{' => Tok::LBracket,
+            ']' | '}' => Tok::RBracket,
             ',' => Tok::Comma,
+            '?' => Tok::Op("?"),
+            ':' => Tok::Op(":"),
             '<' => Tok::Op("<"),
             '>' => Tok::Op(">"),
             '+' => Tok::Op("+"),
@@ -177,6 +206,20 @@ impl Parser {
         matches!(self.peek(), Some(Tok::Op(s)) if *s == o)
     }
 
+    fn ternary(&mut self) -> Result<Expr, ExprError> {
+        let c = self.or()?;
+        if !self.is_op("?") {
+            return Ok(c);
+        }
+        self.bump();
+        let yes = self.ternary()?;
+        if !self.is_op(":") {
+            return Err(self.err("oczekiwano `:`"));
+        }
+        self.bump();
+        let no = self.ternary()?;
+        Ok(Expr::Cond(Box::new(c), Box::new(yes), Box::new(no)))
+    }
     fn or(&mut self) -> Result<Expr, ExprError> {
         let mut lhs = self.and()?;
         while self.is_word("or") || self.is_op("||") {
@@ -209,6 +252,8 @@ impl Parser {
             Some(Tok::Op("<=")) => BinOp::Le,
             Some(Tok::Op(">")) => BinOp::Gt,
             Some(Tok::Op(">=")) => BinOp::Ge,
+            Some(Tok::Op("=~")) => BinOp::Match,
+            Some(Tok::Op("!~")) => BinOp::NotMatch,
             _ => return Ok(lhs),
         };
         self.bump();
@@ -249,7 +294,7 @@ impl Parser {
         let mut e = self.primary()?;
         while self.peek() == Some(&Tok::LBracket) {
             self.bump();
-            let idx = self.or()?;
+            let idx = self.ternary()?;
             if self.bump() != Some(Tok::RBracket) {
                 return Err(self.err("oczekiwano `]`"));
             }
@@ -263,7 +308,18 @@ impl Parser {
             Some(Tok::Num(n, _)) => Ok(Expr::Lit(Value::Float(n))),
             Some(Tok::Str(s)) => Ok(Expr::Lit(Value::Str(s))),
             Some(Tok::LParen) => {
-                let e = self.or()?;
+                let e = self.ternary()?;
+                if self.peek() == Some(&Tok::Comma) {
+                    let mut items = vec![e];
+                    while self.peek() == Some(&Tok::Comma) {
+                        self.bump();
+                        items.push(self.ternary()?);
+                    }
+                    if self.bump() != Some(Tok::RParen) {
+                        return Err(self.err("oczekiwano `)`"));
+                    }
+                    return Ok(Expr::Tuple(items));
+                }
                 if self.bump() != Some(Tok::RParen) {
                     return Err(self.err("oczekiwano `)`"));
                 }
@@ -277,7 +333,7 @@ impl Parser {
                     let mut args = Vec::new();
                     if self.peek() != Some(&Tok::RParen) {
                         loop {
-                            args.push(self.or()?);
+                            args.push(self.ternary()?);
                             if self.peek() == Some(&Tok::Comma) {
                                 self.bump();
                             } else {
@@ -303,7 +359,7 @@ impl Parser {
 pub fn parse(src: &str) -> Result<Expr, ExprError> {
     let toks = lex(src)?;
     let mut p = Parser { toks, pos: 0, len: src.len() };
-    let e = p.or()?;
+    let e = p.ternary()?;
     if p.pos < p.toks.len() {
         return Err(p.err("nadmiarowe znaki po końcu wyrażenia"));
     }
@@ -320,8 +376,13 @@ impl Expr {
                 a.variables(out);
                 b.variables(out);
             }
-            Expr::Call(_, args) => args.iter().for_each(|a| a.variables(out)),
+            Expr::Call(_, args) | Expr::Tuple(args) => args.iter().for_each(|a| a.variables(out)),
             Expr::Not(a) | Expr::Neg(a) => a.variables(out),
+            Expr::Cond(c, a, b) => {
+                c.variables(out);
+                a.variables(out);
+                b.variables(out);
+            }
         }
     }
 
@@ -355,6 +416,14 @@ impl Expr {
             Expr::Bin(BinOp::And, a, b) => Ok(Value::Bool(truthy(&a.eval(ctx)?)? && truthy(&b.eval(ctx)?)?)),
             Expr::Bin(op, a, b) => binop(*op, a.eval(ctx)?, b.eval(ctx)?),
             Expr::Call(name, args) => call(name, args, ctx),
+            Expr::Cond(c, a, b) => {
+                if cond_truthy(&c.eval(ctx)?) {
+                    a.eval(ctx)
+                } else {
+                    b.eval(ctx)
+                }
+            }
+            Expr::Tuple(items) => Ok(Value::List(items.iter().map(|e| e.eval(ctx)).collect::<Result<_, _>>()?)),
         }
     }
 }
@@ -370,6 +439,17 @@ fn truthy(v: &Value) -> Result<bool, ExprError> {
     match v {
         Value::Bool(b) => Ok(*b),
         _ => Err(ExprError::Type(format!("oczekiwano wartości logicznej, jest {} `{v}`", v.type_name()))),
+    }
+}
+
+/// Warunek `?:`: jak w PrusaSlicerze także liczba (≠ 0) i napis (niepusty).
+fn cond_truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Int(i) => *i != 0,
+        Value::Float(f) => *f != 0.0,
+        Value::Str(s) => !s.is_empty(),
+        Value::List(l) => l.first().is_some_and(cond_truthy),
     }
 }
 
@@ -394,6 +474,17 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
                 Gt => x > y + EPS,
                 _ => x >= y - EPS,
             }))
+        }
+        Match | NotMatch => {
+            let text = match &a {
+                Value::List(l) => l.first().map(|v| v.to_string()).unwrap_or_default(),
+                v => v.to_string(),
+            };
+            let pattern = b.as_str().ok_or_else(|| ExprError::Type("=~ wymaga wzorca".into()))?;
+            // Jak w PrusaSlicerze: dopasowanie całego napisu, `.` obejmuje też nowe linie.
+            let re = regex::Regex::new(&format!("(?s)^(?:{pattern})$"))
+                .map_err(|e| ExprError::Type(format!("wzorzec /{pattern}/: {e}")))?;
+            Ok(Value::Bool(re.is_match(&text) == (op == Match)))
         }
         Add if matches!((&a, &b), (Value::Str(_), Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
         Add | Sub | Mul => {
@@ -489,6 +580,32 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
                 _ => return Err(ExprError::Type("contains(napis|lista, wartość)".into())),
             }))
         }
+        "interpolate_table" => {
+            // interpolate_table(x, (x0, y0), (x1, y1), …) – interpolacja liniowa, poza tabelą skrajne y.
+            let v = vals()?;
+            let x = num(v.first().ok_or_else(|| ExprError::Type("interpolate_table wymaga argumentów".into()))?)?;
+            let mut pts = Vec::new();
+            for p in &v[1..] {
+                match p {
+                    Value::List(l) if l.len() == 2 => pts.push((num(&l[0])?, num(&l[1])?)),
+                    _ => return Err(ExprError::Type("interpolate_table: oczekiwano par (x, y)".into())),
+                }
+            }
+            let (Some(first), Some(last)) = (pts.first(), pts.last()) else {
+                return Err(ExprError::Type("interpolate_table: pusta tabela".into()));
+            };
+            if x <= first.0 {
+                return Ok(Value::Float(first.1));
+            }
+            for w in pts.windows(2) {
+                let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+                if x <= x1 {
+                    let t = if x1 > x0 { (x - x0) / (x1 - x0) } else { 1.0 };
+                    return Ok(Value::Float(y0 + (y1 - y0) * t));
+                }
+            }
+            Ok(Value::Float(last.1))
+        }
         _ => Err(ExprError::UnknownFunction(name.to_string())),
     }
 }
@@ -542,6 +659,21 @@ mod tests {
     fn index_of_scalar_zero_is_scalar() {
         assert_eq!(ev("layer_height[0]"), Value::Float(0.2));
         assert!(parse("layer_height[1]").unwrap().eval(&ctx()).is_err());
+    }
+
+    #[test]
+    fn prusaslicer_syntax() {
+        let c = ctx();
+        let e = |s: &str| parse(s).and_then(|x| x.eval(&c)).unwrap();
+        assert_eq!(e("1 < 2 ? 10 : 20"), Value::Int(10));
+        assert_eq!(e("0 ? 1 : 2 > 1 ? 3 : 4"), Value::Int(3));
+        assert_eq!(e("'PETG' =~ /.*PET.*/"), Value::Bool(true));
+        assert_eq!(e("'PLA' =~ /FLEX|TPU/"), Value::Bool(false));
+        assert_eq!(e("'a\nMK4S\nb' =~ /.*MK4S.*/"), Value::Bool(true));
+        assert_eq!(e("'PLA' == 'PLA' ? 1 : 0"), Value::Int(1));
+        assert_eq!(e("interpolate_table(700, (0,4000), (1400,2500), (20000,2500))"), Value::Float(3250.0));
+        assert_eq!(e("interpolate_table(-5, (0,4000), (1400,2500))"), Value::Float(4000.0));
+        assert_eq!(e("max(1, 2){0}"), Value::Int(2));
     }
 
     #[test]

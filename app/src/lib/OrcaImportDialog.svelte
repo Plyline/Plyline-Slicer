@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Import presetów z OrcaSlicera: wybór drukarek, import z pasującymi filamentami i procesami. -->
+<!-- Import presetów z OrcaSlicera i PrusaSlicera: wybór drukarek, import z pasującymi filamentami i procesami. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import PresetDialog from "./PresetDialog.svelte";
   import { api } from "./api";
-  import type { OrcaImported, OrcaScan } from "./api";
+  import type { ImportApp, OrcaImported, OrcaScan } from "./api";
 
   interface Props {
     onclose: () => void;
@@ -35,7 +35,7 @@
     error = "";
     try {
       scan = await api.orcaScan(dir, files);
-      // Własne drukarki i presety użytkownika z Orca są zaznaczone na start.
+      // Własne drukarki i presety użytkownika są zaznaczone na start.
       picked = scan.printers.filter((p) => p.user).map((p) => p.name);
       own = scan.user_presets.map((u) => `${u.kind}|${u.name}`);
     } catch (e) {
@@ -48,7 +48,10 @@
   onMount(load);
 
   async function pickDir() {
-    const d = await open({ directory: true, title: "Folder OrcaSlicera (dane użytkownika, instalacja albo profile)" });
+    const d = await open({
+      directory: true,
+      title: "Folder OrcaSlicera lub PrusaSlicera (dane użytkownika, instalacja albo profile)",
+    });
     if (typeof d === "string") {
       dir = d;
       await load();
@@ -58,8 +61,10 @@
   async function pickFiles() {
     const f = await open({
       multiple: true,
-      title: "Presety wyeksportowane z OrcaSlicera",
-      filters: [{ name: "Presety Orca", extensions: ["json", "orca_printer", "orca_filament", "zip"] }],
+      title: "Presety wyeksportowane z OrcaSlicera lub PrusaSlicera",
+      filters: [
+        { name: "Presety Orca i PrusaSlicer", extensions: ["json", "orca_printer", "orca_filament", "zip", "ini"] },
+      ],
     });
     if (Array.isArray(f) && f.length) {
       files = [...new Set([...files, ...f])];
@@ -72,6 +77,7 @@
   }
 
   const KIND_LABEL: Record<string, string> = { filament: "Filament", process: "Proces" };
+  const APP_LABEL: Record<ImportApp, string> = { orca: "OrcaSlicer", prusa: "PrusaSlicer" };
 
   const filtered = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -102,7 +108,7 @@
   }
 </script>
 
-<PresetDialog title="Import z OrcaSlicera" {onclose}>
+<PresetDialog title="Import z OrcaSlicera / PrusaSlicera" {onclose}>
   <div class="content">
     {#if result}
       {@const r = result.report}
@@ -113,7 +119,7 @@
         </p>
         <p class="sub">
           Presety są na listach w grupie „Importowane” i dziedziczą brakujące ustawienia po presetach ogólnych.
-          Ustawień Orca bez odpowiednika w tym slicerze: {Object.keys(r.unmapped).length}.
+          Ustawień bez odpowiednika w tym slicerze: {Object.keys(r.unmapped).length}.
         </p>
         {#each r.errors as e, i (i)}<div class="err">{e}</div>{/each}
         {#if r.warnings.length}
@@ -128,18 +134,22 @@
     {:else}
       <div class="source">
         {#if loading}
-          <span class="sub">Szukam profili OrcaSlicera…</span>
+          <span class="sub">Szukam profili OrcaSlicera i PrusaSlicera…</span>
         {:else if scan}
           <span class="sub">
             {#if scan.printers.length}
-              {scan.printers.length} drukarek od {scan.vendors.length} producentów{scan.user_dir ? " + Twoje presety" : ""}
+              {scan.printers.length} drukarek od {scan.vendors.length} producentów{scan.user_dir || scan.prusa_data ? " + Twoje presety" : ""}
             {:else}
-              Nie znaleziono profili OrcaSlicera – wskaż folder.
+              Nie znaleziono profili OrcaSlicera ani PrusaSlicera – wskaż folder albo plik.
             {/if}
-            <span title={[...scan.system_dirs, scan.user_dir ?? ""].join("\n")}>ⓘ</span>
+            <span title={[...scan.system_dirs, scan.user_dir ?? "", scan.prusa_data ?? ""].filter(Boolean).join("\n")}>ⓘ</span>
           </span>
         {/if}
-        <button class="small" onclick={pickFiles} title="Pliki .json, .orca_printer, .orca_filament wyeksportowane z Orca">Z pliku…</button>
+        <button
+          class="small"
+          onclick={pickFiles}
+          title="Pliki .json, .orca_printer, .orca_filament z Orca albo .ini z PrusaSlicera (preset, paczka konfiguracji)"
+        >Z pliku…</button>
         <button class="small" onclick={pickDir}>Wskaż folder…</button>
         {#if dir}<button class="small" onclick={() => { dir = null; load(); }}>Domyślny</button>{/if}
       </div>
@@ -160,7 +170,7 @@
               <label class="row">
                 <input type="checkbox" checked={own.includes(key)} onchange={() => toggleOwn(key)} />
                 <span class="name">{u.name}</span>
-                <span class="meta">{KIND_LABEL[u.kind]} · {u.source}{u.inherits ? ` · na bazie „${u.inherits}”` : ""}</span>
+                <span class="meta">{KIND_LABEL[u.kind]} · {APP_LABEL[u.app]} · {u.source}{u.inherits ? ` · na bazie „${u.inherits}”` : ""}</span>
               </label>
             {/each}
           </div>
@@ -173,7 +183,7 @@
           <label class="row" class:user={p.user}>
             <input type="checkbox" checked={picked.includes(p.name)} onchange={() => toggle(p.name)} />
             <span class="name">{p.name}</span>
-            <span class="meta">{p.user ? "Twój preset · " : ""}{p.vendor} · {p.nozzle} mm</span>
+            <span class="meta">{p.user ? "Twój preset · " : ""}{APP_LABEL[p.app]} · {p.vendor} · {p.nozzle} mm</span>
           </label>
         {/each}
         {#if filtered.length > LIMIT}

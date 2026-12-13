@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Zamiana ustawień Orca (tekst albo listy tekstów) na klucze i typy schematu tej aplikacji.
 
-use super::{first_str, preset_file, printer_tag, slug};
+use super::{App, first_str, preset_file, printer_tag, slug};
 use config::{Kind as VKind, PresetFile, PresetType, Schema, SettingDef};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -100,6 +100,20 @@ const HANDLED: &[&str] = &[
     "default_filament_profile",
     "default_print_profile",
     "gap_fill_target",
+    // PrusaSlicer
+    "ironing",
+    "printer_technology",
+    "support_material_auto",
+];
+
+/// Wartości, które PrusaSlicer może podać jako procent innej (nasze klucze: ta → podstawa).
+const PERCENT_SPEEDS: &[(&str, &str)] = &[
+    ("initial_layer_height", "layer_height"),
+    ("outer_wall_speed", "inner_wall_speed"),
+    ("solid_infill_speed", "sparse_infill_speed"),
+    ("top_surface_speed", "solid_infill_speed"),
+    ("support_interface_speed", "support_speed"),
+    ("initial_layer_speed", "inner_wall_speed"),
 ];
 
 fn enum_value(key: &str, v: &str) -> Option<&'static str> {
@@ -114,7 +128,7 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("sparse_infill_pattern", "lightning") => "lightning",
         ("sparse_infill_pattern", "concentric") => "concentric",
         ("top_surface_pattern" | "bottom_surface_pattern", "monotonic") => "monotonic",
-        ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline") => "monotonic_lines",
+        ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline" | "monotoniclines") => "monotonic_lines",
         ("top_surface_pattern" | "bottom_surface_pattern", "rectilinear" | "alignedrectilinear" | "zig-zag") => {
             "rectilinear"
         }
@@ -131,6 +145,8 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("ironing_type", "topmost") => "topmost",
         ("ironing_type", "solid") => "all",
         ("support_type", t) if t.starts_with("normal") => "normal",
+        ("support_type", "grid" | "snug") => "normal",
+        ("support_type", "organic") => "tree",
         ("support_type", t) if t.starts_with("tree") => "tree",
         ("brim_type", "auto_brim" | "outer_only" | "brim_ears") => "outer",
         ("brim_type", "inner_only") => "inner",
@@ -140,9 +156,10 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("print_sequence", "by object") => "by_object",
         ("gcode_flavor", "klipper") => "klipper",
         ("gcode_flavor", "reprapfirmware" | "reprap") => "reprapfirmware",
-        ("gcode_flavor", "marlin" | "marlin2" | "smoothie" | "repetier" | "teacup" | "makerware" | "sailfish") => {
-            "marlin2"
-        }
+        (
+            "gcode_flavor",
+            "marlin" | "marlin2" | "marlinlegacy" | "smoothie" | "repetier" | "teacup" | "makerware" | "sailfish",
+        ) => "marlin2",
         ("kinematics", "i3" | "cartesian") => "cartesian",
         ("kinematics", "corexy" | "hbot") => "corexy",
         ("kinematics", "corexz") => "corexz",
@@ -193,11 +210,19 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
     let v = match def.kind {
         VKind::Bool => json!(matches!(text.trim(), "1" | "true" | "True")),
         VKind::Int | VKind::Float => {
+            if text.trim().is_empty() {
+                // Pusta wartość = nieustawiona – zostaje nasza domyślna.
+                return Err(String::new());
+            }
             let (mut x, pct) = number(&text).ok_or_else(|| format!("`{text}` nie jest liczbą"))?;
             if pct && def.unit.as_deref() != Some("%") {
-                if def.key.ends_with("line_width") {
-                    // Szerokość linii w Orca może być procentem średnicy dyszy.
+                if def.key.ends_with("line_width") || def.key == "support_object_xy_distance" {
+                    // Szerokość linii (i odstęp podpory w PrusaSlicerze) może być procentem
+                    // średnicy dyszy / szerokości linii.
                     x = x / 100.0 * ctx.nozzle;
+                } else if PERCENT_SPEEDS.iter().any(|(k, _)| *k == def.key) {
+                    // Procent innej wartości – przeliczany po przeniesieniu wszystkich.
+                    return Err(String::new());
                 } else {
                     return Err(format!(
                         "`{text}` – procent tam, gdzie oczekiwano {}",
@@ -208,6 +233,15 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             if x == 0.0 && def.key.ends_with("line_width") {
                 // 0 = automatyczna (z dyszy) – zostaje nasza domyślna.
                 return Err(String::new());
+            }
+            let below = def.min.is_some_and(|m| x < m);
+            let above = def.max.is_some_and(|m| x > m);
+            if below || above {
+                if x == 0.0 {
+                    // 0 = wyłączone / automatycznie (np. `resolution`, `max_layer_height` w PrusaSlicerze).
+                    return Err(String::new());
+                }
+                return Err(format!("`{text}` poza zakresem – zostaje wartość domyślna"));
             }
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
@@ -234,9 +268,10 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
         let key = RENAMES.iter().find(|(o, _)| o == okey).map(|(_, k)| *k).unwrap_or(okey.as_str());
         let def = match ctx.schema.get(key) {
             Some(d) if d.owner == ctx.owner => d,
-            _ => {
+            known => {
+                // Klucz innego rodzaju presetu (np. w pełnym pliku konfiguracji PrusaSlicera) to nie brak.
                 let overridable = FILAMENT_OVERRIDES.iter().any(|(o, _)| o == okey);
-                if !HANDLED.contains(&okey.as_str()) && !overridable {
+                if known.is_none() && !HANDLED.contains(&okey.as_str()) && !overridable {
                     *report.unmapped.entry(okey.clone()).or_default() += 1;
                 }
                 continue;
@@ -258,12 +293,13 @@ fn set(file: &mut PresetFile, key: &str, v: Value) {
 
 pub(crate) fn printer(
     schema: &Schema,
+    app: App,
     name: &str,
     vendor: &str,
     flat: &IndexMap<String, Value>,
     report: &mut ImportReport,
 ) -> PresetFile {
-    let mut file = preset_file(PresetType::Printer, format!("orca.printer.{}", slug(name)), name, "fdm.printer.common");
+    let mut file = preset_file(app, PresetType::Printer, name);
     let nozzle = first_str(flat.get("nozzle_diameter")).parse::<f64>().unwrap_or(0.4);
     let ctx = Ctx { schema, owner: PresetType::Printer, nozzle, preset: name };
     map_common(&ctx, flat, &mut file, report);
@@ -301,7 +337,19 @@ pub(crate) fn printer(
     if let Some(k) = enum_value("kinematics", &first_str(flat.get("printer_structure"))) {
         set(&mut file, "kinematics", json!(k));
     }
-    file.tags.push(printer_tag(name));
+    // Model drukarki (np. sprawdzany przez firmware Prusy `M862.3 P "MK4S"`) – nie mamy
+    // takiego ustawienia, więc trafia do G-code jako tekst.
+    let model = first_str(flat.get("printer_model"));
+    if !model.is_empty() {
+        for v in file.settings.values_mut() {
+            if let Value::String(s) = v
+                && s.contains("{printer_model}")
+            {
+                *s = s.replace("{printer_model}", &model);
+            }
+        }
+    }
+    file.tags.push(printer_tag(app, name));
     file.tags.push(format!("vendor:{}", slug(vendor)));
     file.tags.push(format!("nozzle:{nozzle}"));
     file
@@ -309,12 +357,12 @@ pub(crate) fn printer(
 
 pub(crate) fn filament(
     schema: &Schema,
+    app: App,
     name: &str,
     flat: &IndexMap<String, Value>,
     report: &mut ImportReport,
 ) -> PresetFile {
-    let mut file =
-        preset_file(PresetType::Filament, format!("orca.filament.{}", slug(name)), name, "fdm.filament.common");
+    let mut file = preset_file(app, PresetType::Filament, name);
     let ctx = Ctx { schema, owner: PresetType::Filament, nozzle: 0.4, preset: name };
     map_common(&ctx, flat, &mut file, report);
     // Stół: płyta gładka (hot plate), a gdy jej brak – teksturowana.
@@ -354,14 +402,39 @@ pub(crate) fn filament(
 
 pub(crate) fn process(
     schema: &Schema,
+    app: App,
     name: &str,
     flat: &IndexMap<String, Value>,
     nozzle: f64,
     report: &mut ImportReport,
 ) -> PresetFile {
-    let mut file = preset_file(PresetType::Process, format!("orca.process.{}", slug(name)), name, "fdm.process.common");
+    let mut file = preset_file(app, PresetType::Process, name);
     let ctx = Ctx { schema, owner: PresetType::Process, nozzle, preset: name };
     map_common(&ctx, flat, &mut file, report);
+    if app == App::Prusa {
+        // Prasowanie włączane osobno od rodzaju (brak klucza = wyłączone).
+        if first_str(flat.get("ironing")) != "1" {
+            set(&mut file, "ironing_type", json!("none"));
+        }
+        // Podpory bez „automatycznych” = tylko z wymuszeń malowanych w PrusaSlicerze.
+        if first_str(flat.get("support_material_auto")) == "0" {
+            set(&mut file, "enable_support", json!(false));
+        }
+    }
+    // Prędkości podane jako procent innej.
+    for (key, base) in PERCENT_SPEEDS {
+        let raw = flat
+            .iter()
+            .find(|(k, _)| RENAMES.iter().find(|(o, _)| o == k).map(|(_, n)| *n).unwrap_or(k.as_str()) == *key);
+        if let Some((_, raw)) = raw
+            && let Some((pct, true)) = number(&first_str(Some(raw)))
+            && let Some(b) = file.settings.get(*base).and_then(Value::as_f64)
+        {
+            let x = b * pct / 100.0;
+            let x = if key.ends_with("height") { (x * 1000.0).round() / 1000.0 } else { (x * 10.0).round() / 10.0 };
+            set(&mut file, key, json!(x));
+        }
+    }
     // Orca: gdzie wypełniać szczeliny (everywhere / topbottom / nowhere).
     if let Some(target) = flat.get("gap_fill_target") {
         set(&mut file, "gap_fill", json!(first_str(Some(target)) != "nowhere"));

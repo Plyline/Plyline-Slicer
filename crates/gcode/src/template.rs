@@ -15,6 +15,18 @@ const ALIASES: &[(&str, &str)] = &[
     ("bed_temperature_initial_layer_single", "bed_temperature_initial_layer"),
     ("nozzle_temperature_initial_layer_single", "nozzle_temperature_initial_layer"),
     ("first_layer_height", "initial_layer_height"),
+    ("spiral_vase", "spiral_mode"),
+    ("perimeters", "wall_loops"),
+    ("fill_density", "sparse_infill_density"),
+    ("perimeter_speed", "inner_wall_speed"),
+    ("external_perimeter_speed", "outer_wall_speed"),
+    ("extrusion_width", "line_width"),
+    ("external_perimeter_extrusion_width", "outer_wall_line_width"),
+    ("retract_length", "retraction_length"),
+    ("retract_lift", "z_hop"),
+    ("extrusion_multiplier", "filament_flow_ratio"),
+    ("min_fan_speed", "fan_min_speed"),
+    ("max_fan_speed", "fan_max_speed"),
 ];
 
 pub struct TemplateContext<'a> {
@@ -32,8 +44,27 @@ impl EvalContext for TemplateContext<'_> {
             return Ok(v);
         }
         // Numer narzędzia z G-code Orca/PrusaSlicer – na razie zawsze pierwszy ekstruder.
-        if matches!(name, "initial_extruder" | "initial_tool" | "initial_no_support_extruder" | "current_extruder") {
+        if matches!(
+            name,
+            "initial_extruder"
+                | "initial_tool"
+                | "initial_no_support_extruder"
+                | "current_extruder"
+                | "filament_extruder_id"
+                | "next_extruder"
+                | "previous_extruder"
+        ) {
             return Ok(Value::Int(0));
+        }
+        // Ustawienia PrusaSlicera bez odpowiednika – wartości domyślne.
+        match name {
+            "z_offset" => return Ok(Value::Float(0.0)),
+            "filament_abrasive" | "nozzle_high_flow" => return Ok(Value::List(vec![Value::Bool(false)])),
+            "filament_notes" => return Ok(Value::List(vec![Value::Str(String::new())])),
+            "has_wipe_tower" | "single_extruder_multi_material" | "has_single_extruder_multi_material_priming" => {
+                return Ok(Value::Bool(false));
+            }
+            _ => {}
         }
         Err(ExprError::UnknownVariable(name.to_string()))
     }
@@ -76,7 +107,7 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
             out.push_str(&rest[..start]);
         }
         let after = &rest[start + 1..];
-        let Some(end) = after.find('}') else {
+        let Some(end) = closing_brace(after) else {
             if active(&stack) {
                 out.push_str(&rest[start..]);
             }
@@ -132,6 +163,25 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
     (out, errors)
 }
 
+/// Pozycja `}` zamykającej blok (z zagnieżdżonymi `{…}`, np. `{if x{0}==1}`).
+fn closing_brace(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (i, c) in s.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '{') => depth += 1,
+            (None, '}') if depth == 0 => return Some(i),
+            (None, '}') => depth -= 1,
+            (None, '\n') => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn truthy(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
@@ -151,6 +201,14 @@ mod tests {
         let mut extra = HashMap::new();
         extra.insert("layer_num".to_string(), Value::Int(layer));
         render(t, &TemplateContext { cfg: &cfg, extra })
+    }
+
+    #[test]
+    fn prusaslicer_templates() {
+        let t = "{if layer_num{0}==1}A{else}B{endif} {(layer_num == 1 ? 4 : 2)} {if 'PETG'=~/.*PET.*/}P{endif} {z_offset+1}";
+        assert_eq!(run(t, 1), ("A 4 P 1".to_string(), vec![]));
+        // Pojedyncza klamra w komentarzu zostaje bez zmian.
+        assert_eq!(run("; {\nG1", 1).0, "; {\nG1");
     }
 
     #[test]

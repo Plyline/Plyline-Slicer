@@ -451,7 +451,7 @@ impl Emitter<'_> {
         layer: &LayerToolpaths,
         factor: f64,
         fan: f64,
-        render_tpl: &dyn Fn(&str, usize, f64) -> String,
+        render_tpl: &dyn Fn(&str, usize, f64, f64) -> String,
     ) {
         let s = self.s;
         let li = layer.index;
@@ -461,7 +461,7 @@ impl Emitter<'_> {
         self.line(";LAYER_CHANGE");
         self.line(&format!(";Z:{}", num(layer.z, 3)));
         self.line(&format!(";HEIGHT:{}", num(layer.height, 3)));
-        let before = render_tpl(&s.before_layer, li, layer.z);
+        let before = render_tpl(&s.before_layer, li, layer.z, self.st.filament_mm);
         if !before.trim().is_empty() {
             self.line(before.trim_end());
         }
@@ -481,7 +481,7 @@ impl Emitter<'_> {
         if s.flavor == "klipper" {
             self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
         }
-        let after = render_tpl(&s.after_layer, li, layer.z);
+        let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm);
         if !after.trim().is_empty() {
             self.line(after.trim_end());
         }
@@ -635,6 +635,15 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
     }
     let top = result.layers.last().map(|l| l.z).unwrap_or(0.0);
     v.insert("max_layer_z".into(), Value::Float(top));
+    // PrusaSlicer: obszar stołu.
+    let size = |k: &str| cfg.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (bx, by) = (size("bed_size_x"), size("bed_size_y"));
+    let centered = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
+    let (ox, oy) = if centered { (-bx / 2.0, -by / 2.0) } else { (0.0, 0.0) };
+    let pair = |a: f64, b: f64| Value::List(vec![Value::Float(a), Value::Float(b)]);
+    v.insert("print_bed_min".into(), pair(ox, oy));
+    v.insert("print_bed_max".into(), pair(ox + bx, oy + by));
+    v.insert("print_bed_size".into(), pair(bx, by));
     v.insert("curr_bed_type".into(), Value::Str("Textured PEI Plate".into()));
     let num = |k: &str| match cfg.get(k) {
         Some(Value::List(l)) => l.first().and_then(Value::as_f64),
@@ -663,11 +672,14 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     let base_extra = orca_variables(result, cfg);
-    let render_tpl = |tpl: &str, layer: usize, z: f64| -> String {
+    let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64| -> String {
         if tpl.is_empty() {
             return String::new();
         }
         let mut extra = base_extra.clone();
+        // PrusaSlicer: masa wytłoczonego dotąd filamentu [g] (np. w `interpolate_table`).
+        let grams = filament_mm * s.fil_area * s.density / 1000.0;
+        extra.insert("extruded_weight_total".to_string(), Value::Float(grams));
         extra.insert("layer_num".to_string(), Value::Int(layer as i64));
         extra.insert("layer_z".to_string(), Value::Float(z));
         extra.insert("total_layer_count".to_string(), Value::Int(total_layers as i64));
@@ -744,9 +756,9 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             em.line(&format!("M109 S{}", s.t_nozzle0));
         }
     }
-    let start = render_tpl(&s.start, 0, 0.0);
+    let start = render_tpl(&s.start, 0, 0.0, 0.0);
     em.line(start.trim_end());
-    let fstart = render_tpl(&s.filament_start, 0, 0.0);
+    let fstart = render_tpl(&s.filament_start, 0, 0.0, 0.0);
     if !fstart.trim().is_empty() {
         em.line(fstart.trim_end());
     }
@@ -772,7 +784,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             path_speeds: Vec::new(),
             no_retract: false,
         };
-        trial.layer(layer, 1.0, s.fan_min, &|_, _, _| String::new());
+        trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
         let total: f64 = times.iter().sum();
         let extrude: f64 = times.iter().zip(&trial.extruding).filter(|(_, e)| **e).map(|(t, _)| t).sum();
@@ -790,11 +802,11 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     em.retract();
     em.set_fan(0.0);
-    let fend = render_tpl(&s.filament_end, total_layers, em.st.z);
+    let fend = render_tpl(&s.filament_end, total_layers, em.st.z, em.st.filament_mm);
     if !fend.trim().is_empty() {
         em.line(fend.trim_end());
     }
-    let end = render_tpl(&s.end, total_layers, em.st.z);
+    let end = render_tpl(&s.end, total_layers, em.st.z, em.st.filament_mm);
     em.line(end.trim_end());
 
     let times = block_times(&em.blocks, &s.limits);

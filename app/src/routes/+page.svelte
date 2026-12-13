@@ -252,7 +252,7 @@
   }
   function grouped(ids: string[]): [string, PresetSummary[]][] {
     const list = ids.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p);
-    const orca = (p: PresetSummary) => p.tags.includes("source:orca");
+    const orca = (p: PresetSummary) => p.tags.includes("source:orca") || p.tags.includes("source:prusaslicer");
     return [
       ["Własne", list.filter((p) => p.origin === "user" && !orca(p))],
       ["Importowane", list.filter((p) => p.origin === "user" && orca(p))],
@@ -686,7 +686,7 @@
         <div class="card-head">
           <h3>Drukarka{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
           <span class="head-btns">
-            <button class="icon" title="Importuj drukarkę z filamentami i procesami z OrcaSlicera" onclick={() => (orcaOpen = true)}>⇩</button>
+            <button class="icon" title="Importuj drukarkę z filamentami i procesami z OrcaSlicera lub PrusaSlicera" onclick={() => (orcaOpen = true)}>⇩</button>
             <button class="icon" title="Edytuj ustawienia drukarki" onclick={() => (dialog = "printer")}>✎</button>
           </span>
         </div>

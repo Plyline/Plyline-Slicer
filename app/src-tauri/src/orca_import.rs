@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Import presetów z OrcaSlicera: wykrycie instalacji, lista drukarek, import zestawu
-//! (drukarka + pasujące filamenty i procesy) do katalogu presetów użytkownika.
+//! Import presetów z OrcaSlicera i PrusaSlicera: wykrycie instalacji, lista drukarek,
+//! import zestawu (drukarka + pasujące filamenty i procesy) do katalogu presetów użytkownika.
 
 use crate::{AppState, CmdResult};
 use config::{Origin, Schema, write_preset};
@@ -15,6 +15,8 @@ pub struct OrcaScan {
     /// Przeszukane katalogi profili systemowych.
     system_dirs: Vec<String>,
     user_dir: Option<String>,
+    /// Katalog danych PrusaSlicera (presety użytkownika).
+    prusa_data: Option<String>,
     /// Producenci z wersjami profili.
     vendors: Vec<(String, String)>,
     printers: Vec<PrinterEntry>,
@@ -51,20 +53,37 @@ fn locations(dir: Option<&str>) -> (Vec<PathBuf>, Option<PathBuf>) {
     }
 }
 
-fn load(dir: Option<&str>, files: &[String]) -> (OrcaLibrary, Vec<PathBuf>, Option<PathBuf>) {
-    let (system, user) = locations(dir);
+struct Loaded {
+    lib: OrcaLibrary,
+    system: Vec<PathBuf>,
+    user: Option<PathBuf>,
+    prusa_data: Option<PathBuf>,
+}
+
+fn load(dir: Option<&str>, files: &[String]) -> Loaded {
+    let (mut system, user) = locations(dir);
     let mut lib = OrcaLibrary::load(&system, user.as_deref());
+    // PrusaSlicer: wskazany katalog (paczki producentów albo dane z presetami) lub instalacja.
+    let (prusa_system, prusa_data) = match dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from) {
+        Some(d) if orca::prusa::looks_like(&d) => (vec![d.clone()], Some(d)),
+        Some(_) => (Vec::new(), None),
+        None => orca::prusa::default_locations(),
+    };
+    lib.load_prusa(&prusa_system, prusa_data.as_deref());
+    system.extend(prusa_system);
+    system.dedup();
     lib.load_files(&files.iter().map(PathBuf::from).collect::<Vec<_>>());
-    (lib, system, user)
+    Loaded { lib, system, user, prusa_data }
 }
 
 #[tauri::command]
 pub async fn orca_scan(dir: Option<String>, files: Vec<String>) -> CmdResult<OrcaScan> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (lib, system, user) = load(dir.as_deref(), &files);
+        let Loaded { lib, system, user, prusa_data } = load(dir.as_deref(), &files);
         OrcaScan {
             system_dirs: system.iter().map(|p| p.display().to_string()).collect(),
             user_dir: user.map(|p| p.display().to_string()),
+            prusa_data: prusa_data.map(|p| p.display().to_string()),
             vendors: lib.vendors.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             printers: lib.printers(),
             user_presets: lib.user_presets(),
@@ -85,16 +104,17 @@ pub async fn orca_import(
     include_library: bool,
     user_presets: Vec<PresetRef>,
 ) -> CmdResult<OrcaImported> {
-    let (lib, _, _) =
-        tauri::async_runtime::spawn_blocking(move || load(dir.as_deref(), &files)).await.map_err(|e| e.to_string())?;
+    let lib = tauri::async_runtime::spawn_blocking(move || load(dir.as_deref(), &files).lib)
+        .await
+        .map_err(|e| e.to_string())?;
     if lib.is_empty() {
-        return Err("nie znaleziono profili OrcaSlicera".into());
+        return Err("nie znaleziono profili OrcaSlicera ani PrusaSlicera".into());
     }
     let schema = Schema::builtin();
     let mut library = state.library.write().map_err(|e| e.to_string())?;
     let existing: HashMap<String, Option<String>> = library
         .iter()
-        .filter(|p| p.file.id.starts_with("orca."))
+        .filter(|p| p.file.id.starts_with("orca.") || p.file.id.starts_with("prusa."))
         .map(|p| (p.file.id.clone(), p.file.compatible.clone()))
         .collect();
     let opts = ImportOptions {
@@ -131,6 +151,24 @@ mod tests {
         let (system, user) = locations(Some(tmp.to_str().unwrap()));
         assert_eq!(system.len(), 2);
         assert_eq!(user, Some(tmp.join("user")));
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn prusa_data_dir_is_recognised() {
+        let tmp = std::env::temp_dir().join(format!("prusa-loc-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("filament")).unwrap();
+        std::fs::write(
+            tmp.join("filament").join("Mój PETG.ini"),
+            "filament_type = PETG\ntemperature = 240\nfirst_layer_temperature = 235\n",
+        )
+        .unwrap();
+        let l = load(Some(tmp.to_str().unwrap()), &[]);
+        let presets = l.lib.user_presets();
+        assert_eq!(presets.len(), 1, "{:?}", l.lib.errors);
+        assert_eq!(presets[0].name, "Mój PETG");
+        assert_eq!(presets[0].app, orca::App::Prusa);
+        assert_eq!(l.prusa_data, Some(tmp.clone()));
         std::fs::remove_dir_all(&tmp).ok();
     }
 }

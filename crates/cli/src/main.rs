@@ -98,6 +98,25 @@ enum ImportCmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// PrusaSlicer: drukarka z pasującymi filamentami i procesami.
+    Prusa {
+        /// Nazwa drukarki w PrusaSlicerze (można podać kilka razy). Bez niej – lista drukarek.
+        #[arg(long)]
+        printer: Vec<String>,
+        /// Katalog paczek producentów (`*.ini`, także repozytorium `<producent>/<wersja>.ini`);
+        /// można kilka. Domyślnie instalacja i dane PrusaSlicera w systemie.
+        #[arg(long = "prusa-system")]
+        prusa_system: Vec<PathBuf>,
+        /// Katalog danych PrusaSlicera z presetami użytkownika (`…/PrusaSlicer`).
+        #[arg(long = "prusa-data")]
+        prusa_data: Option<PathBuf>,
+        /// Plik .ini z PrusaSlicera (preset, paczka konfiguracji, pełna konfiguracja); można kilka.
+        #[arg(long)]
+        file: Vec<PathBuf>,
+        /// Katalog zapisu (domyślnie katalog `--user`); bez niego tylko podsumowanie.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -199,23 +218,42 @@ fn layer_label(layer: &Layer) -> String {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     let schema = Schema::builtin();
     match &cli.cmd {
-        Cmd::Import(ImportCmd::Orca { printer, orca_system, orca_user, file, library, out }) => {
+        Cmd::Import(cmd) => {
             use profiles_io::orca;
-            let (mut sys, mut usr) = orca::default_locations();
-            if !orca_system.is_empty() {
-                sys = orca_system.clone();
-                usr = None;
-            }
-            if orca_user.is_some() {
-                usr = orca_user.clone();
-            }
-            let mut lib = orca::OrcaLibrary::load(&sys, usr.as_deref());
-            lib.load_files(file);
+            let (lib, printer, file, library, out) = match cmd {
+                ImportCmd::Orca { printer, orca_system, orca_user, file, library, out } => {
+                    let (mut sys, mut usr) = orca::default_locations();
+                    if !orca_system.is_empty() {
+                        sys = orca_system.clone();
+                        usr = None;
+                    }
+                    if orca_user.is_some() {
+                        usr = orca_user.clone();
+                    }
+                    let mut lib = orca::OrcaLibrary::load(&sys, usr.as_deref());
+                    lib.load_files(file);
+                    (lib, printer, file, *library, out)
+                }
+                ImportCmd::Prusa { printer, prusa_system, prusa_data, file, out } => {
+                    let (mut sys, mut data) = orca::prusa::default_locations();
+                    if !prusa_system.is_empty() {
+                        sys = prusa_system.clone();
+                        data = None;
+                    }
+                    if prusa_data.is_some() {
+                        data = prusa_data.clone();
+                    }
+                    let mut lib = orca::OrcaLibrary::default();
+                    lib.load_prusa(&sys, data.as_deref());
+                    lib.load_files(file);
+                    (lib, printer, file, false, out)
+                }
+            };
             for e in &lib.errors {
                 eprintln!("ostrzeżenie: {e}");
             }
             if lib.is_empty() {
-                return Err("nie znaleziono profili OrcaSlicera (podaj --orca-system)".into());
+                return Err("nie znaleziono profili (podaj katalog profili albo plik)".into());
             }
             if printer.is_empty() && file.is_empty() {
                 for u in lib.user_presets() {
@@ -228,7 +266,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             let opts = orca::ImportOptions {
                 printers: printer.clone(),
-                include_library: *library,
+                include_library: library,
                 selected_filaments: orca::selected_filaments(),
                 // Z plików: wszystkie zawarte w nich filamenty i procesy.
                 user_presets: (!file.is_empty()).then(|| {

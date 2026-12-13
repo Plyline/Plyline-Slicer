@@ -222,6 +222,7 @@ pub fn read(bytes: &[u8]) -> R<(OpcVendor, Vec<OrcaPreset>)> {
             let _filament_id = r.str()?;
             let renamed_from = r.strings()?;
             presets.push(OrcaPreset {
+                app: super::App::Orca,
                 kind,
                 name,
                 inherits: (!inherits.is_empty()).then_some(inherits),
