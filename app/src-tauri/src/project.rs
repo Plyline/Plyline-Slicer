@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Projekt jako 3MF: siatki obiektów w ich własnym układzie z transformacją w `<build>`
+//! (czytelne dla PrusaSlicera, Orca i Bambu Studio) oraz `Metadata/slicer_project.json`
+//! ze stanem aplikacji (presety, zmiany ustawień, położenie, obrót i skala obiektów).
+
+use crate::{AppState, CmdResult};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+pub const PROJECT_FILE: &str = "Metadata/slicer_project.json";
+const FORMAT: &str = "slicer-project";
+const VERSION: u32 = 1;
+
+/// Położenie obiektu tak, jak trzyma je GUI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ObjectPlacement {
+    pub x: f64,
+    pub y: f64,
+    pub rot: [f64; 3],
+    pub scale: [f64; 3],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectObject {
+    pub name: String,
+    #[serde(flatten)]
+    pub placement: ObjectPlacement,
+}
+
+/// Ustawienia zapisane w projekcie.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub printer: String,
+    pub filament: String,
+    pub process: String,
+    /// Nazwy presetów (do komunikatu, gdy na tym komputerze ich nie ma).
+    #[serde(default)]
+    pub preset_names: IndexMap<String, String>,
+    /// Niezapisane zmiany ustawień (klucz → wartość).
+    #[serde(default)]
+    pub changes: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ProjectJson {
+    format: String,
+    version: u32,
+    #[serde(flatten)]
+    settings: ProjectSettings,
+    objects: Vec<ProjectObject>,
+}
+
+/// Obiekt do zapisu z GUI.
+#[derive(Deserialize)]
+pub struct SaveObject {
+    id: u32,
+    name: String,
+    #[serde(flatten)]
+    placement: ObjectPlacement,
+    /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
+    matrix: [f64; 16],
+}
+
+/// Macierz Three.js (kolumnami, wektor kolumnowy) → 12 liczb 3MF (wektor wierszowy).
+fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
+    [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10], e[12], e[13], e[14]]
+}
+
+/// Buduje archiwum projektu.
+pub fn build_project(
+    meshes: &[(String, mesh::TriangleMesh, [f64; 16], ObjectPlacement)],
+    settings: &ProjectSettings,
+) -> Result<Vec<u8>, String> {
+    let items: Vec<mesh::threemf::BuildItem> = meshes
+        .iter()
+        .map(|(name, m, mat, _)| mesh::threemf::BuildItem {
+            name: name.clone(),
+            mesh: m.clone(),
+            transform: to_3mf(mat),
+        })
+        .collect();
+    let json = ProjectJson {
+        format: FORMAT.into(),
+        version: VERSION,
+        settings: settings.clone(),
+        objects: meshes
+            .iter()
+            .map(|(name, _, _, placement)| ProjectObject { name: name.clone(), placement: placement.clone() })
+            .collect(),
+    };
+    let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
+    // Miniatura płyty (podgląd w eksploratorze plików i w innych slicerach).
+    let mut plate = mesh::TriangleMesh::default();
+    for it in &items {
+        let base = plate.vertices.len() as u32;
+        plate.vertices.extend(it.mesh.vertices.iter().map(|v| {
+            let m = &it.transform;
+            core_geom::Vec3::new(
+                v.x * m[0] + v.y * m[3] + v.z * m[6] + m[9],
+                v.x * m[1] + v.y * m[4] + v.z * m[7] + m[10],
+                v.x * m[2] + v.y * m[5] + v.z * m[8] + m[11],
+            )
+        }));
+        plate.triangles.extend(it.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+    }
+    if !plate.triangles.is_empty() {
+        let img = gcode::thumbnail::render(&plate, 256, 256, [0xE8, 0x8A, 0x2E]);
+        extra.push(("Metadata/thumbnail.png".into(), gcode::thumbnail::encode_png(&img)));
+    }
+    mesh::threemf::write(&items, &extra)
+}
+
+/// Odczytuje metadane projektu, jeśli plik pochodzi z tej aplikacji i pasuje do obiektów.
+pub fn read_project(archive: &mesh::threemf::Archive) -> Result<Option<(ProjectSettings, Vec<ProjectObject>)>, String> {
+    let Some(raw) = archive.extra.get(PROJECT_FILE) else {
+        return Ok(None);
+    };
+    let json: ProjectJson =
+        serde_json::from_slice(raw).map_err(|e| format!("uszkodzone metadane projektu ({PROJECT_FILE}): {e}"))?;
+    if json.format != FORMAT {
+        return Ok(None);
+    }
+    if json.version > VERSION {
+        return Err(format!(
+            "projekt zapisano nowszą wersją programu (format {}, obsługiwany {VERSION}) – zaktualizuj program",
+            json.version
+        ));
+    }
+    if json.objects.len() != archive.items.len() {
+        // Plik zmieniony innym programem – geometria jest ważniejsza niż nasze metadane.
+        return Ok(None);
+    }
+    Ok(Some((json.settings, json.objects)))
+}
+
+#[tauri::command]
+pub fn save_project(
+    state: State<AppState>,
+    path: String,
+    settings: ProjectSettings,
+    objects: Vec<SaveObject>,
+) -> CmdResult<()> {
+    if objects.is_empty() {
+        return Err("płyta jest pusta – nie ma czego zapisać".into());
+    }
+    let mut settings = settings;
+    {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        for id in [&settings.printer, &settings.filament, &settings.process] {
+            if let Some(p) = lib.get(id) {
+                settings.preset_names.insert(id.clone(), p.file.name.clone());
+            }
+        }
+    }
+    let meshes = {
+        let store = state.objects.lock().map_err(|e| e.to_string())?;
+        objects
+            .into_iter()
+            .map(|o| {
+                let m = store.meshes.get(&o.id).cloned().ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
+                Ok((o.name, m, o.matrix, o.placement))
+            })
+            .collect::<CmdResult<Vec<_>>>()?
+    };
+    let bytes = build_project(&meshes, &settings)?;
+    // Zapis przez plik tymczasowy – przerwany zapis nie niszczy poprzedniej wersji projektu.
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("{path}: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{path}: {e}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cube() -> mesh::TriangleMesh {
+        let v = core_geom::Vec3::new;
+        mesh::TriangleMesh::from_triangle_soup(vec![
+            [v(0., 0., 0.), v(0., 10., 0.), v(10., 0., 0.)],
+            [v(0., 0., 0.), v(10., 0., 0.), v(0., 0., 10.)],
+            [v(10., 0., 0.), v(0., 10., 0.), v(0., 0., 10.)],
+            [v(0., 0., 0.), v(0., 0., 10.), v(0., 10., 0.)],
+        ])
+    }
+
+    #[test]
+    fn project_roundtrip_keeps_settings_and_placement() {
+        let mut changes = IndexMap::new();
+        changes.insert("sparse_infill_density".to_string(), serde_json::json!(35));
+        let settings = ProjectSettings {
+            printer: "creality.k1.0.4".into(),
+            filament: "generic.filament.pla".into(),
+            process: "generic.process.0.20.0.4".into(),
+            preset_names: IndexMap::new(),
+            changes,
+        };
+        let pl = ObjectPlacement { x: 120.0, y: 80.0, rot: [0.0, 0.0, 45.0], scale: [1.0, 1.0, 2.0] };
+        let mut mat = [0.0; 16];
+        mat[0] = 1.0;
+        mat[5] = 1.0;
+        mat[10] = 2.0;
+        mat[15] = 1.0;
+        mat[12] = 120.0;
+        mat[13] = 80.0;
+        let bytes = build_project(&[("kostka".into(), cube(), mat, pl.clone())], &settings).unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        assert!(archive.extra.contains_key("Metadata/thumbnail.png"));
+        let (s, objs) = read_project(&archive).unwrap().unwrap();
+        assert_eq!(s.printer, "creality.k1.0.4");
+        assert_eq!(s.changes["sparse_infill_density"], serde_json::json!(35));
+        assert_eq!(objs[0].placement, pl);
+        assert_eq!(objs[0].name, "kostka");
+        assert_eq!(archive.items[0].transform[9], 120.0);
+        assert_eq!(archive.items[0].transform[8], 2.0);
+        // Inny program widzi obiekt na stole w tym samym miejscu.
+        let flat = mesh::threemf::parse(&bytes).unwrap();
+        assert!(flat[0].1.bounding_box().unwrap().min.x >= 119.0);
+    }
+}

@@ -82,6 +82,35 @@ export interface LoadedObject {
   triangles: number;
   volume_cm3: number;
   warnings: string[];
+  /** Położenie zapisane w projekcie (tylko przy otwieraniu projektu). */
+  placement: ObjectPlacement | null;
+}
+
+export interface ObjectPlacement {
+  x: number;
+  y: number;
+  rot: [number, number, number];
+  scale: [number, number, number];
+}
+
+export interface ProjectSettings {
+  printer: string;
+  filament: string;
+  process: string;
+  preset_names: Record<string, string>;
+  changes: Changes;
+}
+
+export interface LoadedModel {
+  objects: LoadedObject[];
+  /** Ustawienia, gdy plik to projekt zapisany tym programem. */
+  project: ProjectSettings | null;
+}
+
+export interface ProjectObjectSave extends ObjectPlacement {
+  id: number;
+  name: string;
+  matrix: number[];
 }
 
 export type Role =
@@ -172,7 +201,9 @@ export const api = {
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
   startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean; help: string | null }>("startup_args"),
-  loadModel: (path: string) => invoke<LoadedObject[]>("load_model", { path }),
+  loadModel: (path: string) => invoke<LoadedModel>("load_model", { path }),
+  saveProject: (path: string, settings: ProjectSettings, objects: ProjectObjectSave[]) =>
+    invoke<void>("save_project", { path, settings, objects }),
   duplicateObject: (id: number) => invoke<number>("duplicate_object", { id }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
   slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>

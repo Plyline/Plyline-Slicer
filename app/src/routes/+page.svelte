@@ -2,8 +2,9 @@
 <!-- Główne okno: zakładki „Przygotuj” i „Podgląd” (układ jak w OrcaSlicer). -->
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
+  import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import Viewport from "$lib/Viewport.svelte";
   import type { ObjectChange, Tool } from "$lib/Viewport.svelte";
   import SettingsPanel from "$lib/SettingsPanel.svelte";
@@ -21,6 +22,7 @@
     PresetSummary,
     PresetType,
     PrinterView,
+    ProjectSettings,
     ResolvedConfig,
     Role,
     SettingDef,
@@ -253,6 +255,109 @@
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
   }
 
+  // ---------- projekt ----------
+  /** Ścieżka otwartego/zapisanego projektu 3MF. */
+  let projectPath = $state("");
+  /** Stan płyty i ustawień w chwili ostatniego zapisu/otwarcia (do wykrywania zmian). */
+  let savedState = $state("[]");
+  const projectState = $derived(
+    JSON.stringify([
+      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale]),
+      printer,
+      filament,
+      process,
+      changes,
+    ]),
+  );
+  const dirty = $derived(objects.length > 0 && projectState !== savedState);
+  const projectName = $derived(projectPath ? projectPath.split(/[\\/]/).pop()! : "");
+
+  $effect(() => {
+    const title = `${projectName || "Slicer"}${dirty ? " •" : ""}${projectName ? " – Slicer" : ""}`;
+    getCurrentWindow().setTitle(title).catch(() => {});
+  });
+
+  onMount(() => {
+    const un = getCurrentWindow().onCloseRequested(async (ev) => {
+      if (!dirty) return;
+      const ok = await ask("Projekt ma niezapisane zmiany. Zamknąć program bez zapisywania?", {
+        title: "Niezapisane zmiany",
+        kind: "warning",
+        okLabel: "Zamknij bez zapisu",
+        cancelLabel: "Anuluj",
+      });
+      if (!ok) ev.preventDefault();
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  async function saveProject(as = false) {
+    if (!objects.length || busy) return;
+    let path = projectPath;
+    if (!path || as) {
+      const picked = await saveDialog({
+        defaultPath: `${lastDir ? lastDir + "\\" : ""}${projectName || plateName() + ".3mf"}`,
+        filters: [{ name: "Projekt 3MF", extensions: ["3mf"] }],
+      });
+      if (!picked) return;
+      path = picked.toLowerCase().endsWith(".3mf") ? picked : `${picked}.3mf`;
+    }
+    busy = "Zapisywanie projektu…";
+    try {
+      const settings: ProjectSettings = { printer, filament, process, preset_names: {}, changes: $state.snapshot(changes) };
+      const objs = objects.map((o) => ({
+        id: o.id,
+        name: o.name,
+        x: o.x,
+        y: o.y,
+        rot: o.rot,
+        scale: o.scale,
+        matrix: Array.from(placement(o).matrix.elements),
+      }));
+      await api.saveProject(path, settings, objs);
+      projectPath = path;
+      savedState = projectState;
+      notice = `Zapisano projekt ${path}`;
+    } catch (e) {
+      notice = `Błąd zapisu projektu: ${e}`;
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function openProject() {
+    const res = await open({
+      multiple: false,
+      defaultPath: lastDir || undefined,
+      filters: [{ name: "Projekt 3MF", extensions: ["3mf", "3MF"] }],
+    });
+    if (typeof res === "string") await addFiles([res]);
+  }
+
+  /** Wczytuje ustawienia projektu; zwraca opis brakujących presetów. */
+  async function applyProjectSettings(s: ProjectSettings): Promise<string[]> {
+    const missing: string[] = [];
+    const label = (id: string) => s.preset_names[id] ?? id;
+    if (s.printer && byId.get(s.printer)?.kind === "printer") {
+      printer = s.printer;
+      try {
+        compatible = await api.compatible(s.printer);
+      } catch {
+        /* zostaje bieżąca lista */
+      }
+    } else if (s.printer) missing.push(`drukarka „${label(s.printer)}”`);
+    if (s.filament && compatible.filaments.includes(s.filament)) filament = s.filament;
+    else if (s.filament) missing.push(`filament „${label(s.filament)}”`);
+    if (s.process && compatible.processes.includes(s.process)) process = s.process;
+    else if (s.process) missing.push(`proces „${label(s.process)}”`);
+    // Zmiany tylko dla znanych ustawień.
+    const known = new Set(schema.map((d) => d.key));
+    changes = Object.fromEntries(Object.entries(s.changes ?? {}).filter(([k]) => known.has(k)));
+    return missing;
+  }
+
   // ---------- płyta: operacje ----------
   async function addFiles(paths: string[]) {
     const models = paths.filter((p) => MODEL_EXT.includes(p.split(".").pop()?.toLowerCase() ?? ""));
@@ -264,11 +369,51 @@
     notice = "";
     const warnings: string[] = [];
     const added: PlateObject[] = [];
+    let opened = false;
     for (const path of models) {
       try {
-        const loaded = await api.loadModel(path);
+        const res = await api.loadModel(path);
         lastDir = path.replace(/[\\/][^\\/]*$/, "");
-        for (const l of loaded) {
+        if (res.project) {
+          // Projekt zastępuje płytę i ustawienia.
+          const replace =
+            !objects.length && !added.length ||
+            (await ask(`Otworzyć projekt ${path.split(/[\\/]/).pop()}? Bieżąca płyta i niezapisane zmiany ustawień zostaną zastąpione.`, {
+              title: "Otwórz projekt",
+              kind: "warning",
+              okLabel: "Otwórz",
+              cancelLabel: "Anuluj",
+            }));
+          if (!replace) {
+            api.removeObjects(res.objects.map((l) => l.id)).catch(() => {});
+            continue;
+          }
+          if (objects.length) api.removeObjects(objects.map((o) => o.id)).catch(() => {});
+          objects = [];
+          added.length = 0;
+          selected = [];
+          sliced = null;
+          const missing = await applyProjectSettings(res.project);
+          if (missing.length) warnings.push(`brak presetów z projektu: ${missing.join(", ")} – użyto bieżących`);
+          for (const l of res.objects) {
+            warnings.push(...l.warnings);
+            added.push({
+              id: l.id,
+              name: l.name,
+              positions: new Float32Array(l.positions),
+              triangles: l.triangles,
+              volume_cm3: l.volume_cm3,
+              x: l.placement?.x ?? 0,
+              y: l.placement?.y ?? 0,
+              rot: l.placement?.rot ?? [0, 0, 0],
+              scale: l.placement?.scale ?? [1, 1, 1],
+            });
+          }
+          projectPath = path;
+          opened = true;
+          continue;
+        }
+        for (const l of res.objects) {
           warnings.push(...l.warnings);
           const o: PlateObject = {
             id: l.id,
@@ -290,14 +435,20 @@
     }
     if (added.length) {
       const all = [...objects, ...added];
-      // Kilka obiektów naraz albo wyjście poza stół → rozmieść wszystkie.
-      if (added.length > 1 || added.some((o) => !fitsBed(placement(o), bed))) {
+      // Kilka obiektów naraz albo wyjście poza stół → rozmieść wszystkie (projekt zachowuje układ).
+      if (!opened && (added.length > 1 || added.some((o) => !fitsBed(placement(o), bed)))) {
         const spots = arrange(all, bed);
         all.forEach((o, i) => Object.assign(o, spots[i]));
       }
       objects = all;
       selected = added.map((o) => o.id);
       tab = "prepare";
+    }
+    if (opened) {
+      // Stan po otwarciu = zapisany (po przeliczeniu efektów ustawień).
+      await new Promise((r) => setTimeout(r, 0));
+      savedState = projectState;
+      if (!warnings.length) warnings.push(`Otwarto projekt ${projectName}`);
     }
     notice = warnings.join("; ");
     busy = "";
@@ -421,9 +572,17 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "F1") return openHelp(e);
     if (help !== null) return;
-    if ((e.target as HTMLElement)?.closest("input, textarea, select") || dialog || printerDialog || sendOpen) return;
+    if (dialog || printerDialog || sendOpen) return;
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && k === "o") pickFiles();
+    // Zapis działa także w trakcie edycji pola ustawienia.
+    if (e.ctrlKey && k === "s") {
+      e.preventDefault();
+      saveProject(e.shiftKey);
+      return;
+    }
+    if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
+    if (e.ctrlKey && e.shiftKey && k === "o") openProject();
+    else if (e.ctrlKey && k === "o") pickFiles();
     else if (e.ctrlKey && k === "r") slice();
     else if (tab !== "prepare") return;
     else if (k === "delete" || k === "backspace") removeSelected();
@@ -474,6 +633,10 @@
       <button class:active={tab === "device"} onclick={() => (tab = "device")}>Urządzenie</button>
     </nav>
     <div class="spacer"></div>
+    <button class="ghost" onclick={openProject} disabled={!!busy} title="Otwórz projekt 3MF (Ctrl+Shift+O)">Otwórz…</button>
+    <button class="ghost" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title="Zapisz projekt 3MF (Ctrl+S, „zapisz jako”: Ctrl+Shift+S)">
+      Zapisz{dirty ? " •" : ""}
+    </button>
     <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">Dodaj model…</button>
     <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
     <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>

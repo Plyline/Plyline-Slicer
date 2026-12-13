@@ -185,15 +185,36 @@ fn collect(
     Ok(())
 }
 
-/// Obiekty z sekcji `<build>`: nazwa i siatka po transformacji.
-pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
+/// Obiekt z sekcji `<build>`: nazwa, siatka we własnym układzie (komponenty już złożone)
+/// i transformacja elementu w mm (12 liczb 3MF, wiersz po wierszu).
+pub struct BuildItem {
+    pub name: String,
+    pub mesh: TriangleMesh,
+    pub transform: [f64; 12],
+}
+
+/// Pliki `.model` i pozostałe pliki archiwum (np. metadane projektu).
+pub struct Archive {
+    pub items: Vec<BuildItem>,
+    /// Pliki spoza `.model` (ścieżka bez wiodącego `/` → zawartość), do 16 MiB każdy.
+    pub extra: HashMap<String, Vec<u8>>,
+}
+
+/// Czyta archiwum 3MF: obiekty z `<build>` bez nakładania transformacji elementu.
+pub fn read(bytes: &[u8]) -> Result<Archive, String> {
     let mut zip =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("to nie jest poprawny plik 3MF (zip): {e}"))?;
     let mut files = HashMap::new();
+    let mut extra = HashMap::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = f.name().map_err(|e| e.to_string())?.to_string();
         if !name.to_lowercase().ends_with(".model") {
+            if f.size() <= 16 << 20 && !f.is_dir() {
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).map_err(|e| format!("{name}: {e}"))?;
+                extra.insert(name.trim_start_matches('/').to_string(), data);
+            }
             continue;
         }
         let mut xml = String::new();
@@ -205,17 +226,19 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
         .find(|(_, f)| !f.build.is_empty())
         .map(|(p, _)| p.clone())
         .ok_or("w pliku 3MF nie ma sekcji <build> z obiektami")?;
-    let mut out = Vec::new();
+    let mut items = Vec::new();
+    let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
         let mut tris = Vec::new();
-        let mut m = *m;
-        let s = files[&root].scale;
-        for v in m.iter_mut().skip(9) {
-            *v *= s;
-        }
-        collect(&files, &root, id, &m, &mut tris, 0)?;
+        // Siatka w jednostkach pliku przeliczona na mm, bez transformacji elementu.
+        let unit: Mat = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.];
+        collect(&files, &root, id, &unit, &mut tris, 0)?;
         if tris.is_empty() {
             continue;
+        }
+        let mut transform = *m;
+        for v in transform.iter_mut().skip(9) {
+            *v *= s;
         }
         let name = files[&root]
             .objects
@@ -223,12 +246,97 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
             .map(|o| o.name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or(format!("obiekt {}", n + 1));
-        out.push((name, TriangleMesh::from_triangle_soup(tris)));
+        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform });
     }
-    if out.is_empty() {
+    if items.is_empty() {
         return Err("plik 3MF nie zawiera siatek".into());
     }
-    Ok(out)
+    Ok(Archive { items, extra })
+}
+
+/// Obiekty z sekcji `<build>`: nazwa i siatka po transformacji.
+pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
+    Ok(read(bytes)?
+        .items
+        .into_iter()
+        .map(|it| {
+            let mut m = it.mesh;
+            for v in &mut m.vertices {
+                *v = apply(&it.transform, *v);
+            }
+            (it.name, m)
+        })
+        .collect())
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+/// Zapisuje archiwum 3MF (Core, milimetry): każdy obiekt jako osobny `<object>` z elementem
+/// `<build>` o podanej transformacji, plus dodatkowe pliki (ścieżka → zawartość).
+/// Plik `Metadata/thumbnail.png` (jeśli jest) staje się miniaturą pakietu.
+pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let mut model = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
+         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Application\">Slicer</metadata>\n<resources>\n",
+    );
+    for (i, it) in items.iter().enumerate() {
+        let _ = writeln!(
+            model,
+            "<object id=\"{}\" name=\"{}\" type=\"model\"><mesh><vertices>",
+            i + 1,
+            xml_escape(&it.name)
+        );
+        for v in &it.mesh.vertices {
+            let _ = writeln!(model, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v.x as f32, v.y as f32, v.z as f32);
+        }
+        model.push_str("</vertices><triangles>\n");
+        for t in &it.mesh.triangles {
+            let _ = writeln!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t[0], t[1], t[2]);
+        }
+        model.push_str("</triangles></mesh></object>\n");
+    }
+    model.push_str("</resources>\n<build>\n");
+    for (i, it) in items.iter().enumerate() {
+        let tr: Vec<String> = it.transform.iter().map(|x| format!("{x}")).collect();
+        let _ = writeln!(model, "<item objectid=\"{}\" transform=\"{}\"/>", i + 1, tr.join(" "));
+    }
+    model.push_str("</build>\n</model>\n");
+
+    let has_thumb = extra.iter().any(|(p, _)| p == "Metadata/thumbnail.png");
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+<Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\
+<Default Extension=\"png\" ContentType=\"image/png\"/>\
+<Default Extension=\"json\" ContentType=\"application/json\"/>\
+<Default Extension=\"config\" ContentType=\"text/plain\"/></Types>\n";
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+<Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>",
+    );
+    if has_thumb {
+        rels.push_str("<Relationship Target=\"/Metadata/thumbnail.png\" Id=\"rel1\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail\"/>");
+    }
+    rels.push_str("</Relationships>\n");
+
+    let mut buf = Cursor::new(Vec::new());
+    let mut z = zip::ZipWriter::new(&mut buf);
+    let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut put = |name: &str, data: &[u8]| -> Result<(), String> {
+        z.start_file(name, opt).map_err(|e| e.to_string())?;
+        z.write_all(data).map_err(|e| e.to_string())
+    };
+    put("[Content_Types].xml", content_types.as_bytes())?;
+    put("_rels/.rels", rels.as_bytes())?;
+    put("3D/3dmodel.model", model.as_bytes())?;
+    for (p, data) in extra {
+        put(p, data)?;
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    Ok(buf.into_inner())
 }
 
 #[cfg(test)]
@@ -276,5 +384,41 @@ mod tests {
         let bb = objs[0].1.bounding_box().unwrap();
         // 10 cm = 100 mm, przesunięcie 1 cm = 10 mm.
         assert!((bb.min.x - 10.0).abs() < 1e-9 && (bb.max.x - 110.0).abs() < 1e-9, "{bb:?}");
+    }
+
+    #[test]
+    fn write_then_read_roundtrip() {
+        use super::{BuildItem, read, write};
+        let tetra = super::parse(&make(&[(
+            "3D/3dmodel.model",
+            &format!(r#"<model unit="millimeter"><resources><object id="1" name="t"><mesh>{TETRA}</mesh></object></resources><build><item objectid="1"/></build></model>"#),
+        )]))
+        .unwrap()
+        .remove(0)
+        .1;
+        let items = vec![
+            BuildItem {
+                name: "kostka & <A>".into(),
+                mesh: tetra.clone(),
+                transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 50., 60., 0.],
+            },
+            BuildItem {
+                name: "druga".into(),
+                mesh: tetra,
+                transform: [0., 1., 0., -1., 0., 0., 0., 0., 1., 10., 0., 0.],
+            },
+        ];
+        let bytes = write(&items, &[("Metadata/slicer_project.json".into(), b"{\"v\":1}".to_vec())]).unwrap();
+        let back = read(&bytes).unwrap();
+        assert_eq!(back.items.len(), 2);
+        assert_eq!(back.items[0].name, "kostka & <A>");
+        assert_eq!(back.items[1].transform, items[1].transform);
+        assert_eq!(back.items[0].mesh.triangles.len(), 4);
+        assert_eq!(back.extra["Metadata/slicer_project.json"], b"{\"v\":1}");
+        assert!(back.extra.contains_key("[Content_Types].xml"));
+        // Odczyt „płaski” nakłada transformację.
+        let flat = super::parse(&bytes).unwrap();
+        let bb = flat[0].1.bounding_box().unwrap();
+        assert!((bb.min.x - 50.0).abs() < 1e-6 && (bb.min.y - 60.0).abs() < 1e-6);
     }
 }

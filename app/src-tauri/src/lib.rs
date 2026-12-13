@@ -2,6 +2,7 @@
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
 mod printers;
+mod project;
 
 use config::{
     Diagnostic, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, SettingDef, UserLayer, resolve,
@@ -161,16 +162,45 @@ struct LoadedObject {
     triangles: usize,
     volume_cm3: f64,
     warnings: Vec<String>,
+    /// Położenie zapisane w projekcie (tylko przy otwieraniu projektu tej aplikacji).
+    placement: Option<project::ObjectPlacement>,
+}
+
+#[derive(Serialize)]
+struct LoadedModel {
+    objects: Vec<LoadedObject>,
+    /// Ustawienia projektu – gdy plik to projekt zapisany tą aplikacją.
+    project: Option<project::ProjectSettings>,
+}
+
+/// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
+type Loaded = (Vec<(String, mesh::TriangleMesh, Option<project::ObjectPlacement>)>, Option<project::ProjectSettings>);
+
+fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
+    let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
+    if !is_3mf {
+        return Ok((mesh::load(p)?.into_iter().map(|(n, m)| (n, m, None)).collect(), None));
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let archive = mesh::threemf::read(&bytes)?;
+    if let Some((settings, objs)) = project::read_project(&archive)? {
+        let meshes = archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.placement))).collect();
+        return Ok((meshes, Some(settings)));
+    }
+    // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI).
+    let flat = mesh::threemf::parse(&bytes)?;
+    Ok((flat.into_iter().map(|(n, m)| (n, m, None)).collect(), None))
 }
 
 /// Wczytuje plik STL, OBJ albo 3MF (3MF może dać kilka obiektów).
 #[tauri::command]
-async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Vec<LoadedObject>> {
+async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<LoadedModel> {
     let p = PathBuf::from(&path);
-    let loaded = tauri::async_runtime::spawn_blocking(move || mesh::load(&p)).await.map_err(|e| e.to_string())??;
+    let (loaded, project) =
+        tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (name, mut m) in loaded {
+    for (name, mut m, placement) in loaded {
         if m.is_empty() {
             continue;
         }
@@ -204,13 +234,14 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Vec<L
             triangles: m.triangles.len(),
             volume_cm3: m.volume().abs() / 1000.0,
             warnings,
+            placement,
         });
         objects.meshes.insert(id, m);
     }
     if out.is_empty() {
         return Err("plik nie zawiera trójkątów".into());
     }
-    Ok(out)
+    Ok(LoadedModel { objects: out, project })
 }
 
 /// Kopia obiektu (np. „Kopiuj” w GUI) – ta sama siatka pod nowym id.
@@ -458,6 +489,7 @@ pub fn run() {
             startup_args,
             load_model,
             duplicate_object,
+            project::save_project,
             remove_objects,
             slice_model,
             save_gcode,

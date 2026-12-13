@@ -39,6 +39,7 @@ export const TOPICS: HelpTopic[] = [
 - **Przygotuj** – dodaj modele (przycisk „Dodaj model…”, Ctrl+O albo przeciągnij pliki STL/OBJ/3MF na okno), ustaw je na stole, wybierz drukarkę, filament i proces po lewej stronie.
 - **Tnij płytę** (Ctrl+R) – program dzieli modele na warstwy i generuje G-code. Po cięciu przechodzi do podglądu.
 - **Podgląd** – warstwy i ścieżki z kolorami według typu, prędkości albo szerokości linii; suwak warstw i ruchu dyszy, czas i filament.
+- **Zapisz** (Ctrl+S) zapisuje projekt 3MF: modele z położeniem, wybrane presety i niezapisane zmiany ustawień. Plik otwierają też PrusaSlicer, Orca i Bambu Studio (sama geometria). Kropka przy „Zapisz” i w tytule okna oznacza niezapisane zmiany.
 - **Eksportuj G-code…** zapisuje plik, a **Wyślij do drukarki…** wysyła go przez sieć (patrz [[#device]]).
 
 Ustawienia są warstwowe: wartości domyślne → preset drukarki → filament → proces → Twoje niezapisane zmiany. Przy każdej wartości widać, skąd pochodzi (patrz [[#settings]]).`,
@@ -48,6 +49,7 @@ Ustawienia są warstwowe: wartości domyślne → preset drukarki → filament �
     title: "Skróty klawiszowe",
     body: `- **F1** – pomoc; gdy kursor stoi w polu ustawienia, otwiera jego opis.
 - **Ctrl+O** – dodaj model.
+- **Ctrl+S** – zapisz projekt (3MF), **Ctrl+Shift+S** – zapisz jako, **Ctrl+Shift+O** – otwórz projekt.
 - **Ctrl+R** – tnij płytę.
 - **W / E / S / F** – przesuwanie, obrót, skala, „połóż płasko” (zakładka Przygotuj).
 - **A** – rozmieść obiekty na stole.
