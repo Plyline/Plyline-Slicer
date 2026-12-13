@@ -100,6 +100,18 @@ Obiekt z modyfikatorami ma na liście znak ⚙. Modyfikatory zapisują się w pr
 Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część zostanie wydrukowana dwa razy – program o tym ostrzeże.`,
   },
   {
+    id: "import",
+    title: "Import profili z OrcaSlicera",
+    body: `Przycisk **⇩** w karcie *Drukarka* otwiera import presetów z OrcaSlicera. Program sam znajduje zainstalowaną Orca: profile producentów (ponad tysiąc drukarek) i Twoje własne presety.
+
+- **Drukarki** – zaznacz swoją drukarkę (Twoje własne drukarki z Orca są zaznaczone na start i pogrubione). Razem z nią przychodzą pasujące do niej filamenty i procesy producenta oraz filamenty, które masz włączone w Orca.
+- **Twoje filamenty i procesy** – presety utworzone przez Ciebie w Orca, np. „PLA Hyper”. Domyślnie importowane są wszystkie; odznacz te, których nie chcesz.
+- **Z pliku…** – presety wyeksportowane z Orca: pliki \`.json\` albo paczki \`.orca_printer\` / \`.orca_filament\`. Zawarte w nich drukarki pojawiają się na liście, a filamenty i procesy wśród Twoich presetów.
+- **Wskaż folder…** – inna kopia Orca, np. wersja przenośna albo katalog z profilami.
+
+Zaimportowane presety są na listach w osobnej grupie **Importowane** (Twoje presety zapisane w tym programie są w grupie **Własne**). Ustawienia bez odpowiednika w tym programie są pomijane, a brakujące biorą się z presetów ogólnych. G-code startowy i końcowy jest przenoszony razem z blokami \`{if}…{endif}\` i zmiennymi w nawiasach kwadratowych. Ponowny import tej samej drukarki aktualizuje jej presety.`,
+  },
+  {
     id: "brick",
     title: "Warstwy cegiełkowe",
     body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.

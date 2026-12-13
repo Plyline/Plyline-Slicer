@@ -16,6 +16,7 @@
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
+  import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import { api, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
@@ -90,6 +91,7 @@
   let devicePrinter = $state("");
   let printerDialog = $state<{ edit: PrinterView | null } | null>(null);
   let sendOpen = $state(false);
+  let orcaOpen = $state(false);
   /** Preset drukarki, którym pocięto aktualny G-code. */
   let slicedPrinter = $state("");
 
@@ -250,8 +252,10 @@
   }
   function grouped(ids: string[]): [string, PresetSummary[]][] {
     const list = ids.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p);
+    const orca = (p: PresetSummary) => p.tags.includes("source:orca");
     return [
-      ["Moje presety", list.filter((p) => p.origin === "user")],
+      ["Własne", list.filter((p) => p.origin === "user" && !orca(p))],
+      ["Importowane", list.filter((p) => p.origin === "user" && orca(p))],
       ["Systemowe", list.filter((p) => p.origin === "system")],
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
   }
@@ -681,7 +685,10 @@
       <section class="card">
         <div class="card-head">
           <h3>Drukarka{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
-          <button class="icon" title="Edytuj ustawienia drukarki" onclick={() => (dialog = "printer")}>✎</button>
+          <span class="head-btns">
+            <button class="icon" title="Importuj drukarkę z filamentami i procesami z OrcaSlicera" onclick={() => (orcaOpen = true)}>⇩</button>
+            <button class="icon" title="Edytuj ustawienia drukarki" onclick={() => (dialog = "printer")}>✎</button>
+          </span>
         </div>
         <select bind:value={printer}>
           {#each grouped(printers.map((p) => p.id)) as [group, items] (group)}
@@ -893,6 +900,17 @@
   />
 {/if}
 
+{#if orcaOpen}
+  <OrcaImportDialog
+    onclose={() => (orcaOpen = false)}
+    onimported={async (ids) => {
+      orcaOpen = false;
+      await loadLibrary();
+      if (ids.length) printer = ids[0];
+    }}
+  />
+{/if}
+
 {#if help !== null}
   <HelpDialog {schema} target={help} onclose={() => (help = null)} />
 {/if}
@@ -1055,6 +1073,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .head-btns {
+    display: flex;
+    gap: 2px;
   }
   h3 {
     margin: 0;

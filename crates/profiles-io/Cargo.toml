@@ -1,0 +1,18 @@
+[package]
+name = "profiles-io"
+description = "Import presetów z innych slicerów (OrcaSlicer: profile systemowe .opc/JSON i presety użytkownika)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+config.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+regex = "1"
+zip.workspace = true
+
+[dev-dependencies]
+zip = { workspace = true, features = ["deflate"] }

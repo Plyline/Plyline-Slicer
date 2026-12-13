@@ -8,6 +8,7 @@ members = [
     "crates/gcode",
     "crates/cli",
     "crates/printer-link",
+    "crates/profiles-io",
     "app/src-tauri",
 ]
 
@@ -38,6 +39,7 @@ config = { path = "crates/config" }
 slicer = { path = "crates/slicer" }
 gcode = { path = "crates/gcode" }
 printer-link = { path = "crates/printer-link" }
+profiles-io = { path = "crates/profiles-io" }
 
 [profile.release]
 lto = "thin"

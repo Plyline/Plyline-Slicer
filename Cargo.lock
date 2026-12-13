@@ -432,6 +432,7 @@ dependencies = [
  "gcode",
  "indexmap 2.15.0",
  "mesh",
+ "profiles-io",
  "serde_json",
  "slicer",
 ]
@@ -2693,6 +2694,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "profiles-io"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "indexmap 2.15.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3400,6 +3413,7 @@ dependencies = [
  "keyring",
  "mesh",
  "printer-link",
+ "profiles-io",
  "serde",
  "serde_json",
  "slicer",

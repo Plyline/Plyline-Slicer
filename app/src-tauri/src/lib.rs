@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
+mod orca_import;
 mod printers;
 mod project;
 
@@ -53,7 +54,7 @@ struct Compatible {
     processes: Vec<String>,
 }
 
-type CmdResult<T> = Result<T, String>;
+pub(crate) type CmdResult<T> = Result<T, String>;
 
 #[tauri::command]
 fn get_schema() -> Vec<SettingDef> {
@@ -541,6 +542,8 @@ pub fn run() {
             load_model,
             duplicate_object,
             project::save_project,
+            orca_import::orca_scan,
+            orca_import::orca_import,
             remove_objects,
             slice_model,
             save_gcode,

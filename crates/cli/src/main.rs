@@ -68,6 +68,36 @@ enum Cmd {
     },
     /// Schemat ustawień jako JSON.
     Schema,
+    /// Import presetów z innych slicerów.
+    #[command(subcommand)]
+    Import(ImportCmd),
+}
+
+#[derive(Subcommand)]
+enum ImportCmd {
+    /// OrcaSlicer: drukarka z pasującymi filamentami i procesami.
+    Orca {
+        /// Nazwa drukarki w Orca (można podać kilka razy). Bez niej – lista drukarek.
+        #[arg(long)]
+        printer: Vec<String>,
+        /// Katalog profili systemowych Orca (pliki .opc lub katalogi producentów); można kilka.
+        /// Domyślnie instalacja i dane OrcaSlicera w systemie.
+        #[arg(long = "orca-system")]
+        orca_system: Vec<PathBuf>,
+        /// Katalog presetów użytkownika Orca (`…/OrcaSlicer/user`).
+        #[arg(long = "orca-user")]
+        orca_user: Option<PathBuf>,
+        /// Plik wyeksportowany z Orca (.json, .orca_printer, .orca_filament, .zip); można kilka.
+        /// Zawarte w nim filamenty i procesy są importowane w całości.
+        #[arg(long)]
+        file: Vec<PathBuf>,
+        /// Cała biblioteka filamentów Orca (domyślnie tylko filamenty włączone w Orca).
+        #[arg(long)]
+        library: bool,
+        /// Katalog zapisu (domyślnie katalog `--user`); bez niego tylko podsumowanie.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -169,6 +199,72 @@ fn layer_label(layer: &Layer) -> String {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     let schema = Schema::builtin();
     match &cli.cmd {
+        Cmd::Import(ImportCmd::Orca { printer, orca_system, orca_user, file, library, out }) => {
+            use profiles_io::orca;
+            let (mut sys, mut usr) = orca::default_locations();
+            if !orca_system.is_empty() {
+                sys = orca_system.clone();
+                usr = None;
+            }
+            if orca_user.is_some() {
+                usr = orca_user.clone();
+            }
+            let mut lib = orca::OrcaLibrary::load(&sys, usr.as_deref());
+            lib.load_files(file);
+            for e in &lib.errors {
+                eprintln!("ostrzeżenie: {e}");
+            }
+            if lib.is_empty() {
+                return Err("nie znaleziono profili OrcaSlicera (podaj --orca-system)".into());
+            }
+            if printer.is_empty() && file.is_empty() {
+                for u in lib.user_presets() {
+                    println!("* {:?}: {} | {}", u.kind, u.name, u.source);
+                }
+                for p in lib.printers() {
+                    println!("{}{} | {} | dysza {}", if p.user { "* " } else { "" }, p.name, p.vendor, p.nozzle);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let opts = orca::ImportOptions {
+                printers: printer.clone(),
+                include_library: *library,
+                selected_filaments: orca::selected_filaments(),
+                // Z plików: wszystkie zawarte w nich filamenty i procesy.
+                user_presets: (!file.is_empty()).then(|| {
+                    lib.user_presets()
+                        .into_iter()
+                        .filter(|u| u.source.starts_with("Plik: "))
+                        .map(|u| orca::PresetRef { kind: u.kind, name: u.name })
+                        .collect()
+                }),
+            };
+            let r = orca::import(&lib, Schema::builtin(), &opts, &Default::default());
+            let rep = &r.report;
+            println!("drukarki: {}, filamenty: {}, procesy: {}", rep.printers, rep.filaments, rep.processes);
+            for e in &rep.errors {
+                eprintln!("błąd: {e}");
+            }
+            for w in rep.warnings.iter().take(40) {
+                println!("uwaga: {w}");
+            }
+            let mut unmapped: Vec<_> = rep.unmapped.iter().collect();
+            unmapped.sort_by(|a, b| b.1.cmp(a.1));
+            println!(
+                "bez odpowiednika ({}): {}",
+                unmapped.len(),
+                unmapped.iter().take(30).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")
+            );
+            if let Some(dir) = out.clone().or_else(|| cli.user.clone()) {
+                for p in &r.presets {
+                    config::write_preset(&dir, p).map_err(|e| format!("{}: {e}", dir.display()))?;
+                }
+                println!("zapisano {} presetów w {}", r.presets.len(), dir.display());
+            }
+            if !rep.errors.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Cmd::Schema => {
             let defs: Vec<_> = schema.iter().collect();
             println!("{}", serde_json::to_string_pretty(&defs).map_err(|e| e.to_string())?);

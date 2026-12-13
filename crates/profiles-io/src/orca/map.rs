@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Zamiana ustawień Orca (tekst albo listy tekstów) na klucze i typy schematu tej aplikacji.
+
+use super::{first_str, preset_file, printer_tag, slug};
+use config::{Kind as VKind, PresetFile, PresetType, Schema, SettingDef};
+use indexmap::IndexMap;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+/// Raport z importu.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct ImportReport {
+    pub printers: usize,
+    pub filaments: usize,
+    pub processes: usize,
+    /// Błędy (preset pominięty).
+    pub errors: Vec<String>,
+    /// Ostrzeżenia (wartość pominięta lub zastąpiona).
+    pub warnings: Vec<String>,
+    /// Ustawienia Orca bez odpowiednika (klucz → liczba presetów).
+    pub unmapped: BTreeMap<String, usize>,
+    /// Średnica dyszy importowanych drukarek.
+    pub nozzles: IndexMap<String, f64>,
+}
+
+impl ImportReport {
+    pub(crate) fn count(&mut self, presets: &[PresetFile]) {
+        for p in presets {
+            match p.kind {
+                PresetType::Printer => self.printers += 1,
+                PresetType::Filament => self.filaments += 1,
+                PresetType::Process => self.processes += 1,
+                _ => {}
+            }
+        }
+    }
+    fn warn(&mut self, preset: &str, msg: String) {
+        if self.warnings.len() < 200 {
+            self.warnings.push(format!("{preset}: {msg}"));
+        }
+    }
+}
+
+/// Inne nazwy tych samych ustawień (Orca → nasze).
+const RENAMES: &[(&str, &str)] = &[
+    // drukarka
+    ("machine_start_gcode", "start_gcode"),
+    ("machine_end_gcode", "end_gcode"),
+    ("change_filament_gcode", "toolchange_gcode"),
+    ("machine_pause_gcode", "pause_gcode"),
+    ("use_relative_e_distances", "use_relative_e"),
+    ("retraction_minimum_travel", "retract_before_travel"),
+    ("retract_when_changing_layer", "retract_on_layer_change"),
+    ("printable_height", "max_print_height"),
+    // filament
+    ("close_fan_the_first_x_layers", "disable_fan_first_layers"),
+    ("hot_plate_temp", "bed_temperature"),
+    ("hot_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    // proces
+    ("initial_layer_print_height", "initial_layer_height"),
+    ("sparse_infill_line_width", "infill_line_width"),
+    ("elefant_foot_compensation", "elephant_foot_compensation"),
+    ("internal_solid_infill_speed", "solid_infill_speed"),
+    ("gap_infill_speed", "gap_fill_speed"),
+    ("support_interface_top_layers", "support_interface_layers"),
+    ("exclude_object", "label_objects"),
+];
+
+/// Nadpisania ustawień drukarki w filamencie (Orca: `filament_*`, „nil” = brak).
+const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
+    ("filament_retraction_length", "retraction_length"),
+    ("filament_retraction_speed", "retraction_speed"),
+    ("filament_deretraction_speed", "deretraction_speed"),
+    ("filament_z_hop", "z_hop"),
+    ("filament_wipe", "wipe"),
+    ("filament_retraction_minimum_travel", "retract_before_travel"),
+    ("filament_retract_when_changing_layer", "retract_on_layer_change"),
+];
+
+/// Ustawienia Orca czytane osobno (pochodne) albo celowo pomijane – nie trafiają do raportu.
+const HANDLED: &[&str] = &[
+    "printable_area",
+    "nozzle_diameter",
+    "printer_structure",
+    "compatible_printers",
+    "compatible_printers_condition",
+    "compatible_prints",
+    "compatible_prints_condition",
+    "textured_plate_temp",
+    "textured_plate_temp_initial_layer",
+    "default_filament_colour",
+    "inherits",
+    "printer_model",
+    "printer_variant",
+    "printer_settings_id",
+    "print_settings_id",
+    "filament_settings_id",
+    "default_filament_profile",
+    "default_print_profile",
+];
+
+fn enum_value(key: &str, v: &str) -> Option<&'static str> {
+    let v = v.trim();
+    Some(match (key, v) {
+        ("sparse_infill_pattern", "line") => "lines",
+        ("sparse_infill_pattern", "zig-zag" | "alignedrectilinear" | "rectilinear") => "rectilinear",
+        ("sparse_infill_pattern", "grid" | "triangles" | "tri-hexagon" | "stars" | "crosshatch") => "grid",
+        ("sparse_infill_pattern", "cubic" | "adaptivecubic" | "quartercubic" | "supportcubic") => "cubic",
+        ("sparse_infill_pattern", "honeycomb" | "3dhoneycomb") => "honeycomb",
+        ("sparse_infill_pattern", "gyroid") => "gyroid",
+        ("sparse_infill_pattern", "lightning") => "lightning",
+        ("sparse_infill_pattern", "concentric") => "concentric",
+        ("top_surface_pattern" | "bottom_surface_pattern", "monotonic") => "monotonic",
+        ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline") => "monotonic_lines",
+        ("top_surface_pattern" | "bottom_surface_pattern", "rectilinear" | "alignedrectilinear" | "zig-zag") => {
+            "rectilinear"
+        }
+        ("top_surface_pattern" | "bottom_surface_pattern", "concentric") => "concentric",
+        ("seam_position", "back" | "rear") => "rear",
+        ("seam_position", "aligned" | "aligned_back") => "aligned",
+        ("seam_position", "nearest") => "nearest",
+        ("seam_position", "random") => "random",
+        ("wall_sequence", "inner wall/outer wall") => "inner_outer",
+        ("wall_sequence", "outer wall/inner wall") => "outer_inner",
+        ("wall_sequence", "inner-outer-inner wall") => "inner_outer_inner",
+        ("ironing_type", "no ironing") => "none",
+        ("ironing_type", "top") => "top",
+        ("ironing_type", "topmost") => "topmost",
+        ("ironing_type", "solid") => "all",
+        ("support_type", t) if t.starts_with("normal") => "normal",
+        ("support_type", t) if t.starts_with("tree") => "tree",
+        ("brim_type", "auto_brim" | "outer_only" | "brim_ears") => "outer",
+        ("brim_type", "inner_only") => "inner",
+        ("brim_type", "outer_and_inner") => "both",
+        ("brim_type", "no_brim") => "none",
+        ("print_sequence", "by layer") => "by_layer",
+        ("print_sequence", "by object") => "by_object",
+        ("gcode_flavor", "klipper") => "klipper",
+        ("gcode_flavor", "reprapfirmware" | "reprap") => "reprapfirmware",
+        ("gcode_flavor", "marlin" | "marlin2" | "smoothie" | "repetier" | "teacup" | "makerware" | "sailfish") => {
+            "marlin2"
+        }
+        ("kinematics", "i3" | "cartesian") => "cartesian",
+        ("kinematics", "corexy" | "hbot") => "corexy",
+        ("kinematics", "corexz") => "corexz",
+        ("kinematics", "delta") => "delta",
+        _ => return None,
+    })
+}
+
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[([A-Za-z_][A-Za-z0-9_]*)(?:\[(\d+)\])?\]").unwrap());
+
+/// G-code Orca: `[nazwa]` / `[nazwa[0]]` → `{nazwa}` / `{nazwa[0]}`.
+fn convert_gcode(s: &str) -> String {
+    PLACEHOLDER
+        .replace_all(s, |c: &regex::Captures| match c.get(2) {
+            Some(i) => format!("{{{}[{}]}}", &c[1], i.as_str()),
+            None => format!("{{{}}}", &c[1]),
+        })
+        .into_owned()
+}
+
+/// Liczba z tekstu Orca; `(wartość, czy_procent)`.
+fn number(s: &str) -> Option<(f64, bool)> {
+    let s = s.trim();
+    let (body, pct) = match s.strip_suffix('%') {
+        Some(b) => (b, true),
+        None => (s, false),
+    };
+    body.trim().parse::<f64>().ok().filter(|x| x.is_finite()).map(|x| (x, pct))
+}
+
+struct Ctx<'a> {
+    schema: &'a Schema,
+    owner: PresetType,
+    nozzle: f64,
+    preset: &'a str,
+}
+
+/// Wartość w typie schematu albo opis, dlaczego jej nie ma.
+fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
+    let text = match (def.key.as_str(), raw) {
+        ("thumbnails", Value::Array(a)) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        _ => first_str(Some(raw)),
+    };
+    if text == "nil" {
+        return Err("brak wartości".into());
+    }
+    let v = match def.kind {
+        VKind::Bool => json!(matches!(text.trim(), "1" | "true" | "True")),
+        VKind::Int | VKind::Float => {
+            let (mut x, pct) = number(&text).ok_or_else(|| format!("`{text}` nie jest liczbą"))?;
+            if pct && def.unit.as_deref() != Some("%") {
+                if def.key.ends_with("line_width") {
+                    // Szerokość linii w Orca może być procentem średnicy dyszy.
+                    x = x / 100.0 * ctx.nozzle;
+                } else {
+                    return Err(format!(
+                        "`{text}` – procent tam, gdzie oczekiwano {}",
+                        def.unit.as_deref().unwrap_or("liczby")
+                    ));
+                }
+            }
+            if x == 0.0 && def.key.ends_with("line_width") {
+                // 0 = automatyczna (z dyszy) – zostaje nasza domyślna.
+                return Err(String::new());
+            }
+            if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
+        }
+        VKind::String => json!(text),
+        VKind::Gcode => json!(convert_gcode(&text)),
+        VKind::Enum => {
+            let mapped = enum_value(&def.key, &text)
+                .map(str::to_string)
+                .or_else(|| def.values.iter().find(|v| v.eq_ignore_ascii_case(text.trim())).cloned());
+            match mapped {
+                Some(m) if def.values.contains(&m) => json!(m),
+                _ if def.key == "filament_type" => json!("OTHER"),
+                _ => return Err(format!("wartość `{text}` nie ma odpowiednika")),
+            }
+        }
+    };
+    ctx.schema.coerce(def, &v).map_err(|e| e.to_string())?;
+    Ok(v)
+}
+
+/// Przenosi wszystkie ustawienia, które mają odpowiednik dla danego typu presetu.
+fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, report: &mut ImportReport) {
+    for (okey, raw) in flat {
+        let key = RENAMES.iter().find(|(o, _)| o == okey).map(|(_, k)| *k).unwrap_or(okey.as_str());
+        let def = match ctx.schema.get(key) {
+            Some(d) if d.owner == ctx.owner => d,
+            _ => {
+                let overridable = FILAMENT_OVERRIDES.iter().any(|(o, _)| o == okey);
+                if !HANDLED.contains(&okey.as_str()) && !overridable {
+                    *report.unmapped.entry(okey.clone()).or_default() += 1;
+                }
+                continue;
+            }
+        };
+        match convert(ctx, def, raw) {
+            Ok(v) => {
+                file.settings.insert(key.to_string(), v);
+            }
+            Err(e) if e.is_empty() => {}
+            Err(e) => report.warn(ctx.preset, format!("{key}: {e}")),
+        }
+    }
+}
+
+fn set(file: &mut PresetFile, key: &str, v: Value) {
+    file.settings.insert(key.to_string(), v);
+}
+
+pub(crate) fn printer(
+    schema: &Schema,
+    name: &str,
+    vendor: &str,
+    flat: &IndexMap<String, Value>,
+    report: &mut ImportReport,
+) -> PresetFile {
+    let mut file = preset_file(PresetType::Printer, format!("orca.printer.{}", slug(name)), name, "fdm.printer.common");
+    let nozzle = first_str(flat.get("nozzle_diameter")).parse::<f64>().unwrap_or(0.4);
+    let ctx = Ctx { schema, owner: PresetType::Printer, nozzle, preset: name };
+    map_common(&ctx, flat, &mut file, report);
+
+    // Stół z obrysu `printable_area` (punkty „XxY”).
+    let pts: Vec<(f64, f64)> = match flat.get("printable_area") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|s| {
+                let (x, y) = s.split_once('x')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if pts.len() >= 3 {
+        let (x0, x1) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        let circle = pts.len() > 8;
+        set(&mut file, "bed_shape", json!(if circle { "circle" } else { "rectangle" }));
+        set(&mut file, "bed_size_x", json!(x1 - x0));
+        set(&mut file, "bed_size_y", json!(y1 - y0));
+        let centered = x0 < -1.0 && y0 < -1.0;
+        set(&mut file, "bed_origin", json!(if centered { "center" } else { "corner" }));
+        if !centered && (x0.abs() > 0.5 || y0.abs() > 0.5) {
+            report.warn(name, format!("obszar druku zaczyna się w ({x0}, {y0}) – przyjęto stół od (0, 0)"));
+        }
+    } else {
+        report.warn(name, "brak obszaru druku (printable_area) – zostaje domyślny stół".into());
+    }
+    if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
+        set(&mut file, "extruder_count", json!(n.len().max(1)));
+    }
+    if let Some(k) = enum_value("kinematics", &first_str(flat.get("printer_structure"))) {
+        set(&mut file, "kinematics", json!(k));
+    }
+    file.tags.push(printer_tag(name));
+    file.tags.push(format!("vendor:{}", slug(vendor)));
+    file.tags.push(format!("nozzle:{nozzle}"));
+    file
+}
+
+pub(crate) fn filament(
+    schema: &Schema,
+    name: &str,
+    flat: &IndexMap<String, Value>,
+    report: &mut ImportReport,
+) -> PresetFile {
+    let mut file =
+        preset_file(PresetType::Filament, format!("orca.filament.{}", slug(name)), name, "fdm.filament.common");
+    let ctx = Ctx { schema, owner: PresetType::Filament, nozzle: 0.4, preset: name };
+    map_common(&ctx, flat, &mut file, report);
+    // Stół: płyta gładka (hot plate), a gdy jej brak – teksturowana.
+    for (ours, alt) in [
+        ("bed_temperature", "textured_plate_temp"),
+        ("bed_temperature_initial_layer", "textured_plate_temp_initial_layer"),
+    ] {
+        let missing = file.settings.get(ours).and_then(Value::as_f64).is_none_or(|t| t <= 0.0);
+        if missing
+            && let Some(def) = schema.get(ours)
+            && let Some(raw) = flat.get(alt)
+            && let Ok(v) = convert(&ctx, def, raw)
+        {
+            file.settings.insert(ours.into(), v);
+        }
+    }
+    // Kolor: filament_colour, a gdy pusty – domyślny.
+    if file.settings.get("filament_colour").and_then(Value::as_str).is_none_or(str::is_empty) {
+        let c = first_str(flat.get("default_filament_colour"));
+        if !c.is_empty() {
+            set(&mut file, "filament_colour", json!(c));
+        } else {
+            file.settings.shift_remove("filament_colour");
+        }
+    }
+    // Nadpisania ustawień drukarki.
+    for (okey, key) in FILAMENT_OVERRIDES {
+        if let (Some(raw), Some(def)) = (flat.get(*okey), schema.get(key))
+            && def.filament_overridable
+            && let Ok(v) = convert(&Ctx { owner: def.owner, ..ctx }, def, raw)
+        {
+            file.overrides.insert(key.to_string(), v);
+        }
+    }
+    file
+}
+
+pub(crate) fn process(
+    schema: &Schema,
+    name: &str,
+    flat: &IndexMap<String, Value>,
+    nozzle: f64,
+    report: &mut ImportReport,
+) -> PresetFile {
+    let mut file = preset_file(PresetType::Process, format!("orca.process.{}", slug(name)), name, "fdm.process.common");
+    let ctx = Ctx { schema, owner: PresetType::Process, nozzle, preset: name };
+    map_common(&ctx, flat, &mut file, report);
+    file
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gcode_placeholders() {
+        assert_eq!(
+            convert_gcode("M104 S[nozzle_temperature_initial_layer] ; [layer_z]"),
+            "M104 S{nozzle_temperature_initial_layer} ; {layer_z}"
+        );
+        assert_eq!(convert_gcode("M140 S[bed_temperature[0]]"), "M140 S{bed_temperature[0]}");
+        assert_eq!(convert_gcode("{if layer_num==1}G1{endif}"), "{if layer_num==1}G1{endif}");
+    }
+
+    #[test]
+    fn numbers_and_enums() {
+        assert_eq!(number("15%"), Some((15.0, true)));
+        assert_eq!(number(" 0.2 "), Some((0.2, false)));
+        assert_eq!(number("nil"), None);
+        assert_eq!(enum_value("sparse_infill_pattern", "3dhoneycomb"), Some("honeycomb"));
+        assert_eq!(enum_value("brim_type", "no_brim"), Some("none"));
+        assert_eq!(enum_value("support_type", "tree(manual)"), Some("tree"));
+    }
+}

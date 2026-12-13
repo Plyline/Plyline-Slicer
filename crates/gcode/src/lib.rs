@@ -602,6 +602,40 @@ fn needs(start: &str, codes: &[&str]) -> bool {
     !codes.iter().any(|c| upper.contains(c))
 }
 
+/// Zmienne szablonów znane z PrusaSlicer/OrcaSlicer, liczone z wyniku cięcia
+/// (obrys pierwszej warstwy do siatki poziomowania, typ płyty, prędkość objętościowa).
+fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String, Value> {
+    let mut v = HashMap::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in result.layers.first().iter().flat_map(|l| &l.paths).flat_map(|p| &p.points) {
+        let (x, y) = (unscaled(p.x), unscaled(p.y));
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if x0 <= x1 {
+        let pair = |a: f64, b: f64| Value::List(vec![Value::Float(a), Value::Float(b)]);
+        v.insert("first_layer_print_min".into(), pair(x0, y0));
+        v.insert("first_layer_print_max".into(), pair(x1, y1));
+        v.insert("first_layer_print_size".into(), pair(x1 - x0, y1 - y0));
+        let c = pair((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        v.insert("first_layer_center_no_wipe_tower".into(), c);
+    }
+    let top = result.layers.last().map(|l| l.z).unwrap_or(0.0);
+    v.insert("max_layer_z".into(), Value::Float(top));
+    v.insert("curr_bed_type".into(), Value::Str("Textured PEI Plate".into()));
+    let num = |k: &str| match cfg.get(k) {
+        Some(Value::List(l)) => l.first().and_then(Value::as_f64),
+        Some(x) => x.as_f64(),
+        None => None,
+    };
+    if let (Some(s), Some(w), Some(h)) = (num("outer_wall_speed"), num("outer_wall_line_width"), num("layer_height")) {
+        v.insert("outer_wall_volumetric_speed".into(), Value::Float(s * w * h));
+    }
+    v
+}
+
 pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
@@ -617,11 +651,12 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
+    let base_extra = orca_variables(result, cfg);
     let render_tpl = |tpl: &str, layer: usize, z: f64| -> String {
         if tpl.is_empty() {
             return String::new();
         }
-        let mut extra = HashMap::new();
+        let mut extra = base_extra.clone();
         extra.insert("layer_num".to_string(), Value::Int(layer as i64));
         extra.insert("layer_z".to_string(), Value::Float(z));
         extra.insert("total_layer_count".to_string(), Value::Int(total_layers as i64));

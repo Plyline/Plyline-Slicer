@@ -459,12 +459,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     // Warstwy wspólne dla płyty; zakres z inną wysokością warstwy zmienia ją na tej wysokości.
     let height = plate.bounding_box().map(|b| b.max.z).unwrap_or(0.0);
     let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
-        groups
-            .iter()
-            .flat_map(|g| &g.params.ranges)
-            .rev()
-            .find(|(a, b, _)| z >= *a && z < *b)
-            .map(|r| r.2.layer_height)
+        groups.iter().flat_map(|g| &g.params.ranges).rev().find(|(a, b, _)| z >= *a && z < *b).map(|r| r.2.layer_height)
     });
     let n = specs.len();
 

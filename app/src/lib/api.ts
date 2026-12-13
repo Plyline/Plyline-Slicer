@@ -204,6 +204,42 @@ export function formatTime(s: number): string {
   return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
 }
 
+export interface OrcaPrinter {
+  name: string;
+  vendor: string;
+  user: boolean;
+  nozzle: string;
+}
+
+export interface OrcaUserPreset {
+  kind: "filament" | "process";
+  name: string;
+  source: string;
+  inherits: string | null;
+}
+
+export interface OrcaScan {
+  system_dirs: string[];
+  user_dir: string | null;
+  vendors: [string, string][];
+  printers: OrcaPrinter[];
+  user_presets: OrcaUserPreset[];
+  selected_filaments: number;
+  errors: string[];
+}
+
+export interface OrcaImported {
+  printers: string[];
+  report: {
+    printers: number;
+    filaments: number;
+    processes: number;
+    errors: string[];
+    warnings: string[];
+    unmapped: Record<string, number>;
+  };
+}
+
 export const api = {
   schema: () => invoke<SettingDef[]>("get_schema"),
   presets: () => invoke<LibraryInfo>("list_presets"),
@@ -222,6 +258,15 @@ export const api = {
   slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>
     invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  // ---------- import z innych slicerów ----------
+  orcaScan: (dir: string | null, files: string[]) => invoke<OrcaScan>("orca_scan", { dir, files }),
+  orcaImport: (
+    dir: string | null,
+    files: string[],
+    printers: string[],
+    includeLibrary: boolean,
+    userPresets: { kind: string; name: string }[],
+  ) => invoke<OrcaImported>("orca_import", { dir, files, printers, includeLibrary, userPresets }),
   // ---------- drukarki fizyczne ----------
   listPrinters: () => invoke<PrinterView[]>("list_printers"),
   savePrinter: (entry: PrinterEntry, secret: string | null) =>
