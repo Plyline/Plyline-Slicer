@@ -97,7 +97,7 @@ export interface PreviewLayer {
   z: number;
   height: number;
   time_s: number;
-  paths: { role: Role; points: number[] }[];
+  paths: { role: Role; width: number; points: number[] }[];
 }
 
 export interface PrintStats {

@@ -201,6 +201,8 @@ fn load_model(state: State<AppState>, path: String) -> CmdResult<ModelInfo> {
 #[derive(Serialize)]
 struct PreviewPath {
     role: slicer::Role,
+    /// Szerokość linii [mm].
+    width: f32,
     /// x,y kolejnych punktów [mm]; dla zamkniętych pierwszy punkt powtórzony na końcu.
     points: Vec<f32>,
 }
@@ -277,7 +279,7 @@ async fn slice_model(
                         if p.closed && p.points.len() > 1 {
                             pts.extend_from_within(..2);
                         }
-                        PreviewPath { role: p.role, points: pts }
+                        PreviewPath { role: p.role, width: p.width as f32, points: pts }
                     })
                     .collect(),
             })

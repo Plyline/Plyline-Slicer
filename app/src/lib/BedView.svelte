@@ -32,8 +32,8 @@
   let controls: OrbitControls | undefined;
   let bedGroup: THREE.Group | undefined;
   let modelMesh: THREE.Mesh | undefined;
-  let previewLines: THREE.LineSegments | undefined;
-  let topLines: THREE.LineSegments | undefined;
+  let previewLines: THREE.Mesh | undefined;
+  let topLines: THREE.Mesh | undefined;
   /** Liczba wierzchołków podglądu do końca warstwy k (dla setDrawRange). */
   let layerEnds: number[] = [];
   let layerStarts: number[] = [];
@@ -65,6 +65,10 @@
     scene.add(modelMesh);
   }
 
+  /**
+   * Ścieżki jako prostopadłościany o szerokości i wysokości linii (góra + dwa boki),
+   * żeby pełne powierzchnie wyglądały jak w druku, a nie jak siatka linii.
+   */
   function buildPreview() {
     if (!scene) return;
     for (const o of [previewLines, topLines]) {
@@ -77,36 +81,72 @@
     layerEnds = [];
     layerStarts = [];
     if (!preview || preview.length === 0) return;
-    const pos: number[] = [];
-    const col: number[] = [];
+
+    let segments = 0;
+    for (const l of preview) for (const p of l.paths) if (roles[p.role]) segments += Math.max(0, p.points.length / 2 - 1);
+    const VERTS = 18; // 3 ściany × 2 trójkąty × 3 wierzchołki
+    const pos = new Float32Array(segments * VERTS * 3);
+    const nor = new Float32Array(segments * VERTS * 3);
+    const col = new Float32Array(segments * VERTS * 3);
+    let v = 0;
     const c = new THREE.Color();
+    const put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number) => {
+      pos[v * 3] = x;
+      pos[v * 3 + 1] = y;
+      pos[v * 3 + 2] = z;
+      nor[v * 3] = nx;
+      nor[v * 3 + 1] = ny;
+      nor[v * 3 + 2] = nz;
+      col[v * 3] = c.r * shade;
+      col[v * 3 + 1] = c.g * shade;
+      col[v * 3 + 2] = c.b * shade;
+      v++;
+    };
+    const quad = (a: number[], b: number[], cc: number[], d: number[], n: number[], shade: number) => {
+      for (const q of [a, b, cc, a, cc, d]) put(q[0], q[1], q[2], n[0], n[1], n[2], shade);
+    };
+
     for (const l of preview) {
-      layerStarts.push(pos.length / 3);
-      const z = l.z - l.height / 2;
+      layerStarts.push(v);
+      const zt = l.z;
+      const zb = l.z - l.height * 0.9;
       for (const p of l.paths) {
         if (!roles[p.role]) continue;
         c.set(ROLE_INFO[p.role].color);
+        const hw = p.width / 2;
         const pts = p.points;
         for (let i = 0; i + 3 < pts.length; i += 2) {
-          pos.push(pts[i], pts[i + 1], z, pts[i + 2], pts[i + 3], z);
-          col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+          const x0 = pts[i], y0 = pts[i + 1], x1 = pts[i + 2], y1 = pts[i + 3];
+          const len = Math.hypot(x1 - x0, y1 - y0);
+          if (len < 1e-6) {
+            v += VERTS; // pusty segment: zdegenerowane trójkąty (zera)
+            continue;
+          }
+          const dx = (x1 - x0) / len, dy = (y1 - y0) / len;
+          // Wydłużenie o pół szerokości zasłania szczeliny na złączach.
+          const ax = x0 - dx * hw, ay = y0 - dy * hw, bx = x1 + dx * hw, by = y1 + dy * hw;
+          const nx = -dy * hw, ny = dx * hw;
+          const L0 = [ax + nx, ay + ny], R0 = [ax - nx, ay - ny], L1 = [bx + nx, by + ny], R1 = [bx - nx, by - ny];
+          quad([R0[0], R0[1], zt], [R1[0], R1[1], zt], [L1[0], L1[1], zt], [L0[0], L0[1], zt], [0, 0, 1], 1);
+          quad([L0[0], L0[1], zb], [L0[0], L0[1], zt], [L1[0], L1[1], zt], [L1[0], L1[1], zb], [-dy, dx, 0], 0.75);
+          quad([R1[0], R1[1], zb], [R1[0], R1[1], zt], [R0[0], R0[1], zt], [R0[0], R0[1], zb], [dy, -dx, 0], 0.75);
         }
       }
-      layerEnds.push(pos.length / 3);
+      layerEnds.push(v);
     }
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geom.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    // Niższe warstwy przyciemnione, bieżąca (topLines) w pełnych kolorach.
-    previewLines = new THREE.LineSegments(
-      geom,
-      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }),
-    );
-    // Druga geometria na tych samych buforach – własny zakres rysowania bez kopiowania danych.
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    // Niższe warstwy przyciemnione, bieżąca w pełnych kolorach; obie na tych samych buforach.
+    const lower = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    lower.color.setScalar(0.6);
+    previewLines = new THREE.Mesh(geom, lower);
     const top = new THREE.BufferGeometry();
     top.setAttribute("position", geom.getAttribute("position"));
+    top.setAttribute("normal", geom.getAttribute("normal"));
     top.setAttribute("color", geom.getAttribute("color"));
-    topLines = new THREE.LineSegments(top, new THREE.LineBasicMaterial({ vertexColors: true }));
+    topLines = new THREE.Mesh(top, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     scene.add(previewLines, topLines);
     applyLayer();
   }
