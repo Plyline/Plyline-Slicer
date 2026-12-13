@@ -150,7 +150,7 @@ pub fn scaled_spacing(w: f64, h: f64) -> Coord {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::params::*;
     use core_geom::Point;
@@ -186,6 +186,7 @@ mod tests {
             bed_center_origin: false,
             bed_circle: false,
             max_height: 250.0,
+            support: None,
             unsupported: vec![],
         }
     }

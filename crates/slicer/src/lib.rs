@@ -9,6 +9,7 @@ pub mod params;
 pub mod plan;
 pub mod regions;
 pub mod slice;
+pub mod support;
 pub mod toolpath;
 
 use config::ResolvedConfig;
@@ -322,15 +323,18 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
     }
     let surfaces = regions::classify(&walls, &p);
 
+    let supports = support::generate(&slices, &specs, &p);
     let plans: Vec<Vec<IslandPlan>> = (0..specs.len())
         .into_par_iter()
         .map(|li| {
-            walls[li]
+            let mut plans: Vec<IslandPlan> = walls[li]
                 .iter()
                 .zip(&surfaces[li])
                 .filter(|(w, _)| !w.too_thin)
                 .map(|(w, s)| plan_island(w, s, if li > 0 { &slices[li - 1] } else { &[] }, &p, li, specs[li].height))
-                .collect()
+                .collect();
+            plans.extend(support::plan_layer(&supports[li], &p, li, specs[li].height));
+            plans
         })
         .collect();
 
@@ -338,7 +342,14 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
     let mut seam = SeamState { mode: p.seam, previous: None, current: None, layer: 0 };
     let mut layers = Vec::with_capacity(specs.len());
     for (li, (plan, spec)) in plans.into_iter().zip(&specs).enumerate() {
-        let pre = if li == 0 { skirt_and_brim(&slices[0], &p, spec.height, &mut warnings) } else { Vec::new() };
+        let pre = if li == 0 {
+            // Skirt obejmuje także podpory na stole.
+            let mut base = slices[0].clone();
+            base.extend(supports[0].footprint());
+            skirt_and_brim(&clip::union(&base), &p, spec.height, &mut warnings)
+        } else {
+            Vec::new()
+        };
         seam.layer = li;
         let paths = plan::order_layer(plan, pre, spec.height, &mut pos, &mut seam);
         if seam.current.is_some() {

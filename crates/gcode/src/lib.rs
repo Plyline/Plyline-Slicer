@@ -133,6 +133,8 @@ impl S {
             (Role::SolidInfill, f("solid_infill_speed")),
             (Role::TopSolidInfill, f("top_surface_speed")),
             (Role::BridgeInfill, f("bridge_speed")),
+            (Role::Support, f("support_speed")),
+            (Role::SupportInterface, f("support_interface_speed")),
         ]);
         let retract_speed = f("retraction_speed");
         S {

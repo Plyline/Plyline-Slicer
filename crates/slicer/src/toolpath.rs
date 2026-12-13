@@ -15,6 +15,8 @@ pub enum Role {
     SolidInfill,
     TopSolidInfill,
     BridgeInfill,
+    Support,
+    SupportInterface,
 }
 
 impl Role {
@@ -28,6 +30,8 @@ impl Role {
             Role::SolidInfill => "Solid infill",
             Role::TopSolidInfill => "Top solid infill",
             Role::BridgeInfill => "Bridge infill",
+            Role::Support => "Support material",
+            Role::SupportInterface => "Support material interface",
         }
     }
 }

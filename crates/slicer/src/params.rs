@@ -74,8 +74,25 @@ pub struct Params {
     pub bed_center_origin: bool,
     pub bed_circle: bool,
     pub max_height: f64,
+    pub support: Option<SupportParams>,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
+}
+
+/// Ustawienia podpór (None = wyłączone).
+#[derive(Debug, Clone)]
+pub struct SupportParams {
+    /// stopnie od poziomu: powierzchnie bardziej płaskie dostają podpory
+    pub threshold_angle: f64,
+    pub plate_only: bool,
+    pub top_z: f64,
+    pub bottom_z: f64,
+    pub xy_distance: f64,
+    /// odstęp między liniami (krawędź–krawędź)
+    pub base_spacing: f64,
+    pub interface_spacing: f64,
+    pub interface_layers: usize,
+    pub width: f64,
 }
 
 /// Odstęp osi sąsiednich linii o szerokości `w` i wysokości `h`
@@ -132,9 +149,22 @@ impl Params {
             "both" => Brim::Both,
             _ => Brim::None,
         };
-        if flag(cfg, "enable_support") {
-            unsupported.push("podpory (planowane w fazie 3)".into());
-        }
+        let support = flag(cfg, "enable_support").then(|| {
+            if text(cfg, "support_type") == "tree" {
+                unsupported.push("podpory drzewiaste (użyto zwykłych)".into());
+            }
+            SupportParams {
+                threshold_angle: num(cfg, "support_threshold_angle"),
+                plate_only: flag(cfg, "support_on_build_plate_only"),
+                top_z: num(cfg, "support_top_z_distance").max(0.0),
+                bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
+                xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
+                base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
+                interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
+                interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
+                width: num(cfg, "support_line_width"),
+            }
+        });
         if flag(cfg, "spiral_mode") {
             unsupported.push("tryb wazy (spirala)".into());
         }
@@ -178,6 +208,7 @@ impl Params {
             bed_center_origin: text(cfg, "bed_origin") == "center",
             bed_circle: text(cfg, "bed_shape") == "circle",
             max_height: num(cfg, "max_print_height"),
+            support,
             unsupported,
         }
     }

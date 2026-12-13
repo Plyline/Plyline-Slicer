@@ -92,7 +92,9 @@ export type Role =
   | "sparse_infill"
   | "solid_infill"
   | "top_solid_infill"
-  | "bridge_infill";
+  | "bridge_infill"
+  | "support"
+  | "support_interface";
 
 export interface PreviewPath {
   role: Role;
@@ -144,6 +146,8 @@ export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   solid_infill: { label: "Wypełnienie pełne", color: "#a05adc" },
   top_solid_infill: { label: "Powierzchnia górna", color: "#f050a0" },
   bridge_infill: { label: "Most", color: "#50a0f0" },
+  support: { label: "Podpory", color: "#4fc3c8" },
+  support_interface: { label: "Interfejs podpór", color: "#2878aa" },
   skirt: { label: "Skirt", color: "#5ac878" },
   brim: { label: "Brim", color: "#3ca064" },
 };
