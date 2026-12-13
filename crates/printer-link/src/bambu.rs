@@ -475,6 +475,45 @@ pub(crate) fn parse_status(report: &Value) -> Status {
     }
 }
 
+/// Kolor Bambu `RRGGBBAA` → `#RRGGBB`.
+pub(crate) fn hex_color(s: &str) -> Option<String> {
+    let h = s.trim().trim_start_matches('#');
+    (h.len() >= 6 && h[..6].chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", h[..6].to_ascii_uppercase()))
+}
+
+/// Szpule z raportu: sloty AMS (`print.ams.ams[].tray[]`) i uchwyt zewnętrzny (`vt_tray`).
+pub(crate) fn parse_filaments(report: &Value) -> Vec<crate::FilamentSlot> {
+    let p = &report["print"];
+    let now: Option<u32> = p["ams"]["tray_now"].as_str().and_then(|s| s.parse().ok());
+    let slot = |unit: String, n: u32, t: &Value, active: bool| crate::FilamentSlot {
+        unit,
+        slot: n,
+        material: t["tray_type"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        color: t["tray_color"].as_str().and_then(hex_color),
+        name: t["tray_sub_brands"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        remaining: t["remain"].as_f64().filter(|&r| r >= 0.0).map(|r| r / 100.0),
+        remaining_g: None,
+        active,
+    };
+    let mut out = Vec::new();
+    for unit in p["ams"]["ams"].as_array().into_iter().flatten() {
+        let u: u32 =
+            unit["id"].as_str().and_then(|s| s.parse().ok()).or(unit["id"].as_u64().map(|v| v as u32)).unwrap_or(0);
+        for tray in unit["tray"].as_array().into_iter().flatten() {
+            let t: u32 = tray["id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+            out.push(slot(format!("AMS {}", u + 1), t + 1, tray, now == Some(u * 4 + t)));
+        }
+    }
+    if p["vt_tray"].is_object() {
+        out.push(slot("zewnętrzna".into(), 1, &p["vt_tray"], now == Some(254)));
+    }
+    out
+}
+
+pub async fn filaments(p: &crate::Printer) -> Result<Vec<crate::FilamentSlot>> {
+    Ok(parse_filaments(&session(p)?.report(Duration::from_secs(10)).await?))
+}
+
 // ---------- operacje ----------
 
 fn session(p: &crate::Printer) -> Result<Arc<Session>> {
@@ -774,6 +813,22 @@ mod tests {
         merge(&mut s, json!({"print": {"gcode_state": "IDLE", "print_error": 0}}));
         let st = parse_status(&s);
         assert_eq!((st.state, st.progress, st.layer), (State::Idle, None, None));
+    }
+
+    #[test]
+    fn ams_slots() {
+        let r = json!({"print": {"ams": {"tray_now": "1", "ams": [{"id": "0", "humidity": "4", "tray": [
+            {"id": "0", "tray_type": "PLA", "tray_color": "FFFFFFFF", "tray_sub_brands": "PLA Basic", "remain": 80},
+            {"id": "1", "tray_type": "PETG", "tray_color": "0A2989FF", "tray_sub_brands": "PETG HF", "remain": -1},
+            {"id": "2"}]}]},
+            "vt_tray": {"id": "254", "tray_type": "TPU", "tray_color": "000000FF"}}});
+        let s = parse_filaments(&r);
+        assert_eq!(s.len(), 4);
+        assert_eq!((s[0].unit.as_str(), s[0].slot, s[0].remaining), ("AMS 1", 1, Some(0.8)));
+        assert_eq!(s[1].color.as_deref(), Some("#0A2989"));
+        assert!(s[1].active && !s[0].active);
+        assert_eq!((s[1].remaining, s[2].material.clone()), (None, None));
+        assert_eq!((s[3].unit.as_str(), s[3].material.as_deref()), ("zewnętrzna", Some("TPU")));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 
 use printer_link::discovery::Found;
 use printer_link::{
-    Capabilities, Command, Connection, ConsoleLine, FileEntry, HistoryJob, Info, Kind, Printer, Status, Webcam,
+    Capabilities, Command, Connection, ConsoleLine, FilamentSlot, FileEntry, HistoryJob, Info, Kind, Printer, Status,
+    Webcam,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -256,6 +257,13 @@ pub async fn printer_history(state: State<'_, AppState>, id: String) -> CmdResul
 pub async fn printer_webcams(state: State<'_, AppState>, id: String) -> CmdResult<Vec<Webcam>> {
     let p = link(&state, &id)?;
     p.webcams().await.map_err(|e| e.to_string())
+}
+
+/// Szpule w drukarce (AMS, CFS, Spoolman).
+#[tauri::command]
+pub async fn printer_filaments(state: State<'_, AppState>, id: String) -> CmdResult<Vec<FilamentSlot>> {
+    let p = link(&state, &id)?;
+    p.filaments().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

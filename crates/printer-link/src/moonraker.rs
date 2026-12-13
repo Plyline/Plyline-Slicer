@@ -322,6 +322,42 @@ pub async fn webcams(p: &Printer) -> Result<Vec<Webcam>> {
         .unwrap_or_default())
 }
 
+/// Aktywna szpula ze Spoolmana (komponent `spoolman` Moonrakera); bez Spoolmana – pusta lista.
+pub async fn filaments(p: &Printer) -> Result<Vec<crate::FilamentSlot>> {
+    let id = match p.get_json("/server/spoolman/spool_id").await {
+        Ok(v) => v["result"]["spool_id"].as_u64(),
+        Err(Error::Http(404, _)) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let Some(id) = id else { return Ok(Vec::new()) };
+    let url = p.url("/server/spoolman/proxy");
+    let body = json!({"request_method": "GET", "path": format!("/v1/spool/{id}")});
+    let resp =
+        p.req(Method::POST, "/server/spoolman/proxy").json(&body).send().await.map_err(|e| map_send_err(&url, e))?;
+    let v: Value = check(resp).await?.json().await.map_err(|e| Error::Protocol(e.to_string()))?;
+    // Odpowiedź v1 (sama szpula) albo v2 (`response`).
+    let r = &v["result"];
+    let spool = if r["response"].is_object() { &r["response"] } else { r };
+    let fil = &spool["filament"];
+    let name = match (fil["vendor"]["name"].as_str(), fil["name"].as_str()) {
+        (Some(v), Some(n)) => Some(format!("{v} {n}")),
+        (None, Some(n)) => Some(n.to_string()),
+        (v, None) => v.map(str::to_string),
+    };
+    let remaining_g = spool["remaining_weight"].as_f64();
+    let total = spool["initial_weight"].as_f64().or(fil["weight"].as_f64()).filter(|&w| w > 0.0);
+    Ok(vec![crate::FilamentSlot {
+        unit: "Spoolman".into(),
+        slot: id as u32,
+        material: fil["material"].as_str().map(str::to_string),
+        color: fil["color_hex"].as_str().and_then(crate::bambu::hex_color),
+        name,
+        remaining: remaining_g.zip(total).map(|(r, t)| (r / t).clamp(0.0, 1.0)),
+        remaining_g,
+        active: true,
+    }])
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

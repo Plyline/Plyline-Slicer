@@ -7,8 +7,8 @@
   import DeviceTabs from "./DeviceTabs.svelte";
   import FarmPanel from "./FarmPanel.svelte";
   import { listen } from "@tauri-apps/api/event";
-  import { api, formatTime, PRINTER_KINDS, PRINTER_STATES } from "./api";
-  import type { FarmView, LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
+  import { api, formatTime, matchFilament, PRINTER_KINDS, PRINTER_STATES } from "./api";
+  import type { FilamentSlot, FarmView, LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
 
   interface Props {
     printers: PrinterView[];
@@ -17,8 +17,15 @@
     onadd: () => void;
     onedit: (p: PrinterView) => void;
     onremoved: () => void;
+    /** Presety filamentu zgodne z drukarką wybraną w slicerze (dobór do szpuli). */
+    filamentPresets: { id: string; name: string }[];
+    onusefilament: (preset: string, slot: FilamentSlot) => void;
   }
-  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved }: Props = $props();
+  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved, filamentPresets, onusefilament }: Props =
+    $props();
+
+  let slots = $state<FilamentSlot[] | null>(null);
+  let slotsError = $state("");
 
   const POLL_MS = 2000;
   let statuses = $state<Record<string, PrinterStatus>>({});
@@ -76,6 +83,29 @@
     if (!sel) return;
     poll(sel);
     const timer = setInterval(() => poll(sel), POLL_MS);
+    return () => clearInterval(timer);
+  });
+
+  // Szpule wybranej drukarki (AMS, CFS, Spoolman) co 10 s.
+  $effect(() => {
+    const p = current;
+    slots = null;
+    slotsError = "";
+    if (!p || !p.capabilities.filaments) return;
+    const load = () =>
+      api.printerFilaments(p.id).then(
+        (s) => {
+          if (current?.id === p.id) {
+            slots = s;
+            slotsError = "";
+          }
+        },
+        (e) => {
+          if (current?.id === p.id) slotsError = String(e);
+        },
+      );
+    load();
+    const timer = setInterval(load, 10000);
     return () => clearInterval(timer);
   });
 
@@ -267,6 +297,36 @@
             </div>
           {/if}
         </div>
+
+        {#if caps.filaments && (slots?.length || slotsError)}
+          <div class="card slots">
+            <h4>Filamenty w drukarce</h4>
+            {#if slotsError}<div class="message err">{slotsError}</div>{/if}
+            {#each slots ?? [] as s (s.unit + s.slot)}
+              {@const match = s.material ? matchFilament(s, filamentPresets) : null}
+              <div class="slot" class:active-slot={s.active}>
+                <span class="swatch" style:background={s.color ?? "transparent"} class:empty={!s.material}></span>
+                <span class="slot-id">{s.unit}{s.unit === "Spoolman" ? ` #${s.slot}` : s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}</span>
+                <span class="slot-mat">{s.material ?? "pusty"}</span>
+                <span class="slot-name" title={s.name ?? ""}>{s.name ?? ""}</span>
+                <span class="slot-rem">
+                  {#if s.remaining_g != null}{s.remaining_g.toFixed(0)} g{:else if s.remaining != null}{Math.round(s.remaining * 100)}%{/if}
+                </span>
+                {#if s.active}<span class="badge-small">w użyciu</span>{/if}
+                {#if s.material}
+                  <button
+                    class="small"
+                    disabled={!match}
+                    title={match ? `Ustaw filament w slicerze: ${presetNames[match] ?? match}` : "Brak pasującego presetu filamentu dla wybranej drukarki"}
+                    onclick={() => match && onusefilament(match, s)}
+                  >
+                    Użyj
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
 
         {#if status && !failure}
           <DeviceControls {status} {caps} {send} />
@@ -492,5 +552,55 @@
   }
   .cam select {
     align-self: flex-start;
+  }
+  .slots h4 {
+    margin: 0 0 6px;
+    font-size: 13px;
+  }
+  .slot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 0;
+    font-size: 12.5px;
+  }
+  .slot.active-slot .slot-id {
+    font-weight: 600;
+  }
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    flex: none;
+  }
+  .swatch.empty {
+    border-style: dashed;
+  }
+  .slot-id {
+    width: 90px;
+  }
+  .slot-mat {
+    width: 60px;
+  }
+  .slot-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .slot-rem {
+    width: 50px;
+    text-align: right;
+    color: var(--muted);
+  }
+  .badge-small {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #f0a04b;
+    color: #111;
   }
 </style>

@@ -752,6 +752,11 @@
         onadd={() => (printerDialog = { edit: null })}
         onedit={(p) => (printerDialog = { edit: p })}
         onremoved={loadPrinters}
+        filamentPresets={compatible.filaments.map((id) => ({ id, name: names[id] ?? id }))}
+        onusefilament={(id, s) => {
+          filament = id;
+          notice = `Filament: ${names[id] ?? id} (${s.unit}${s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}${s.name ? ` – ${s.name}` : ""})`;
+        }}
       />
     </div>
   {/if}

@@ -326,6 +326,7 @@ export const api = {
   printerDeleteFile: (id: string, path: string) => invoke<void>("printer_delete_file", { id, path }),
   printerMacros: (id: string) => invoke<string[]>("printer_macros", { id }),
   printerHistory: (id: string) => invoke<HistoryJob[]>("printer_history", { id }),
+  printerFilaments: (id: string) => invoke<FilamentSlot[]>("printer_filaments", { id }),
   printerWebcams: (id: string) => invoke<Webcam[]>("printer_webcams", { id }),
   discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
@@ -378,6 +379,47 @@ export interface Capabilities {
   history: boolean;
   camera: boolean;
   emergency_stop: boolean;
+  filaments: boolean;
+}
+
+export interface FilamentSlot {
+  /** „AMS 1”, „CFS 1”, „zewnętrzna”, „Spoolman”. */
+  unit: string;
+  slot: number;
+  material: string | null;
+  color: string | null;
+  name: string | null;
+  remaining: number | null;
+  remaining_g: number | null;
+  active: boolean;
+}
+
+const MATERIALS = ["PLA", "PETG", "PET", "ABS", "ASA", "TPU", "PC", "PA", "PVA", "HIPS", "PP", "PE", "BVOH", "PPS"];
+
+/**
+ * Preset filamentu pasujący do szpuli: wymagany ten sam materiał (bez odmian z włóknem,
+ * gdy szpula ich nie ma), punkty za słowa z nazwy (producent, „Basic”, „Matte”, „Hyper”…).
+ */
+export function matchFilament(slot: FilamentSlot, presets: { id: string; name: string }[]): string | null {
+  const material = slot.material?.trim().toUpperCase();
+  if (!material) return null;
+  const words = (s: string) => s.toUpperCase().split(/[^A-Z0-9+]+/).filter(Boolean);
+  const base = words(material)[0] ?? material;
+  const fibre = /CF|GF/.test(material);
+  const nameWords = new Set(words(slot.name ?? "").filter((w) => !MATERIALS.includes(w)));
+  let best: { id: string; score: number } | null = null;
+  for (const p of presets) {
+    const w = words(p.name);
+    if (!w.includes(base)) continue;
+    // PLA nie powinien trafić w PLA-CF, a PET w PETG.
+    if (!fibre && w.some((x) => x === "CF" || x === "GF")) continue;
+    let score = 10;
+    if (fibre && w.some((x) => x === "CF" || x === "GF")) score += 3;
+    for (const n of nameWords) if (w.includes(n)) score += 2;
+    if (w.includes("GENERIC") || w.includes("GENERYCZNY")) score += 1;
+    if (!best || score > best.score) best = { id: p.id, score };
+  }
+  return best?.id ?? null;
 }
 
 export interface PrinterView extends PrinterEntry {

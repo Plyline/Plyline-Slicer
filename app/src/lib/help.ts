@@ -191,6 +191,8 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 
 **Dodawanie:** „+ Dodaj” → „Wyszukaj drukarki w sieci” (mDNS, skan podsieci z portem Creality 9999, ogłoszenia Bambu Lab i porty USB) albo wpisz adres IP. Klucz API i hasło są zapisywane w systemowym magazynie haseł, nie w pliku.
 
+**Filamenty w drukarce:** dla Bambu Lab (sloty AMS i uchwyt zewnętrzny), Creality (CFS w K2 i uchwyt zewnętrzny) i Klippera ze Spoolmanem (aktywna szpula) karta pokazuje materiał, kolor, nazwę i ilość. **Użyj** ustawia w slicerze preset filamentu, który najlepiej pasuje do szpuli (ten sam materiał, zgodność z wybraną drukarką, słowa z nazwy jak producent czy „Matte”).
+
 **Wysyłka:** po pocięciu użyj „Wyślij do drukarki…”. Jeśli drukarka ma przypisany preset inny niż użyty do cięcia, program ostrzeże przed wysłaniem.
 
 **Bezpieczeństwo:** polecenia ruchu są zablokowane podczas druku. Przycisk **STOP** wysyła natychmiastowe zatrzymanie awaryjne (M112) bez pytania; potem trzeba zrestartować firmware.`,

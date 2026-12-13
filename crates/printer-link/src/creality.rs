@@ -211,6 +211,49 @@ pub(crate) fn parse_status(r: &Value) -> Status {
     }
 }
 
+/// Szpule z `boxsInfo.materialBoxs` (K2: CFS – typ 1, uchwyt zewnętrzny – typ 0).
+/// Kolor zapisany jako `#0RRGGBB` – liczą się ostatnie 6 cyfr.
+pub(crate) fn parse_filaments(r: &Value) -> Vec<crate::FilamentSlot> {
+    let mut out = Vec::new();
+    let mut cfs = 0;
+    for b in r["boxsInfo"]["materialBoxs"].as_array().into_iter().flatten() {
+        let unit = if f(&b["type"]) == Some(1.0) {
+            cfs += 1;
+            format!("CFS {cfs}")
+        } else {
+            "zewnętrzna".to_string()
+        };
+        for m in b["materials"].as_array().into_iter().flatten() {
+            let text =
+                |k: &str| m[k].as_str().map(str::trim).filter(|s| !s.is_empty() && *s != "-").map(str::to_string);
+            let color = m["color"].as_str().map(|c| c.trim_start_matches('#')).filter(|c| c.len() >= 6).and_then(|c| {
+                let h = &c[c.len() - 6..];
+                h.chars().all(|ch| ch.is_ascii_hexdigit()).then(|| format!("#{}", h.to_ascii_uppercase()))
+            });
+            let name = match (text("vendor"), text("name")) {
+                (Some(v), Some(n)) if !n.starts_with(&v) => Some(format!("{v} {n}")),
+                (_, Some(n)) => Some(n),
+                (v, None) => v,
+            };
+            out.push(crate::FilamentSlot {
+                unit: unit.clone(),
+                slot: f(&m["id"]).unwrap_or(0.0) as u32 + 1,
+                material: text("type"),
+                color,
+                name,
+                remaining: f(&m["percent"]).filter(|&p| p >= 0.0).map(|p| p / 100.0),
+                remaining_g: None,
+                active: f(&m["selected"]) == Some(1.0),
+            });
+        }
+    }
+    out
+}
+
+pub async fn filaments(p: &crate::Printer) -> Result<Vec<crate::FilamentSlot>> {
+    Ok(parse_filaments(&session(p).report(Duration::from_secs(8)).await?))
+}
+
 fn session(p: &crate::Printer) -> Arc<Session> {
     let mut slot = p.creality.lock().unwrap();
     if let Some(s) = slot.as_ref() {
@@ -323,5 +366,24 @@ mod tests {
         merge(&mut r, json!({"state": 0, "err": {"errcode": 2001}}));
         assert_eq!(parse_status(&r).state, State::Error);
         assert_eq!(host_only("192.168.1.9:9999"), ("192.168.1.9".into(), Some(9999)));
+    }
+
+    #[test]
+    fn cfs_slots() {
+        let r = json!({"boxsInfo": {"materialBoxs": [
+            {"id": 0, "type": 0, "materials": [{"id": 0, "vendor": "-", "type": "PLA", "color": "#0ff0000", "name": "-", "percent": 100}]},
+            {"id": 1, "type": 1, "materials": [
+                {"id": 0, "vendor": "Creality", "type": "PETG", "color": "#00a1b2c", "name": "Hyper PETG", "percent": 55, "selected": 1},
+                {"id": 1, "vendor": "", "type": "", "color": "", "name": "", "percent": -1}]}]}});
+        let s = parse_filaments(&r);
+        assert_eq!(s.len(), 3);
+        assert_eq!(
+            (s[0].unit.as_str(), s[0].color.as_deref(), s[0].name.clone()),
+            ("zewnętrzna", Some("#FF0000"), None)
+        );
+        assert_eq!((s[1].unit.as_str(), s[1].slot, s[1].name.as_deref()), ("CFS 1", 1, Some("Creality Hyper PETG")));
+        assert_eq!(s[1].color.as_deref(), Some("#0A1B2C"));
+        assert!(s[1].active);
+        assert_eq!((s[2].material.clone(), s[2].remaining), (None, None));
     }
 }

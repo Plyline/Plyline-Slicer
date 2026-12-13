@@ -296,3 +296,31 @@ async fn moonraker_files_with_thumbnails() {
     );
     assert_eq!(files[1].thumbnail, None);
 }
+
+#[tokio::test]
+async fn moonraker_spoolman_active_spool() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/server/spoolman/spool_id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {"spool_id": 7}})))
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/server/spoolman/proxy"))
+        .and(body_string_contains("/v1/spool/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": {"id": 7, "remaining_weight": 250.0,
+            "initial_weight": 1000.0, "filament": {"name": "PLA Matte", "material": "PLA", "color_hex": "1a1a1a",
+            "vendor": {"name": "Prusament"}}}})))
+        .mount(&s)
+        .await;
+    let f = printer(Kind::Moonraker, &s, None, None).filaments().await.unwrap();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].name.as_deref(), Some("Prusament PLA Matte"));
+    assert_eq!((f[0].material.as_deref(), f[0].color.as_deref()), (Some("PLA"), Some("#1A1A1A")));
+    assert_eq!((f[0].remaining, f[0].remaining_g), (Some(0.25), Some(250.0)));
+
+    // Bez komponentu Spoolman – pusta lista, nie błąd.
+    let s2 = MockServer::start().await;
+    let none = printer(Kind::Moonraker, &s2, None, None).filaments().await.unwrap();
+    assert!(none.is_empty());
+}

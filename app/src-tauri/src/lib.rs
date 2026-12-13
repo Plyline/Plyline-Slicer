@@ -624,6 +624,7 @@ pub fn run() {
             printers::printer_macros,
             printers::printer_history,
             printers::printer_webcams,
+            printers::printer_filaments,
             printers::discover_printers,
             farm::farm_state,
             farm::farm_enqueue,

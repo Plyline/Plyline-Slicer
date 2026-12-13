@@ -106,6 +106,28 @@ pub struct Status {
     pub sensors: Vec<Sensor>,
 }
 
+/// Szpula w drukarce: slot AMS (Bambu), CFS (Creality), zewnętrzny uchwyt albo szpula
+/// ze Spoolmana (Moonraker).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FilamentSlot {
+    /// Np. „AMS 1”, „CFS 1”, „zewnętrzna”, „Spoolman”.
+    pub unit: String,
+    /// Numer slotu w jednostce, od 1.
+    pub slot: u32,
+    /// Rodzaj materiału, np. `PLA`, `PETG`.
+    pub material: Option<String>,
+    /// Kolor `#RRGGBB`.
+    pub color: Option<String>,
+    /// Nazwa handlowa / producent, np. „Bambu PLA Basic”.
+    pub name: Option<String>,
+    /// Pozostało 0..1 (jeśli drukarka wie).
+    pub remaining: Option<f64>,
+    /// Pozostało w gramach (Spoolman).
+    pub remaining_g: Option<f64>,
+    /// Szpula, z której drukarka teraz drukuje.
+    pub active: bool,
+}
+
 /// Co potrafi dany protokół (interfejs pokazuje tylko dostępne funkcje).
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Capabilities {
@@ -117,6 +139,8 @@ pub struct Capabilities {
     pub history: bool,
     pub camera: bool,
     pub emergency_stop: bool,
+    /// Odczyt szpul (AMS, CFS, Spoolman).
+    pub filaments: bool,
 }
 
 impl Kind {
@@ -131,6 +155,7 @@ impl Kind {
                 history: true,
                 camera: true,
                 emergency_stop: true,
+                filaments: true,
             },
             Kind::Octoprint => Capabilities {
                 console: true,
@@ -141,6 +166,7 @@ impl Kind {
                 history: false,
                 camera: true,
                 emergency_stop: false,
+                filaments: false,
             },
             Kind::Prusalink => Capabilities {
                 console: false,
@@ -151,6 +177,7 @@ impl Kind {
                 history: false,
                 camera: false,
                 emergency_stop: false,
+                filaments: false,
             },
             Kind::Bambu => Capabilities {
                 console: true,
@@ -161,6 +188,7 @@ impl Kind {
                 history: false,
                 camera: false,
                 emergency_stop: false,
+                filaments: true,
             },
             Kind::Creality => Capabilities {
                 console: true,
@@ -171,6 +199,7 @@ impl Kind {
                 history: false,
                 camera: true,
                 emergency_stop: false,
+                filaments: true,
             },
             Kind::Marlin => Capabilities {
                 console: true,
@@ -181,6 +210,7 @@ impl Kind {
                 history: false,
                 camera: false,
                 emergency_stop: true,
+                filaments: false,
             },
         }
     }
@@ -449,6 +479,16 @@ impl Printer {
     pub async fn history(&self, limit: u32) -> Result<Vec<HistoryJob>> {
         match self.conn.kind {
             Kind::Moonraker => moonraker::history(self, limit).await,
+            _ => Err(Error::Unsupported(self.name())),
+        }
+    }
+
+    /// Szpule w drukarce: AMS (Bambu), CFS i uchwyt zewnętrzny (Creality), Spoolman (Moonraker).
+    pub async fn filaments(&self) -> Result<Vec<FilamentSlot>> {
+        match self.conn.kind {
+            Kind::Bambu => bambu::filaments(self).await,
+            Kind::Creality => creality::filaments(self).await,
+            Kind::Moonraker => moonraker::filaments(self).await,
             _ => Err(Error::Unsupported(self.name())),
         }
     }
