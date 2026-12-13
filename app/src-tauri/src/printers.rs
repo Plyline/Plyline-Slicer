@@ -2,7 +2,10 @@
 //! Fizyczne drukarki: lista w `printers.json` (bez sekretów), klucze API i hasła
 //! w systemowym magazynie poświadczeń (keyring), połączenia przez `printer-link`.
 
-use printer_link::{Command, Connection, Info, Kind, Printer, Status};
+use printer_link::discovery::Found;
+use printer_link::{
+    Capabilities, Command, Connection, ConsoleLine, FileEntry, HistoryJob, Info, Kind, Printer, Status, Webcam,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,6 +30,9 @@ pub struct PrinterEntry {
     /// Preset drukarki, z którym ta drukarka jest zgodna (ostrzeżenie przy wysyłce).
     #[serde(default)]
     pub preset: Option<String>,
+    /// Własny adres strumienia kamery (gdy drukarka go nie zgłasza).
+    #[serde(default)]
+    pub camera_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -34,6 +40,7 @@ pub struct PrinterView {
     #[serde(flatten)]
     entry: PrinterEntry,
     has_secret: bool,
+    capabilities: Capabilities,
 }
 
 pub struct PrinterStore {
@@ -92,7 +99,11 @@ pub fn list_printers(state: State<AppState>) -> CmdResult<Vec<PrinterView>> {
     Ok(store
         .entries
         .iter()
-        .map(|e| PrinterView { entry: e.clone(), has_secret: stored_secret(&e.id).is_some() })
+        .map(|e| PrinterView {
+            entry: e.clone(),
+            has_secret: stored_secret(&e.id).is_some(),
+            capabilities: e.kind.capabilities(),
+        })
         .collect())
 }
 
@@ -179,6 +190,53 @@ pub async fn printer_command(state: State<'_, AppState>, id: String, command: Co
 pub async fn printer_gcode(state: State<'_, AppState>, id: String, script: String) -> CmdResult<()> {
     let p = link(&state, &id)?;
     p.gcode(&script).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_console(state: State<'_, AppState>, id: String, since: f64) -> CmdResult<Vec<ConsoleLine>> {
+    let p = link(&state, &id)?;
+    p.console_log(since).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_files(state: State<'_, AppState>, id: String) -> CmdResult<Vec<FileEntry>> {
+    let p = link(&state, &id)?;
+    p.files().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_start_file(state: State<'_, AppState>, id: String, path: String) -> CmdResult<()> {
+    let p = link(&state, &id)?;
+    p.start_file(&path).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_delete_file(state: State<'_, AppState>, id: String, path: String) -> CmdResult<()> {
+    let p = link(&state, &id)?;
+    p.delete_file(&path).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_macros(state: State<'_, AppState>, id: String) -> CmdResult<Vec<String>> {
+    let p = link(&state, &id)?;
+    p.macros().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_history(state: State<'_, AppState>, id: String) -> CmdResult<Vec<HistoryJob>> {
+    let p = link(&state, &id)?;
+    p.history(50).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn printer_webcams(state: State<'_, AppState>, id: String) -> CmdResult<Vec<Webcam>> {
+    let p = link(&state, &id)?;
+    p.webcams().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn discover_printers() -> Vec<Found> {
+    printer_link::discovery::discover().await
 }
 
 pub type Store = Mutex<PrinterStore>;

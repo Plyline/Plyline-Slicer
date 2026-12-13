@@ -9,6 +9,7 @@
 //! Status odczytywany jest odpytywaniem (polling); subskrypcje WebSocket – później.
 
 pub mod digest;
+pub mod discovery;
 pub mod moonraker;
 pub mod octoprint;
 pub mod prusalink;
@@ -59,6 +60,15 @@ pub struct Temp {
     pub target: f64,
 }
 
+/// Dodatkowy czujnik temperatury (np. komora, płyta główna, Raspberry Pi).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sensor {
+    pub name: String,
+    pub actual: f64,
+    /// Tylko grzałki i wentylatory z regulacją temperatury.
+    pub target: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub state: State,
@@ -71,6 +81,110 @@ pub struct Status {
     pub remaining_s: Option<f64>,
     pub nozzle: Option<Temp>,
     pub bed: Option<Temp>,
+    /// Bieżąca i całkowita liczba warstw (jeśli G-code je zgłasza).
+    pub layer: Option<u32>,
+    pub total_layers: Option<u32>,
+    /// Wentylator chłodzenia wydruku 0..1.
+    pub fan: Option<f64>,
+    /// Mnożnik prędkości (M220) i przepływu (M221), 1 = 100%.
+    pub speed_factor: Option<f64>,
+    pub flow_factor: Option<f64>,
+    /// Pozycja głowicy X, Y, Z [mm].
+    pub position: Option<[f64; 3]>,
+    /// Zbazowane osie, np. `xyz`.
+    pub homed: Option<String>,
+    pub sensors: Vec<Sensor>,
+}
+
+/// Co potrafi dany protokół (interfejs pokazuje tylko dostępne funkcje).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Capabilities {
+    pub console: bool,
+    pub console_log: bool,
+    pub motion: bool,
+    pub files: bool,
+    pub macros: bool,
+    pub history: bool,
+    pub camera: bool,
+    pub emergency_stop: bool,
+}
+
+impl Kind {
+    pub fn capabilities(self) -> Capabilities {
+        match self {
+            Kind::Moonraker => Capabilities {
+                console: true,
+                console_log: true,
+                motion: true,
+                files: true,
+                macros: true,
+                history: true,
+                camera: true,
+                emergency_stop: true,
+            },
+            Kind::Octoprint => Capabilities {
+                console: true,
+                console_log: false,
+                motion: true,
+                files: true,
+                macros: false,
+                history: false,
+                camera: true,
+                emergency_stop: false,
+            },
+            Kind::Prusalink => Capabilities {
+                console: false,
+                console_log: false,
+                motion: false,
+                files: false,
+                macros: false,
+                history: false,
+                camera: false,
+                emergency_stop: false,
+            },
+        }
+    }
+}
+
+/// Linia konsoli: polecenie albo odpowiedź drukarki.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConsoleLine {
+    /// Znacznik czasu drukarki (sekundy, rosnąco) – do pobierania tylko nowych linii.
+    pub time: f64,
+    pub command: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FileEntry {
+    pub path: String,
+    pub size: u64,
+    /// Unix, sekundy.
+    pub modified: f64,
+    /// Szacowany czas druku z metadanych [s].
+    pub estimated_s: Option<f64>,
+    pub filament_mm: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HistoryJob {
+    pub file: String,
+    /// `completed`, `cancelled`, `error`, `in_progress`, …
+    pub status: String,
+    pub start: f64,
+    pub duration_s: f64,
+    pub filament_mm: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Webcam {
+    pub name: String,
+    /// Pełne adresy (względne rozwinięte względem hosta drukarki).
+    pub stream_url: Option<String>,
+    pub snapshot_url: Option<String>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rotation: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +193,10 @@ pub enum Command {
     Pause,
     Resume,
     Cancel,
+    /// Klipper: natychmiastowe zatrzymanie (M112).
+    EmergencyStop,
+    /// Klipper: restart firmware (po awaryjnym zatrzymaniu / zmianie konfiguracji).
+    FirmwareRestart,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -146,6 +264,8 @@ pub struct Printer {
     upload_http: reqwest::Client,
     /// Ostatnie wyzwanie Digest (PrusaLink) – ponownie używane z rosnącym `nc`.
     digest: std::sync::Mutex<Option<digest::Challenge>>,
+    /// Lista obiektów Klippera (Moonraker).
+    objects: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 impl Printer {
@@ -157,6 +277,7 @@ impl Printer {
             http: client(Duration::from_secs(10)),
             upload_http: client(Duration::from_secs(600)),
             digest: std::sync::Mutex::new(None),
+            objects: std::sync::Mutex::new(None),
         }
     }
 
@@ -207,6 +328,87 @@ impl Printer {
         }
     }
 
+    /// Linie konsoli nowsze niż `since` (polecenia i odpowiedzi drukarki).
+    pub async fn console_log(&self, since: f64) -> Result<Vec<ConsoleLine>> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::console_log(self, since).await,
+            _ => Err(Error::Unsupported(self.name())),
+        }
+    }
+
+    /// Pliki G-code na drukarce, od najnowszego.
+    pub async fn files(&self) -> Result<Vec<FileEntry>> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::files(self).await,
+            Kind::Octoprint => octoprint::files(self).await,
+            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+        }
+    }
+
+    pub async fn start_file(&self, path: &str) -> Result<()> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::start_file(self, path).await,
+            Kind::Octoprint => octoprint::start_file(self, path).await,
+            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+        }
+    }
+
+    pub async fn delete_file(&self, path: &str) -> Result<()> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::delete_file(self, path).await,
+            Kind::Octoprint => octoprint::delete_file(self, path).await,
+            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+        }
+    }
+
+    /// Makra G-code widoczne dla użytkownika (bez wewnętrznych `_…`).
+    pub async fn macros(&self) -> Result<Vec<String>> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::macros(self).await,
+            _ => Err(Error::Unsupported(self.name())),
+        }
+    }
+
+    pub async fn history(&self, limit: u32) -> Result<Vec<HistoryJob>> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::history(self, limit).await,
+            _ => Err(Error::Unsupported(self.name())),
+        }
+    }
+
+    pub async fn webcams(&self) -> Result<Vec<Webcam>> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::webcams(self).await,
+            Kind::Octoprint => octoprint::webcams(self).await,
+            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self.conn.kind {
+            Kind::Moonraker => "Moonraker",
+            Kind::Octoprint => "OctoPrint",
+            Kind::Prusalink => "PrusaLink",
+        }
+    }
+
+    /// Adres względny kamery (`/webcam/?action=stream`) → pełny URL. Ścieżki względne
+    /// serwuje zwykle nginx na porcie 80 (Mainsail/Fluidd), nie port API.
+    pub(crate) fn absolute(&self, url: &str) -> String {
+        let u = url.trim();
+        if u.starts_with("http://") || u.starts_with("https://") {
+            return u.to_string();
+        }
+        let scheme_end = self.base.find("://").map(|i| i + 3).unwrap_or(0);
+        let host_port = &self.base[scheme_end..];
+        let host = match host_port.rfind(':') {
+            Some(i) if !host_port.starts_with('[') || host_port[..i].ends_with(']') => &host_port[..i],
+            _ => host_port,
+        };
+        let path = if u.starts_with('/') { u.to_string() } else { format!("/{u}") };
+        format!("{}{host}{path}", &self.base[..scheme_end])
+    }
+
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
     }
@@ -237,11 +439,28 @@ impl Printer {
         check(resp).await?.json().await.map_err(|e| Error::Protocol(e.to_string()))
     }
 
+    pub(crate) async fn send_empty(&self, method: reqwest::Method, path: &str) -> Result<()> {
+        let url = self.url(path);
+        let resp = self.req(method, path).send().await.map_err(|e| map_send_err(&url, e))?;
+        check(resp).await.map(|_| ())
+    }
+
     pub(crate) async fn post_json(&self, path: &str, body: serde_json::Value) -> Result<()> {
         let url = self.url(path);
         let resp = self.req(reqwest::Method::POST, path).json(&body).send().await.map_err(|e| map_send_err(&url, e))?;
         check(resp).await.map(|_| ())
     }
+}
+
+/// Kodowanie fragmentu URL (ścieżka pliku, nazwa obiektu Klippera).
+pub(crate) fn encode(s: &str, keep_slash: bool) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'/' if keep_slash => "/".to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Liczba z pola JSON (także z liczb całkowitych).
@@ -270,5 +489,18 @@ mod tests {
         assert_eq!(base_url("192.168.1.5"), "http://192.168.1.5");
         assert_eq!(base_url(" k1.local:7125/ "), "http://k1.local:7125");
         assert_eq!(base_url("https://octo.example/"), "https://octo.example");
+    }
+
+    #[test]
+    fn webcam_urls() {
+        let p = Printer::new(Connection {
+            kind: Kind::Moonraker,
+            host: "192.168.1.5:7125".into(),
+            user: None,
+            secret: None,
+        });
+        assert_eq!(p.absolute("/webcam/?action=stream"), "http://192.168.1.5/webcam/?action=stream");
+        assert_eq!(p.absolute("http://192.168.1.5:8080/?action=snapshot"), "http://192.168.1.5:8080/?action=snapshot");
+        assert_eq!(encode("folder/kostka 1.gcode", true), "folder/kostka%201.gcode");
     }
 }

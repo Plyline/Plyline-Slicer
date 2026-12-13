@@ -224,3 +224,31 @@ async fn offline_printer_gives_connect_error() {
     let p = Printer::new(Connection { kind: Kind::Moonraker, host: "127.0.0.1:9".into(), user: None, secret: None });
     assert!(matches!(p.status().await, Err(Error::Connect(..))));
 }
+
+/// Ręczny test w prawdziwej sieci: `cargo test -p printer-link discover_lan -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn discover_lan() {
+    let t = std::time::Instant::now();
+    for f in printer_link::discovery::discover().await {
+        println!("{:?} {} {}", f.kind, f.host, f.name);
+    }
+    println!("czas: {:?}", t.elapsed());
+}
+
+/// Ręczny test odczytów z prawdziwego Klippera (tylko GET): `PRINTER=ip:7125 cargo test -p printer-link real_moonraker -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn real_moonraker() {
+    let host = std::env::var("PRINTER").expect("PRINTER=ip:port");
+    let p = Printer::new(Connection { kind: Kind::Moonraker, host, user: None, secret: None });
+    println!("info: {:?}", p.info().await.map(|i| i.description));
+    println!("status: {:#?}", p.status().await);
+    println!("kamery: {:#?}", p.webcams().await);
+    let log = p.console_log(0.0).await.unwrap_or_default();
+    println!("konsola: {} linii, ostatnie: {:#?}", log.len(), log.iter().rev().take(3).collect::<Vec<_>>());
+    let files = p.files().await.unwrap_or_default();
+    println!("pliki: {} – {:#?}", files.len(), files.iter().take(2).collect::<Vec<_>>());
+    println!("makra: {:?}", p.macros().await);
+    println!("historia: {:#?}", p.history(2).await);
+}

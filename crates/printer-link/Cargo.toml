@@ -13,6 +13,8 @@ thiserror.workspace = true
 reqwest.workspace = true
 md-5 = "0.10"
 rand = "0.9"
+tokio = { workspace = true }
+mdns-sd = "0.13"
 
 [dev-dependencies]
 tokio.workspace = true

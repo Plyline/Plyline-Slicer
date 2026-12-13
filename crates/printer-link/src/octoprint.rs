@@ -2,7 +2,10 @@
 //! OctoPrint: REST API z kluczem w `X-Api-Key`.
 //! <https://docs.octoprint.org/en/master/api/>
 
-use crate::{Command, Error, Info, Printer, Result, State, Status, Temp, check, map_send_err, num, text};
+use crate::{
+    Command, Error, FileEntry, Info, Printer, Result, State, Status, Temp, Webcam, check, encode, map_send_err, num,
+    text,
+};
 use reqwest::Method;
 use serde_json::json;
 
@@ -60,6 +63,14 @@ pub async fn status(p: &Printer) -> Result<Status> {
         remaining_s: num(&job, &["progress", "printTimeLeft"]).filter(|_| active),
         nozzle,
         bed,
+        layer: None,
+        total_layers: None,
+        fan: None,
+        speed_factor: None,
+        flow_factor: None,
+        position: None,
+        homed: None,
+        sensors: Vec::new(),
     })
 }
 
@@ -87,6 +98,7 @@ pub async fn command(p: &Printer, cmd: Command) -> Result<()> {
         Command::Pause => json!({ "command": "pause", "action": "pause" }),
         Command::Resume => json!({ "command": "pause", "action": "resume" }),
         Command::Cancel => json!({ "command": "cancel" }),
+        Command::EmergencyStop | Command::FirmwareRestart => return Err(Error::Unsupported("OctoPrint")),
     };
     p.post_json("/api/job", body).await
 }
@@ -94,4 +106,54 @@ pub async fn command(p: &Printer, cmd: Command) -> Result<()> {
 pub async fn gcode(p: &Printer, script: &str) -> Result<()> {
     let commands: Vec<&str> = script.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     p.post_json("/api/printer/command", json!({ "commands": commands })).await
+}
+
+pub async fn files(p: &Printer) -> Result<Vec<FileEntry>> {
+    let v = p.get_json("/api/files/local?recursive=true").await?;
+    let mut out = Vec::new();
+    fn walk(items: &serde_json::Value, out: &mut Vec<FileEntry>) {
+        for f in items.as_array().into_iter().flatten() {
+            if f["type"].as_str() == Some("folder") {
+                walk(&f["children"], out);
+            } else if f["type"].as_str() == Some("machinecode") {
+                out.push(FileEntry {
+                    path: f["path"].as_str().unwrap_or_default().to_string(),
+                    size: f["size"].as_u64().unwrap_or(0),
+                    modified: f["date"].as_f64().unwrap_or(0.0),
+                    estimated_s: f["gcodeAnalysis"]["estimatedPrintTime"].as_f64(),
+                    filament_mm: f["gcodeAnalysis"]["filament"]["tool0"]["length"].as_f64(),
+                });
+            }
+        }
+    }
+    walk(&v["files"], &mut out);
+    out.sort_by(|a, b| b.modified.total_cmp(&a.modified));
+    Ok(out)
+}
+
+pub async fn start_file(p: &Printer, path: &str) -> Result<()> {
+    p.post_json(&format!("/api/files/local/{}", encode(path, true)), json!({ "command": "select", "print": true }))
+        .await
+}
+
+pub async fn delete_file(p: &Printer, path: &str) -> Result<()> {
+    p.send_empty(Method::DELETE, &format!("/api/files/local/{}", encode(path, true))).await
+}
+
+pub async fn webcams(p: &Printer) -> Result<Vec<Webcam>> {
+    let v = p.get_json("/api/settings").await?;
+    let w = &v["webcam"];
+    let url = |k: &str| w[k].as_str().filter(|s| !s.is_empty()).map(|s| p.absolute(s));
+    if w["webcamEnabled"].as_bool() == Some(false) {
+        return Ok(Vec::new());
+    }
+    let cam = Webcam {
+        name: "kamera".into(),
+        stream_url: url("streamUrl"),
+        snapshot_url: url("snapshotUrl"),
+        flip_h: w["flipH"].as_bool().unwrap_or(false),
+        flip_v: w["flipV"].as_bool().unwrap_or(false),
+        rotation: if w["rotate90"].as_bool().unwrap_or(false) { 270 } else { 0 },
+    };
+    Ok(if cam.stream_url.is_some() || cam.snapshot_url.is_some() { vec![cam] } else { Vec::new() })
 }

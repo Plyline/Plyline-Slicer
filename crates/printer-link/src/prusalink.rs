@@ -122,6 +122,21 @@ pub async fn status(p: &Printer) -> Result<Status> {
         remaining_s: num(&v, &["job", "time_remaining"]),
         nozzle: t("temp_nozzle", "target_nozzle"),
         bed: t("temp_bed", "target_bed"),
+        layer: None,
+        total_layers: None,
+        fan: None,
+        speed_factor: num(&v, &["printer", "speed"]).map(|s| s / 100.0),
+        flow_factor: num(&v, &["printer", "flow"]).map(|s| s / 100.0),
+        position: match (
+            num(&v, &["printer", "axis_x"]),
+            num(&v, &["printer", "axis_y"]),
+            num(&v, &["printer", "axis_z"]),
+        ) {
+            (Some(x), Some(y), Some(z)) => Some([x, y, z]),
+            _ => None,
+        },
+        homed: None,
+        sensors: Vec::new(),
     })
 }
 
@@ -163,6 +178,7 @@ pub async fn command(p: &Printer, cmd: Command) -> Result<()> {
         Command::Pause => (Method::PUT, format!("/api/v1/job/{id}/pause")),
         Command::Resume => (Method::PUT, format!("/api/v1/job/{id}/resume")),
         Command::Cancel => (Method::DELETE, format!("/api/v1/job/{id}")),
+        Command::EmergencyStop | Command::FirmwareRestart => return Err(Error::Unsupported("PrusaLink")),
     };
     check(send(p, &p.http, method, &path, None).await?).await.map(|_| ())
 }

@@ -169,7 +169,7 @@ export const api = {
     invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
-  startupArgs: () => invoke<{ files: string[]; slice: boolean }>("startup_args"),
+  startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean }>("startup_args"),
   loadModel: (path: string) => invoke<LoadedObject[]>("load_model", { path }),
   duplicateObject: (id: number) => invoke<number>("duplicate_object", { id }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
@@ -187,6 +187,14 @@ export const api = {
     invoke<void>("send_to_printer", { id, filename, start }),
   printerCommand: (id: string, command: PrinterCommand) => invoke<void>("printer_command", { id, command }),
   printerGcode: (id: string, script: string) => invoke<void>("printer_gcode", { id, script }),
+  printerConsole: (id: string, since: number) => invoke<ConsoleLine[]>("printer_console", { id, since }),
+  printerFiles: (id: string) => invoke<PrinterFile[]>("printer_files", { id }),
+  printerStartFile: (id: string, path: string) => invoke<void>("printer_start_file", { id, path }),
+  printerDeleteFile: (id: string, path: string) => invoke<void>("printer_delete_file", { id, path }),
+  printerMacros: (id: string) => invoke<string[]>("printer_macros", { id }),
+  printerHistory: (id: string) => invoke<HistoryJob[]>("printer_history", { id }),
+  printerWebcams: (id: string) => invoke<Webcam[]>("printer_webcams", { id }),
+  discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
 
 export type PrinterKind = "moonraker" | "octoprint" | "prusalink";
@@ -213,10 +221,74 @@ export interface PrinterEntry {
   host: string;
   user: string | null;
   preset: string | null;
+  camera_url: string | null;
+}
+
+export interface Capabilities {
+  console: boolean;
+  console_log: boolean;
+  motion: boolean;
+  files: boolean;
+  macros: boolean;
+  history: boolean;
+  camera: boolean;
+  emergency_stop: boolean;
 }
 
 export interface PrinterView extends PrinterEntry {
   has_secret: boolean;
+  capabilities: Capabilities;
+}
+
+export interface Sensor {
+  name: string;
+  actual: number;
+  target: number | null;
+}
+
+export interface ConsoleLine {
+  time: number;
+  command: boolean;
+  text: string;
+}
+
+/** Linia konsoli wysłana z aplikacji (czas jak w dzienniku Klippera: sekundy). */
+export interface LocalLine {
+  time: number;
+  command: boolean;
+  text: string;
+  error?: boolean;
+}
+
+export interface PrinterFile {
+  path: string;
+  size: number;
+  modified: number;
+  estimated_s: number | null;
+  filament_mm: number | null;
+}
+
+export interface HistoryJob {
+  file: string;
+  status: string;
+  start: number;
+  duration_s: number;
+  filament_mm: number;
+}
+
+export interface Webcam {
+  name: string;
+  stream_url: string | null;
+  snapshot_url: string | null;
+  flip_h: boolean;
+  flip_v: boolean;
+  rotation: number;
+}
+
+export interface FoundPrinter {
+  kind: PrinterKind;
+  host: string;
+  name: string;
 }
 
 export interface PrinterInfo {
@@ -250,9 +322,17 @@ export interface PrinterStatus {
   remaining_s: number | null;
   nozzle: Temp | null;
   bed: Temp | null;
+  layer: number | null;
+  total_layers: number | null;
+  fan: number | null;
+  speed_factor: number | null;
+  flow_factor: number | null;
+  position: [number, number, number] | null;
+  homed: string | null;
+  sensors: Sensor[];
 }
 
-export type PrinterCommand = "pause" | "resume" | "cancel";
+export type PrinterCommand = "pause" | "resume" | "cancel" | "emergency_stop" | "firmware_restart";
 
 /** Wartość dla pierwszego ekstrudera (lub wartość globalna). */
 export function first(entry: Entry | undefined): Resolved | undefined {

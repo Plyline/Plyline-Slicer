@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Zakładka „Urządzenie”: drukarki w sieci, status na żywo, sterowanie, konsola. -->
+<!-- Zakładka „Urządzenie”: drukarki w sieci, status na żywo, kamera, sterowanie, konsola, pliki, historia, makra. -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import DeviceControls from "./DeviceControls.svelte";
+  import DeviceTabs from "./DeviceTabs.svelte";
   import { api, formatTime, PRINTER_KINDS, PRINTER_STATES } from "./api";
-  import type { PrinterCommand, PrinterStatus, PrinterView } from "./api";
+  import type { LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
 
   interface Props {
     printers: PrinterView[];
@@ -15,33 +17,42 @@
   }
   let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved }: Props = $props();
 
-  const POLL_MS = 3000;
+  const POLL_MS = 2000;
   let statuses = $state<Record<string, PrinterStatus>>({});
   let failures = $state<Record<string, string>>({});
   let busy = $state(false);
   let actionError = $state("");
-  let consoleInput = $state("");
-  let consoleLog = $state<{ text: string; ok: boolean; note?: string }[]>([]);
-  let nozzleTarget = $state("");
-  let bedTarget = $state("");
+  let local = $state<LocalLine[]>([]);
+  let cams = $state<Webcam[]>([]);
+  let camIndex = $state(0);
+  let camError = $state(false);
+  let camKey = $state(0);
 
   const current = $derived(printers.find((p) => p.id === selected) ?? printers[0]);
   const status = $derived(current ? statuses[current.id] : undefined);
   const failure = $derived(current ? failures[current.id] : undefined);
-  const hasConsole = $derived(current?.kind !== "prusalink");
+  const caps = $derived(current?.capabilities);
   const active = $derived(status?.state === "printing" || status?.state === "paused");
+  const camera = $derived.by((): Webcam | null => {
+    if (current?.camera_url) {
+      return { name: "kamera", stream_url: current.camera_url, snapshot_url: null, flip_h: false, flip_v: false, rotation: 0 };
+    }
+    return cams[camIndex] ?? null;
+  });
+  const camTransform = $derived(
+    camera ? `rotate(${camera.rotation}deg) scale(${camera.flip_h ? -1 : 1}, ${camera.flip_v ? -1 : 1})` : "",
+  );
 
   async function poll(id: string) {
     try {
-      const s = await api.printerStatus(id);
-      statuses[id] = s;
+      statuses[id] = await api.printerStatus(id);
       delete failures[id];
     } catch (e) {
       failures[id] = String(e);
     }
   }
 
-  // Odpytywanie wszystkich drukarek (kafelki na liście) – częściej wybranej.
+  // Odpytywanie: wybrana drukarka co 2 s, pozostałe (kafelki) co 6 s.
   $effect(() => {
     const ids = printers.map((p) => p.id);
     const sel = current?.id;
@@ -55,10 +66,28 @@
     return () => clearInterval(timer);
   });
 
+  // Kamery wybranej drukarki.
+  $effect(() => {
+    const p = current;
+    cams = [];
+    camIndex = 0;
+    camError = false;
+    local = [];
+    actionError = "";
+    if (!p || !p.capabilities.camera || p.camera_url) return;
+    api.printerWebcams(p.id).then(
+      (c) => {
+        if (current?.id === p.id) cams = c;
+      },
+      () => {},
+    );
+  });
+
   async function command(cmd: PrinterCommand) {
     if (!current) return;
     if (cmd === "cancel" && !(await ask(`Anulować wydruk na „${current.name}”?`, { title: "Anuluj wydruk", kind: "warning" })))
       return;
+    if (cmd === "firmware_restart" && !(await ask("Zrestartować firmware Klippera?", { title: "Restart firmware" }))) return;
     busy = true;
     actionError = "";
     try {
@@ -71,29 +100,34 @@
     }
   }
 
-  async function sendGcode(script: string, note?: string) {
-    if (!current || !script.trim()) return;
+  /** Awaryjne zatrzymanie – bez potwierdzenia (liczy się czas). */
+  async function emergencyStop() {
+    if (!current) return;
+    try {
+      await api.printerCommand(current.id, "emergency_stop");
+    } catch (e) {
+      actionError = String(e);
+    }
+    poll(current.id);
+  }
+
+  async function send(script: string, note?: string): Promise<boolean> {
+    if (!current || !script.trim()) return false;
+    const time = Date.now() / 1000;
     try {
       await api.printerGcode(current.id, script);
-      consoleLog = [...consoleLog.slice(-49), { text: script, ok: true, note }];
+      local = [...local.slice(-99), { time, command: true, text: note ? `${script.replace(/\n/g, " · ")}  (${note})` : script }];
+      poll(current.id);
+      return true;
     } catch (e) {
-      consoleLog = [...consoleLog.slice(-49), { text: script, ok: false, note: String(e) }];
+      local = [
+        ...local.slice(-99),
+        { time, command: true, text: script.replace(/\n/g, " · ") },
+        { time: time + 0.001, command: false, text: String(e), error: true },
+      ];
+      actionError = String(e);
+      return false;
     }
-  }
-
-  async function submitConsole(e: SubmitEvent) {
-    e.preventDefault();
-    const s = consoleInput;
-    consoleInput = "";
-    await sendGcode(s);
-  }
-
-  function setTemp(which: "nozzle" | "bed") {
-    const v = Number(which === "nozzle" ? nozzleTarget : bedTarget);
-    if (!Number.isFinite(v) || v < 0 || v > 400) return;
-    sendGcode(`${which === "nozzle" ? "M104" : "M140"} S${Math.round(v)}`);
-    if (which === "nozzle") nozzleTarget = "";
-    else bedTarget = "";
   }
 
   async function remove() {
@@ -102,17 +136,14 @@
     await api.removePrinter(current.id);
     onremoved();
   }
-
-  const fmtTemp = (t: { actual: number; target: number } | null | undefined) =>
-    t ? `${t.actual.toFixed(1)} / ${t.target.toFixed(0)} °C` : "—";
 </script>
 
 {#if printers.length === 0}
   <div class="empty">
     <h2>Brak drukarek</h2>
     <p>
-      Dodaj drukarkę w sieci lokalnej, żeby wysyłać G-code jednym kliknięciem i śledzić wydruk:
-      Klipper (Moonraker), OctoPrint albo PrusaLink.
+      Dodaj drukarkę w sieci lokalnej, żeby wysyłać G-code jednym kliknięciem, śledzić wydruk na kamerze i sterować
+      nią z programu: Klipper (Moonraker), OctoPrint albo PrusaLink.
     </p>
     <button class="primary" onclick={onadd}>Dodaj drukarkę…</button>
   </div>
@@ -131,12 +162,13 @@
           <span class="pstate">
             {failures[p.id] ? "offline" : s ? PRINTER_STATES[s.state].label : "…"}
             {#if s?.state === "printing" && s.progress != null}· {Math.round(s.progress * 100)}%{/if}
+            {#if s?.nozzle}· {s.nozzle.actual.toFixed(0)}/{s.bed?.actual.toFixed(0) ?? "—"} °C{/if}
           </span>
         </button>
       {/each}
     </aside>
 
-    {#if current}
+    {#if current && caps}
       <section class="detail">
         <div class="title">
           <div>
@@ -147,89 +179,96 @@
             </div>
           </div>
           <div class="spacer"></div>
+          {#if caps.emergency_stop}
+            <button class="estop" onclick={emergencyStop} title="Natychmiastowe zatrzymanie (M112) – potem restart firmware">
+              ⏻ STOP
+            </button>
+          {/if}
           <button class="small" onclick={() => onedit(current)}>Edytuj</button>
           <button class="small danger" onclick={remove}>Usuń</button>
         </div>
 
-        {#if failure}
-          <div class="card offline">
-            <b>Brak połączenia</b>
-            <span>{failure}</span>
-          </div>
-        {:else if !status}
-          <div class="card">Łączenie…</div>
-        {:else}
-          <div class="card">
-            <div class="state-row">
-              <span class="badge" style:background={PRINTER_STATES[status.state].color}>{PRINTER_STATES[status.state].label}</span>
-              {#if status.file}<span class="file" title={status.file}>{status.file}</span>{/if}
-            </div>
-            {#if status.message}<div class="message">{status.message}</div>{/if}
-            {#if status.progress != null && (active || status.state === "finished")}
-              <div class="progress"><div style:width="{Math.min(100, status.progress * 100)}%"></div></div>
-              <div class="times">
-                <span>{(status.progress * 100).toFixed(1)}%</span>
-                {#if status.elapsed_s != null}<span>upłynęło {formatTime(status.elapsed_s)}</span>{/if}
-                {#if status.remaining_s != null && active}<span>pozostało {formatTime(status.remaining_s)}</span>{/if}
+        <div class="top" class:with-cam={!!camera}>
+          <div class="card status">
+            {#if failure}
+              <div class="offline">
+                <b>Brak połączenia</b>
+                <span>{failure}</span>
+              </div>
+            {:else if !status}
+              <span class="muted">Łączenie…</span>
+            {:else}
+              <div class="state-row">
+                <span class="badge" style:background={PRINTER_STATES[status.state].color}>{PRINTER_STATES[status.state].label}</span>
+                {#if status.file}<span class="file" title={status.file}>{status.file}</span>{/if}
+              </div>
+              {#if status.message}<div class="message">{status.message}</div>{/if}
+              {#if status.progress != null && (active || status.state === "finished")}
+                <div class="big">{(status.progress * 100).toFixed(1)}%</div>
+                <div class="progress"><div style:width="{Math.min(100, status.progress * 100)}%"></div></div>
+                <div class="facts">
+                  {#if status.layer != null}<span>warstwa <b>{status.layer}{status.total_layers ? ` / ${status.total_layers}` : ""}</b></span>{/if}
+                  {#if status.elapsed_s != null}<span>upłynęło <b>{formatTime(status.elapsed_s)}</b></span>{/if}
+                  {#if status.remaining_s != null && active}<span>pozostało <b>{formatTime(status.remaining_s)}</b></span>{/if}
+                  {#if status.remaining_s != null && active}
+                    <span>koniec ok. <b>{new Date(Date.now() + status.remaining_s * 1000).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}</b></span>
+                  {/if}
+                </div>
+              {:else if status.state === "idle"}
+                <div class="muted">Drukarka czeka na zadanie. Potnij płytę i użyj „Wyślij do drukarki…” albo uruchom plik z zakładki poniżej.</div>
+              {/if}
+              <div class="controls">
+                {#if status.state === "printing"}
+                  <button class="ghost" onclick={() => command("pause")} disabled={busy}>⏸ Wstrzymaj</button>
+                {/if}
+                {#if status.state === "paused"}
+                  <button class="primary" onclick={() => command("resume")} disabled={busy}>▶ Wznów</button>
+                {/if}
+                {#if active}
+                  <button class="danger" onclick={() => command("cancel")} disabled={busy}>■ Anuluj wydruk</button>
+                {/if}
+                {#if status.state === "error" && caps.emergency_stop}
+                  <button class="primary" onclick={() => command("firmware_restart")} disabled={busy}>↻ Restart firmware</button>
+                {/if}
               </div>
             {/if}
-            <div class="controls">
-              {#if status.state === "printing"}
-                <button class="ghost" onclick={() => command("pause")} disabled={busy}>⏸ Wstrzymaj</button>
-              {/if}
-              {#if status.state === "paused"}
-                <button class="primary" onclick={() => command("resume")} disabled={busy}>▶ Wznów</button>
-              {/if}
-              {#if active}
-                <button class="danger" onclick={() => command("cancel")} disabled={busy}>■ Anuluj wydruk</button>
-              {/if}
-            </div>
             {#if actionError}<div class="message err">{actionError}</div>{/if}
           </div>
 
-          <div class="temps">
-            {#each [["nozzle", "Dysza", status.nozzle], ["bed", "Stół", status.bed]] as const as [key, label, t] (key)}
-              <div class="card temp">
-                <span class="label">{label}</span>
-                <span class="value">{fmtTemp(t)}</span>
-                {#if hasConsole}
-                  <form onsubmit={(e) => { e.preventDefault(); setTemp(key); }}>
-                    {#if key === "nozzle"}
-                      <input type="text" inputmode="numeric" placeholder="°C" bind:value={nozzleTarget} />
-                    {:else}
-                      <input type="text" inputmode="numeric" placeholder="°C" bind:value={bedTarget} />
-                    {/if}
-                    <button class="small" type="submit">Ustaw</button>
-                  </form>
-                {/if}
-              </div>
-            {/each}
-          </div>
+          {#if camera}
+            <div class="card cam">
+              {#if cams.length > 1 && !current.camera_url}
+                <select bind:value={camIndex}>
+                  {#each cams as c, i (i)}<option value={i}>{c.name}</option>{/each}
+                </select>
+              {/if}
+              {#if camError}
+                <div class="muted cam-err">
+                  Nie można wyświetlić obrazu z kamery.
+                  <button class="small" onclick={() => { camError = false; camKey++; }}>Spróbuj ponownie</button>
+                </div>
+              {:else}
+                {#key `${camera.stream_url ?? camera.snapshot_url}-${camKey}`}
+                  <img
+                    src={camera.stream_url ?? camera.snapshot_url}
+                    alt="Kamera drukarki"
+                    style:transform={camTransform}
+                    onerror={() => (camError = true)}
+                  />
+                {/key}
+              {/if}
+            </div>
+          {/if}
+        </div>
+
+        {#if status && !failure}
+          <DeviceControls {status} {caps} {send} />
         {/if}
 
-        {#if hasConsole}
-          <div class="card console">
-            <div class="console-head">
-              <b>Konsola G-code</b>
-              <div class="spacer"></div>
-              <button class="small" onclick={() => sendGcode("G28", "bazowanie")} disabled={active}>Bazuj (G28)</button>
-              <button class="small" onclick={() => sendGcode("M104 S0\nM140 S0", "grzanie wyłączone")}>Wyłącz grzanie</button>
-              <button class="small" onclick={() => sendGcode("M84", "silniki wyłączone")} disabled={active}>Wyłącz silniki</button>
-            </div>
-            <div class="log">
-              {#each consoleLog as l, i (i)}
-                <div class:err={!l.ok}><code>{l.text}</code>{#if l.note}<span> — {l.note}</span>{/if}</div>
-              {:else}
-                <div class="muted">Wysłane polecenia pojawią się tutaj. Odpowiedzi drukarki widać w jej panelu (Mainsail/Fluidd/OctoPrint).</div>
-              {/each}
-            </div>
-            <form onsubmit={submitConsole}>
-              <input type="text" bind:value={consoleInput} placeholder="np. M106 S128" />
-              <button class="small" type="submit" disabled={!consoleInput.trim()}>Wyślij</button>
-            </form>
-          </div>
+        {#if caps.console || caps.files}
+          <DeviceTabs printer={current} {active} {local} {send} onstarted={() => poll(current.id)} />
         {:else}
-          <p class="muted">PrusaLink nie udostępnia konsoli G-code – sterowanie temperaturą i ruchem z ekranu drukarki.</p>
+          <p class="muted">PrusaLink nie udostępnia konsoli G-code ani listy plików – sterowanie z ekranu drukarki.</p>
         {/if}
       </section>
     {/if}
@@ -239,7 +278,7 @@
 <style>
   .empty {
     margin: auto;
-    max-width: 440px;
+    max-width: 460px;
     text-align: center;
     color: var(--muted);
   }
@@ -248,7 +287,7 @@
   }
   .device {
     display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-columns: 260px minmax(0, 1fr);
     height: 100%;
     min-height: 0;
   }
@@ -310,12 +349,11 @@
     color: var(--muted);
   }
   .detail {
-    padding: 16px 20px;
+    padding: 16px 20px 24px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    max-width: 920px;
   }
   .title {
     display: flex;
@@ -334,11 +372,37 @@
   .spacer {
     flex: 1;
   }
+  .estop {
+    padding: 6px 14px;
+    border-radius: 6px;
+    border: 1px solid #b33a3a;
+    background: #5c1f22;
+    color: #ffd0d0;
+    font-weight: 700;
+    cursor: pointer;
+    margin-right: 8px;
+  }
+  .estop:hover {
+    background: #7a2529;
+  }
+  .top {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .top.with-cam {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
   .card {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 8px;
     padding: 12px 14px;
+  }
+  .status {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .offline {
     display: flex;
@@ -371,15 +435,18 @@
     font-size: 12.5px;
   }
   .message {
-    margin-top: 8px;
     font-size: 12.5px;
     color: var(--warn);
   }
   .message.err {
     color: var(--danger);
   }
+  .big {
+    font-size: 30px;
+    font-weight: 700;
+    font-family: var(--mono);
+  }
   .progress {
-    margin-top: 12px;
     height: 8px;
     border-radius: 4px;
     background: var(--bg);
@@ -390,77 +457,48 @@
     background: var(--accent);
     transition: width 0.4s;
   }
-  .times {
+  .facts {
     display: flex;
-    gap: 16px;
-    margin-top: 6px;
+    flex-wrap: wrap;
+    gap: 6px 18px;
     font-size: 12.5px;
     color: var(--muted);
   }
-  .times span:first-child {
+  .facts b {
     color: var(--text);
     font-weight: 600;
   }
   .controls {
     display: flex;
     gap: 8px;
-    margin-top: 12px;
+    flex-wrap: wrap;
   }
   .controls:empty {
     display: none;
   }
-  .temps {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-  .temp {
+  .cam {
+    padding: 6px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    align-items: center;
+    justify-content: center;
+    min-height: 200px;
+    background: #0e0f12;
+    overflow: hidden;
   }
-  .temp .label {
-    font-size: 12px;
-    color: var(--muted);
+  .cam select {
+    align-self: flex-start;
   }
-  .temp .value {
-    font-size: 20px;
-    font-family: var(--mono);
+  .cam img {
+    max-width: 100%;
+    max-height: 360px;
+    border-radius: 4px;
   }
-  form {
-    display: flex;
-    gap: 6px;
-  }
-  .temp input {
-    width: 80px;
-  }
-  .console {
+  .cam-err {
     display: flex;
     flex-direction: column;
     gap: 8px;
-  }
-  .console-head {
-    display: flex;
     align-items: center;
-    gap: 6px;
-  }
-  .log {
-    height: 150px;
-    overflow-y: auto;
-    padding: 6px 8px;
-    background: var(--bg);
-    border-radius: 6px;
-    font-size: 12.5px;
-  }
-  .log .err {
-    color: var(--danger);
-  }
-  .log code {
-    font-family: var(--mono);
-    white-space: pre-wrap;
-  }
-  .console form input {
-    flex: 1;
-    font-family: var(--mono);
   }
 </style>

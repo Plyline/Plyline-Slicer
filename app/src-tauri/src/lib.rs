@@ -383,6 +383,8 @@ struct StartupArgs {
     files: Vec<String>,
     /// `--slice`: od razu potnij wczytaną płytę.
     slice: bool,
+    /// `--device`: otwórz zakładkę Urządzenie.
+    device: bool,
 }
 
 #[tauri::command]
@@ -396,7 +398,7 @@ fn startup_args() -> StartupArgs {
         })
         .cloned()
         .collect();
-    StartupArgs { files, slice: args.iter().any(|a| a == "--slice") }
+    StartupArgs { files, slice: args.iter().any(|a| a == "--slice"), device: args.iter().any(|a| a == "--device") }
 }
 
 fn system_profiles_dir(app: &tauri::App) -> PathBuf {
@@ -451,7 +453,15 @@ pub fn run() {
             printers::printer_status,
             printers::send_to_printer,
             printers::printer_command,
-            printers::printer_gcode
+            printers::printer_gcode,
+            printers::printer_console,
+            printers::printer_files,
+            printers::printer_start_file,
+            printers::printer_delete_file,
+            printers::printer_macros,
+            printers::printer_history,
+            printers::printer_webcams,
+            printers::discover_printers
         ])
         .run(tauri::generate_context!())
         .expect("błąd uruchamiania aplikacji");

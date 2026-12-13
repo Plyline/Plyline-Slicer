@@ -2,9 +2,12 @@
 //! Moonraker (Klipper): REST API.
 //! <https://moonraker.readthedocs.io/en/latest/web_api/>
 
-use crate::{Command, Error, Info, Printer, Result, State, Status, Temp, check, map_send_err, num, text};
+use crate::{
+    Command, ConsoleLine, Error, FileEntry, HistoryJob, Info, Printer, Result, Sensor, State, Status, Temp, Webcam,
+    check, encode, map_send_err, num, text,
+};
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub async fn info(p: &Printer) -> Result<Info> {
     let server = p.get_json("/server/info").await?;
@@ -23,10 +26,42 @@ pub async fn info(p: &Printer) -> Result<Info> {
     Ok(Info { description, console: true })
 }
 
+/// Obiekty Klippera z dodatkowymi temperaturami (komora, MCU, host…).
+fn is_sensor(name: &str) -> bool {
+    ["temperature_sensor ", "temperature_fan ", "heater_generic "].iter().any(|p| name.starts_with(p))
+}
+
+/// Lista obiektów Klippera (zapamiętywana – zmienia się tylko po zmianie konfiguracji).
+async fn objects(p: &Printer) -> Vec<String> {
+    if let Ok(g) = p.objects.lock()
+        && let Some(list) = g.as_ref()
+    {
+        return list.clone();
+    }
+    let list: Vec<String> = match p.get_json("/printer/objects/list").await {
+        Ok(v) => v["result"]["objects"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        Err(_) => return Vec::new(),
+    };
+    if let Ok(mut g) = p.objects.lock() {
+        *g = Some(list.clone());
+    }
+    list
+}
+
 pub async fn status(p: &Printer) -> Result<Status> {
-    let v = p
-        .get_json("/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status&webhooks")
-        .await?;
+    let sensors: Vec<String> = objects(p).await.into_iter().filter(|o| is_sensor(o)).collect();
+    let mut query = String::from(
+        "/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status&webhooks\
+         &toolhead=position,homed_axes&gcode_move=speed_factor,extrude_factor&fan=speed",
+    );
+    for s in &sensors {
+        query.push('&');
+        query.push_str(&encode(s, false));
+    }
+    let v = p.get_json(&query).await?;
     let s = &v["result"]["status"];
     let klippy = text(s, &["webhooks", "state"]).unwrap_or_else(|| "ready".into());
     let ps = text(s, &["print_stats", "state"]).unwrap_or_else(|| "standby".into());
@@ -48,6 +83,7 @@ pub async fn status(p: &Printer) -> Result<Status> {
     let file = text(s, &["print_stats", "filename"]).filter(|f| !f.is_empty());
     let progress = num(s, &["virtual_sdcard", "progress"]).or_else(|| num(s, &["display_status", "progress"]));
     let elapsed = num(s, &["print_stats", "print_duration"]);
+    let active = matches!(state, State::Printing | State::Paused | State::Finished);
     // Pozostały czas jak w Mainsail: czas druku / postęp pliku − czas druku.
     let remaining = match (elapsed, progress) {
         (Some(e), Some(pr)) if pr > 0.01 && state == State::Printing => Some(e / pr - e),
@@ -56,20 +92,39 @@ pub async fn status(p: &Printer) -> Result<Status> {
     let temp = |obj: &str| {
         Some(Temp { actual: num(s, &[obj, "temperature"])?, target: num(s, &[obj, "target"]).unwrap_or(0.0) })
     };
+    let position = s["toolhead"]["position"]
+        .as_array()
+        .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]));
+    let sensors = sensors
+        .iter()
+        .filter_map(|name| {
+            let o = &s[name.as_str()];
+            Some(Sensor {
+                name: name.split_once(' ').map(|(_, n)| n).unwrap_or(name).replace('_', " "),
+                actual: o["temperature"].as_f64()?,
+                target: o["target"].as_f64(),
+            })
+        })
+        .collect();
+    let layer = |k: &str| num(s, &["print_stats", "info", k]).map(|x| x as u32);
     Ok(Status {
         state,
         message,
         file,
-        progress: if file_active(state) { progress } else { None },
-        elapsed_s: elapsed.filter(|_| file_active(state)),
+        progress: if active { progress } else { None },
+        elapsed_s: elapsed.filter(|_| active),
         remaining_s: remaining,
         nozzle: temp("extruder"),
         bed: temp("heater_bed"),
+        layer: layer("current_layer").filter(|_| active),
+        total_layers: layer("total_layer").filter(|_| active),
+        fan: num(s, &["fan", "speed"]),
+        speed_factor: num(s, &["gcode_move", "speed_factor"]),
+        flow_factor: num(s, &["gcode_move", "extrude_factor"]),
+        position,
+        homed: text(s, &["toolhead", "homed_axes"]),
+        sensors,
     })
-}
-
-fn file_active(s: State) -> bool {
-    matches!(s, State::Printing | State::Paused | State::Finished)
 }
 
 pub async fn upload(p: &Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
@@ -96,10 +151,165 @@ pub async fn command(p: &Printer, cmd: Command) -> Result<()> {
         Command::Pause => "/printer/print/pause",
         Command::Resume => "/printer/print/resume",
         Command::Cancel => "/printer/print/cancel",
+        Command::EmergencyStop => "/printer/emergency_stop",
+        Command::FirmwareRestart => "/printer/firmware_restart",
     };
     p.post_json(path, json!({})).await
 }
 
 pub async fn gcode(p: &Printer, script: &str) -> Result<()> {
-    p.post_json("/printer/gcode/script", json!({ "script": script })).await
+    // Błąd Klippera (np. „Extrude below minimum temp”) wraca jako 400 z komunikatem.
+    let url = p.url("/printer/gcode/script");
+    let resp = p
+        .req_with(&p.upload_http, Method::POST, "/printer/gcode/script")
+        .json(&json!({ "script": script }))
+        .send()
+        .await
+        .map_err(|e| map_send_err(&url, e))?;
+    match check(resp).await {
+        Ok(_) => Ok(()),
+        Err(Error::Http(_, body)) => Err(Error::Protocol(klipper_error(&body))),
+        Err(e) => Err(e),
+    }
+}
+
+/// Komunikat z odpowiedzi błędu Moonrakera `{"error": {"message": "…"}}`.
+fn klipper_error(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| text(&v, &["error", "message"]))
+        .unwrap_or_else(|| body.to_string())
+}
+
+pub async fn console_log(p: &Printer, since: f64) -> Result<Vec<ConsoleLine>> {
+    let v = p.get_json("/server/gcode_store?count=200").await?;
+    Ok(v["result"]["gcode_store"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|l| {
+                    let time = l["time"].as_f64()?;
+                    (time > since).then(|| ConsoleLine {
+                        time,
+                        command: l["type"].as_str() == Some("command"),
+                        text: l["message"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+pub async fn files(p: &Printer) -> Result<Vec<FileEntry>> {
+    let v = p.get_json("/server/files/list?root=gcodes").await?;
+    let mut out: Vec<FileEntry> = v["result"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| {
+                    Some(FileEntry {
+                        path: f["path"].as_str()?.to_string(),
+                        size: f["size"].as_u64().unwrap_or(0),
+                        modified: f["modified"].as_f64().unwrap_or(0.0),
+                        estimated_s: None,
+                        filament_mm: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.modified.total_cmp(&a.modified));
+    // Metadane (czas, filament) dla najnowszych plików – każdy to osobne zapytanie.
+    for f in out.iter_mut().take(30) {
+        if let Ok(m) = p.get_json(&format!("/server/files/metadata?filename={}", encode(&f.path, true))).await {
+            f.estimated_s = num(&m["result"], &["estimated_time"]);
+            f.filament_mm = num(&m["result"], &["filament_total"]);
+        }
+    }
+    Ok(out)
+}
+
+pub async fn start_file(p: &Printer, path: &str) -> Result<()> {
+    p.send_empty(Method::POST, &format!("/printer/print/start?filename={}", encode(path, true))).await
+}
+
+pub async fn delete_file(p: &Printer, path: &str) -> Result<()> {
+    p.send_empty(Method::DELETE, &format!("/server/files/gcodes/{}", encode(path, true))).await
+}
+
+pub async fn macros(p: &Printer) -> Result<Vec<String>> {
+    // Lista obiektów zawsze świeża – makra zmieniają się po edycji printer.cfg.
+    if let Ok(mut g) = p.objects.lock() {
+        *g = None;
+    }
+    let mut out: Vec<String> = objects(p)
+        .await
+        .into_iter()
+        .filter_map(|o| o.strip_prefix("gcode_macro ").map(str::to_string))
+        .filter(|m| !hidden_macro(m))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// Makra wewnętrzne, nadpisania kodów G/M i przebieg wydruku (mają własne przyciski).
+fn hidden_macro(name: &str) -> bool {
+    let gm = name.len() > 1
+        && matches!(name.as_bytes()[0], b'G' | b'M' | b'T')
+        && name[1..].chars().all(|c| c.is_ascii_digit() || c == '.');
+    name.starts_with('_')
+        || gm
+        || ["START_PRINT", "END_PRINT", "PRINT_START", "PRINT_END", "PAUSE", "RESUME", "CANCEL_PRINT"].contains(&name)
+}
+
+pub async fn history(p: &Printer, limit: u32) -> Result<Vec<HistoryJob>> {
+    let v = p.get_json(&format!("/server/history/list?limit={limit}&order=desc")).await?;
+    Ok(v["result"]["jobs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|j| HistoryJob {
+                    file: j["filename"].as_str().unwrap_or_default().to_string(),
+                    status: j["status"].as_str().unwrap_or_default().to_string(),
+                    start: j["start_time"].as_f64().unwrap_or(0.0),
+                    duration_s: j["print_duration"].as_f64().unwrap_or(0.0),
+                    filament_mm: j["filament_used"].as_f64().unwrap_or(0.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+pub async fn webcams(p: &Printer) -> Result<Vec<Webcam>> {
+    let v = p.get_json("/server/webcams/list").await?;
+    let url = |w: &Value, k: &str| w[k].as_str().filter(|s| !s.is_empty()).map(|s| p.absolute(s));
+    Ok(v["result"]["webcams"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|w| w["enabled"].as_bool().unwrap_or(true))
+                .map(|w| Webcam {
+                    name: w["name"].as_str().unwrap_or("kamera").to_string(),
+                    stream_url: url(w, "stream_url"),
+                    snapshot_url: url(w, "snapshot_url"),
+                    flip_h: w["flip_horizontal"].as_bool().unwrap_or(false),
+                    flip_v: w["flip_vertical"].as_bool().unwrap_or(false),
+                    rotation: w["rotation"].as_u64().unwrap_or(0) as u32,
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hides_internal_macros() {
+        for m in ["_HOME", "M109", "G28", "T0", "PAUSE", "START_PRINT"] {
+            assert!(super::hidden_macro(m), "{m}");
+        }
+        for m in ["LOAD_FILAMENT", "BED_MESH_CALIBRATE", "M600_CUSTOM", "TURN_OFF_FANS"] {
+            assert!(!super::hidden_macro(m), "{m}");
+        }
+    }
 }

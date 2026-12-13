@@ -3,7 +3,7 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import { api, PRINTER_KINDS } from "./api";
-  import type { PresetSummary, PrinterEntry, PrinterKind, PrinterView } from "./api";
+  import type { FoundPrinter, PresetSummary, PrinterEntry, PrinterKind, PrinterView } from "./api";
 
   interface Props {
     /** null = nowa drukarka */
@@ -30,6 +30,27 @@
   let testing = $state(false);
   let saving = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
+  let cameraUrl = $state(init?.camera_url ?? "");
+  let searching = $state(false);
+  let found = $state<FoundPrinter[] | null>(null);
+
+  async function search() {
+    searching = true;
+    found = null;
+    try {
+      found = await api.discoverPrinters();
+    } finally {
+      searching = false;
+    }
+  }
+
+  function pick(f: FoundPrinter) {
+    kind = f.kind;
+    host = f.host;
+    if (!name.trim()) name = f.name;
+    found = null;
+    result = null;
+  }
 
   const digest = $derived(kind === "prusalink" && useDigest);
   const secretLabel = $derived(digest ? "Hasło" : "Klucz API");
@@ -43,6 +64,7 @@
       host: host.trim(),
       user: digest ? user.trim() || "maker" : null,
       preset: preset || null,
+      camera_url: cameraUrl.trim() || null,
     };
   }
 
@@ -80,6 +102,27 @@
 
 <PresetDialog title={init ? `Drukarka: ${init.name}` : "Dodaj drukarkę"} size="small" {onclose}>
   <div class="form">
+    {#if !init}
+      <div class="discover">
+        <button class="ghost" onclick={search} disabled={searching}>
+          {searching ? "Szukanie w sieci…" : "🔍 Wyszukaj drukarki w sieci"}
+        </button>
+        {#if found}
+          {#if found.length === 0}
+            <p class="hint none">Nic nie znaleziono. Wpisz adres ręcznie (IP drukarki z jej ekranu albo routera).</p>
+          {:else}
+            <div class="found">
+              {#each found as f (f.host + f.kind)}
+                <button onclick={() => pick(f)}>
+                  <b>{f.name}</b>
+                  <span>{PRINTER_KINDS[f.kind].label} · {f.host}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <label>
       <span>Typ połączenia</span>
       <select bind:value={kind}>
@@ -125,6 +168,14 @@
       </label>
     {/if}
     <p class="hint">{secretLabel} trafia do systemowego magazynu poświadczeń, nie do pliku ustawień.</p>
+
+    {#if kind !== "prusalink"}
+      <label>
+        <span>Kamera (opcjonalnie)</span>
+        <input type="text" bind:value={cameraUrl} placeholder="puste = z ustawień drukarki" />
+      </label>
+      <p class="hint">Adres strumienia MJPEG, np. http://192.168.1.50:8080/?action=stream – tylko gdy drukarka go nie zgłasza.</p>
+    {/if}
 
     <label>
       <span>Preset drukarki</span>
@@ -195,5 +246,39 @@
   }
   .spacer {
     flex: 1;
+  }
+  .discover {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-bottom: 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .discover .none {
+    margin-left: 0;
+  }
+  .found {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .found button {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    text-align: left;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .found button:hover {
+    border-color: var(--accent);
+  }
+  .found span {
+    color: var(--muted);
+    font-size: 12px;
   }
 </style>
