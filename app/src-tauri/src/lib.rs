@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
+mod farm;
 mod orca_import;
 mod printers;
 mod project;
@@ -28,6 +29,7 @@ pub(crate) struct AppState {
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
     pub(crate) printers: printers::Store,
+    pub(crate) farm: farm::Store,
 }
 
 #[derive(Serialize)]
@@ -570,6 +572,7 @@ fn system_profiles_dir(app: &tauri::App) -> PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let system = system_profiles_dir(app);
             let data_dir = app.path().app_data_dir()?;
@@ -585,7 +588,9 @@ pub fn run() {
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
+                farm: Mutex::new(farm::Farm::load(data_dir.clone())),
             });
+            farm::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -619,7 +624,14 @@ pub fn run() {
             printers::printer_macros,
             printers::printer_history,
             printers::printer_webcams,
-            printers::discover_printers
+            printers::discover_printers,
+            farm::farm_state,
+            farm::farm_enqueue,
+            farm::farm_job,
+            farm::farm_settings,
+            farm::farm_bed_cleared,
+            farm::farm_history,
+            farm::farm_clear_history
         ])
         .run(tauri::generate_context!())
         .expect("błąd uruchamiania aplikacji");

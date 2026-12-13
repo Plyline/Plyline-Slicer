@@ -5,8 +5,10 @@
   import CameraView from "./CameraView.svelte";
   import DeviceControls from "./DeviceControls.svelte";
   import DeviceTabs from "./DeviceTabs.svelte";
+  import FarmPanel from "./FarmPanel.svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { api, formatTime, PRINTER_KINDS, PRINTER_STATES } from "./api";
-  import type { LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
+  import type { FarmView, LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
 
   interface Props {
     printers: PrinterView[];
@@ -27,7 +29,11 @@
   let cams = $state<Webcam[]>([]);
   let camIndex = $state(0);
 
-  const current = $derived(printers.find((p) => p.id === selected) ?? printers[0]);
+  /** Pulpit wszystkich drukarek zamiast jednej. */
+  const FARM = "@pulpit";
+  let farm = $state<FarmView | null>(null);
+  const dashboard = $derived(selected === FARM);
+  const current = $derived(dashboard ? undefined : (printers.find((p) => p.id === selected) ?? printers[0]));
   const status = $derived(current ? statuses[current.id] : undefined);
   const failure = $derived(current ? failures[current.id] : undefined);
   const caps = $derived(current?.capabilities);
@@ -48,17 +54,28 @@
     }
   }
 
-  // Odpytywanie: wybrana drukarka co 2 s, pozostałe (kafelki) co 6 s.
+  // Stan wszystkich drukarek z monitora w tle (co ~3 s), wybrana dodatkowo co 2 s.
+  function applyFarm(f: FarmView) {
+    farm = f;
+    for (const [id, p] of Object.entries(f.statuses)) {
+      if ("status" in p) {
+        statuses[id] = p.status;
+        delete failures[id];
+      } else failures[id] = p.error;
+    }
+  }
   $effect(() => {
-    const ids = printers.map((p) => p.id);
-    const sel = current?.id;
-    let tick = 0;
-    const run = () => {
-      for (const id of ids) if (id === sel || tick % 3 === 0) poll(id);
-      tick++;
+    api.farmState().then(applyFarm, () => {});
+    const un = listen<FarmView>("farm", (e) => applyFarm(e.payload));
+    return () => {
+      un.then((f) => f());
     };
-    run();
-    const timer = setInterval(run, POLL_MS);
+  });
+  $effect(() => {
+    const sel = current?.id;
+    if (!sel) return;
+    poll(sel);
+    const timer = setInterval(() => poll(sel), POLL_MS);
     return () => clearInterval(timer);
   });
 
@@ -138,7 +155,7 @@
     <h2>Brak drukarek</h2>
     <p>
       Dodaj drukarkę w sieci lokalnej, żeby wysyłać G-code jednym kliknięciem, śledzić wydruk na kamerze i sterować
-      nią z programu: Klipper (Moonraker), OctoPrint albo PrusaLink.
+      nią z programu: Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab, Creality albo Marlin przez USB.
     </p>
     <button class="primary" onclick={onadd}>Dodaj drukarkę…</button>
   </div>
@@ -149,6 +166,13 @@
         <h3>Drukarki</h3>
         <button class="small" onclick={onadd}>+ Dodaj</button>
       </div>
+      <button class="printer" class:active={dashboard} onclick={() => (selected = FARM)}>
+        <span class="dot" style:background="var(--accent, #6aa9ff)"></span>
+        <span class="pname">Pulpit</span>
+        <span class="pstate">
+          wszystkie drukarki{farm?.queue.length ? ` · kolejka: ${farm.queue.length}` : ""}
+        </span>
+      </button>
       {#each printers as p (p.id)}
         {@const s = statuses[p.id]}
         <button class="printer" class:active={p.id === current?.id} onclick={() => (selected = p.id)}>
@@ -163,7 +187,9 @@
       {/each}
     </aside>
 
-    {#if current && caps}
+    {#if dashboard}
+      <FarmPanel {printers} {farm} {presetNames} onopen={(id) => (selected = id)} />
+    {:else if current && caps}
       <section class="detail">
         <div class="title">
           <div>

@@ -302,8 +302,22 @@ export const api = {
   removePrinter: (id: string) => invoke<void>("remove_printer", { id }),
   testPrinter: (entry: PrinterEntry, secret: string | null) => invoke<PrinterInfo>("test_printer", { entry, secret }),
   printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
-  sendToPrinter: (id: string, filename: string, start: boolean) =>
-    invoke<void>("send_to_printer", { id, filename, start }),
+  sendToPrinter: (id: string, filename: string, start: boolean, estimatedS: number | null, filamentMm: number | null) =>
+    invoke<void>("send_to_printer", { id, filename, start, estimatedS, filamentMm }),
+  farmState: () => invoke<FarmView>("farm_state"),
+  farmEnqueue: (job: {
+    name: string;
+    preset: string | null;
+    target: string | null;
+    copies: number;
+    estimatedS: number | null;
+    filamentMm: number | null;
+  }) => invoke<void>("farm_enqueue", job),
+  farmJob: (id: number, action: "remove" | "up" | "down" | "retry") => invoke<void>("farm_job", { id, action }),
+  farmSettings: (s: { auto?: boolean; notify?: boolean }) => invoke<void>("farm_settings", s),
+  farmBedCleared: (printer: string) => invoke<void>("farm_bed_cleared", { printer }),
+  farmHistory: () => invoke<HistoryEntry[]>("farm_history"),
+  farmClearHistory: () => invoke<void>("farm_clear_history"),
   printerCommand: (id: string, command: PrinterCommand) => invoke<void>("printer_command", { id, command }),
   printerGcode: (id: string, script: string) => invoke<void>("printer_gcode", { id, script }),
   printerConsole: (id: string, since: number) => invoke<ConsoleLine[]>("printer_console", { id, since }),
@@ -416,6 +430,45 @@ export interface Webcam {
   flip_h: boolean;
   flip_v: boolean;
   rotation: number;
+}
+
+export type JobStatus = "waiting" | "sending" | "failed";
+
+export interface FarmJob {
+  id: number;
+  name: string;
+  preset: string | null;
+  /** Konkretna drukarka; null = dowolna z tym samym presetem. */
+  target: string | null;
+  status: JobStatus;
+  printer: string | null;
+  error: string | null;
+  added: number;
+  estimated_s: number | null;
+  filament_mm: number | null;
+}
+
+export type FarmPolled = { status: PrinterStatus } | { error: string };
+
+export interface FarmView {
+  statuses: Record<string, FarmPolled>;
+  /** Drukarki czekające na potwierdzenie pustej płyty. */
+  needs_clear: string[];
+  queue: FarmJob[];
+  auto: boolean;
+  notify: boolean;
+}
+
+export interface HistoryEntry {
+  printer: string;
+  printer_name: string;
+  file: string;
+  started: number;
+  ended: number | null;
+  result: "printing" | "completed" | "cancelled" | "error" | "ended";
+  message: string | null;
+  estimated_s: number | null;
+  filament_mm: number | null;
 }
 
 export interface FoundPrinter {

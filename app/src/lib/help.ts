@@ -196,6 +196,19 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 **Bezpieczeństwo:** polecenia ruchu są zablokowane podczas druku. Przycisk **STOP** wysyła natychmiastowe zatrzymanie awaryjne (M112) bez pytania; potem trzeba zrestartować firmware.`,
   },
   {
+    id: "farm",
+    title: "Pulpit, kolejka zadań i historia",
+    body: `**Pulpit** (pierwsza pozycja na liście drukarek w zakładce **Urządzenie**) pokazuje wszystkie drukarki naraz: stan, postęp, warstwę, czas do końca i temperatury. Kliknięcie nazwy otwiera szczegóły i sterowanie. Stan odświeża monitor w tle co kilka sekund, także gdy pracujesz w innej zakładce. Drukarki Marlin przez USB są odpytywane dopiero po otwarciu połączenia, bo otwarcie portu restartuje płytę.
+
+**Kolejka:** po pocięciu wybierz „Wyślij do drukarki…” → **Do kolejki**. Zadanie może iść na konkretną drukarkę albo na **dowolną z presetem** użytym do cięcia (przypisz preset w ustawieniach drukarki), także w kilku kopiach. Po włączeniu **Wysyłaj automatycznie** program wysyła i uruchamia zadanie, gdy drukarka jest bezczynna.
+
+**Pusta płyta:** po zakończeniu albo anulowaniu wydruku drukarka czeka na potwierdzenie **✓ Płyta pusta**. Kolejka nigdy nie uruchomi druku na płycie z poprzednim wydrukiem.
+
+**Historia** zapisuje wydruki wszystkich drukarek (także uruchomione z ekranu drukarki), gdy program jest otwarty: start, czas, czas szacowany przez slicer, zużycie filamentu i wynik.
+
+**Powiadomienia** systemowe: koniec wydruku, błąd, pauza (np. zmiana filamentu), start zadania z kolejki i błąd wysyłki. Wyłączysz je na pulpicie.`,
+  },
+  {
     id: "camera",
     title: "Kamera",
     body: `Adres kamery jest pobierany z ustawień drukarki (Moonraker: lista kamer, OctoPrint: ustawienia kamery). Można go też podać ręcznie w oknie edycji drukarki, np. \`http://192.168.1.50:8080/?action=stream\`.

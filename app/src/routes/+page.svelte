@@ -1002,7 +1002,13 @@
     slicedPreset={slicedPrinter}
     presetNames={names}
     initial={devicePrinter}
+    estimatedS={sliced?.stats.time_s ?? null}
+    filamentMm={sliced?.stats.filament_mm ?? null}
     onclose={() => (sendOpen = false)}
+    onqueued={(n) => {
+      sendOpen = false;
+      notice = n > 1 ? `Dodano ${n} zadania do kolejki` : "Dodano zadanie do kolejki";
+    }}
     onadd={() => {
       sendOpen = false;
       printerDialog = { edit: null };

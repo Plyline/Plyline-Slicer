@@ -13,11 +13,22 @@
     slicedPreset: string;
     presetNames: Record<string, string>;
     initial: string;
+    /** Szacowany czas i filament pociętej płyty (do historii). */
+    estimatedS: number | null;
+    filamentMm: number | null;
     onclose: () => void;
     onadd: () => void;
     onsent: (printer: PrinterView, started: boolean) => void;
+    onqueued: (copies: number) => void;
   }
-  let { printers, filename, slicedPreset, presetNames, initial, onclose, onadd, onsent }: Props = $props();
+  let { printers, filename, slicedPreset, presetNames, initial, estimatedS, filamentMm, onclose, onadd, onsent, onqueued }: Props =
+    $props();
+
+  let mode = $state<"now" | "queue">("now");
+  /** Kolejka: "" = dowolna drukarka z presetem użytym do cięcia. */
+  let queueTarget = $state("");
+  let copies = $state(1);
+  const compatible = $derived(printers.filter((p) => p.preset === slicedPreset));
 
   let target = $state((() => initial)() || (() => printers[0]?.id ?? "")());
   let name = $state((() => filename)());
@@ -28,12 +39,32 @@
   const printer = $derived(printers.find((p) => p.id === target) ?? printers[0]);
   const mismatch = $derived(!!printer?.preset && printer.preset !== slicedPreset);
 
+  async function enqueue() {
+    sending = true;
+    error = "";
+    try {
+      await api.farmEnqueue({
+        name,
+        preset: slicedPreset || null,
+        target: queueTarget || null,
+        copies: Math.max(1, Math.min(50, Math.round(copies) || 1)),
+        estimatedS,
+        filamentMm,
+      });
+      onqueued(copies);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      sending = false;
+    }
+  }
+
   async function send() {
     if (!printer) return;
     sending = true;
     error = "";
     try {
-      await api.sendToPrinter(printer.id, name, start);
+      await api.sendToPrinter(printer.id, name, start, estimatedS, filamentMm);
       onsent(printer, start);
     } catch (e) {
       error = String(e);
@@ -49,6 +80,34 @@
       <p>Nie dodano jeszcze żadnej drukarki.</p>
       <button class="primary" onclick={onadd}>Dodaj drukarkę…</button>
     {:else}
+      <div class="modes">
+        <button class:active={mode === "now"} onclick={() => (mode = "now")}>Wyślij teraz</button>
+        <button class:active={mode === "queue"} onclick={() => (mode = "queue")}>Do kolejki</button>
+      </div>
+      {#if mode === "queue"}
+        <label>
+          <span>Drukarka</span>
+          <select bind:value={queueTarget}>
+            <option value="">dowolna z presetem „{presetNames[slicedPreset] ?? slicedPreset}” ({compatible.length})</option>
+            {#each printers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>Nazwa pliku</span>
+          <input type="text" bind:value={name} />
+        </label>
+        <label>
+          <span>Liczba kopii</span>
+          <input type="number" min="1" max="50" bind:value={copies} />
+        </label>
+        <p class="hint">
+          Kolejka wysyła zadanie, gdy drukarka jest bezczynna i potwierdzisz pustą płytę (pulpit w zakładce
+          „Urządzenie”). Automatyczne wysyłanie włącza się na pulpicie.
+        </p>
+        {#if queueTarget === "" && compatible.length === 0}
+          <div class="warn">Żadna drukarka nie ma przypisanego presetu „{presetNames[slicedPreset] ?? slicedPreset}” – przypisz go w ustawieniach drukarki albo wybierz konkretną drukarkę.</div>
+        {/if}
+      {:else}
       <label>
         <span>Drukarka</span>
         <select bind:value={target}>
@@ -69,15 +128,22 @@
           „{presetNames[printer.preset] ?? printer.preset}”. Sprawdź, czy to na pewno właściwa drukarka.
         </div>
       {/if}
+      {/if}
       {#if error}<div class="err">{error}</div>{/if}
     {/if}
   </div>
   {#snippet footer()}
     <div class="spacer"></div>
     <button class="ghost" onclick={onclose}>Anuluj</button>
-    <button class="primary" onclick={send} disabled={!printer || !name.trim() || sending}>
-      {sending ? "Wysyłanie…" : start ? "Wyślij i drukuj" : "Wyślij"}
-    </button>
+    {#if mode === "queue"}
+      <button class="primary" onclick={enqueue} disabled={!printers.length || !name.trim() || sending}>
+        {copies > 1 ? `Dodaj ${copies} zadania do kolejki` : "Dodaj do kolejki"}
+      </button>
+    {:else}
+      <button class="primary" onclick={send} disabled={!printer || !name.trim() || sending}>
+        {sending ? "Wysyłanie…" : start ? "Wyślij i drukuj" : "Wyślij"}
+      </button>
+    {/if}
   {/snippet}
 </PresetDialog>
 
@@ -123,5 +189,23 @@
   }
   .spacer {
     flex: 1;
+  }
+  .modes {
+    display: flex;
+    gap: 4px;
+  }
+  .modes button {
+    flex: 1;
+    background: none;
+    border: 1px solid var(--line);
+  }
+  .modes button.active {
+    border-color: var(--accent, #6aa9ff);
+    background: rgba(106, 169, 255, 0.1);
+  }
+  .hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
   }
 </style>

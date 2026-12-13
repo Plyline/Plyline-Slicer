@@ -59,6 +59,15 @@ impl PrinterStore {
         PrinterStore { path, entries, links: HashMap::new() }
     }
 
+    pub fn entries(&self) -> &[PrinterEntry] {
+        &self.entries
+    }
+
+    /// Czy połączenie z drukarką jest już otwarte.
+    pub fn has_link(&self, id: &str) -> bool {
+        self.links.contains_key(id)
+    }
+
     fn save(&self) -> CmdResult<()> {
         let text = serde_json::to_string_pretty(&self.entries).map_err(|e| e.to_string())?;
         std::fs::write(&self.path, text).map_err(|e| format!("{}: {e}", self.path.display()))
@@ -82,7 +91,7 @@ fn connection(e: &PrinterEntry, secret: Option<String>) -> Connection {
     }
 }
 
-fn link(state: &AppState, id: &str) -> CmdResult<Arc<Printer>> {
+pub(crate) fn link(state: &AppState, id: &str) -> CmdResult<Arc<Printer>> {
     let mut store = state.printers.lock().map_err(|e| e.to_string())?;
     if let Some(p) = store.links.get(id) {
         return Ok(p.clone());
@@ -162,13 +171,8 @@ pub async fn printer_status(state: State<'_, AppState>, id: String) -> CmdResult
     p.status().await.map_err(|e| e.to_string())
 }
 
-/// Wysyła ostatnio wygenerowany G-code.
-#[tauri::command]
-pub async fn send_to_printer(state: State<'_, AppState>, id: String, filename: String, start: bool) -> CmdResult<()> {
-    let data = {
-        let g = state.gcode.lock().map_err(|e| e.to_string())?;
-        g.as_ref().ok_or("najpierw potnij płytę")?.clone().into_bytes()
-    };
+/// Nazwa pliku G-code z wpisu użytkownika (bez katalogów, z rozszerzeniem).
+pub(crate) fn gcode_name(filename: &str) -> String {
     let mut name = filename.trim().replace(['/', '\\'], "_");
     if name.is_empty() {
         name = "wydruk".into();
@@ -176,8 +180,28 @@ pub async fn send_to_printer(state: State<'_, AppState>, id: String, filename: S
     if !name.to_lowercase().ends_with(".gcode") {
         name.push_str(".gcode");
     }
+    name
+}
+
+/// Wysyła ostatnio wygenerowany G-code.
+#[tauri::command]
+pub async fn send_to_printer(
+    state: State<'_, AppState>,
+    id: String,
+    filename: String,
+    start: bool,
+    estimated_s: Option<f64>,
+    filament_mm: Option<f64>,
+) -> CmdResult<()> {
+    let data = {
+        let g = state.gcode.lock().map_err(|e| e.to_string())?;
+        g.as_ref().ok_or("najpierw potnij płytę")?.clone().into_bytes()
+    };
+    let name = gcode_name(&filename);
     let p = link(&state, &id)?;
-    p.upload(&name, data, start).await.map_err(|e| e.to_string())
+    p.upload(&name, data, start).await.map_err(|e| e.to_string())?;
+    crate::farm::sent_manually(&state, &id, crate::farm::Pending { name, estimated_s, filament_mm }, start);
+    Ok(())
 }
 
 #[tauri::command]
