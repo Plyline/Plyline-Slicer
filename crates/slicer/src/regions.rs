@@ -228,6 +228,7 @@ pub(crate) mod tests {
             support: None,
             brick_layers: false,
             spiral: false,
+            adaptive: None,
             ironing: None,
             unsupported: vec![],
         }

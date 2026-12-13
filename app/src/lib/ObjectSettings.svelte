@@ -25,6 +25,8 @@
     "resolution",
     "elephant_foot_compensation",
     "spiral_mode",
+    "adaptive_layer_height",
+    "adaptive_layer_quality",
     "ironing_flow",
   ]);
   const allowed = (inRange: boolean) =>

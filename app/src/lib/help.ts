@@ -269,6 +269,11 @@ export const SETTING_HELP: Record<string, string> = {
   elephant_foot_compensation:
     "Pomniejsza obrys pierwszej warstwy o tyle, żeby skompensować „stopę słonia” (rozlanie dolnej warstwy pod naciskiem dyszy).",
 
+  adaptive_layer_height:
+    "Grubość każdej warstwy jest dobierana do kształtu modelu: na ścianach pionowych warstwy są grubsze (szybciej), a na łagodnych skosach, kopułach i zaokrągleniach cieńsze (gładko, bez widocznych schodków). Zakres wyznaczają [[min_layer_height]] i [[max_layer_height]] drukarki, a jak mocno warstwy cienieją – [[adaptive_layer_quality]]. Działa dla całej płyty; [[layer_height]] z zakresów wysokości obiektu ma pierwszeństwo. Efekt widać w podglądzie po pokolorowaniu wg wysokości warstwy.",
+  adaptive_layer_quality:
+    "Dla [[adaptive_layer_height]]: 0% – najszybciej (warstwy do [[max_layer_height]], na skosach umiarkowanie cieńsze), 100% – najgładziej (warstwy nie grubsze niż [[layer_height]], na skosach najcieńsze). 50% to rozsądny kompromis.",
+
   // Ściany
   wall_loops: "Liczba obwodów (ścian) wokół każdej warstwy. Więcej obwodów = mocniejszy wydruk. Typowo 2–4.",
   wall_sequence:

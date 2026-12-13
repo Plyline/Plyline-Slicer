@@ -380,6 +380,42 @@ function vase(): string {
   return svg(300, 210, s);
 }
 
+/** Zmienna wysokość warstw: przekrój kopuły ze stałymi i zmiennymi warstwami. */
+function adaptive(): string {
+  let s = rect(0, 196, 460, 6, C.bed);
+  const R = 90;
+  const dome = (cx: number, heights: number[]) => {
+    let out = "";
+    let z = 0;
+    for (const h0 of heights) {
+      const h = Math.min(h0, R - z);
+      const zm = Math.min(z + h / 2, R);
+      const half = Math.sqrt(Math.max(R * R - zm * zm, 0));
+      out += rect(cx - half, 196 - z - h, 2 * half, h, C.outer, `stroke="${C.bed}" stroke-width="0.6"`);
+      z += h;
+      if (z >= R) break;
+    }
+    let d = "";
+    for (let i = 0; i <= 60; i++) {
+      const a = (Math.PI * i) / 60;
+      d += `${i ? "L" : "M"}${f(cx + R * Math.cos(a))} ${f(196 - R * Math.sin(a))}`;
+    }
+    return out + path(d, C.text, 1.2, 'stroke-dasharray="3 3" fill="none"');
+  };
+  const fixed = Array(13).fill(7.5);
+  const ada: number[] = [];
+  for (let z = 0; z < R; ) {
+    const nz = Math.min(Math.max(z / R, 0.05), 1);
+    const h = Math.min(Math.max(2.8 / nz, 2.8), 11);
+    ada.push(h);
+    z += h;
+  }
+  s += dome(115, fixed) + dome(345, ada);
+  s += text(115, 22, "stała wysokość: schodki na kopule", { size: 11 });
+  s += text(345, 22, "zmienna: cienko na skosie, grubo na ścianie", { size: 11 });
+  return svg(460, 210, s);
+}
+
 /** Etykiety obiektów i KAMP. */
 function kamp(): string {
   let s = rect(20, 20, 300, 200, C.bed, 'rx="8"');
@@ -448,6 +484,7 @@ export const IMAGES: Record<string, { svg: () => string; caption: string }> = {
   bridge: { svg: bridge, caption: "Most" },
   ironing: { svg: ironing, caption: "Prasowanie górnej powierzchni" },
   vase: { svg: vase, caption: "Tryb wazy (spirala)" },
+  adaptive: { svg: adaptive, caption: "Zmienna wysokość warstw" },
 };
 
 /** Ilustracja wyświetlana przy opisie ustawienia. */
@@ -486,6 +523,8 @@ export const SETTING_IMAGE: Record<string, string> = {
   ironing_spacing: "ironing",
   ironing_speed: "ironing",
   spiral_mode: "vase",
+  adaptive_layer_height: "adaptive",
+  adaptive_layer_quality: "adaptive",
   bridge_flow: "bridge",
   overhang_fan_speed: "bridge",
 };

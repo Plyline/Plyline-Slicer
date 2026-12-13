@@ -380,3 +380,37 @@ fn height_range_changes_layer_height_and_infill() {
     assert!(sparse(&result.layers[20]) > 0);
     assert_eq!(sparse(&result.layers[80]), 0);
 }
+
+/// Ostrosłup 20×20 mm, wysokość 10 mm: ściany pochylone pod 45°.
+fn pyramid(at: (f64, f64)) -> TriangleMesh {
+    let (x, y) = at;
+    TriangleMesh {
+        vertices: vec![
+            Vec3::new(x - 10.0, y - 10.0, 0.0),
+            Vec3::new(x + 10.0, y - 10.0, 0.0),
+            Vec3::new(x + 10.0, y + 10.0, 0.0),
+            Vec3::new(x - 10.0, y + 10.0, 0.0),
+            Vec3::new(x, y, 10.0),
+        ],
+        triangles: vec![[0, 2, 1], [0, 3, 2], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]],
+    }
+}
+
+#[test]
+fn adaptive_layers_follow_slope() {
+    let pyr = pyramid((100.0, 100.0));
+    let box_ = cube(10.0, (150.0, 100.0));
+    let on = config("creality.k1.0.4", &[("adaptive_layer_height", serde_json::json!(true))]);
+    let off = config("creality.k1.0.4", &[]);
+    // Skos 45°: warstwy cieńsze niż bazowe 0.2 mm.
+    let r = slicer::slice(&pyr, &on).unwrap();
+    let mid = &r.layers[r.layers.len() / 2];
+    assert!(mid.height < 0.19, "{}", mid.height);
+    assert!(r.layers.len() > slicer::slice(&pyr, &off).unwrap().layers.len());
+    // Pionowe ściany: grubsze, więc mniej warstw.
+    let r = slicer::slice(&box_, &on).unwrap();
+    assert!(r.layers.len() < slicer::slice(&box_, &off).unwrap().layers.len());
+    assert!((r.layers.last().unwrap().z - 10.0).abs() < 0.2);
+    let g = gcode::generate(&r, &on, &job());
+    assert!(g.text.contains(";HEIGHT:0.25"));
+}

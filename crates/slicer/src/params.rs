@@ -104,6 +104,8 @@ pub struct Params {
     pub brick_layers: bool,
     /// Tryb wazy: nad warstwami dolnymi tylko jeden obwód zewnętrzny drukowany spiralnie.
     pub spiral: bool,
+    /// Zmienna wysokość warstw (dla całej płyty, z ustawień globalnych).
+    pub adaptive: Option<crate::adaptive::AdaptiveParams>,
     pub ironing: Option<IroningParams>,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
@@ -263,6 +265,11 @@ impl Params {
             support,
             brick_layers: flag(cfg, "brick_layers"),
             spiral: flag(cfg, "spiral_mode"),
+            adaptive: flag(cfg, "adaptive_layer_height").then(|| crate::adaptive::AdaptiveParams {
+                quality: num(cfg, "adaptive_layer_quality") / 100.0,
+                min_height: num(cfg, "min_layer_height"),
+                max_height: num(cfg, "max_layer_height"),
+            }),
             ironing,
             unsupported,
         }
