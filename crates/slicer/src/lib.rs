@@ -210,6 +210,20 @@ fn plan_island(
                 } else {
                     base_angle + alt
                 };
+                // Powierzchnie widoczne (góra, spód na stole) dostają pętlę wzdłuż krawędzi
+                // (jak „extra skin wall” w Curze): końce linii kończą się pod nią, więc
+                // trójkątne wnęki zygzaka nie wychodzą na krawędź.
+                let visible = role == Role::TopSolidInfill || (first && role == Role::SolidInfill);
+                let region = if visible {
+                    let edge: Vec<Polygon> = region
+                        .iter()
+                        .flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned()))
+                        .collect();
+                    plan.loops.push((role, w, edge));
+                    clip::offset(&region, -scaled(w / 2.0), Join::Miter)
+                } else {
+                    region
+                };
                 let lines = infill::lines(&region, s, angle, 0);
                 // Łączniki mogą biec po krawędzi obszaru osi linii (z małym zapasem).
                 let link_area = clip::offset(&region, s / 4, Join::Miter);
