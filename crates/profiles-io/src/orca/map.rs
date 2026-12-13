@@ -99,6 +99,7 @@ const HANDLED: &[&str] = &[
     "filament_settings_id",
     "default_filament_profile",
     "default_print_profile",
+    "gap_fill_target",
 ];
 
 fn enum_value(key: &str, v: &str) -> Option<&'static str> {
@@ -361,6 +362,10 @@ pub(crate) fn process(
     let mut file = preset_file(PresetType::Process, format!("orca.process.{}", slug(name)), name, "fdm.process.common");
     let ctx = Ctx { schema, owner: PresetType::Process, nozzle, preset: name };
     map_common(&ctx, flat, &mut file, report);
+    // Orca: gdzie wypełniać szczeliny (everywhere / topbottom / nowhere).
+    if let Some(target) = flat.get("gap_fill_target") {
+        set(&mut file, "gap_fill", json!(first_str(Some(target)) != "nowhere"));
+    }
     file
 }
 

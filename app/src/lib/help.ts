@@ -112,6 +112,18 @@ Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część z
 Zaimportowane presety są na listach w osobnej grupie **Importowane** (Twoje presety zapisane w tym programie są w grupie **Własne**). Ustawienia bez odpowiednika w tym programie są pomijane, a brakujące biorą się z presetów ogólnych. G-code startowy i końcowy jest przenoszony razem z blokami \`{if}…{endif}\` i zmiennymi w nawiasach kwadratowych. Ponowny import tej samej drukarki aktualizuje jej presety.`,
   },
   {
+    id: "thin",
+    title: "Cienkie ściany i szczeliny (linie o zmiennej szerokości)",
+    body: `Zwykłe obwody mają stałą szerokość, więc w miejscach, gdzie model nie jest wielokrotnością szerokości linii, coś musi zostać: za wąski fragment znika, a między obwodami zostaje szczelina.
+
+[[img:thin]]
+
+- **Cienkie ściany** ([[detect_thin_wall]]) – fragment węższy niż linia obwodu (czubek gwiazdy, cienkie żebro, kreska litery) jest drukowany linią prowadzoną jego środkiem; szerokość linii zmienia się wraz z grubością fragmentu.
+- **Wypełnianie szczelin** ([[gap_fill]]) – szczelina między obwodami albo w ostrym narożniku dostaje linię o szerokości tej szczeliny (w podglądzie biała, typ „Wypełnienie szczelin”).
+
+Środek i szerokość wąskich obszarów program wyznacza z ich osi środkowej (triangulacja brzegu). Linia o zmiennej szerokości jest dzielona na krótkie odcinki o stałej szerokości, drukowane jeden za drugim bez przejazdów. W podglądzie pokolorowanym wg szerokości linii widać, jak szerokość płynnie się zmienia.`,
+  },
+  {
     id: "brick",
     title: "Warstwy cegiełkowe",
     body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.
@@ -280,6 +292,10 @@ export const SETTING_HELP: Record<string, string> = {
     "Kolejność drukowania obwodów: **inner_outer** – od środka (lepsza powierzchnia, nawisy podparte), **outer_inner** – od zewnątrz (dokładniejsze wymiary), **inner_outer_inner** – najpierw obwody od trzeciego w głąb, potem zewnętrzny, na końcu drugi: zewnętrzny ma oparcie, a nie jest wypychany przez sąsiedni (dokładne wymiary i dobra powierzchnia; od 3 obwodów).",
   top_shell_layers: "Liczba pełnych warstw pod górną powierzchnią. Za mało = prześwitujące wypełnienie.",
   bottom_shell_layers: "Liczba pełnych warstw od dołu.",
+  detect_thin_wall:
+    "Fragmenty węższe niż linia obwodu zewnętrznego (cienkie żebra, ostre czubki, drobne napisy) są drukowane jedną linią środkową o **zmiennej szerokości**, dopasowanej do grubości fragmentu (najmniej ok. 80% szerokości linii). Wyłączone – takie fragmenty są pomijane. Patrz [[#thin]].",
+  gap_fill:
+    "Wąskie szczeliny między obwodami, w których nie mieści się kolejny obwód ani wypełnienie (np. w ostrych narożnikach i ścianach o grubości „pomiędzy”), są wypełniane linią o **zmiennej szerokości** prowadzoną środkiem szczeliny. Prędkość: [[gap_fill_speed]]. Patrz [[#thin]].",
   spiral_mode:
     "Tryb wazy: po warstwach dolnych ([[bottom_shell_layers]]) drukowany jest tylko jeden obwód zewnętrzny, a dysza wznosi się płynnie w trakcie każdego okrążenia – jedna ciągła spirala bez szwu, retrakcji i przeskoków między warstwami. Bez wypełnienia i górnej powierzchni. Model powinien mieć jeden obrys na każdej wysokości (wazon, doniczka, klosz).",
   brick_layers:

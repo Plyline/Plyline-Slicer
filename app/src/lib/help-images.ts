@@ -416,6 +416,31 @@ function adaptive(): string {
   return svg(460, 210, s);
 }
 
+/** Cienkie ściany i szczeliny: klin z linią środkową o zmiennej szerokości. */
+function thin(): string {
+  let s = "";
+  // Klin: od lewej wąski, w prawo coraz szerszy.
+  const top = (x: number) => 100 - (4 + x * 0.09);
+  const bot = (x: number) => 100 + (4 + x * 0.09);
+  s += `<path d="M20 ${f(top(0))} L440 ${f(top(420))} L440 ${f(bot(420))} L20 ${f(bot(0))}Z" fill="${C.model}55" stroke="${C.modelDark}"/>`;
+  // Linia środkowa (cienka ściana) aż do miejsca, gdzie mieści się obwód.
+  for (let x = 20; x < 230; x += 10) {
+    const w = (bot(x - 20) - top(x - 20)) * 0.95;
+    s += line(x, 100, x + 10, 100, C.outer, `stroke-width="${f(w)}"`);
+  }
+  // Obwód i szczelina w środku.
+  s += `<path d="M440 ${f(top(420) + 7)} L230 ${f(top(210) + 7)} L230 ${f(bot(210) - 7)} L440 ${f(bot(420) - 7)}" fill="none" stroke="${C.outer}" stroke-width="13"/>`;
+  for (let x = 240; x < 440; x += 10) {
+    const w = Math.max(bot(x - 20) - top(x - 20) - 28, 0) * 0.9;
+    s += line(x, 100, x + 10, 100, "#ffffff", `stroke-width="${f(w)}"`);
+  }
+  s += text(120, 40, "cienka ściana: linia środkowa,", { size: 11, color: C.outer });
+  s += text(120, 54, "szerokość = grubość fragmentu", { size: 11, color: C.outer });
+  s += text(370, 170, "szczelina między obwodami", { size: 11 });
+  s += text(370, 184, "wypełniona linią o jej szerokości", { size: 11 });
+  return svg(460, 200, s);
+}
+
 /** Etykiety obiektów i KAMP. */
 function kamp(): string {
   let s = rect(20, 20, 300, 200, C.bed, 'rx="8"');
@@ -485,6 +510,7 @@ export const IMAGES: Record<string, { svg: () => string; caption: string }> = {
   ironing: { svg: ironing, caption: "Prasowanie górnej powierzchni" },
   vase: { svg: vase, caption: "Tryb wazy (spirala)" },
   adaptive: { svg: adaptive, caption: "Zmienna wysokość warstw" },
+  thin: { svg: thin, caption: "Cienkie ściany i wypełnianie szczelin" },
 };
 
 /** Ilustracja wyświetlana przy opisie ustawienia. */
@@ -524,6 +550,8 @@ export const SETTING_IMAGE: Record<string, string> = {
   ironing_speed: "ironing",
   spiral_mode: "vase",
   adaptive_layer_height: "adaptive",
+  detect_thin_wall: "thin",
+  gap_fill: "thin",
   adaptive_layer_quality: "adaptive",
   bridge_flow: "bridge",
   overhang_fan_speed: "bridge",

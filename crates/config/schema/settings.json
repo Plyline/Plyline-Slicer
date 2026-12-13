@@ -92,6 +92,8 @@
     {"key": "wall_sequence", "owner": "process", "type": "enum", "values": ["inner_outer", "outer_inner", "inner_outer_inner"], "default": "inner_outer", "category": "process.walls", "level": "advanced", "label": {"en": "Wall order", "pl": "Kolejność ścian"}},
     {"key": "top_shell_layers", "owner": "process", "type": "int", "min": 0, "max": 1000, "default": 5, "category": "process.walls", "level": "simple", "label": {"en": "Top shell layers", "pl": "Warstwy górne"}},
     {"key": "bottom_shell_layers", "owner": "process", "type": "int", "min": 0, "max": 1000, "default": 3, "category": "process.walls", "level": "simple", "label": {"en": "Bottom shell layers", "pl": "Warstwy dolne"}},
+    {"key": "detect_thin_wall", "owner": "process", "type": "bool", "default": true, "category": "process.walls", "level": "advanced", "label": {"en": "Detect thin walls", "pl": "Cienkie ściany"}},
+    {"key": "gap_fill", "owner": "process", "type": "bool", "default": true, "category": "process.walls", "level": "advanced", "label": {"en": "Gap fill", "pl": "Wypełnianie szczelin"}},
     {"key": "spiral_mode", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Spiral vase", "pl": "Tryb wazy (spirala)"}},
     {"key": "brick_layers", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Horizontal brick layers", "pl": "Warstwy cegiełkowe (przesunięte styki obwodów)"}},
 

@@ -140,6 +140,7 @@ impl S {
             (Role::Brim, f("initial_layer_speed")),
             (Role::OuterWall, f("outer_wall_speed")),
             (Role::InnerWall, f("inner_wall_speed")),
+            (Role::GapFill, f("gap_fill_speed")),
             (Role::SparseInfill, f("sparse_infill_speed")),
             (Role::SolidInfill, f("solid_infill_speed")),
             (Role::TopSolidInfill, f("top_surface_speed")),
@@ -215,9 +216,10 @@ impl S {
         }
     }
 
-    /// Pole przekroju linii [mm²].
+    /// Pole przekroju linii [mm²]: prostokąt z zaokrąglonymi bokami, a dla linii węższych
+    /// niż wysokość warstwy (cienkie ściany, szczeliny) – elipsa (ciągłe przy w = h).
     fn area(w: f64, h: f64) -> f64 {
-        (w - h) * h + PI * h * h / 4.0
+        if w >= h { (w - h) * h + PI * h * h / 4.0 } else { PI * w * h / 4.0 }
     }
 }
 

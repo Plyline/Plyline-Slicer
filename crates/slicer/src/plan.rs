@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Kolejność druku w warstwie i wybór szwu.
 
+use crate::medial::{self, VarLine};
 use crate::params::Seam;
 use crate::toolpath::{ExtrusionPath, Role};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, scaled};
@@ -14,6 +15,8 @@ pub struct IslandPlan {
     pub ordered_lines: Vec<LineGroup>,
     /// Linie bez wymaganej kolejności (najbliższy sąsiad).
     pub free_lines: Vec<(Role, f64, Vec<Polyline>)>,
+    /// Linie o zmiennej szerokości (cienkie ściany, szczeliny), drukowane po obwodach.
+    pub var_lines: Vec<(Role, Vec<VarLine>)>,
     /// Punkt odniesienia wyspy (do kolejności wysp).
     pub anchor: Point,
 }
@@ -257,6 +260,31 @@ pub fn order_layer(
                 }
                 push_loop(&mut out, role, width, height, &poly, start);
                 *pos = poly.points[start];
+            }
+        }
+
+        for (role, lines) in island.var_lines {
+            let mut todo = lines;
+            while !todo.is_empty() {
+                let (j, rev) = (0..todo.len())
+                    .map(|j| {
+                        let a = dist2(todo[j].points[0], *pos);
+                        let b = dist2(*todo[j].points.last().unwrap(), *pos);
+                        if b < a { (j, true, b) } else { (j, false, a) }
+                    })
+                    .min_by_key(|t| t.2)
+                    .map(|t| (t.0, t.1))
+                    .unwrap();
+                let mut l = todo.swap_remove(j);
+                if rev {
+                    l.points.reverse();
+                    l.widths.reverse();
+                }
+                *pos = *l.points.last().unwrap();
+                // Odcinki o zbliżonej szerokości jako jedna ścieżka; kolejne stykają się końcami.
+                for (points, width) in medial::width_runs(&l, 0.025) {
+                    out.push(ExtrusionPath { role, points, closed: false, width, height });
+                }
             }
         }
 

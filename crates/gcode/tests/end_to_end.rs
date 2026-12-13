@@ -414,3 +414,52 @@ fn adaptive_layers_follow_slope() {
     let g = gcode::generate(&r, &on, &job());
     assert!(g.text.contains(";HEIGHT:0.25"));
 }
+
+fn prism(points: &[(f64, f64)], height: f64) -> TriangleMesh {
+    let n = points.len() as u32;
+    let mut vertices: Vec<Vec3> = points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    vertices.extend(points.iter().map(|&(x, y)| Vec3::new(x, y, height)));
+    let mut triangles = Vec::new();
+    for i in 1..n - 1 {
+        triangles.push([0, i + 1, i]);
+        triangles.push([n, n + i, n + i + 1]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        triangles.push([i, j, n + j]);
+        triangles.push([i, n + j, n + i]);
+    }
+    TriangleMesh { vertices, triangles }
+}
+
+#[test]
+fn thin_walls_and_gap_fill() {
+    let cfg = config("creality.k1.0.4", &[]);
+    let layer_roles = |mesh: &TriangleMesh, cfg: &ResolvedConfig| {
+        let r = slicer::slice(mesh, cfg).unwrap();
+        let l = &r.layers[r.layers.len() / 2];
+        let len = |role| l.paths.iter().filter(|p| p.role == role).map(|p| p.length_mm()).sum::<f64>();
+        let widths: Vec<f64> = l.paths.iter().map(|p| p.width).collect();
+        (len(slicer::Role::OuterWall), len(slicer::Role::GapFill), widths, r.warnings)
+    };
+    // Ścianka 0.3 mm (węższa niż linia 0.42): jedna linia środkowa na całej długości.
+    let wall = prism(&[(100.0, 100.0), (130.0, 100.0), (130.0, 100.3), (100.0, 100.3)], 5.0);
+    let (outer, _, widths, warnings) = layer_roles(&wall, &cfg);
+    assert!(outer > 28.0 && outer < 31.0, "{outer}");
+    assert!(widths.iter().all(|w| *w < 0.42), "{widths:?}");
+    assert!(warnings.iter().all(|w| !w.contains("pominięto")), "{warnings:?}");
+    // Bez wykrywania cienkich ścian – pominięta.
+    let off = config("creality.k1.0.4", &[("detect_thin_wall", serde_json::json!(false))]);
+    let (outer, _, _, warnings) = layer_roles(&wall, &off);
+    assert_eq!(outer, 0.0);
+    assert!(warnings.iter().any(|w| w.contains("pominięto")));
+    // Klin 0.2 → 1.2 mm: cienka część linią środkową, szersza – obwód i wypełnienie szczeliny.
+    let wedge = prism(&[(100.0, 99.9), (130.0, 99.4), (130.0, 100.6), (100.0, 100.1)], 5.0);
+    let (outer, gap, widths, _) = layer_roles(&wedge, &cfg);
+    assert!(outer > 30.0, "{outer}");
+    assert!(gap > 2.0, "{gap}");
+    let distinct: std::collections::BTreeSet<i64> = widths.iter().map(|w| (w * 100.0).round() as i64).collect();
+    assert!(distinct.len() > 5, "zmienna szerokość: {distinct:?}");
+    let g = gcode::generate(&slicer::slice(&wedge, &cfg).unwrap(), &cfg, &job());
+    assert!(g.text.contains(";TYPE:Gap fill"));
+}

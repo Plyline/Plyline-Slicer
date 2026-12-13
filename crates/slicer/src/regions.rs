@@ -2,6 +2,7 @@
 //! Obwody i podział wnętrza na powierzchnie: rzadkie wypełnienie, pełne,
 //! górne i mosty.
 
+use crate::medial::{self, VarLine};
 use crate::params::{Params, spacing};
 use core_geom::clip::{self, Join};
 use core_geom::{Coord, ExPolygon, Polygon, scaled};
@@ -17,8 +18,13 @@ pub struct IslandWalls {
     pub widths: Vec<f64>,
     /// Obszar wewnątrz ostatniego obwodu (jego wewnętrzna krawędź).
     pub fill_area: Vec<ExPolygon>,
-    /// Czy wyspa była za wąska na obwód zewnętrzny.
+    /// Czy wyspa była za wąska na obwód zewnętrzny (i nie dało się z niej zrobić cienkiej ściany).
     pub too_thin: bool,
+    /// Cienkie ściany: fragmenty węższe niż linia obwodu, drukowane linią środkową
+    /// o zmiennej szerokości.
+    pub thin: Vec<VarLine>,
+    /// Szczeliny między obwodami, wypełniane liniami o zmiennej szerokości.
+    pub gaps: Vec<VarLine>,
 }
 
 /// Powierzchnie do wypełnienia w jednej wyspie.
@@ -37,6 +43,72 @@ fn loops(ex: &[ExPolygon]) -> Vec<Polygon> {
 /// Obwody wyspy. `brick`: warstwa „cegiełkowa” – o jeden obwód mniej, szersze linie,
 /// z wewnętrzną krawędzią w tym samym miejscu, więc styki obwodów wypadają naprzemiennie.
 pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer: bool, brick: bool) -> IslandWalls {
+    let (mut out, levels) = loops_only(island, p, layer_height, first_layer, brick);
+    let outer_w = if first_layer { p.first_layer_width } else { p.outer_wall_width };
+    let inner_w = if first_layer { p.first_layer_width } else { p.inner_wall_width };
+    if p.wall_loops == 0 {
+        return out;
+    }
+    let base = std::slice::from_ref(island);
+    // Fragmenty, w których nie mieści się zewnętrzny obwód.
+    let thin_region = if p.thin_walls {
+        let opened =
+            clip::offset(&clip::offset(base, -scaled(outer_w / 2.0), Join::Miter), scaled(outer_w / 2.0), Join::Miter);
+        let d = clip::difference(base, &opened);
+        clip::opening(&d, scaled(0.01))
+    } else {
+        Vec::new()
+    };
+    if !thin_region.is_empty() {
+        let min_feature = 0.3 * outer_w;
+        let min_bead = 0.8 * outer_w;
+        for l in medial::centerlines(&thin_region, 0.04) {
+            for part in medial::split_by_width(&medial::decimate(&l, 0.05), min_feature, outer_w) {
+                if part.length_mm() < outer_w {
+                    continue;
+                }
+                let widths = part.widths.iter().map(|w| w.max(min_bead)).collect();
+                out.thin.push(VarLine { points: part.points, widths });
+            }
+        }
+    }
+    if out.too_thin && !out.thin.is_empty() {
+        out.too_thin = false;
+    }
+    // Szczeliny: to, czego nie pokrywają obwody, cienkie ściany ani wnętrze.
+    if p.gap_fill && !levels.is_empty() {
+        // Wnętrze pokrywa wypełnienie tylko tam, gdzie mieści się jego linia.
+        let infill_s = spacing(p.infill_width, layer_height);
+        let mut covered: Vec<ExPolygon> = clip::opening(&out.fill_area, scaled(infill_s / 2.0));
+        for (lv, w) in &levels {
+            covered.extend(clip::difference(
+                &clip::offset(lv, scaled(w / 2.0), Join::Miter),
+                &clip::offset(lv, -scaled(w / 2.0), Join::Miter),
+            ));
+        }
+        covered.extend(thin_region.iter().cloned());
+        let min_gap = 0.25 * inner_w;
+        let gaps = clip::opening(&clip::difference(base, &clip::union(&covered)), scaled(min_gap / 2.0));
+        for l in medial::centerlines(&gaps, 0.04) {
+            for part in medial::split_by_width(&medial::decimate(&l, 0.05), min_gap, 2.0 * inner_w) {
+                if part.length_mm() >= 2.0 * inner_w {
+                    out.gaps.push(part);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Pętle obwodów i obszar wnętrza; zwraca też poziomy obwodów (obszar, szerokość) do szczelin.
+fn loops_only(
+    island: &ExPolygon,
+    p: &Params,
+    layer_height: f64,
+    first_layer: bool,
+    brick: bool,
+) -> (IslandWalls, Vec<(Vec<ExPolygon>, f64)>) {
+    let mut levels: Vec<(Vec<ExPolygon>, f64)> = Vec::new();
     let (outer_w, inner_w) =
         if first_layer { (p.first_layer_width, p.first_layer_width) } else { (p.outer_wall_width, p.inner_wall_width) };
     let outer_s = spacing(outer_w, layer_height);
@@ -46,7 +118,7 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
 
     if p.wall_loops == 0 {
         out.fill_area = base.to_vec();
-        return out;
+        return (out, levels);
     }
     let n = p.wall_loops;
     if brick && n >= 2 && !first_layer {
@@ -60,9 +132,11 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         let mut cur = clip::offset(base, -scaled(w / 2.0), Join::Miter);
         let mut walls = Vec::new();
         let mut widths = Vec::new();
+        let mut lv = Vec::new();
         if !cur.is_empty() {
             walls.push(loops(&cur));
             widths.push(w);
+            lv.push((cur.clone(), w));
             for _ in 1..m {
                 let next = clip::offset(&cur, -scaled(s), Join::Miter);
                 if next.is_empty() {
@@ -71,23 +145,25 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
                 cur = next;
                 walls.push(loops(&cur));
                 widths.push(w);
+                lv.push((cur.clone(), w));
             }
             // Wąskie fragmenty, w których szerokie obwody się nie mieszczą, dostają zwykłe.
             if walls.len() == m {
                 out.walls = walls;
                 out.widths = widths;
                 out.fill_area = clip::offset(&cur, -scaled(s / 2.0), Join::Miter);
-                return out;
+                return (out, lv);
             }
         }
     }
     let mut cur = clip::offset(base, -scaled(outer_w / 2.0), Join::Miter);
     if cur.is_empty() {
         out.too_thin = true;
-        return out;
+        return (out, levels);
     }
     out.walls.push(loops(&cur));
     out.widths.push(outer_w);
+    levels.push((cur.clone(), outer_w));
     let mut last_s = outer_s;
     for k in 1..n {
         let step = if k == 1 { outer_s / 2.0 + inner_s / 2.0 } else { inner_s };
@@ -98,10 +174,11 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         cur = next;
         out.walls.push(loops(&cur));
         out.widths.push(inner_w);
+        levels.push((cur.clone(), inner_w));
         last_s = inner_s;
     }
     out.fill_area = clip::offset(&cur, -scaled(last_s / 2.0), Join::Miter);
-    out
+    (out, levels)
 }
 
 fn intersect_all(base: Vec<ExPolygon>, others: &[&Vec<ExPolygon>]) -> Vec<ExPolygon> {
@@ -229,6 +306,8 @@ pub(crate) mod tests {
             brick_layers: false,
             spiral: false,
             adaptive: None,
+            thin_walls: true,
+            gap_fill: true,
             ironing: None,
             unsupported: vec![],
         }

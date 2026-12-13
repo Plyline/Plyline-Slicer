@@ -104,6 +104,10 @@ pub struct Params {
     pub brick_layers: bool,
     /// Tryb wazy: nad warstwami dolnymi tylko jeden obwód zewnętrzny drukowany spiralnie.
     pub spiral: bool,
+    /// Cienkie ściany linią środkową o zmiennej szerokości.
+    pub thin_walls: bool,
+    /// Wypełnianie szczelin między obwodami.
+    pub gap_fill: bool,
     /// Zmienna wysokość warstw (dla całej płyty, z ustawień globalnych).
     pub adaptive: Option<crate::adaptive::AdaptiveParams>,
     pub ironing: Option<IroningParams>,
@@ -265,6 +269,8 @@ impl Params {
             support,
             brick_layers: flag(cfg, "brick_layers"),
             spiral: flag(cfg, "spiral_mode"),
+            thin_walls: flag(cfg, "detect_thin_wall"),
+            gap_fill: flag(cfg, "gap_fill"),
             adaptive: flag(cfg, "adaptive_layer_height").then(|| crate::adaptive::AdaptiveParams {
                 quality: num(cfg, "adaptive_layer_quality") / 100.0,
                 min_height: num(cfg, "min_layer_height"),

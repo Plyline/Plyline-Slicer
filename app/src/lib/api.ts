@@ -129,6 +129,7 @@ export type Role =
   | "brim"
   | "outer_wall"
   | "inner_wall"
+  | "gap_fill"
   | "sparse_infill"
   | "solid_infill"
   | "top_solid_infill"
@@ -185,6 +186,7 @@ export interface PlacedObject {
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   outer_wall: { label: "Obwód zewnętrzny", color: "#f0a04b" },
   inner_wall: { label: "Obwód wewnętrzny", color: "#e6dc5a" },
+  gap_fill: { label: "Wypełnienie szczelin", color: "#ffffff" },
   sparse_infill: { label: "Wypełnienie", color: "#c85050" },
   solid_infill: { label: "Wypełnienie pełne", color: "#a05adc" },
   top_solid_infill: { label: "Powierzchnia górna", color: "#f050a0" },

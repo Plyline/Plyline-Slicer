@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+spade = "2"
 core-geom.workspace = true
 mesh.workspace = true
 config.workspace = true

@@ -7,6 +7,7 @@
 pub mod adaptive;
 pub mod infill;
 pub mod lightning;
+pub mod medial;
 pub mod params;
 pub mod plan;
 pub mod regions;
@@ -192,6 +193,12 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
         plan.loops.push((role, walls.widths[d], walls.walls[d].clone()));
+    }
+    if !walls.thin.is_empty() {
+        plan.var_lines.push((Role::OuterWall, walls.thin.clone()));
+    }
+    if !walls.gaps.is_empty() {
+        plan.var_lines.push((Role::GapFill, walls.gaps.clone()));
     }
 
     let base_angle = p.infill_angle.to_radians();
@@ -608,7 +615,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         group_plans.push(plans);
     }
     if thin > 0 {
-        warnings.push(format!("pominięto {thin} fragmentów węższych niż linia zewnętrznego obwodu"));
+        warnings.push(format!("pominięto {thin} fragmentów zbyt wąskich do wydrukowania"));
     }
 
     let supports = support::generate(&slices, &specs, &p);
