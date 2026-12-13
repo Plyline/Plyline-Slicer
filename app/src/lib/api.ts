@@ -74,6 +74,67 @@ export interface ResolvedConfig {
 
 export type Changes = Record<string, unknown>;
 
+export interface ModelInfo {
+  name: string;
+  positions: number[];
+  size: [number, number, number];
+  triangles: number;
+  volume_cm3: number;
+  warnings: string[];
+}
+
+export type Role =
+  | "skirt"
+  | "brim"
+  | "outer_wall"
+  | "inner_wall"
+  | "sparse_infill"
+  | "solid_infill"
+  | "top_solid_infill"
+  | "bridge_infill";
+
+export interface PreviewLayer {
+  z: number;
+  height: number;
+  time_s: number;
+  paths: { role: Role; points: number[] }[];
+}
+
+export interface PrintStats {
+  time_s: number;
+  filament_mm: number;
+  filament_cm3: number;
+  filament_g: number;
+  cost: number;
+  layers: number;
+}
+
+export interface SliceSummary {
+  stats: PrintStats;
+  warnings: string[];
+  layers: PreviewLayer[];
+  center: [number, number];
+}
+
+export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
+  outer_wall: { label: "Obwód zewnętrzny", color: "#f0a04b" },
+  inner_wall: { label: "Obwód wewnętrzny", color: "#e6dc5a" },
+  sparse_infill: { label: "Wypełnienie", color: "#c85050" },
+  solid_infill: { label: "Wypełnienie pełne", color: "#a05adc" },
+  top_solid_infill: { label: "Powierzchnia górna", color: "#f050a0" },
+  bridge_infill: { label: "Most", color: "#50a0f0" },
+  skirt: { label: "Skirt", color: "#5ac878" },
+  brim: { label: "Brim", color: "#3ca064" },
+};
+
+export function formatTime(s: number): string {
+  const t = Math.round(s);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = t % 60;
+  return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
+}
+
 export const api = {
   schema: () => invoke<SettingDef[]>("get_schema"),
   presets: () => invoke<LibraryInfo>("list_presets"),
@@ -83,6 +144,10 @@ export const api = {
     invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
+  loadModel: (path: string) => invoke<ModelInfo>("load_model", { path }),
+  slice: (printer: string, filaments: string[], process: string | null, changes: Changes) =>
+    invoke<SliceSummary>("slice_model", { printer, filaments, process, changes }),
+  saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
 };
 
 /** Wartość dla pierwszego ekstrudera (lub wartość globalna). */

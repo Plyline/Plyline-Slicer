@@ -4,13 +4,26 @@
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
+  import type { PreviewLayer, Role } from "./api";
+  import { ROLE_INFO } from "./api";
+
   interface Props {
     shape: string;
     sizeX: number;
     sizeY: number;
     height: number;
+    /** Trójkąty modelu (x,y,z), wyśrodkowane w XY wokół 0, dół na z = 0. */
+    model?: number[] | null;
+    /** Gdzie postawić środek modelu na stole. */
+    modelCenter: [number, number];
+    /** Ścieżki po cięciu; gdy są, zamiast modelu pokazujemy podgląd warstw. */
+    preview?: PreviewLayer[] | null;
+    /** Ostatnia widoczna warstwa podglądu (indeks). */
+    layer: number;
+    /** Widoczne typy linii. */
+    roles: Record<Role, boolean>;
   }
-  let { shape, sizeX, sizeY, height }: Props = $props();
+  let { shape, sizeX, sizeY, height, model = null, modelCenter, preview = null, layer, roles }: Props = $props();
 
   let host: HTMLDivElement;
   let renderer: THREE.WebGLRenderer | undefined;
@@ -18,6 +31,92 @@
   let camera: THREE.PerspectiveCamera | undefined;
   let controls: OrbitControls | undefined;
   let bedGroup: THREE.Group | undefined;
+  let modelMesh: THREE.Mesh | undefined;
+  let previewLines: THREE.LineSegments | undefined;
+  let topLines: THREE.LineSegments | undefined;
+  /** Liczba wierzchołków podglądu do końca warstwy k (dla setDrawRange). */
+  let layerEnds: number[] = [];
+  let layerStarts: number[] = [];
+
+  function disposeObject(o: THREE.Object3D) {
+    o.traverse((c) => {
+      const m = c as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    });
+  }
+
+  function buildModel() {
+    if (!scene) return;
+    if (modelMesh) {
+      scene.remove(modelMesh);
+      disposeObject(modelMesh);
+      modelMesh = undefined;
+    }
+    if (!model || model.length === 0) return;
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(model, 3));
+    geom.computeVertexNormals();
+    modelMesh = new THREE.Mesh(
+      geom,
+      new THREE.MeshStandardMaterial({ color: css("--accent"), roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }),
+    );
+    modelMesh.position.set(modelCenter[0], modelCenter[1], 0);
+    scene.add(modelMesh);
+  }
+
+  function buildPreview() {
+    if (!scene) return;
+    for (const o of [previewLines, topLines]) {
+      if (o) {
+        scene.remove(o);
+        disposeObject(o);
+      }
+    }
+    previewLines = topLines = undefined;
+    layerEnds = [];
+    layerStarts = [];
+    if (!preview || preview.length === 0) return;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const c = new THREE.Color();
+    for (const l of preview) {
+      layerStarts.push(pos.length / 3);
+      const z = l.z - l.height / 2;
+      for (const p of l.paths) {
+        if (!roles[p.role]) continue;
+        c.set(ROLE_INFO[p.role].color);
+        const pts = p.points;
+        for (let i = 0; i + 3 < pts.length; i += 2) {
+          pos.push(pts[i], pts[i + 1], z, pts[i + 2], pts[i + 3], z);
+          col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+        }
+      }
+      layerEnds.push(pos.length / 3);
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    // Niższe warstwy przyciemnione, bieżąca (topLines) w pełnych kolorach.
+    previewLines = new THREE.LineSegments(
+      geom,
+      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }),
+    );
+    // Druga geometria na tych samych buforach – własny zakres rysowania bez kopiowania danych.
+    const top = new THREE.BufferGeometry();
+    top.setAttribute("position", geom.getAttribute("position"));
+    top.setAttribute("color", geom.getAttribute("color"));
+    topLines = new THREE.LineSegments(top, new THREE.LineBasicMaterial({ vertexColors: true }));
+    scene.add(previewLines, topLines);
+    applyLayer();
+  }
+
+  function applyLayer() {
+    if (!previewLines || !topLines || layerEnds.length === 0) return;
+    const k = Math.max(0, Math.min(layer, layerEnds.length - 1));
+    previewLines.geometry.setDrawRange(0, layerStarts[k]);
+    topLines.geometry.setDrawRange(layerStarts[k], layerEnds[k] - layerStarts[k]);
+  }
 
   function css(name: string): string {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
@@ -147,6 +246,24 @@
     // Odczyt zależności, żeby efekt reagował na zmianę wymiarów.
     void [shape, sizeX, sizeY, height];
     buildBed();
+  });
+
+  $effect(() => {
+    void [model, modelCenter[0], modelCenter[1]];
+    buildModel();
+    if (modelMesh) modelMesh.visible = !preview;
+  });
+
+  $effect(() => {
+    void [preview, roles.outer_wall, roles.inner_wall, roles.sparse_infill, roles.solid_infill,
+      roles.top_solid_infill, roles.bridge_infill, roles.skirt, roles.brim];
+    buildPreview();
+    if (modelMesh) modelMesh.visible = !preview;
+  });
+
+  $effect(() => {
+    void layer;
+    applyLayer();
   });
 </script>
 
