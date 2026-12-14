@@ -369,7 +369,7 @@
   const projectName = $derived(projectPath ? projectPath.split(/[\\/]/).pop()! : "");
 
   $effect(() => {
-    const title = `${projectName || "Slicer"}${dirty ? " •" : ""}${projectName ? " – Slicer" : ""}`;
+    const title = `${projectName || "Plyline Slicer"}${dirty ? " •" : ""}${projectName ? " – Plyline Slicer" : ""}`;
     getCurrentWindow().setTitle(title).catch(() => {});
   });
 
@@ -780,7 +780,7 @@
 <div class="app">
   <UpdateBanner />
   <header>
-    <div class="brand">Slicer</div>
+    <div class="brand">Plyline</div>
     <nav class="tabs">
       <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>{t("Prepare")}</button>
       <button class:active={tab === "preview"} onclick={showPreview}>{t("Preview")}</button>

@@ -284,7 +284,7 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
     use std::io::Write as _;
     let mut model = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
-         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Application\">Slicer</metadata>\n<resources>\n",
+         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Application\">Plyline Slicer</metadata>\n<resources>\n",
     );
     for (i, it) in items.iter().enumerate() {
         let _ = writeln!(
