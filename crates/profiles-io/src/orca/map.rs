@@ -121,6 +121,15 @@ const PERCENT_SPEEDS: &[(&str, &str)] = &[
     ("top_surface_speed", "solid_infill_speed"),
     ("support_interface_speed", "support_speed"),
     ("initial_layer_speed", "inner_wall_speed"),
+    // Orca: prędkości nawisów jako procent prędkości zewnętrznej ściany.
+    ("overhang_1_4_speed", "outer_wall_speed"),
+    ("overhang_2_4_speed", "outer_wall_speed"),
+    ("overhang_3_4_speed", "outer_wall_speed"),
+    ("overhang_4_4_speed", "outer_wall_speed"),
+    // Orca: wysokość początku szwu szalowego jako procent wysokości warstwy.
+    ("seam_slope_start_height", "layer_height"),
+    // Orca: próg jednej ściany na górze jako procent szerokości linii ściany wewnętrznej.
+    ("min_width_top_surface", "inner_wall_line_width"),
 ];
 
 fn enum_value(key: &str, v: &str) -> Option<&'static str> {
@@ -151,6 +160,8 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("ironing_type", "top") => "top",
         ("ironing_type", "topmost") => "topmost",
         ("ironing_type", "solid") => "all",
+        ("seam_slope_type", "none" | "external" | "all") => return enum_value_same(v),
+        ("fuzzy_skin", "none" | "external" | "all" | "allwalls") => return enum_value_same(v),
         ("support_type", t) if t.starts_with("normal") => "normal",
         ("support_type", "grid" | "snug") => "normal",
         ("support_type", "organic") => "tree",
@@ -173,6 +184,11 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("kinematics", "delta") => "delta",
         _ => return None,
     })
+}
+
+/// Wartości wyliczeń o tych samych nazwach w Orca i u nas.
+fn enum_value_same(v: &str) -> Option<&'static str> {
+    ["none", "external", "all", "allwalls"].into_iter().find(|x| *x == v)
 }
 
 static PLACEHOLDER: LazyLock<Regex> =
@@ -479,5 +495,46 @@ mod tests {
         assert_eq!(enum_value("sparse_infill_pattern", "3dhoneycomb"), Some("honeycomb"));
         assert_eq!(enum_value("brim_type", "no_brim"), Some("none"));
         assert_eq!(enum_value("support_type", "tree(manual)"), Some("tree"));
+        assert_eq!(enum_value("fuzzy_skin", "allwalls"), Some("allwalls"));
+        assert_eq!(enum_value("seam_slope_type", "external"), Some("external"));
+    }
+
+    #[test]
+    fn wall_features_import() {
+        let flat: IndexMap<String, Value> = [
+            ("layer_height", "0.2"),
+            ("outer_wall_speed", "200"),
+            ("inner_wall_line_width", "0.45"),
+            ("seam_slope_type", "external"),
+            ("seam_slope_start_height", "50%"),
+            ("seam_slope_min_length", "15"),
+            ("overhang_2_4_speed", "50%"),
+            ("overhang_4_4_speed", "10"),
+            ("enable_overhang_speed", "1"),
+            ("only_one_wall_top", "1"),
+            ("min_width_top_surface", "300%"),
+            ("fuzzy_skin", "allwalls"),
+            ("fuzzy_skin_point_distance", "0.6"),
+            ("make_overhang_printable", "1"),
+            ("overhang_reverse_threshold", "40%"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect();
+        let mut report = ImportReport::default();
+        let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
+        let get = |k: &str| f.settings.get(k).cloned().unwrap_or(Value::Null);
+        assert_eq!(get("seam_slope_type"), json!("external"));
+        assert_eq!(get("seam_slope_start_height"), json!(0.1));
+        assert_eq!(get("seam_slope_min_length"), json!(15.0));
+        assert_eq!(get("overhang_2_4_speed"), json!(100.0));
+        assert_eq!(get("overhang_4_4_speed"), json!(10.0));
+        assert_eq!(get("only_one_wall_top"), json!(true));
+        assert_eq!(get("min_width_top_surface"), json!(1.4));
+        assert_eq!(get("fuzzy_skin"), json!("allwalls"));
+        assert_eq!(get("make_overhang_printable"), json!(true));
+        assert_eq!(get("overhang_reverse_threshold"), json!(40.0));
     }
 }

@@ -5,7 +5,7 @@
 use crate::medial::{self, VarLine};
 use crate::params::{Params, spacing};
 use core_geom::clip::{self, Join};
-use core_geom::{Coord, ExPolygon, Polygon, scaled};
+use core_geom::{Coord, ExPolygon, Polygon, Polyline, scaled};
 use rayon::prelude::*;
 
 /// Wyspa po wygenerowaniu obwodów.
@@ -25,6 +25,9 @@ pub struct IslandWalls {
     pub thin: Vec<VarLine>,
     /// Szczeliny między obwodami, wypełniane liniami o zmiennej szerokości.
     pub gaps: Vec<VarLine>,
+    /// Dodatkowe obwody nad nawisem (`extra_perimeters_on_overhangs`), w kolejności druku –
+    /// od krawędzi podparcia na zewnątrz.
+    pub overhang_lines: Vec<Polyline>,
 }
 
 /// Powierzchnie do wypełnienia w jednej wyspie.
@@ -43,7 +46,20 @@ fn loops(ex: &[ExPolygon]) -> Vec<Polygon> {
 /// Obwody wyspy. `brick`: warstwa „cegiełkowa” – o jeden obwód mniej, szersze linie,
 /// z wewnętrzną krawędzią w tym samym miejscu, więc styki obwodów wypadają naprzemiennie.
 pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer: bool, brick: bool) -> IslandWalls {
-    let (mut out, levels) = loops_only(island, p, layer_height, first_layer, brick);
+    make_walls_with(island, p, layer_height, first_layer, brick, None)
+}
+
+/// Jak [`make_walls`]; `upper` – kontury warstwy powyżej (dla `only_one_wall_top`:
+/// na odsłoniętej górnej powierzchni tylko obwód zewnętrzny).
+pub fn make_walls_with(
+    island: &ExPolygon,
+    p: &Params,
+    layer_height: f64,
+    first_layer: bool,
+    brick: bool,
+    upper: Option<&[ExPolygon]>,
+) -> IslandWalls {
+    let (mut out, levels) = loops_only(island, p, layer_height, first_layer, brick, upper);
     let outer_w = if first_layer { p.first_layer_width } else { p.outer_wall_width };
     let inner_w = if first_layer { p.first_layer_width } else { p.inner_wall_width };
     if p.wall_loops == 0 {
@@ -111,6 +127,7 @@ fn loops_only(
     layer_height: f64,
     first_layer: bool,
     brick: bool,
+    upper: Option<&[ExPolygon]>,
 ) -> (IslandWalls, Vec<(Vec<ExPolygon>, f64)>) {
     let mut levels: Vec<(Vec<ExPolygon>, f64)> = Vec::new();
     let (outer_w, inner_w) =
@@ -168,6 +185,13 @@ fn loops_only(
     out.walls.push(loops(&cur));
     out.widths.push(outer_w);
     levels.push((cur.clone(), outer_w));
+    if let (Some(min_w), Some(upper)) = (p.walls_ext.one_wall_top, upper)
+        && n >= 2
+        && !first_layer
+        && one_wall_top(&mut out, &mut levels, &cur, upper, min_w, outer_s, inner_w, inner_s, n)
+    {
+        return (out, levels);
+    }
     let mut last_s = outer_s;
     for k in 1..n {
         let step = if k == 1 { outer_s / 2.0 + inner_s / 2.0 } else { inner_s };
@@ -183,6 +207,49 @@ fn loops_only(
     }
     out.fill_area = clip::offset(&cur, -scaled(last_s / 2.0), Join::Miter);
     (out, levels)
+}
+
+/// Jedna ściana na górnej powierzchni (Orca `only_one_wall_top`): część wnętrza obwodu
+/// zewnętrznego, której nie przykrywa warstwa powyżej (szersza niż `min_w`), nie dostaje
+/// obwodów wewnętrznych – od razu wypełnienie górne. Obwody wewnętrzne obiegają resztę.
+/// Zwraca `false`, gdy nie ma takiej powierzchni (zwykłe obwody).
+#[allow(clippy::too_many_arguments)]
+fn one_wall_top(
+    out: &mut IslandWalls,
+    levels: &mut Vec<(Vec<ExPolygon>, f64)>,
+    outer: &[ExPolygon],
+    upper: &[ExPolygon],
+    min_w: f64,
+    outer_s: f64,
+    inner_w: f64,
+    inner_s: f64,
+    n: usize,
+) -> bool {
+    let inner_edge = clip::offset(outer, -scaled(outer_s / 2.0), Join::Miter);
+    let top = clip::opening(&clip::difference(&inner_edge, upper), scaled(min_w / 2.0));
+    if top.is_empty() {
+        return false;
+    }
+    let rest = clip::difference(&inner_edge, &top);
+    let mut fill = top;
+    let mut cur = clip::offset(&rest, -scaled(inner_s / 2.0), Join::Miter);
+    let mut last = None;
+    for _ in 1..n {
+        if cur.is_empty() {
+            break;
+        }
+        out.walls.push(loops(&cur));
+        out.widths.push(inner_w);
+        levels.push((cur.clone(), inner_w));
+        let next = clip::offset(&cur, -scaled(inner_s), Join::Miter);
+        last = Some(std::mem::replace(&mut cur, next));
+    }
+    match last {
+        Some(l) => fill.extend(clip::offset(&l, -scaled(inner_s / 2.0), Join::Miter)),
+        None => fill.extend(rest),
+    }
+    out.fill_area = clip::union(&fill);
+    true
 }
 
 fn intersect_all(base: Vec<ExPolygon>, others: &[&Vec<ExPolygon>]) -> Vec<ExPolygon> {
@@ -323,6 +390,7 @@ pub(crate) mod tests {
             extruders: 1,
             tools: Default::default(),
             tower: None,
+            walls_ext: Default::default(),
             unsupported: vec![],
         }
     }
@@ -401,6 +469,46 @@ pub(crate) mod tests {
         assert!((outer.area_mm2() - (20.0 - 0.45f64).powi(2)).abs() < 1e-6);
         assert!(!w.fill_area.is_empty());
         assert!(clip::area_mm2(&w.fill_area) < outer.area_mm2());
+    }
+
+    #[test]
+    fn one_wall_on_exposed_top() {
+        let p = Params { wall_loops: 3, ..params() };
+        let one = Params { walls_ext: WallFeatures { one_wall_top: Some(1.35), ..Default::default() }, ..p.clone() };
+        // Nic powyżej: cała powierzchnia górna – tylko obwód zewnętrzny.
+        let top = make_walls_with(&square(20.0), &one, 0.2, false, false, Some(&[]));
+        assert_eq!(top.walls.len(), 1);
+        let normal = make_walls(&square(20.0), &p, 0.2, false, false);
+        assert!(clip::area_mm2(&top.fill_area) > clip::area_mm2(&normal.fill_area) + 5.0);
+        // Warstwa w pełni przykryta – bez zmian.
+        let covered = make_walls_with(&square(20.0), &one, 0.2, false, false, Some(&[square(20.0)]));
+        assert_eq!(covered.walls.len(), 3);
+        // Przykryta lewa połowa: obwody wewnętrzne tylko wokół niej.
+        let half = ExPolygon {
+            contour: Polygon::new(vec![
+                Point::from_mm(0.0, 0.0),
+                Point::from_mm(10.0, 0.0),
+                Point::from_mm(10.0, 20.0),
+                Point::from_mm(0.0, 20.0),
+            ]),
+            holes: vec![],
+        };
+        let part = make_walls_with(&square(20.0), &one, 0.2, false, false, Some(&[half]));
+        assert_eq!(part.walls.len(), 3);
+        let max_x = part.walls[1].iter().flat_map(|l| &l.points).map(|q| q.x).max().unwrap();
+        assert!(core_geom::unscaled(max_x) < 10.5, "{}", core_geom::unscaled(max_x));
+        // Wąski odsłonięty pasek (< min_w) nie liczy się jako górna powierzchnia.
+        let almost = ExPolygon {
+            contour: Polygon::new(vec![
+                Point::from_mm(0.0, 0.0),
+                Point::from_mm(19.0, 0.0),
+                Point::from_mm(19.0, 20.0),
+                Point::from_mm(0.0, 20.0),
+            ]),
+            holes: vec![],
+        };
+        let strip = make_walls_with(&square(20.0), &one, 0.2, false, false, Some(&[almost]));
+        assert_eq!(strip.walls.len(), 3);
     }
 
     #[test]

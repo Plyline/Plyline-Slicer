@@ -6,12 +6,15 @@
 
 pub mod adaptive;
 pub mod calib;
+pub mod fuzzy;
 pub mod infill;
 pub mod lightning;
 pub mod medial;
+pub mod overhang;
 pub mod params;
 pub mod plan;
 pub mod regions;
+pub mod scarf;
 pub mod slice;
 pub mod support;
 pub mod toolpath;
@@ -206,7 +209,11 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     };
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
-        plan.loops.push((role, walls.widths[d], walls.walls[d].clone()));
+        plan.loops.push((role, walls.widths[d], fuzzy_walls(&walls.walls[d], d, p, ctx.li, plan.anchor)));
+    }
+    if !walls.overhang_lines.is_empty() {
+        let w = walls.widths.get(1).copied().unwrap_or(p.inner_wall_width);
+        plan.chains.push((Role::InnerWall, w, walls.overhang_lines.clone()));
     }
     if (p.travel.reduce_retraction || p.travel.avoid_walls) && !walls.walls.is_empty() {
         plan.travel = travel::TravelArea::new(&walls.island, walls.widths[0]);
@@ -387,6 +394,27 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
     }
     plan
+}
+
+/// Fuzzy skin pętli obwodu o głębokości `depth` (0 = zewnętrzny); bez zmian na pierwszej warstwie.
+fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, li: usize, anchor: Point) -> Vec<Polygon> {
+    use params::FuzzyKind;
+    let Some(f) = p.walls_ext.fuzzy.filter(|_| li > 0) else {
+        return loops.to_vec();
+    };
+    let island_seed = (anchor.x as u64).wrapping_mul(31) ^ (anchor.y as u64);
+    loops
+        .iter()
+        .enumerate()
+        .map(|(k, poly)| {
+            let on = match f.kind {
+                FuzzyKind::External => depth == 0 && poly.is_ccw(),
+                FuzzyKind::All => depth == 0,
+                FuzzyKind::AllWalls => true,
+            };
+            if on { fuzzy::fuzz(poly, &f, fuzzy::seed(li, depth * 1000 + k) ^ island_seed) } else { poly.clone() }
+        })
+        .collect()
 }
 
 /// Zakres wysokości obiektu z innymi ustawieniami (od `from_z` do `to_z` nad stołem, mm).
@@ -625,6 +653,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             if gp.roof_raise > 1e-6 {
                 raise_roofs(&mut s, &specs, gp.roof_raise, gp.outer_wall_width);
             }
+            if let Some((angle, hole)) = gp.walls_ext.printable_overhangs {
+                overhang::make_printable(&mut s, &specs, angle, hole);
+            }
             if p.elephant_foot > 0.0
                 && let Some(first) = s.first_mut()
             {
@@ -702,7 +733,19 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             .map(|(li, (islands, spec))| {
                 let pp = params_at(gi, li);
                 let brick = pp.brick_layers && li % 2 == 1;
-                islands.iter().map(|i| regions::make_walls(i, pp, spec.height, li == 0, brick)).collect()
+                let upper = pp.walls_ext.one_wall_top.map(|_| slices.get(li + 1).map_or(&[][..], |u| u.as_slice()));
+                let extra = pp.walls_ext.extra_perimeters_on_overhangs && li > 0 && li < spiral_from;
+                islands
+                    .iter()
+                    .map(|i| {
+                        let mut w = regions::make_walls_with(i, pp, spec.height, li == 0, brick, upper);
+                        if extra {
+                            let iw = w.widths.get(1).copied().unwrap_or(pp.inner_wall_width);
+                            overhang::extra_perimeters(&mut w, &slices[li - 1], iw, spec.height);
+                        }
+                        w
+                    })
+                    .collect()
             })
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
@@ -896,6 +939,10 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
         if seam.current.is_some() {
             seam.previous = seam.current.take();
+        }
+        // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu.
+        if li > 0 && li < spiral_from {
+            paths = overhang::post_process_walls(paths, &slices[li - 1], li, spec.height, &p);
         }
         // Temperatura, PA i retrakcja z zakresu / obiektu (pierwsza różna od ustawień płyty).
         let mut ov = LayerOverrides::default();

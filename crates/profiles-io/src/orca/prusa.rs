@@ -126,6 +126,9 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
             };
             ("printable_area".into(), Value::Array(pts))
         }
+        // PrusaSlicer „all” = wszystkie obwody (Orca: `allwalls`).
+        "fuzzy_skin" if s(&v) == "all" => ("fuzzy_skin".into(), text("allwalls")),
+        "fuzzy_skin_point_dist" => ("fuzzy_skin_point_distance".into(), v),
         // 0 = jak retrakcja; zostaje nasza wartość.
         "deretract_speed" | "filament_deretract_speed" if s(&v).trim() == "0" => return None,
         _ => {
@@ -538,6 +541,8 @@ printer_variant = 0.4
         assert_eq!(value(r"G28\nG1 X0,Y0"), serde_json::json!("G28\nG1 X0,Y0"));
         assert_eq!(translate("perimeters", value("3")).unwrap().0, "wall_loops");
         assert!(translate("deretract_speed", value("0")).is_none());
+        assert_eq!(translate("fuzzy_skin", value("all")).unwrap().1, serde_json::json!("allwalls"));
+        assert_eq!(translate("fuzzy_skin_point_dist", value("0.8")).unwrap().0, "fuzzy_skin_point_distance");
     }
 
     #[test]
