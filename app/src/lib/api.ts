@@ -125,7 +125,18 @@ export interface LoadedModel {
   project: ProjectSettings | null;
 }
 
-export type CalibKind = "temperature" | "flow" | "pressure_advance" | "retraction";
+export type CalibKind =
+  | "temperature"
+  | "flow"
+  | "pressure_advance"
+  | "retraction"
+  | "dimensions"
+  | "horizontal_holes"
+  | "elephant_foot"
+  | "wall_flow";
+
+/** Kreatory z pomiarem suwmiarką (wartość liczona z pomiarów). */
+export const WIZARD_KINDS: CalibKind[] = ["dimensions", "horizontal_holes", "elephant_foot", "wall_flow"];
 
 export interface CalibStep {
   value: number;
@@ -134,6 +145,7 @@ export interface CalibStep {
 }
 
 export interface CalibModel {
+  kind: CalibKind;
   objects: LoadedObject[];
   /** Kalibrowane ustawienie. */
   key: string;

@@ -15,11 +15,12 @@
   import DevicePanel from "$lib/DevicePanel.svelte";
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
+  import MeasureDialog from "$lib/MeasureDialog.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
-  import { api, at, first, formatTime, ROLE_INFO } from "$lib/api";
+  import { api, at, first, formatTime, ROLE_INFO, WIZARD_KINDS } from "$lib/api";
   import type {
     Changes,
     LibraryInfo,
@@ -30,6 +31,7 @@
     ExtraFilament,
     ResolvedConfig,
     CalibModel,
+    CalibKind,
     CalibStep,
     Role,
     SettingDef,
@@ -113,7 +115,8 @@
   let orcaOpen = $state(false);
   // ---------- kalibracje ----------
   let calibOpen = $state(false);
-  let calib = $state<{ title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
+  let calib = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
+  let measureOpen = $state(false);
   let calibValue = $state("");
   let calibHelp = $state(true);
   /** Preset drukarki, którym pocięto aktualny G-code. */
@@ -279,7 +282,7 @@
     selected = added.map((o) => o.id);
     sliced = null;
     tab = "prepare";
-    calib = { title, key: model.key, steps: model.steps, instructions: model.instructions };
+    calib = { kind: model.kind, title, key: model.key, steps: model.steps, instructions: model.instructions };
     calibValue = "";
     calibHelp = true;
   }
@@ -794,6 +797,9 @@
         <b>Kalibracja: {calib.title}</b>
         <button class="link" onclick={() => (calibHelp = !calibHelp)}>{calibHelp ? "ukryj opis" : "jak ocenić?"}</button>
         <span class="grow"></span>
+        {#if WIZARD_KINDS.includes(calib.kind)}
+          <button class="small" onclick={() => (measureOpen = true)}>Wprowadź pomiary…</button>
+        {:else}
         <label>
           Najlepsza wartość
           <select bind:value={calibValue}>
@@ -802,6 +808,7 @@
           </select>
         </label>
         <button class="small" onclick={applyCalibration} disabled={!calibValue}>Zastosuj</button>
+        {/if}
         <button class="link" onclick={() => (calib = null)} title="Zamknij pasek kalibracji" aria-label="Zamknij">✕</button>
       </div>
       {#if calibHelp}<div class="calib-help">{calib.instructions}</div>{/if}
@@ -1087,6 +1094,20 @@
       printerDialog = null;
       await loadPrinters();
       devicePrinter = entry.id;
+    }}
+  />
+{/if}
+
+{#if measureOpen && calib}
+  <MeasureDialog
+    kind={calib.kind}
+    title={calib.title}
+    current={value}
+    onclose={() => (measureOpen = false)}
+    onapply={(vals) => {
+      changes = { ...changes, ...Object.fromEntries(vals) };
+      measureOpen = false;
+      notice = `Zastosowano: ${vals.map(([k, v]) => `${k} = ${v}`).join(", ")} – zapisz preset filamentu lub procesu, żeby zachować wartości.`;
     }}
   />
 {/if}

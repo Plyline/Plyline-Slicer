@@ -2,7 +2,7 @@
 <!-- Kalibracje: wybór testu i zakresu wartości; model trafia na płytę z gotowymi zakresami wysokości. -->
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
-  import { api } from "./api";
+  import { api, WIZARD_KINDS } from "./api";
   import type { CalibKind, CalibModel } from "./api";
 
   interface Props {
@@ -29,6 +29,41 @@
     perStep: number;
     defaults: () => { start: number; end: number; step: number };
   }
+
+  const WIZARDS: Test[] = [
+    {
+      kind: "dimensions",
+      title: "Wymiary i otwory",
+      unit: "",
+      desc: "Dwa pręty 60 × 12 × 20 mm i płytki z otworami Ø6/10/15. Z pomiarów: skurcz XY i Z, kompensacja konturów i otworów.",
+      perStep: 0,
+      defaults: () => ({ start: 0, end: 0, step: 0 }),
+    },
+    {
+      kind: "horizontal_holes",
+      title: "Otwory poziome",
+      unit: "",
+      desc: "Bloki z otworami Ø6/10/14 równoległymi do stołu. Z szerokości i wysokości otworu: kompensacja opadania stropu.",
+      perStep: 0,
+      defaults: () => ({ start: 0, end: 0, step: 0 }),
+    },
+    {
+      kind: "elephant_foot",
+      title: "Stopa słonia",
+      unit: "",
+      desc: "Kostka 20 × 20 × 10 mm. Z szerokości przy dole i w połowie wysokości: kompensacja pierwszej warstwy.",
+      perStep: 0,
+      defaults: () => ({ start: 0, end: 0, step: 0 }),
+    },
+    {
+      kind: "wall_flow",
+      title: "Przepływ ze ściany",
+      unit: "",
+      desc: "Otwarte pudełko ze ścianą z dwóch obwodów. Z grubości ściany: współczynnik przepływu.",
+      perStep: 0,
+      defaults: () => ({ start: 0, end: 0, step: 0 }),
+    },
+  ];
 
   const TESTS: Test[] = [
     {
@@ -76,7 +111,9 @@
   ];
 
   let kind = $state<CalibKind>("temperature");
-  const test = $derived(TESTS.find((t) => t.kind === kind)!);
+  const ALL = [...TESTS, ...WIZARDS];
+  const test = $derived(ALL.find((t) => t.kind === kind)!);
+  const wizard = $derived(WIZARD_KINDS.includes(kind));
   let start = $state(0);
   let end = $state(0);
   let step = $state(1);
@@ -85,7 +122,7 @@
 
   function pick(k: CalibKind) {
     kind = k;
-    const d = TESTS.find((t) => t.kind === k)!.defaults();
+    const d = ALL.find((t) => t.kind === k)!.defaults();
     start = d.start;
     end = d.end;
     step = d.step;
@@ -120,6 +157,21 @@
         </button>
       {/each}
     </div>
+    <div class="group">Kreatory z pomiarem suwmiarką</div>
+    <div class="tests">
+      {#each WIZARDS as t (t.kind)}
+        <button class="test" class:active={kind === t.kind} onclick={() => pick(t.kind)}>
+          <b>{t.title}</b>
+          <span>{t.desc}</span>
+        </button>
+      {/each}
+    </div>
+    {#if wizard}
+      <div class="sub">
+        Model trafi na płytę. Wydrukuj go przy zwykłych ustawieniach, zmierz suwmiarką i kliknij „Wprowadź pomiary”
+        w pasku kalibracji – kreator policzy nowe wartości i pokaże je przed zastosowaniem.
+      </div>
+    {:else}
     <div class="range">
       <label>Od <input type="number" bind:value={start} step={step} /> {test.unit}</label>
       <label>do <input type="number" bind:value={end} step={step} /> {test.unit}</label>
@@ -136,12 +188,13 @@
       Model trafi na płytę z gotowymi zakresami wysokości (widać je w ustawieniach obiektu). Potnij, wydrukuj,
       a potem wpisz najlepszą wartość w pasku kalibracji – trafi do ustawień filamentu.
     </div>
+    {/if}
     {#if error}<div class="err">{error}</div>{/if}
   </div>
   {#snippet footer()}
     <span class="grow"></span>
     <button class="small" onclick={onclose}>Anuluj</button>
-    <button class="primary small" onclick={create} disabled={busy || count < 2}>Dodaj na płytę</button>
+    <button class="primary small" onclick={create} disabled={busy || (!wizard && count < 2)}>Dodaj na płytę</button>
   {/snippet}
 </PresetDialog>
 
@@ -177,6 +230,11 @@
   .test.active {
     border-color: var(--accent, #6aa9ff);
     background: rgba(106, 169, 255, 0.08);
+  }
+  .group {
+    font-size: 12px;
+    font-weight: 600;
+    margin-top: 4px;
   }
   .range {
     display: flex;

@@ -16,6 +16,14 @@ pub enum CalibKind {
     Flow,
     PressureAdvance,
     Retraction,
+    /// Kreator: wymiary XY/Z i otwory pionowe (skurcz, kompensacja konturów i otworów).
+    Dimensions,
+    /// Kreator: owalność otworów poziomych.
+    HorizontalHoles,
+    /// Kreator: stopa słonia.
+    ElephantFoot,
+    /// Kreator: przepływ z grubości ściany.
+    WallFlow,
 }
 
 impl CalibKind {
@@ -26,7 +34,19 @@ impl CalibKind {
             CalibKind::Flow => "filament_flow_ratio",
             CalibKind::PressureAdvance => "pressure_advance",
             CalibKind::Retraction => "retraction_length",
+            CalibKind::Dimensions => "filament_shrink",
+            CalibKind::HorizontalHoles => "horizontal_hole_compensation",
+            CalibKind::ElephantFoot => "elephant_foot_compensation",
+            CalibKind::WallFlow => "filament_flow_ratio",
         }
+    }
+
+    /// Kreator z pomiarem suwmiarką (wartość liczona z pomiarów, a nie wybierana z wydruku).
+    pub fn is_wizard(self) -> bool {
+        matches!(
+            self,
+            CalibKind::Dimensions | CalibKind::HorizontalHoles | CalibKind::ElephantFoot | CalibKind::WallFlow
+        )
     }
 }
 
@@ -161,6 +181,132 @@ pub fn generate(r: &CalibRequest) -> Result<Calibration, String> {
         CalibKind::Flow => flow(r),
         CalibKind::PressureAdvance => pressure_advance(r),
         CalibKind::Retraction => retraction(r),
+        CalibKind::Dimensions => Ok(dimensions()),
+        CalibKind::HorizontalHoles => Ok(horizontal_holes()),
+        CalibKind::ElephantFoot => Ok(elephant_foot()),
+        CalibKind::WallFlow => Ok(wall_flow()),
+    }
+}
+
+/// Prostopadłościan `w`×`d`×`h` z okrągłym otworem średnicy `hole` wzdłuż osi Z (środek w (0, 0)).
+fn holed_block(w: f64, d: f64, h: f64, hole: f64) -> TriangleMesh {
+    const N: usize = 96;
+    let outer: Vec<[f64; 2]> = (0..N)
+        .map(|k| {
+            let a = k as f64 / N as f64 * std::f64::consts::TAU;
+            let (c, s) = (a.cos(), a.sin());
+            let t = (w / 2.0 / c.abs().max(1e-12)).min(d / 2.0 / s.abs().max(1e-12));
+            [c * t, s * t]
+        })
+        .collect();
+    let inner: Vec<[f64; 2]> = (0..N)
+        .map(|k| {
+            let a = k as f64 / N as f64 * std::f64::consts::TAU;
+            [a.cos() * hole / 2.0, a.sin() * hole / 2.0]
+        })
+        .collect();
+    // Pierścienie: zewnętrzny dół → zewnętrzny góra → wewnętrzny góra → wewnętrzny dół → (zamknięcie).
+    let rings = [(0.0, &outer), (h, &outer), (h, &inner), (0.0, &inner)];
+    let mut m = TriangleMesh::default();
+    for (z, ring) in rings {
+        m.vertices.extend(ring.iter().map(|p| Vec3::new(p[0], p[1], z)));
+    }
+    let v = |r: usize, i: usize| ((r % 4) * N + i % N) as u32;
+    for r in 0..4 {
+        for i in 0..N {
+            let (a0, a1, b0, b1) = (v(r, i), v(r, i + 1), v(r + 1, i), v(r + 1, i + 1));
+            m.triangles.push([a0, a1, b1]);
+            m.triangles.push([a0, b1, b0]);
+        }
+    }
+    m
+}
+
+fn obj(name: impl Into<String>, mesh: TriangleMesh, changes: serde_json::Map<String, Value>) -> CalibObject {
+    CalibObject { name: name.into(), mesh: centered(mesh), changes, ranges: Vec::new() }
+}
+
+/// Nominalne wymiary modeli kreatorów (używane też w oknie pomiarów).
+pub const DIM_LONG: f64 = 60.0;
+pub const DIM_SHORT: f64 = 12.0;
+pub const DIM_HEIGHT: f64 = 20.0;
+pub const DIM_HOLES: [f64; 3] = [6.0, 10.0, 15.0];
+pub const HORIZONTAL_HOLES: [f64; 3] = [6.0, 10.0, 14.0];
+
+fn dimensions() -> Calibration {
+    let none = serde_json::Map::new;
+    let mut objects = vec![
+        obj(
+            "Wymiar X",
+            loft(&[(0.0, rect(0.0, 0.0, DIM_LONG, DIM_SHORT)), (DIM_HEIGHT, rect(0.0, 0.0, DIM_LONG, DIM_SHORT))]),
+            none(),
+        ),
+        obj(
+            "Wymiar Y",
+            loft(&[(0.0, rect(0.0, 0.0, DIM_SHORT, DIM_LONG)), (DIM_HEIGHT, rect(0.0, 0.0, DIM_SHORT, DIM_LONG))]),
+            none(),
+        ),
+    ];
+    for d in DIM_HOLES {
+        objects.push(obj(format!("Otwór Ø{}", fmt(d)), holed_block(d + 10.0, d + 10.0, 6.0, d), none()));
+    }
+    Calibration {
+        kind: CalibKind::Dimensions,
+        objects,
+        steps: Vec::new(),
+        instructions: format!(
+            "Wydrukuj przy ustawieniach, których używasz na co dzień, i zostaw do ostygnięcia. Zmierz suwmiarką: długość i szerokość obu prętów ({l}×{s} mm), wysokość ({h} mm, mierz pręt, nie pierwszą warstwę) oraz średnice trzech otworów (w dwóch kierunkach, wpisz średnią). Kreator policzy skurcz filamentu w XY i Z oraz kompensację konturów i otworów.",
+            l = fmt(DIM_LONG),
+            s = fmt(DIM_SHORT),
+            h = fmt(DIM_HEIGHT)
+        ),
+    }
+}
+
+fn horizontal_holes() -> Calibration {
+    let objects = HORIZONTAL_HOLES
+        .iter()
+        .map(|&d| {
+            let mut m = holed_block(d + 10.0, d + 10.0, 10.0, d);
+            // Obrót o 90° wokół X: oś otworu wzdłuż Y, otwór równoległy do stołu.
+            for v in &mut m.vertices {
+                *v = Vec3::new(v.x, -v.z, v.y);
+            }
+            obj(format!("Otwór poziomy Ø{}", fmt(d)), m, serde_json::Map::new())
+        })
+        .collect();
+    Calibration {
+        kind: CalibKind::HorizontalHoles,
+        objects,
+        steps: Vec::new(),
+        instructions: "Bloki z otworami równoległymi do stołu, bez podpór. Zmierz każdy otwór poziomo (szerokość) i pionowo (wysokość). Górna część otworu drukuje się jak most i opada, więc wysokość wychodzi mniejsza – kreator policzy, o ile podnieść stropy otworów (kompensacja opadania otworów poziomych)."
+            .into(),
+    }
+}
+
+fn elephant_foot() -> Calibration {
+    let cube = loft(&[(0.0, rect(0.0, 0.0, 20.0, 20.0)), (10.0, rect(0.0, 0.0, 20.0, 20.0))]);
+    Calibration {
+        kind: CalibKind::ElephantFoot,
+        objects: vec![obj("Stopa słonia 20 mm", cube, serde_json::Map::new())],
+        steps: Vec::new(),
+        instructions: "Kostka 20×20×10 mm. Zmierz szerokość przy samym dole (pierwsza warstwa, końcówkami szczęk suwmiarki) i w połowie wysokości. Różnica to rozlanie pierwszej warstwy – kreator poprawi kompensację stopy słonia."
+            .into(),
+    }
+}
+
+fn wall_flow() -> Calibration {
+    let mut changes = serde_json::Map::new();
+    changes.insert("wall_loops".into(), json!(2));
+    changes.insert("top_shell_layers".into(), json!(0));
+    changes.insert("sparse_infill_density".into(), json!(0));
+    let boxm = loft(&[(0.0, rect(0.0, 0.0, 30.0, 30.0)), (15.0, rect(0.0, 0.0, 30.0, 30.0))]);
+    Calibration {
+        kind: CalibKind::WallFlow,
+        objects: vec![obj("Przepływ – ściana", boxm, changes)],
+        steps: Vec::new(),
+        instructions: "Otwarte pudełko 30×30×15 mm ze ścianą z dwóch obwodów (bez wypełnienia i góry). Zmierz grubość ściany suwmiarką na każdym z czterech boków, w połowie wysokości, i wpisz średnią. Kreator porówna ją z grubością wynikającą z szerokości linii i poprawi współczynnik przepływu."
+            .into(),
     }
 }
 
@@ -359,6 +505,10 @@ mod tests {
             req(CalibKind::Flow, 0.9, 1.1, 0.05),
             req(CalibKind::PressureAdvance, 0.0, 0.1, 0.005),
             req(CalibKind::Retraction, 0.2, 2.0, 0.2),
+            req(CalibKind::Dimensions, 0.0, 0.0, 0.0),
+            req(CalibKind::HorizontalHoles, 0.0, 0.0, 0.0),
+            req(CalibKind::ElephantFoot, 0.0, 0.0, 0.0),
+            req(CalibKind::WallFlow, 0.0, 0.0, 0.0),
         ] {
             let c = generate(&r).unwrap();
             for o in &c.objects {
@@ -368,7 +518,7 @@ mod tests {
                 let bb = o.mesh.bounding_box().unwrap();
                 assert!(bb.min.z.abs() < 1e-9 && (bb.center().x).abs() < 1e-9);
             }
-            assert!(c.steps.len() >= 2);
+            assert!(c.steps.len() >= 2 || r.kind.is_wizard());
         }
     }
 

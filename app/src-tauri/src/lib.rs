@@ -267,6 +267,7 @@ fn register_mesh(
 
 #[derive(Serialize)]
 struct CalibModel {
+    kind: slicer::calib::CalibKind,
     objects: Vec<LoadedObject>,
     /// Kalibrowane ustawienie.
     key: String,
@@ -297,7 +298,13 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
         };
         out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st)));
     }
-    Ok(CalibModel { objects: out, key: c.kind.key().to_string(), steps: c.steps, instructions: c.instructions })
+    Ok(CalibModel {
+        kind: c.kind,
+        objects: out,
+        key: c.kind.key().to_string(),
+        steps: c.steps,
+        instructions: c.instructions,
+    })
 }
 
 /// Wczytuje plik STL, OBJ albo 3MF (3MF może dać kilka obiektów).

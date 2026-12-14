@@ -406,6 +406,50 @@ pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, S
     slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new() }], cfg)
 }
 
+/// Kompensacja XY: kontury zewnętrzne przesunięte o `contour`, otwory powiększone o `hole`
+/// (wartości dodatnie powiększają odpowiednio obrys i otwór).
+fn compensate_xy(layer: &[ExPolygon], contour: f64, hole: f64) -> Vec<ExPolygon> {
+    let outer: Vec<ExPolygon> =
+        layer.iter().map(|e| ExPolygon { contour: e.contour.clone(), holes: Vec::new() }).collect();
+    let holes: Vec<ExPolygon> = layer
+        .iter()
+        .flat_map(|e| e.holes.iter())
+        .map(|h| {
+            let mut c = h.clone();
+            if !c.is_ccw() {
+                c.reverse();
+            }
+            ExPolygon { contour: c, holes: Vec::new() }
+        })
+        .collect();
+    let outer = if contour.abs() > 1e-6 { clip::offset(&outer, scaled(contour), Join::Miter) } else { outer };
+    let holes =
+        if hole.abs() > 1e-6 && !holes.is_empty() { clip::offset(&holes, scaled(hole), Join::Round) } else { holes };
+    if holes.is_empty() { outer } else { clip::difference(&outer, &holes) }
+}
+
+/// Podnosi stropy nad pustką o `raise` mm: część warstwy, która nie leży na warstwie niższej
+/// (dalej niż pół linii – mosty, górna połowa otworów poziomych), pojawia się dopiero wyżej.
+/// Kompensuje opadanie stropu otworu drukowanego poziomo.
+fn raise_roofs(slices: &mut [Vec<ExPolygon>], specs: &[slice::LayerSpec], raise: f64, width: f64) {
+    let orig = slices.to_vec();
+    for i in 1..orig.len() {
+        let support = clip::offset(&orig[i - 1], scaled(width / 2.0), Join::Miter);
+        let roof = clip::opening(&clip::difference(&orig[i], &support), scaled(width / 4.0));
+        if clip::area_mm2(&roof) < 0.05 {
+            continue;
+        }
+        let bottom = specs[i].z - specs[i].height;
+        for j in i..orig.len() {
+            let jb = specs[j].z - specs[j].height;
+            if jb - bottom > raise - specs[j].height / 2.0 {
+                break;
+            }
+            slices[j] = clip::difference(&slices[j], &roof);
+        }
+    }
+}
+
 /// Tnie płytę z obiektami o własnych ustawieniach i zakresach wysokości.
 pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
     if objects.iter().all(|o| o.mesh.is_empty()) {
@@ -417,29 +461,49 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     let extruders = p.extruders;
     let mut bad_tool = p.tools.clamp(extruders);
 
+    // Kompensacja skurczu filamentu: każdy obiekt skalowany względem środka swojej podstawy.
+    let grown: Vec<Option<TriangleMesh>> = objects
+        .iter()
+        .map(|o| {
+            let op = o.config.map(Params::from_config);
+            let (sx, sz) = op.as_ref().map(|q| (q.shrink_xy, q.shrink_z)).unwrap_or((p.shrink_xy, p.shrink_z));
+            if ((sx - 1.0).abs() < 1e-9 && (sz - 1.0).abs() < 1e-9) || o.mesh.is_empty() {
+                return None;
+            }
+            let bb = o.mesh.bounding_box()?;
+            let c = bb.center();
+            let mut m = o.mesh.clone();
+            m.translate(Vec3::new(-c.x, -c.y, -bb.min.z));
+            m.scale(Vec3::new(sx, sx, sz));
+            m.translate(Vec3::new(c.x, c.y, bb.min.z));
+            Some(m)
+        })
+        .collect();
+    let sources: Vec<&TriangleMesh> = objects.iter().zip(&grown).map(|(o, g)| g.as_ref().unwrap_or(o.mesh)).collect();
+
     // Cała płyta: dół na z = 0, kontrola stołu i szczelności.
     let mut plate = TriangleMesh::default();
-    for o in objects {
+    for m in &sources {
         let base = plate.vertices.len() as u32;
-        plate.vertices.extend(&o.mesh.vertices);
-        plate.triangles.extend(o.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+        plate.vertices.extend(&m.vertices);
+        plate.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
     }
     let bb = plate.bounding_box().ok_or(SliceError::EmptyMesh)?;
     let dz = -bb.min.z;
     let shifted: Vec<TriangleMesh>;
     let meshes: Vec<&TriangleMesh> = if dz.abs() > 1e-9 {
         plate.translate(Vec3::new(0.0, 0.0, dz));
-        shifted = objects
+        shifted = sources
             .iter()
             .map(|o| {
-                let mut m = o.mesh.clone();
+                let mut m = (*o).clone();
                 m.translate(Vec3::new(0.0, 0.0, dz));
                 m
             })
             .collect();
         shifted.iter().collect()
     } else {
-        objects.iter().map(|o| o.mesh).collect()
+        sources.clone()
     };
     check_bounds(&plate, &p)?;
     let stats = plate.stats();
@@ -515,6 +579,15 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                 gm.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
             }
             let mut s = slice::slice_mesh(&gm, &specs, p.resolution);
+            let gp = &g.params.base;
+            if gp.contour_comp.abs() > 1e-6 || gp.hole_comp.abs() > 1e-6 {
+                for layer in s.iter_mut() {
+                    *layer = compensate_xy(layer, gp.contour_comp, gp.hole_comp);
+                }
+            }
+            if gp.roof_raise > 1e-6 {
+                raise_roofs(&mut s, &specs, gp.roof_raise, gp.outer_wall_width);
+            }
             if p.elephant_foot > 0.0
                 && let Some(first) = s.first_mut()
             {

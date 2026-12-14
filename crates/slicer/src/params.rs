@@ -90,6 +90,14 @@ pub struct Params {
     pub seam: Seam,
     pub resolution: f64,
     pub elephant_foot: f64,
+    /// Skala XY i Z kompensująca skurcz filamentu (1 = bez zmian).
+    pub shrink_xy: f64,
+    pub shrink_z: f64,
+    /// Kompensacja konturów i otworów XY [mm]: dodatnia powiększa kontur / otwór.
+    pub contour_comp: f64,
+    pub hole_comp: f64,
+    /// Podniesienie stropów nad pustką (otwory poziome, mosty) [mm].
+    pub roof_raise: f64,
     pub skirt_loops: usize,
     pub skirt_distance: f64,
     pub brim: Brim,
@@ -217,6 +225,12 @@ pub struct TreeParams {
 
 /// Odstęp osi sąsiednich linii o szerokości `w` i wysokości `h`
 /// (model przekroju „prostokąt z półokrągłymi bokami”, jak w Slic3r).
+/// Skala kompensująca skurcz: filament kurczy się do `shrink`% – model powiększamy 100/shrink.
+fn shrink(cfg: &ResolvedConfig, key: &str) -> f64 {
+    let s = num(cfg, key);
+    if s > 1.0 { 100.0 / s } else { 1.0 }
+}
+
 pub fn spacing(w: f64, h: f64) -> f64 {
     w - h * (1.0 - PI / 4.0)
 }
@@ -346,6 +360,11 @@ impl Params {
             seam,
             resolution: num(cfg, "resolution"),
             elephant_foot: num(cfg, "elephant_foot_compensation"),
+            shrink_xy: shrink(cfg, "filament_shrink"),
+            shrink_z: shrink(cfg, "filament_shrinkage_compensation_z"),
+            contour_comp: num(cfg, "xy_contour_compensation"),
+            hole_comp: num(cfg, "xy_hole_compensation"),
+            roof_raise: num(cfg, "horizontal_hole_compensation").max(0.0),
             skirt_loops: num(cfg, "skirt_loops").max(0.0) as usize,
             skirt_distance: num(cfg, "skirt_distance"),
             brim,

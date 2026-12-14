@@ -302,6 +302,16 @@ export const SETTING_HELP: Record<string, string> = {
   machine_max_jerk_y: "Jerk osi Y.",
   machine_max_jerk_z: "Jerk osi Z.",
   machine_max_jerk_e: "Jerk ekstrudera.",
+  filament_shrink:
+    "Skurcz filamentu w XY po ostygnięciu: 99,5% oznacza, że wydruk wychodzi o 0,5% mniejszy. Model jest powiększany o 100/skurcz. Policzy go kreator „Wymiary i otwory” (Kalibracja…).",
+  filament_shrinkage_compensation_z:
+    "Skurcz filamentu w osi Z – jak skurcz XY, dla wysokości modelu.",
+  xy_contour_compensation:
+    "Przesunięcie obrysów zewnętrznych w XY [mm na stronę]. Ujemne zmniejsza obiekt, gdy filament się rozlewa i wymiary zewnętrzne wychodzą za duże. Nie zmienia otworów.",
+  xy_hole_compensation:
+    "Powiększenie otworów pionowych w XY [mm na stronę]. Dodatnie powiększa otwory, które zwykle wychodzą za małe.",
+  horizontal_hole_compensation:
+    "Podnosi stropy nad pustką (górna połowa otworów równoległych do stołu, mosty) o podaną wysokość – kompensuje ich opadanie, przez które otwór poziomy wychodzi owalny. Zaokrąglane do pełnych warstw. Policzy ją kreator „Otwory poziome”.",
   machine_square_corner_velocity:
     "Klipper: prędkość, z jaką drukarka przejeżdża narożnik 90° (square_corner_velocity z printer.cfg). Używana do szacowania czasu zamiast jerku, gdy wybrany jest G-code Klippera.",
   machine_min_cruise_ratio:

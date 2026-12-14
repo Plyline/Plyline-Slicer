@@ -723,3 +723,77 @@ fn gcode_contains_full_settings() {
     assert!(block.contains("; start_gcode = "));
     assert_eq!(block.lines().count(), cfg.entries.len() + 1);
 }
+
+fn wizard_object(kind: slicer::calib::CalibKind, name: &str) -> TriangleMesh {
+    let c = slicer::calib::generate(&slicer::calib::CalibRequest { kind, start: 0.0, end: 0.0, step: 0.0 }).unwrap();
+    let mut m = c.objects.into_iter().find(|o| o.name == name).unwrap().mesh;
+    m.translate(core_geom::Vec3::new(120.0, 120.0, 0.0));
+    m
+}
+
+/// Rozpiętość X/Y pętli zewnętrznych obwodów warstwy `li` (największa i najmniejsza pętla).
+fn loops_extent(r: &slicer::SliceResult, li: usize) -> Vec<(f64, f64)> {
+    let mut v: Vec<(f64, f64)> = r.layers[li]
+        .paths
+        .iter()
+        .filter(|p| p.role == slicer::Role::OuterWall)
+        .map(|p| {
+            let xs = p.points.iter().map(|q| core_geom::unscaled(q.x));
+            let ys = p.points.iter().map(|q| core_geom::unscaled(q.y));
+            let (x0, x1) = xs.fold((f64::MAX, f64::MIN), |a, x| (a.0.min(x), a.1.max(x)));
+            let (y0, y1) = ys.fold((f64::MAX, f64::MIN), |a, y| (a.0.min(y), a.1.max(y)));
+            (x1 - x0, y1 - y0)
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    v
+}
+
+#[test]
+fn shrink_and_contour_compensation() {
+    use slicer::calib::CalibKind::Dimensions;
+    let bar = wizard_object(Dimensions, "Wymiar X");
+    let ext = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&bar, &cfg).unwrap();
+        (loops_extent(&r, 10)[0], r.layers.last().unwrap().z)
+    };
+    let ((x0, y0), z0) = ext(&[]);
+    let ((x1, _), z1) = ext(&[
+        ("filament_shrink", serde_json::json!(98)),
+        ("filament_shrinkage_compensation_z", serde_json::json!(98)),
+    ]);
+    assert!((x1 - x0 - 60.0 * (100.0 / 98.0 - 1.0)).abs() < 0.05, "skurcz XY: {x0} → {x1}");
+    assert!(z1 > z0 + 0.2, "skurcz Z: {z0} → {z1}");
+    let ((x2, y2), _) = ext(&[("xy_contour_compensation", serde_json::json!(-0.1))]);
+    assert!((x0 - x2 - 0.2).abs() < 0.02 && (y0 - y2 - 0.2).abs() < 0.02, "kontur: {x0}×{y0} → {x2}×{y2}");
+}
+
+#[test]
+fn hole_compensation() {
+    let tile = wizard_object(slicer::calib::CalibKind::Dimensions, "Otwór Ø10");
+    let ext = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&tile, &cfg).unwrap();
+        let l = loops_extent(&r, 10);
+        (l[0].0, l.last().unwrap().0)
+    };
+    let (o0, h0) = ext(&[]);
+    let (o1, h1) = ext(&[("xy_hole_compensation", serde_json::json!(0.15))]);
+    assert!((o1 - o0).abs() < 0.01, "kontur zewnętrzny bez zmian: {o0} → {o1}");
+    assert!((h1 - h0 - 0.3).abs() < 0.03, "otwór: {h0} → {h1}");
+}
+
+#[test]
+fn horizontal_hole_roof_raise() {
+    let block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Otwór poziomy Ø10");
+    let split = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&block, &cfg).unwrap();
+        // Warstwy, w których otwór rozdziela blok na dwie części.
+        r.layers.iter().filter(|l| l.paths.iter().filter(|p| p.role == slicer::Role::OuterWall).count() >= 2).count()
+    };
+    let base = split(&[]);
+    let raised = split(&[("horizontal_hole_compensation", serde_json::json!(0.6))]);
+    assert!(raised >= base + 2 && raised <= base + 4, "warstwy z otworem: {base} → {raised}");
+}
