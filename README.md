@@ -21,7 +21,8 @@ gyroid infill and skirt, cut at mid-height.</sub>
 
 - **Slicing engine** – walls with selectable order, variable-width thin walls and gap fill,
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random), seven sparse
-  infill patterns including gyroid, cubic and lightning, monotonic top surfaces, anchored bridges
+  infill patterns including gyroid, cubic and lightning, gradual and combined infill, vertical
+  shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction, ironing, spiral vase mode, adaptive layer height, XY contour / hole
   compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)

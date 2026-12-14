@@ -177,6 +177,7 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
 }
 
 /// Dane warstwy potrzebne przy planowaniu wyspy.
+#[derive(Clone, Copy)]
 struct LayerCtx<'a> {
     li: usize,
     z: f64,
@@ -279,87 +280,11 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
     }
 
-    // Rzadkie wypełnienie.
-    if !surf.sparse.is_empty() && p.sparse_density > 0.0 {
+    // Rzadkie wypełnienie (z wypełnieniem stopniowanym: każdy stopień gęstości osobno).
+    if p.sparse_density > 0.0 {
         let w = if first { p.first_layer_width } else { p.infill_width };
-        // Geometria wzoru z nominalnej wysokości warstwy i szerokości linii, a nie z bieżącej warstwy:
-        // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
-        // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
-        let s = spacing(p.infill_width, p.layer_height);
-        match p.sparse_pattern {
-            SparsePattern::Lines | SparsePattern::Grid => {
-                // Siatka = dwa kierunki, każdy drukowany osobnym zygzakiem.
-                let (gap_mm, angles) = if p.sparse_pattern == SparsePattern::Lines {
-                    (s / p.sparse_density, vec![base_angle + alt])
-                } else {
-                    (2.0 * s / p.sparse_density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
-                };
-                let region = inset(&surf.sparse, w);
-                let link_area = edge_band(&region, s, w);
-                for angle in angles {
-                    let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
-                    plan.ordered_lines.push(LineGroup {
-                        monotonic: true,
-                        role: Role::SparseInfill,
-                        width: w,
-                        lines,
-                        link_area: link_area.clone(),
-                        max_link_mm: (2.0 * gap_mm).min(15.0),
-                    });
-                }
-            }
-            SparsePattern::Lightning => {
-                // Drzewa policzone dla całej warstwy – tu tylko część w tej wyspie (do połowy linii w ścianę,
-                // żeby gałęzie były zakotwiczone).
-                let region = clip::offset(&surf.sparse, scaled(w / 2.0), Join::Miter);
-                let lines = clip::clip_polylines(ctx.lightning, &region);
-                if !lines.is_empty() {
-                    plan.free_lines.push((Role::SparseInfill, w, lines));
-                }
-            }
-            SparsePattern::Concentric => {
-                plan.loops.push((
-                    Role::SparseInfill,
-                    w,
-                    infill::concentric(&surf.sparse, scaled(s / p.sparse_density)),
-                ));
-            }
-            SparsePattern::Cubic => {
-                let region = inset(&surf.sparse, w);
-                let gap = 3.0 * s / p.sparse_density;
-                let link_area = edge_band(&region, s, w);
-                for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
-                    plan.ordered_lines.push(LineGroup {
-                        monotonic: true,
-                        role: Role::SparseInfill,
-                        width: w,
-                        lines,
-                        link_area: link_area.clone(),
-                        max_link_mm: (2.0 * gap).min(15.0),
-                    });
-                }
-            }
-            SparsePattern::Gyroid | SparsePattern::Honeycomb => {
-                let region = inset(&surf.sparse, w);
-                // Długość linii na pole = gęstość / odstęp: gyroid ma 2 krzywe na okres, ~1.2× dłuższe od prostej;
-                // plaster miodu o boku a: 4a / (3√3/2·a²) (pionowe ścianki podwójne).
-                let (lines, gap) = if p.sparse_pattern == SparsePattern::Gyroid {
-                    let period = 2.4 * s / p.sparse_density;
-                    (infill::gyroid(&region, period, ctx.z), period / 2.0)
-                } else {
-                    let side = 4.0 / (1.5 * 3f64.sqrt()) * s / p.sparse_density;
-                    (infill::honeycomb(&region, side, w), side)
-                };
-                let link_area = edge_band(&region, s, w);
-                plan.ordered_lines.push(LineGroup {
-                    monotonic: true,
-                    role: Role::SparseInfill,
-                    width: w,
-                    lines,
-                    link_area,
-                    max_link_mm: (2.0 * gap).min(15.0),
-                });
-            }
+        for (region, density) in density_parts(&surf.sparse, &surf.density_levels, p.sparse_density) {
+            add_sparse(&mut plan, &region, density, w, base_angle + alt, ctx, p);
         }
     }
 
@@ -387,6 +312,132 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
     }
     plan
+}
+
+/// Obszar rzadkiego wypełnienia podzielony na stopnie gęstości (`levels[k]` → gęstość / 2^k).
+fn density_parts(region: &[ExPolygon], levels: &[Vec<ExPolygon>], density: f64) -> Vec<(Vec<ExPolygon>, f64)> {
+    if region.is_empty() {
+        return Vec::new();
+    }
+    if levels.is_empty() {
+        return vec![(region.to_vec(), density)];
+    }
+    levels
+        .iter()
+        .enumerate()
+        .map(|(k, l)| (clip::intersection(region, l), density / f64::powi(2.0, k as i32)))
+        .filter(|(r, _)| !r.is_empty())
+        .collect()
+}
+
+/// Łączone wypełnienie wyspy (kilka warstw jedną linią) jako osobny plan z własną wysokością ścieżek.
+fn plan_combined(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> Option<IslandPlan> {
+    if surf.combined.is_empty() || p.sparse_density <= 0.0 {
+        return None;
+    }
+    let mut plan = IslandPlan {
+        anchor: walls.island.contour.points.first().copied().unwrap_or_default(),
+        height: Some(surf.combined_height),
+        ..Default::default()
+    };
+    if (p.travel.reduce_retraction || p.travel.avoid_walls) && !walls.walls.is_empty() {
+        plan.travel = travel::TravelArea::new(&walls.island, walls.widths[0]);
+    }
+    // Kierunek linii naprzemiennie co grupę łączonych warstw, a nie co warstwę.
+    let alt = if surf.combined_group % 2 == 1 { std::f64::consts::FRAC_PI_2 } else { 0.0 };
+    let ctx = LayerCtx { height: surf.combined_height, ..*ctx };
+    for (region, density) in density_parts(&surf.combined, &surf.density_levels, p.sparse_density) {
+        add_sparse(&mut plan, &region, density, p.infill_width, p.infill_angle.to_radians() + alt, &ctx, p);
+    }
+    Some(plan)
+}
+
+/// Rzadkie wypełnienie obszaru `area` o gęstości `density` (0..1) liniami szerokości `w`;
+/// `angle` – kierunek linii wzoru „linie” w tej warstwie.
+fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, angle: f64, ctx: &LayerCtx, p: &Params) {
+    if area.is_empty() || density <= 0.0 {
+        return;
+    }
+    let base_angle = p.infill_angle.to_radians();
+    let inset = |a: &[ExPolygon], w: f64| {
+        let s = spacing(w, ctx.height);
+        clip::offset(a, -scaled(s / 2.0 - p.infill_overlap * s), Join::Miter)
+    };
+    // Geometria wzoru z nominalnej wysokości warstwy i szerokości linii, a nie z bieżącej warstwy:
+    // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
+    // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
+    let s = spacing(p.infill_width, p.layer_height);
+    match p.sparse_pattern {
+        SparsePattern::Lines | SparsePattern::Grid => {
+            // Siatka = dwa kierunki, każdy drukowany osobnym zygzakiem.
+            let (gap_mm, angles) = if p.sparse_pattern == SparsePattern::Lines {
+                (s / density, vec![angle])
+            } else {
+                (2.0 * s / density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
+            };
+            let region = inset(area, w);
+            let link_area = edge_band(&region, s, w);
+            for angle in angles {
+                let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
+                plan.ordered_lines.push(LineGroup {
+                    monotonic: true,
+                    role: Role::SparseInfill,
+                    width: w,
+                    lines,
+                    link_area: link_area.clone(),
+                    max_link_mm: (2.0 * gap_mm).min(15.0),
+                });
+            }
+        }
+        SparsePattern::Lightning => {
+            // Drzewa policzone dla całej warstwy – tu tylko część w tej wyspie (do połowy linii w ścianę,
+            // żeby gałęzie były zakotwiczone).
+            let region = clip::offset(area, scaled(w / 2.0), Join::Miter);
+            let lines = clip::clip_polylines(ctx.lightning, &region);
+            if !lines.is_empty() {
+                plan.free_lines.push((Role::SparseInfill, w, lines));
+            }
+        }
+        SparsePattern::Concentric => {
+            plan.loops.push((Role::SparseInfill, w, infill::concentric(area, scaled(s / density))));
+        }
+        SparsePattern::Cubic => {
+            let region = inset(area, w);
+            let gap = 3.0 * s / density;
+            let link_area = edge_band(&region, s, w);
+            for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
+                plan.ordered_lines.push(LineGroup {
+                    monotonic: true,
+                    role: Role::SparseInfill,
+                    width: w,
+                    lines,
+                    link_area: link_area.clone(),
+                    max_link_mm: (2.0 * gap).min(15.0),
+                });
+            }
+        }
+        SparsePattern::Gyroid | SparsePattern::Honeycomb => {
+            let region = inset(area, w);
+            // Długość linii na pole = gęstość / odstęp: gyroid ma 2 krzywe na okres, ~1.2× dłuższe od prostej;
+            // plaster miodu o boku a: 4a / (3√3/2·a²) (pionowe ścianki podwójne).
+            let (lines, gap) = if p.sparse_pattern == SparsePattern::Gyroid {
+                let period = 2.4 * s / density;
+                (infill::gyroid(&region, period, ctx.z), period / 2.0)
+            } else {
+                let side = 4.0 / (1.5 * 3f64.sqrt()) * s / density;
+                (infill::honeycomb(&region, side, w), side)
+            };
+            let link_area = edge_band(&region, s, w);
+            plan.ordered_lines.push(LineGroup {
+                monotonic: true,
+                role: Role::SparseInfill,
+                width: w,
+                lines,
+                link_area,
+                max_link_mm: (2.0 * gap).min(15.0),
+            });
+        }
+    }
 }
 
 /// Zakres wysokości obiektu z innymi ustawieniami (od `from_z` do `to_z` nad stołem, mm).
@@ -713,6 +764,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                 *s = IslandSurfaces::default();
             }
         }
+        regions::refine_infill(&mut surfaces, &specs, &g.params.base);
         timer.lap(Stage::Surfaces);
         let base = &g.params.base;
         let light: Vec<Vec<core_geom::Polyline>> =
@@ -739,12 +791,15 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                             lightning: &light[li],
                         };
                         let pp = params_at(gi, li);
-                        let mut ip = plan_island(w, s, pp, &ctx);
                         let base = p.gcode.flow_ratio;
-                        if base > 0.0 && (pp.gcode.flow_ratio - base).abs() > 1e-9 {
-                            ip.flow = Some(pp.gcode.flow_ratio / base);
-                        }
-                        ip.split_by(|r| pp.tools.for_role(r))
+                        let flow = (base > 0.0 && (pp.gcode.flow_ratio - base).abs() > 1e-9)
+                            .then(|| pp.gcode.flow_ratio / base);
+                        let mut ip = plan_island(w, s, pp, &ctx);
+                        ip.flow = flow;
+                        let combined = plan_combined(w, s, pp, &ctx).map(|c| IslandPlan { flow, ..c });
+                        let mut parts = ip.split_by(|r| pp.tools.for_role(r));
+                        parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role(r))));
+                        parts
                     })
                     .collect()
             })

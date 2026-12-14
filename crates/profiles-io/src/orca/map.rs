@@ -66,6 +66,7 @@ const RENAMES: &[(&str, &str)] = &[
     ("gap_infill_speed", "gap_fill_speed"),
     ("support_interface_top_layers", "support_interface_layers"),
     ("exclude_object", "label_objects"),
+    ("minimum_sparse_infill_area", "solid_infill_threshold_area"),
 ];
 
 /// Nadpisania ustawień drukarki w filamencie (Orca: `filament_*`, „nil” = brak).
@@ -107,6 +108,7 @@ const HANDLED: &[&str] = &[
     "ironing",
     "printer_technology",
     "support_material_auto",
+    "infill_every_layers",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
@@ -223,7 +225,10 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             }
             let (mut x, pct) = number(&text).ok_or_else(|| i18n::tr!("`{text}` is not a number", text = text))?;
             if pct && def.unit.as_deref() != Some("%") {
-                if def.key.ends_with("line_width") || def.key == "support_object_xy_distance" {
+                if def.key.ends_with("line_width")
+                    || def.key == "support_object_xy_distance"
+                    || def.key == "infill_combination_max_layer_height"
+                {
                     // Szerokość linii (i odstęp podpory w PrusaSlicerze) może być procentem
                     // średnicy dyszy / szerokości linii.
                     x = x / 100.0 * ctx.nozzle;
@@ -450,6 +455,26 @@ pub(crate) fn process(
             set(&mut file, key, json!(x));
         }
     }
+    // Pionowe powłoki: Orca (`none` / `ensure_critical_only` / `ensure_moderate` / `ensure_all`),
+    // PrusaSlicer 2.6+ (`disabled` / `partial` / `enabled`) i starsze wersje (0 / 1).
+    if let Some(v) = flat.get("ensure_vertical_shell_thickness") {
+        let off = matches!(first_str(Some(v)).trim(), "none" | "disabled" | "0" | "false" | "");
+        set(&mut file, "ensure_vertical_shell_thickness", json!(!off));
+    }
+    // Orca: 0 = średnica dyszy (u nas 0 = ¾ średnicy).
+    if file.settings.get("infill_combination_max_layer_height").and_then(Value::as_f64) == Some(0.0) && nozzle > 0.0 {
+        set(&mut file, "infill_combination_max_layer_height", json!(nozzle));
+    }
+    // PrusaSlicer: wypełnienie co N warstw.
+    if app == App::Prusa
+        && let Some((n, false)) = flat.get("infill_every_layers").and_then(|v| number(&first_str(Some(v))))
+        && n >= 2.0
+    {
+        set(&mut file, "infill_combination", json!(true));
+        if let Some((h, false)) = flat.get("layer_height").and_then(|v| number(&first_str(Some(v)))) {
+            set(&mut file, "infill_combination_max_layer_height", json!((n.round() * h * 1000.0).round() / 1000.0));
+        }
+    }
     // Orca: gdzie wypełniać szczeliny (everywhere / topbottom / nowhere).
     if let Some(target) = flat.get("gap_fill_target") {
         set(&mut file, "gap_fill", json!(first_str(Some(target)) != "nowhere"));
@@ -479,5 +504,51 @@ mod tests {
         assert_eq!(enum_value("sparse_infill_pattern", "3dhoneycomb"), Some("honeycomb"));
         assert_eq!(enum_value("brim_type", "no_brim"), Some("none"));
         assert_eq!(enum_value("support_type", "tree(manual)"), Some("tree"));
+    }
+
+    #[test]
+    fn strength_settings() {
+        let schema = Schema::builtin();
+        let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {
+            pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+        };
+        let mut report = ImportReport::default();
+        let orca = process(
+            schema,
+            App::Orca,
+            "o",
+            &flat(&[
+                ("ensure_vertical_shell_thickness", "ensure_moderate"),
+                ("minimum_sparse_infill_area", "10"),
+                ("infill_combination", "1"),
+                ("infill_combination_max_layer_height", "100%"),
+            ]),
+            0.6,
+            &mut report,
+        );
+        assert_eq!(orca.settings["ensure_vertical_shell_thickness"], json!(true));
+        assert_eq!(orca.settings["solid_infill_threshold_area"].as_f64(), Some(10.0));
+        assert_eq!(orca.settings["infill_combination"], json!(true));
+        assert!((orca.settings["infill_combination_max_layer_height"].as_f64().unwrap() - 0.6).abs() < 1e-9);
+        let none =
+            process(schema, App::Orca, "n", &flat(&[("ensure_vertical_shell_thickness", "none")]), 0.4, &mut report);
+        assert_eq!(none.settings["ensure_vertical_shell_thickness"], json!(false));
+        // PrusaSlicer (klucze już w nazewnictwie Orca): wypełnienie co 3 warstwy po 0,1 mm.
+        let prusa = process(
+            schema,
+            App::Prusa,
+            "p",
+            &flat(&[
+                ("ensure_vertical_shell_thickness", "enabled"),
+                ("infill_every_layers", "3"),
+                ("layer_height", "0.1"),
+            ]),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(prusa.settings["ensure_vertical_shell_thickness"], json!(true));
+        assert_eq!(prusa.settings["infill_combination"], json!(true));
+        assert_eq!(prusa.settings["infill_combination_max_layer_height"].as_f64(), Some(0.3));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
     }
 }

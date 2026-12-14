@@ -25,6 +25,8 @@ pub struct IslandPlan {
     pub flow: Option<f64>,
     /// Filament wyspy (`None` = dowolny, drukowana bieżącym bez zmiany narzędzia).
     pub extruder: Option<usize>,
+    /// Wysokość ścieżek inna niż warstwy (łączone wypełnienie kilku warstw).
+    pub height: Option<f64>,
 }
 
 impl IslandPlan {
@@ -32,12 +34,12 @@ impl IslandPlan {
     /// kolejność typów w każdej części zostaje zachowana.
     pub fn split_by(self, tool: impl Fn(Role) -> Option<usize>) -> Vec<IslandPlan> {
         let mut parts: Vec<IslandPlan> = Vec::new();
-        let (anchor, flow, travel) = (self.anchor, self.flow, self.travel);
+        let (anchor, flow, travel, height) = (self.anchor, self.flow, self.travel, self.height);
         let part = |parts: &mut Vec<IslandPlan>, e: Option<usize>| -> usize {
             if let Some(i) = parts.iter().position(|p| p.extruder == e) {
                 return i;
             }
-            parts.push(IslandPlan { anchor, flow, travel: travel.clone(), extruder: e, ..Default::default() });
+            parts.push(IslandPlan { anchor, flow, travel: travel.clone(), extruder: e, height, ..Default::default() });
             parts.len() - 1
         };
         for l in self.loops {
@@ -288,6 +290,7 @@ pub fn order_layer(
         let entry = *pos;
         let area = island.travel;
         let flow = island.flow;
+        let height = island.height.unwrap_or(height);
 
         for (role, width, loops) in island.loops {
             let mut todo = loops;

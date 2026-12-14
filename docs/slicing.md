@@ -128,6 +128,31 @@ Straight infill lines are printed **monotonically** (each line starts only after
 the previous row, from the corner row onwards) and neighbouring lines are joined into zig-zags along
 the boundary where the connector stays inside the area; curved patterns go to the nearest end.
 
+### Infill strength options
+
+| Setting | Key | Default | Notes |
+|---|---|---|---|
+| Solid infill threshold area | `solid_infill_threshold_area` | 15 mm² | Sparse regions smaller than this (per layer) become solid infill – thin pillars, pins and ribs come out solid. 0 = off. Imported from OrcaSlicer `minimum_sparse_infill_area` and PrusaSlicer `solid_infill_below_area`. |
+| Gradual infill steps | `gradual_infill_steps` | 0 (off) | Cura-style gradual infill: the full `sparse_infill_density` is used only within one step below top surfaces; every step further down the density halves, this many times (0–5). |
+| Gradual infill step height | `gradual_infill_step_height` | 1.5 mm | Height of one density step. |
+| Combine infill | `infill_combination` | off | Sparse infill printed every N layers with lines N layers tall (OrcaSlicer `infill_combination`, PrusaSlicer `infill_every_layers`). |
+| Combined infill max layer height | `infill_combination_max_layer_height` | ¾ × nozzle | As many layers are combined as fit in this height; never more than the nozzle diameter. 0 = ¾ × nozzle. OrcaSlicer percentages are converted from the nozzle diameter. |
+
+**Gradual infill.** For every point of the sparse area the slicer looks up how far the sparse
+infill continues above it. Within `gradual_infill_step_height` of its end (the bottom of a top
+shell) the full density is used, one step lower half of it, and so on down to
+`density / 2^steps`. Line patterns stay anchored to the bed origin, so the sparser lines continue the
+denser ones. Strips of a sparser step narrower than about two lines are merged into the denser step.
+
+**Combined infill.** Layers (from the second one) are grouped while their total height stays
+within the limit; the part of the sparse area that is sparse in *all* layers of a group is printed
+once, on the top layer of the group, with path height equal to the group height (the G-code extrudes
+the matching volume). The rest of each layer's sparse area is printed normally. With 0.2 mm layers
+and a 0.4 mm nozzle the default limit (0.3 mm) combines nothing – use thinner layers or raise the
+limit to the nozzle diameter. Line direction alternates per group instead of per layer.
+
+Gradual and combined infill are not applied to the `lightning` pattern.
+
 ## Top and bottom surfaces
 
 | Setting | Key | Notes |
@@ -135,11 +160,23 @@ the boundary where the connector stays inside the area; curved patterns go to th
 | Top / Bottom shell layers | `top_shell_layers`, `bottom_shell_layers` | Number of solid layers under the top and at the bottom. |
 | Top / Bottom surface pattern | `top_surface_pattern`, `bottom_surface_pattern` | `monotonic`, `monotonic_lines`, `rectilinear` or `concentric`. |
 | Top surface line width | `top_surface_line_width` | |
+| Ensure vertical shell thickness | `ensure_vertical_shell_thickness` | On by default. See below. |
 
 The interior of each layer is classified as **sparse infill** (it is also inside the model
 `top_shell_layers` above and `bottom_shell_layers` below), **top surface** (exposed from above),
 **bridge** (no support from below) or **internal solid infill**. Visible surfaces – top surfaces and
 the bottom on the bed – also get a loop along their edge for a clean border.
+
+**Vertical shells** (`ensure_vertical_shell_thickness`). On slopes and steps the walls of
+neighbouring layers no longer stack on top of each other, so the shell measured across the slope is
+thinner than `wall_loops` lines. With the option on, sparse infill must also lie inside the *infill
+area* (inside the walls) of every layer within the shell range, so the interior next to such walls
+becomes solid; a band narrower than one infill line is widened by half a line so that it can
+actually be printed (bands below half a line – rounding, first-layer line width, elephant-foot
+compensation – are ignored). With the option off only the interior directly under top surfaces /
+above bottom surfaces of the neighbouring layers is solid (PrusaSlicer-style horizontal shells).
+Imported values: OrcaSlicer `none` → off, `ensure_critical_only` / `ensure_moderate` / `ensure_all` →
+on; PrusaSlicer `disabled` → off, `partial` / `enabled` → on.
 
 Surface patterns:
 
