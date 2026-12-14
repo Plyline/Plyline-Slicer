@@ -2009,11 +2009,18 @@
     overflow: hidden;
     background: radial-gradient(ellipse 70% 60% at 50% 58%, #1b1f27 0%, #0f1115 78%);
   }
+  /* Wyśrodkowany w pionie bez transform (animacja wejścia go nadpisywała i pasek
+     zjeżdżał w dół); w niskim oknie mniejsze przyciski i przewijanie zamiast ucinania. */
   .toolbar {
     position: absolute;
     left: 14px;
-    top: 50%;
-    transform: translateY(-50%);
+    top: 12px;
+    bottom: 12px;
+    height: fit-content;
+    max-height: calc(100% - 24px);
+    margin: auto 0;
+    overflow-y: auto;
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2028,6 +2035,7 @@
   .toolbar button {
     width: 36px;
     height: 36px;
+    flex: none;
     display: grid;
     place-items: center;
     border: none;
@@ -2039,6 +2047,16 @@
       background-color 0.18s ease,
       color 0.18s ease,
       transform 0.12s ease;
+  }
+  @media (max-height: 820px) {
+    .toolbar button {
+      width: 32px;
+      height: 32px;
+    }
+    .toolbar {
+      gap: 1px;
+      padding: 4px;
+    }
   }
   .toolbar button:hover:not(:disabled) {
     background: #232833;
