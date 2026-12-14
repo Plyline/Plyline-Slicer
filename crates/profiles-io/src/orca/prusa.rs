@@ -126,6 +126,19 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
             };
             ("printable_area".into(), Value::Array(pts))
         }
+        "arc_fitting" => ("enable_arc_fitting".into(), text(if s(&v) == "disabled" { "0" } else { "1" })),
+        "retract_lift_top" => {
+            let t = match s(&v).as_str() {
+                "Only on top" => "Top Only",
+                "All surfaces" => "All Surfaces",
+                // „Not on top” nie ma odpowiednika.
+                _ => return None,
+            };
+            ("retract_lift_enforce".into(), text(t))
+        }
+        // Rampa przy podniesieniu (PrusaSlicer 2.7+): pochyłe podniesienie.
+        "travel_ramping_lift" if flag(&v) => ("z_hop_types".into(), text("Slope Lift")),
+        "travel_ramping_lift" => return None,
         // 0 = jak retrakcja; zostaje nasza wartość.
         "deretract_speed" | "filament_deretract_speed" if s(&v).trim() == "0" => return None,
         _ => {
@@ -538,6 +551,9 @@ printer_variant = 0.4
         assert_eq!(value(r"G28\nG1 X0,Y0"), serde_json::json!("G28\nG1 X0,Y0"));
         assert_eq!(translate("perimeters", value("3")).unwrap().0, "wall_loops");
         assert!(translate("deretract_speed", value("0")).is_none());
+        assert_eq!(translate("arc_fitting", value("emit_center")).unwrap(), ("enable_arc_fitting".into(), value("1")));
+        assert_eq!(translate("retract_lift_top", value("Only on top")).unwrap().1, value("Top Only"));
+        assert_eq!(translate("travel_ramping_lift", value("1")).unwrap().0, "z_hop_types");
     }
 
     #[test]

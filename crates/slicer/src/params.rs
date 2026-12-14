@@ -95,6 +95,8 @@ pub struct Params {
     pub seam: Seam,
     pub resolution: f64,
     pub elephant_foot: f64,
+    /// Okrągłe otwory jako polyhole (None = wyłączone).
+    pub polyhole: Option<crate::polyhole::PolyholeParams>,
     /// Skala XY i Z kompensująca skurcz filamentu (1 = bez zmian).
     pub shrink_xy: f64,
     pub shrink_z: f64,
@@ -367,6 +369,16 @@ impl Params {
             seam,
             resolution: num(cfg, "resolution"),
             elephant_foot: num(cfg, "elephant_foot_compensation"),
+            polyhole: flag(cfg, "hole_to_polyhole").then(|| {
+                let (threshold, percent) =
+                    crate::polyhole::PolyholeParams::parse_threshold(&text(cfg, "hole_to_polyhole_threshold"));
+                crate::polyhole::PolyholeParams {
+                    threshold,
+                    percent,
+                    twisted: flag(cfg, "hole_to_polyhole_twisted"),
+                    nozzle: num(cfg, "nozzle_diameter"),
+                }
+            }),
             shrink_xy: shrink(cfg, "filament_shrink"),
             shrink_z: shrink(cfg, "filament_shrinkage_compensation_z"),
             contour_comp: num(cfg, "xy_contour_compensation"),

@@ -188,6 +188,20 @@ height (vases, pots, lampshades).
 | XY hole compensation | `xy_hole_compensation` | Enlarges vertical holes per side (holes usually come out small). |
 | Horizontal hole sag compensation | `horizontal_hole_compensation` | Raises ceilings over empty space (upper halves of holes parallel to the bed, bridges) by this height, rounded to whole layers. |
 | Shrinkage (XY) / (Z) | `filament_shrink`, `filament_shrinkage_compensation_z` | Filament settings. 99.5 % means the print comes out 0.5 % small; the model is scaled by 100 / shrinkage. |
+| Polyholes | `hole_to_polyhole`, `hole_to_polyhole_threshold`, `hole_to_polyhole_twisted` | Replaces near-circular vertical holes with regular polygons (see below). |
+
+### Polyholes
+
+With **Convert round holes to polyholes** (`hole_to_polyhole`, PrusaSlicer key) every vertical hole
+that is a circle within the detection margin (`hole_to_polyhole_threshold`: mm, e.g. `0.01`, or a
+percentage of the radius, e.g. `5%`; at least 8 points, no side spanning more than 45°, so hexagonal
+nut traps stay as they are) and continues on the next or previous layer with the same centre and
+diameter is replaced by a Nophead polyhole: a regular polygon whose **inscribed** circle has the
+largest diameter of the hole along its height, with `max(3, round(2·d·0.4/nozzle))` sides. The
+printed hole then has the nominal size, because the wall line cannot cut the polygon's corners the
+way it cuts the chords of a circle. **Twisted polyholes** (`hole_to_polyhole_twisted`, on by default)
+rotate the polygon by half a side on every other layer. The conversion runs after
+`xy_hole_compensation`; the polygon is clipped to the island so it never cuts through a thin wall.
 
 All of these can be measured and set by the [calibration wizards](calibration.md#measurement-wizards).
 
@@ -202,6 +216,8 @@ The area allowed for travel ends at the centreline of the outer wall, so the noz
 the outer surface. Travel to other objects and to supports always retracts. Retraction itself is set
 per extruder in the printer preset (`retraction_length`, `retraction_speed`, `deretraction_speed`,
 `z_hop`, `retract_before_travel`, `retract_on_layer_change`) and can be overridden by a filament.
+How and where the nozzle lifts (`z_hop_types`, `retract_lift_above/below`, `retract_lift_enforce`)
+is described in [G-code → Z-hop](gcode.md#z-hop).
 
 ## Skirt and brim
 
@@ -222,6 +238,10 @@ per extruder in the printer preset (`retraction_length`, `retraction_speed`, `de
 - Cooling (filament): `fan_min_speed`, `fan_max_speed`, `overhang_fan_speed`,
   `disable_fan_first_layers`; layers shorter than **Slow down if layer time below**
   (`slow_down_layer_time`) are slowed down (not below `slow_down_min_speed`) and get the maximum fan.
+- **Small area flow compensation** (`small_area_infill_flow_compensation`, OrcaSlicer key) lowers
+  the flow of short solid and top-solid infill paths. The multiplier is interpolated linearly from
+  `small_area_infill_flow_compensation_model` – `length,factor` pairs separated by `;` or new lines
+  (Orca's default model: 0 at 0 mm … 1 at 10 mm) – using the length of the whole extrusion path.
 
 ## Limitations
 

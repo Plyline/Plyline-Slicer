@@ -128,6 +128,41 @@ With **Label objects** (`label_objects`, on by default) every object gets a name
   `printer.cfg`. The definitions come *before* the start G-code, so KAMP already knows them.
 - **Marlin / Prusa / RepRapFirmware:** `M486` object cancelling.
 
+## Arc fitting
+
+With **Arc fitting** (`enable_arc_fitting`, process, off by default) runs of at least three
+extrusion segments that lie on one circle are written as a single `G2` (clockwise) or `G3`
+(counter-clockwise) move with `I`/`J` relative to the start point. A point may deviate from the
+circle by at most `resolution` (min. 0.0125 mm) and a chord midpoint by 4× that, the angle must
+advance in one direction, the radius is 0.5–2000 mm and one arc spans at most 270°, so straight
+lines, polygons and nut-trap hexagons stay as lines. Coordinates are fitted after rounding to the
+output precision, so the firmware sees a consistent centre. `E` is computed from the arc length
+with the same flow as the straight segments, so the material amount stays the same (within 0.1 % on
+a tessellated circle). Spiral vase layers are not fitted.
+
+The time estimator treats an arc as its original segments scaled to the arc length; the preview
+still uses the slicer's paths. The firmware must support arcs: **Klipper** needs a `[gcode_arcs]`
+section in `printer.cfg`, **Marlin** must be built with `ARC_SUPPORT`; Prusa, Bambu and
+RepRapFirmware support them out of the box. PrusaSlicer's `arc_fitting = emit_center` imports as
+enabled.
+
+## Z-hop
+
+After a retraction for a travel move the nozzle lifts by `z_hop` (printer, per extruder, can be
+overridden by the filament):
+
+| Setting | Key (OrcaSlicer) | Values |
+|---|---|---|
+| Z hop type | `z_hop_types` | `normal` – straight up, travel, straight down (default); `slope` – Z rises with the start of the travel at `travel_slope` degrees until it reaches the lift height (a short travel rises along its whole length), then goes straight down at the end; `spiral` – one helical turn in place (`G2 Z… I… J…`, radius from `travel_slope`) before the travel, needs arc support in the firmware; `auto` – slope when travelling over a top surface, normal elsewhere. |
+| Z hop slope angle | `travel_slope` | Climb angle for slope and spiral lifts, default 3°. |
+| Only lift Z above / below | `retract_lift_above`, `retract_lift_below` | Lift only when the layer Z is ≥ above and ≤ below (below 0 = no limit). |
+| Lift Z on surfaces | `retract_lift_enforce` | `all` (default); `top_only` – only when the travel starts from top-solid infill or ironing, or passes over the top surface of the current layer; `bottom_only` – only on the first layer; `top_and_bottom`. |
+
+Top surfaces are taken from the top-solid infill and ironing paths of the current layer (a 1 mm grid
+including the line width). Orca's `filament_*` overrides of these keys and PrusaSlicer's
+`retract_lift_top` (`Only on top` / `All surfaces`) and `travel_ramping_lift` (→ `slope`) are
+imported. The time estimator includes the ramps and helices.
+
 ## Embedded configuration
 
 At the end of the file, between `; slicer_config = begin` and `; slicer_config = end`, the program
