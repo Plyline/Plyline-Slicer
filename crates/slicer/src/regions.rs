@@ -576,6 +576,8 @@ pub(crate) mod tests {
             bottom_layers: 3,
             sparse_density: 0.15,
             sparse_pattern: SparsePattern::Grid,
+            lightning_prune_tan: 0.0,
+            lightning_straighten_tan: 0.839,
             top_pattern: SolidPattern::Lines,
             bottom_pattern: SolidPattern::Lines,
             infill_angle: 45.0,

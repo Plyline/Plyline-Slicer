@@ -1034,3 +1034,33 @@ fn retraction_points_are_reported_per_layer() {
         }
     }
 }
+
+#[test]
+fn lightning_reaches_the_first_layers_unless_pruned() {
+    // Domyślnie (kąt przycinania 0) drzewa sięgają dołu; przy 40° (Cura) dół zostaje pusty.
+    let len_at = |prune: f64, li: usize| {
+        let cfg = config(
+            "creality.k1.0.4",
+            &[
+                ("sparse_infill_pattern", serde_json::json!("lightning")),
+                ("lightning_infill_prune_angle", serde_json::json!(prune)),
+            ],
+        );
+        let mesh =
+            mesh::primitives::cuboid(core_geom::Vec3::new(100.0, 100.0, 0.0), core_geom::Vec3::new(30.0, 30.0, 20.0));
+        let r = slicer::slice(&mesh, &cfg).unwrap();
+        r.layers[li]
+            .paths
+            .iter()
+            .filter(|p| p.role == slicer::Role::SparseInfill)
+            .flat_map(|p| {
+                p.points
+                    .windows(2)
+                    .map(|w| core_geom::unscaled(w[1].x - w[0].x).hypot(core_geom::unscaled(w[1].y - w[0].y)))
+            })
+            .sum::<f64>()
+    };
+    let bottom_default = len_at(0.0, 6);
+    assert!(bottom_default > 50.0, "brak lightning przy dole: {bottom_default:.1} mm");
+    assert!(len_at(40.0, 6) < bottom_default * 0.5);
+}

@@ -1326,5 +1326,7 @@
   "In the G-code the ramp is a series of `G1 X… Y… Z… E…` moves. The first layer and spiral vase layers have no ramp. Works best with [[seam_position]] = aligned or rear.": "W G-code rampa to seria ruchów `G1 X… Y… Z… E…`. Pierwsza warstwa i warstwy trybu wazy nie mają rampy. Najlepiej działa z [[seam_position]] = aligned albo rear.",
   "Show": "Pokaż",
   "seams": "szwy",
-  "retractions": "retrakcje"
+  "retractions": "retrakcje",
+  "Lightning infill: how fast branch tips are cut back going down, as an angle from vertical. 0 = no pruning – the trees reach down to the first layer, so the bottom of the part is not left empty. Cura and Orca use 40°: less material, but the lower part of the model gets almost no infill.": "Wypełnienie lightning: jak szybko końce gałęzi są skracane w dół, jako kąt od pionu. 0 = bez przycinania – drzewa sięgają pierwszej warstwy, więc dół części nie zostaje pusty. Cura i Orca używają 40°: mniej materiału, ale dolna część modelu prawie nie ma wypełnienia.",
+  "Lightning infill: how much the bends of the branches straighten per layer going down, as an angle from vertical. Branches then slope towards the walls they are anchored on and merge into forks (Cura default 40°); 0 keeps the branches as drawn at the top.": "Wypełnienie lightning: jak mocno załamania gałęzi prostują się z każdą warstwą w dół, jako kąt od pionu. Gałęzie opadają wtedy ukośnie ku ścianom, o które są oparte, i łączą się w rozwidlenia (domyślnie w Curze 40°); 0 zostawia gałęzie takie jak u góry."
 }

@@ -87,6 +87,9 @@ pub struct Params {
     /// 0..1
     pub sparse_density: f64,
     pub sparse_pattern: SparsePattern,
+    /// Lightning: tangensy kątów przycinania końców gałęzi i prostowania gałęzi w dół.
+    pub lightning_prune_tan: f64,
+    pub lightning_straighten_tan: f64,
     pub top_pattern: SolidPattern,
     pub bottom_pattern: SolidPattern,
     /// stopnie
@@ -507,6 +510,11 @@ impl Params {
             bottom_layers: num(cfg, "bottom_shell_layers").max(0.0) as usize,
             sparse_density: (num(cfg, "sparse_infill_density") / 100.0).clamp(0.0, 1.0),
             sparse_pattern,
+            lightning_prune_tan: num(cfg, "lightning_infill_prune_angle").clamp(0.0, 89.0).to_radians().tan(),
+            lightning_straighten_tan: num(cfg, "lightning_infill_straightening_angle")
+                .clamp(0.0, 89.0)
+                .to_radians()
+                .tan(),
             top_pattern: solid("top_surface_pattern"),
             bottom_pattern: solid("bottom_surface_pattern"),
             infill_angle: num(cfg, "infill_direction"),

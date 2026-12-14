@@ -897,7 +897,14 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         let light: Vec<Vec<core_geom::Polyline>> =
             if base.sparse_pattern == SparsePattern::Lightning && base.sparse_density > 0.0 {
                 let s = spacing(base.infill_width, base.layer_height);
-                lightning::generate(&surfaces, &specs, s / base.sparse_density, base.infill_width)
+                lightning::generate(
+                    &surfaces,
+                    &specs,
+                    s / base.sparse_density,
+                    base.infill_width,
+                    base.lightning_prune_tan,
+                    base.lightning_straighten_tan,
+                )
             } else {
                 vec![Vec::new(); n]
             };

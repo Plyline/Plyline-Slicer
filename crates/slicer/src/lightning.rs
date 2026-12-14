@@ -17,9 +17,6 @@ struct Node {
     alive: bool,
 }
 
-/// tg kąta pochylania gałęzi w dół (40°, jak domyślnie w Curze).
-const STRAIGHTEN_TAN: f64 = 0.839;
-
 /// Deterministyczny skrót dwóch liczb całkowitych.
 fn hash2(a: i64, b: i64) -> u64 {
     let mut h = (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
@@ -85,7 +82,16 @@ fn inside(a: Point, b: Point, region: &[ExPolygon], step: f64) -> bool {
 
 /// Linie lightning dla każdej warstwy (przed przycięciem do wysp).
 /// `gap` – odstęp punktów podparcia [mm] (z gęstości), `width` – szerokość linii [mm].
-pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64, width: f64) -> Vec<Vec<Polyline>> {
+/// `prune_tan` – tg kąta przycinania końców gałęzi w dół (0 = drzewa sięgają pierwszej warstwy),
+/// `straighten_tan` – tg kąta prostowania gałęzi w dół.
+pub fn generate(
+    surfaces: &[Vec<IslandSurfaces>],
+    specs: &[LayerSpec],
+    gap: f64,
+    width: f64,
+    prune_tan: f64,
+    straighten_tan: f64,
+) -> Vec<Vec<Polyline>> {
     let n = surfaces.len();
     let mut out = vec![Vec::new(); n];
     let mut nodes: Vec<Node> = Vec::new();
@@ -99,8 +105,8 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
             nodes.clear();
             continue;
         }
-        // 1. Przycięcie gałęzi o wysokość warstwy (od liści) i usunięcie węzłów poza regionem.
-        let prune = scaled(specs[li].height) as f64;
+        // 1. Przycięcie gałęzi o wysokość warstwy · tg kąta (od liści) i usunięcie węzłów poza regionem.
+        let prune = scaled(specs[li].height * prune_tan) as f64;
         let mut children = vec![0usize; nodes.len()];
         for nd in nodes.iter().filter(|n| n.alive) {
             if let Some(p) = nd.parent {
@@ -130,7 +136,7 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
         // tg(kąta) w stronę prostej między rodzicem a średnią dzieci – załamania gałęzi wygładzają
         // się warstwa po warstwie, więc gałęzie opadają ukośnie („skrzydła”). Węzeł, który dojdzie
         // do rodzica, łączy się z nim, a jego gałęzie przepinają się do rodzica – stąd rozwidlenia.
-        let shift_s = scaled(specs[li].height * STRAIGHTEN_TAN) as f64;
+        let shift_s = scaled(specs[li].height * straighten_tan) as f64;
         let before: Vec<Point> = nodes.iter().map(|n| n.pos).collect();
         let mut kids: Vec<(i64, i64, i64)> = vec![(0, 0, 0); nodes.len()];
         for (i, n) in nodes.iter().enumerate() {
