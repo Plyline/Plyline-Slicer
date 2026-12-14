@@ -516,6 +516,7 @@ pub(crate) mod tests {
             seam: Seam::Aligned,
             resolution: 0.0125,
             elephant_foot: 0.0,
+            polyhole: None,
             shrink_xy: 1.0,
             shrink_z: 1.0,
             contour_comp: 0.0,

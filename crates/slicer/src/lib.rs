@@ -13,6 +13,7 @@ pub mod medial;
 pub mod paint;
 pub mod params;
 pub mod plan;
+pub mod polyhole;
 pub mod regions;
 pub mod slice;
 pub mod support;
@@ -744,6 +745,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                 for layer in s.iter_mut() {
                     *layer = compensate_xy(layer, gp.contour_comp, gp.hole_comp);
                 }
+            }
+            if let Some(ph) = &gp.polyhole {
+                polyhole::apply(&mut s, ph);
             }
             if gp.roof_raise > 1e-6 {
                 raise_roofs(&mut s, &specs, gp.roof_raise, gp.outer_wall_width);

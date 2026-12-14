@@ -24,7 +24,7 @@ gyroid infill and skirt, cut at mid-height.</sub>
   infill patterns including gyroid, cubic and lightning, gradual and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
-  compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
+  compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)
 - **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,
   a "from build plate only" option and support enforcers / blockers painted on the model.
@@ -40,8 +40,9 @@ gyroid infill and skirt, cut at mid-height.</sub>
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
   compatible start/end G-code templates (`{if}`, expressions, variables); PNG/QOI thumbnails;
-  PrusaSlicer-style metadata; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; the full
-  configuration embedded at the end of the file. → [G-code](docs/gcode.md)
+  PrusaSlicer-style metadata; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
+  fitting (`G2`/`G3`); normal, slope and spiral z-hop with height and top/bottom-surface conditions;
+  the full configuration embedded at the end of the file. → [G-code](docs/gcode.md)
 - **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
   **OrcaSlicer** and **PrusaSlicer**; a **preset manager** (rename, duplicate, delete, export/import)
@@ -87,7 +88,7 @@ colours as the app's preview.
 | Page | Contents |
 |---|---|
 | [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
-| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations |
+| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
@@ -95,7 +96,7 @@ colours as the app's preview.
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |
 | [Print farm](docs/farm.md) | Dashboard, job queue, history, notifications |
 | [Calibration](docs/calibration.md) | Calibration tests and measurement wizards |
-| [G-code](docs/gcode.md) | Flavors, templates, thumbnails, metadata, embedded config, time estimation |
+| [G-code](docs/gcode.md) | Flavors, templates, thumbnails, metadata, arc fitting, z-hop, embedded config, time estimation |
 | [Command line](docs/cli.md) | `plyline-cli` reference |
 | [Translations](docs/translations.md) | Language files and adding a new language |
 | [Building](docs/building.md) | Requirements, building, tests, repository layout |

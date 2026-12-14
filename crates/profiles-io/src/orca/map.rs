@@ -78,6 +78,10 @@ const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
     ("filament_wipe", "wipe"),
     ("filament_retraction_minimum_travel", "retract_before_travel"),
     ("filament_retract_when_changing_layer", "retract_on_layer_change"),
+    ("filament_z_hop_types", "z_hop_types"),
+    ("filament_retract_lift_above", "retract_lift_above"),
+    ("filament_retract_lift_below", "retract_lift_below"),
+    ("filament_retract_lift_enforce", "retract_lift_enforce"),
 ];
 
 /// Ustawienia Orca czytane osobno (pochodne) albo celowo pomijane – nie trafiają do raportu.
@@ -173,6 +177,14 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("kinematics", "corexy" | "hbot") => "corexy",
         ("kinematics", "corexz") => "corexz",
         ("kinematics", "delta") => "delta",
+        ("z_hop_types", "Normal Lift") => "normal",
+        ("z_hop_types", "Slope Lift") => "slope",
+        ("z_hop_types", "Spiral Lift") => "spiral",
+        ("z_hop_types", "Auto Lift") => "auto",
+        ("retract_lift_enforce", "All Surfaces") => "all",
+        ("retract_lift_enforce", "Top Only") => "top_only",
+        ("retract_lift_enforce", "Bottom Only") => "bottom_only",
+        ("retract_lift_enforce", "Top and Bottom") => "top_and_bottom",
         _ => return None,
     })
 }
@@ -211,6 +223,13 @@ struct Ctx<'a> {
 fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
     let text = match (def.key.as_str(), raw) {
         ("thumbnails", Value::Array(a)) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        // Lista par „długość,mnożnik” (elementy Orca zaczynają się od „\n”).
+        ("small_area_infill_flow_compensation_model", Value::Array(a)) => {
+            a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
+        }
+        ("small_area_infill_flow_compensation_model", Value::String(s)) => {
+            s.split('\n').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
+        }
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
@@ -504,6 +523,28 @@ mod tests {
         assert_eq!(enum_value("sparse_infill_pattern", "3dhoneycomb"), Some("honeycomb"));
         assert_eq!(enum_value("brim_type", "no_brim"), Some("none"));
         assert_eq!(enum_value("support_type", "tree(manual)"), Some("tree"));
+        assert_eq!(enum_value("z_hop_types", "Spiral Lift"), Some("spiral"));
+        assert_eq!(enum_value("retract_lift_enforce", "Top Only"), Some("top_only"));
+    }
+
+    #[test]
+    fn motion_settings() {
+        let schema = Schema::builtin();
+        let ctx = Ctx { schema, owner: PresetType::Process, nozzle: 0.4, preset: "p" };
+        let def = |k: &str| schema.get(k).unwrap();
+        let model = json!(["0,0", "\n0.2,0.4444", "\n10,1"]);
+        assert_eq!(
+            convert(&ctx, def("small_area_infill_flow_compensation_model"), &model).unwrap(),
+            json!("0,0; 0.2,0.4444; 10,1")
+        );
+        assert_eq!(convert(&ctx, def("enable_arc_fitting"), &json!("1")).unwrap(), json!(true));
+        assert_eq!(convert(&ctx, def("hole_to_polyhole_threshold"), &json!("5%")).unwrap(), json!("5%"));
+        let pctx = Ctx { owner: PresetType::Printer, ..ctx };
+        assert_eq!(convert(&pctx, def("z_hop_types"), &json!(["Slope Lift"])).unwrap(), json!("slope"));
+        assert_eq!(
+            convert(&pctx, def("retract_lift_enforce"), &json!(["Top and Bottom"])).unwrap(),
+            json!("top_and_bottom")
+        );
     }
 
     #[test]

@@ -2,14 +2,18 @@
 //! Generator G-code: ścieżki z silnika cięcia + konfiguracja → tekst G-code,
 //! z retrakcjami, z-hopem, chłodzeniem, przyspieszeniami i estymacją czasu.
 
+pub mod arc;
 pub mod estimate;
+pub mod lift;
 pub mod objects;
+pub mod small_area;
 pub mod template;
 pub mod thumbnail;
 
 use config::{ResolvedConfig, Value};
 use core_geom::{Point, unscaled};
 use estimate::{Block, Limits, block_times};
+use lift::{LiftCfg, LiftKind, TopCells};
 use objects::ObjectInfo;
 use serde::Serialize;
 use slicer::{LayerToolpaths, Role, SliceResult};
@@ -106,7 +110,8 @@ struct S {
     fan_off_layers: usize,
     slow_time: f64,
     slow_min: f64,
-    z_hop: f64,
+    /// Z-hop: wysokość, rodzaj i warunki (filament 1).
+    lift: LiftCfg,
     retract_min_travel: f64,
     retract_layer_change: bool,
     speed: HashMap<Role, f64>,
@@ -136,6 +141,10 @@ struct S {
     toolchange: String,
     /// Czas zmiany filamentu [s] (wyładowanie + ładowanie).
     toolchange_time: f64,
+    /// Dopasowanie łuków G2/G3: tolerancja [mm] (None = wyłączone).
+    arc_tol: Option<f64>,
+    /// Kompensacja przepływu krótkich ścieżek pełnego wypełnienia (None = wyłączona).
+    small_area: Option<small_area::FlowModel>,
 }
 
 /// Ustawienia jednego filamentu.
@@ -213,7 +222,14 @@ impl S {
             fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
             slow_time: f("slow_down_layer_time"),
             slow_min: f("slow_down_min_speed"),
-            z_hop: f("z_hop"),
+            lift: LiftCfg {
+                height: f("z_hop"),
+                kind: LiftKind::parse(&s("z_hop_types")),
+                enforce: lift::Enforce::parse(&s("retract_lift_enforce")),
+                above: f("retract_lift_above"),
+                below: f("retract_lift_below"),
+                slope_deg: f("travel_slope"),
+            },
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
             speed,
@@ -263,6 +279,12 @@ impl S {
             single_nozzle: b("single_extruder_multi_material"),
             toolchange: s("toolchange_gcode"),
             toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
+            arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
+            small_area: if b("small_area_infill_flow_compensation") {
+                small_area::FlowModel::parse(&s("small_area_infill_flow_compensation_model"))
+            } else {
+                None
+            },
         }
     }
 
@@ -325,6 +347,10 @@ struct Emitter<'a> {
     no_retract: bool,
     /// Pressure advance ustawiany jawnie od pierwszej warstwy (wydruk zmienia go w zakresach).
     force_pa: bool,
+    /// Górne powierzchnie bieżącej warstwy (z-hop tylko nad nimi; None = niepotrzebne).
+    top: Option<TopCells>,
+    /// Bieżąca warstwa to pierwsza.
+    first_layer: bool,
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -536,6 +562,13 @@ impl Emitter<'_> {
         if dist < 1e-4 {
             return;
         }
+        let route: Vec<(f64, f64)> =
+            std::iter::once((self.st.x, self.st.y)).chain(via.iter().copied()).chain([(x, y)]).collect();
+        // Nad górną powierzchnią: przejazd z górnego wypełnienia/prasowania albo nad nim.
+        let over_top = |em: &Self| {
+            matches!(em.st.role, Some(Role::TopSolidInfill | Role::Ironing))
+                || em.top.as_ref().is_some_and(|t| t.crossed(&route))
+        };
         let hop = if may_retract
             && !self.no_retract
             && self.st.known_xy
@@ -543,30 +576,89 @@ impl Emitter<'_> {
             && self.st.retract_len > 0.0
         {
             self.retract();
-            self.s.z_hop > 0.0
+            self.s.lift.height_at(self.st.z, self.first_layer, || over_top(self))
         } else {
-            false
+            0.0
+        };
+        let kind = match self.s.lift.kind {
+            LiftKind::Auto if over_top(self) => LiftKind::Slope,
+            LiftKind::Auto => LiftKind::Normal,
+            k => k,
         };
         let z = self.st.z;
-        if hop {
-            self.move_z(z + self.s.z_hop);
+        if hop > 0.0 {
+            match kind {
+                LiftKind::Spiral => self.spiral_lift(z + hop, route[1]),
+                LiftKind::Slope => {}
+                _ => self.move_z(z + hop),
+            }
         }
         let accel = if self.s.accel_travel > 0.0 { self.s.accel_travel } else { self.s.accel_default };
         self.set_accel(accel);
         let f = self.s.travel_speed;
-        for &(px, py) in via.iter().chain(std::iter::once(&(x, y))) {
-            self.line(&format!("G0 X{} Y{} F{}", num(px, 3), num(py, 3), num(f * 60.0, 0)));
-            self.st.f = f;
-            if self.st.known_xy {
-                self.push_block(px - self.st.x, py - self.st.y, 0.0, 0.0, f, false);
+        if hop > 0.0 && kind == LiftKind::Slope {
+            self.slope_travel(&route, z, hop, f);
+        } else {
+            for &(px, py) in &route[1..] {
+                self.line(&format!("G0 X{} Y{} F{}", num(px, 3), num(py, 3), num(f * 60.0, 0)));
+                self.st.f = f;
+                if self.st.known_xy {
+                    self.push_block(px - self.st.x, py - self.st.y, 0.0, 0.0, f, false);
+                }
+                self.st.x = px;
+                self.st.y = py;
+                self.st.known_xy = true;
             }
-            self.st.x = px;
-            self.st.y = py;
-            self.st.known_xy = true;
         }
-        if hop {
+        if hop > 0.0 {
             self.move_z(z);
         }
+    }
+
+    /// Przejazd z podniesieniem pochyłym: Z rośnie pod kątem `travel_slope` od początku trasy aż
+    /// do `z + hop` (krótka trasa – na całej długości), dalej na tej wysokości.
+    fn slope_travel(&mut self, route: &[(f64, f64)], z: f64, hop: f64, f: f64) {
+        let total: f64 = route.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+        let ramp = (hop / self.s.lift.slope_tan()).min(total).max(1e-6);
+        let mut done = 0.0;
+        for w in route.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = (b.0 - a.0).hypot(b.1 - a.1);
+            let mut targets: Vec<(f64, f64, f64)> = Vec::with_capacity(2);
+            if done < ramp && done + len > ramp + 1e-6 {
+                // Koniec rampy w środku odcinka.
+                let t = (ramp - done) / len;
+                targets.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, z + hop));
+            }
+            done += len;
+            targets.push((b.0, b.1, z + hop * (done / ramp).min(1.0)));
+            for (px, py, pz) in targets {
+                self.line(&format!("G1 X{} Y{} Z{} F{}", num(px, 3), num(py, 3), num(pz, 3), num(f * 60.0, 0)));
+                self.st.f = f;
+                self.push_block(px - self.st.x, py - self.st.y, pz - self.st.z, 0.0, f, false);
+                self.st.x = px;
+                self.st.y = py;
+                self.st.z = pz;
+            }
+        }
+    }
+
+    /// Podniesienie spiralne: jeden pełny obrót helisy (G2 z ruchem Z) w bieżącym punkcie,
+    /// promień z kąta `travel_slope`; okrąg styczny do kierunku przejazdu (do `toward`).
+    fn spiral_lift(&mut self, to_z: f64, toward: (f64, f64)) {
+        let dz = to_z - self.st.z;
+        let r = (dz / (2.0 * PI * self.s.lift.slope_tan())).clamp(0.05, 5.0);
+        let (dx, dy) = (toward.0 - self.st.x, toward.1 - self.st.y);
+        let d = dx.hypot(dy);
+        let (ux, uy) = if d > 1e-9 { (dx / d, dy / d) } else { (1.0, 0.0) };
+        // Środek po prawej stronie kierunku (G2 – zgodnie z ruchem wskazówek zegara).
+        let (i, j) = (uy * r, -ux * r);
+        let f = self.s.travel_speed;
+        self.line(&format!("G2 Z{} I{} J{} F{}", num(to_z, 3), num(i, 3), num(j, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        let c = 2.0 * PI * r;
+        self.push_block(ux * c, uy * c, dz, 0.0, f, false);
+        self.st.z = to_z;
     }
 
     fn extrude_to(&mut self, x: f64, y: f64, mm_per_mm: f64, speed: f64) {
@@ -587,6 +679,57 @@ impl Emitter<'_> {
         self.push_block(x - self.st.x, y - self.st.y, 0.0, de, speed, true);
         self.st.x = x;
         self.st.y = y;
+    }
+
+    /// Ekstruzja przez punkty `pts` [mm] z dopasowaniem łuków G2/G3 (`enable_arc_fitting`).
+    /// Łuki liczone na współrzędnych zaokrąglonych jak w G-code; E z długości łuku. Do estymacji
+    /// czasu łuk to jego pierwotne odcinki przeskalowane do długości łuku.
+    fn extrude_arcs(&mut self, pts: &[(f64, f64)], tol: f64, mm_per_mm: f64, speed: f64) {
+        let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
+        let raw: Vec<(f64, f64)> = std::iter::once((self.st.x, self.st.y)).chain(pts.iter().copied()).collect();
+        let rounded: Vec<(f64, f64)> = raw.iter().map(|&(x, y)| (r3(x), r3(y))).collect();
+        let mut k = 0;
+        for a in arc::fit_arcs(&rounded, tol) {
+            while k < a.start {
+                k += 1;
+                self.extrude_to(raw[k].0, raw[k].1, mm_per_mm, speed);
+            }
+            let (sx, sy) = rounded[a.start];
+            let (ex, ey) = rounded[a.end];
+            let len = a.length();
+            let de = len * mm_per_mm;
+            let e = self.e_word(de);
+            self.st.filament_mm += de;
+            self.st.tool_mm[self.st.tool] += de;
+            let mut l = format!(
+                "{} X{} Y{} I{} J{} E{e}",
+                if a.ccw { "G3" } else { "G2" },
+                num(ex, 3),
+                num(ey, 3),
+                num(a.cx - sx, 3),
+                num(a.cy - sy, 3)
+            );
+            if (speed - self.st.f).abs() > 1e-3 {
+                let _ = write!(l, " F{}", num(speed * 60.0, 0));
+                self.st.f = speed;
+            }
+            self.line(&l);
+            let chords: f64 =
+                rounded[a.start..=a.end].windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+            let scale = len / chords.max(1e-9);
+            for w in rounded[a.start..=a.end].windows(2) {
+                let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                let part = dx.hypot(dy) * scale;
+                self.push_block(dx * scale, dy * scale, 0.0, de * part / len.max(1e-9), speed, true);
+            }
+            self.st.x = raw[a.end].0;
+            self.st.y = raw[a.end].1;
+            k = a.end;
+        }
+        while k + 1 < raw.len() {
+            k += 1;
+            self.extrude_to(raw[k].0, raw[k].1, mm_per_mm, speed);
+        }
     }
 
     /// Ekstruzja z jednoczesnym ruchem w Z (tryb wazy).
@@ -666,6 +809,9 @@ impl Emitter<'_> {
         self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
+        self.first_layer = li == 0;
+        let need_top = s.lift.height > 0.0 && (s.lift.enforce.needs_top() || s.lift.kind == LiftKind::Auto);
+        self.top = need_top.then(|| TopCells::from_layer(layer));
 
         for path in &layer.paths {
             if path.points.len() < 2 {
@@ -733,6 +879,13 @@ impl Emitter<'_> {
                     Role::Ironing => tflow * s.ironing_flow,
                     _ => tflow,
                 };
+            // Krótkie ścieżki pełnego wypełnienia (małe powierzchnie) – mniejszy przepływ.
+            let flow = match &s.small_area {
+                Some(m) if matches!(path.role, Role::SolidInfill | Role::TopSolidInfill) => {
+                    flow * m.factor(path.length_mm())
+                }
+                _ => flow,
+            };
             let mm_per_mm = area / fil_area * flow;
             self.path_speeds.push(speed);
             self.path_temps.push(self.nozzle_u16());
@@ -753,6 +906,9 @@ impl Emitter<'_> {
                     let z = spiral_from + (layer.z - spiral_from) * (done / total).min(1.0);
                     self.extrude_to_z(x, y, z, mm_per_mm, speed);
                 }
+            } else if let Some(tol) = s.arc_tol {
+                let pts: Vec<(f64, f64)> = pts.map(|p| (unscaled(p.x), unscaled(p.y))).collect();
+                self.extrude_arcs(&pts, tol, mm_per_mm, speed);
             } else {
                 for p in pts {
                     self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
@@ -920,6 +1076,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         path_temps: Vec::new(),
         no_retract: false,
         force_pa,
+        top: None,
+        first_layer: false,
     };
 
     // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
@@ -1007,6 +1165,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             path_temps: Vec::new(),
             no_retract: false,
             force_pa,
+            top: None,
+            first_layer: false,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
