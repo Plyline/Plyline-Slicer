@@ -42,6 +42,7 @@
     height: min(820px, 90vh);
     display: grid;
     grid-template-rows: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr);
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 10px;
@@ -75,6 +76,11 @@
     min-height: 0;
     display: grid;
     grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Okno dopasowane do treści: dłuższa treść przewija się w pionie zamiast wychodzić poza okno. */
+  .dialog.small .body {
+    overflow-y: auto;
   }
   .body :global(.groups) {
     min-height: 0;

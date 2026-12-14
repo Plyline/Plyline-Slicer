@@ -75,7 +75,8 @@
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    width: min(520px, 90vw);
+    box-sizing: border-box;
+    min-width: 0;
   }
   .fields {
     display: flex;

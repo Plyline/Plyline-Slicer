@@ -204,11 +204,12 @@
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    width: min(560px, 90vw);
+    box-sizing: border-box;
+    min-width: 0;
   }
   .tests {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
   }
   .test {
@@ -241,8 +242,15 @@
     gap: 12px;
     align-items: center;
   }
+  .range {
+    flex-wrap: wrap;
+  }
   .range input {
-    width: 80px;
+    width: 70px;
+  }
+  .test b,
+  .test span {
+    overflow-wrap: anywhere;
   }
   .sub {
     color: var(--muted);
