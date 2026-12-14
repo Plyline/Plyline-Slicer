@@ -42,6 +42,8 @@
     {"key": "machine_max_jerk_y", "owner": "printer", "type": "float", "unit": "mm/s", "min": 0, "max": 100, "default": 8, "category": "printer.limits", "level": "expert", "label": {"en": "Max jerk Y", "pl": "Maks. jerk Y"}},
     {"key": "machine_max_jerk_z", "owner": "printer", "type": "float", "unit": "mm/s", "min": 0, "max": 100, "default": 0.4, "category": "printer.limits", "level": "expert", "label": {"en": "Max jerk Z", "pl": "Maks. jerk Z"}},
     {"key": "machine_max_jerk_e", "owner": "printer", "type": "float", "unit": "mm/s", "min": 0, "max": 100, "default": 2.5, "category": "printer.limits", "level": "expert", "label": {"en": "Max jerk E", "pl": "Maks. jerk E"}},
+    {"key": "machine_square_corner_velocity", "owner": "printer", "type": "float", "unit": "mm/s", "min": 0, "max": 100, "default": 5, "category": "printer.limits", "level": "expert", "label": {"en": "Square corner velocity (Klipper)", "pl": "Prędkość na narożniku 90° (Klipper)"}},
+    {"key": "machine_min_cruise_ratio", "owner": "printer", "type": "float", "unit": "%", "min": 0, "max": 99, "default": 50, "category": "printer.limits", "level": "expert", "label": {"en": "Minimum cruise ratio (Klipper)", "pl": "Minimalny udział stałej prędkości (Klipper)"}},
 
     {"key": "start_gcode", "owner": "printer", "type": "gcode", "default": "G28 ; home\nG1 Z5 F3000\n", "category": "printer.gcode", "level": "simple", "label": {"en": "Start G-code", "pl": "G-code startowy"}},
     {"key": "end_gcode", "owner": "printer", "type": "gcode", "default": "M104 S0\nM140 S0\nM107\nG91\nG1 Z10\nG90\nM84\n", "category": "printer.gcode", "level": "simple", "label": {"en": "End G-code", "pl": "G-code końcowy"}},

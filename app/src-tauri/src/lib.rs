@@ -652,6 +652,7 @@ pub fn run() {
             printers::test_printer,
             printers::printer_status,
             printers::send_to_printer,
+            printers::printer_limits,
             printers::printer_command,
             printers::printer_gcode,
             printers::printer_console,

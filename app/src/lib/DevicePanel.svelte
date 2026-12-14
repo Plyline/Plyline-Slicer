@@ -16,6 +16,8 @@
     presetNames: Record<string, string>;
     onadd: () => void;
     onedit: (p: PrinterView) => void;
+    /** Pobranie limitów ruchu z drukarki (Klipper). */
+    onlimits?: (p: PrinterView) => void;
     onremoved: () => void;
     /** Presety filamentu zgodne z drukarką wybraną w slicerze (dobór do szpuli). */
     filamentPresets: { id: string; name: string }[];
@@ -23,7 +25,7 @@
     /** Wszystkie załadowane sloty jako kolejne filamenty (druk wielokolorowy). */
     onuseall?: (list: { preset: string; slot: FilamentSlot }[]) => void;
   }
-  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved, filamentPresets, onusefilament, onuseall }: Props =
+  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved, filamentPresets, onusefilament, onuseall, onlimits }: Props =
     $props();
 
   let slots = $state<FilamentSlot[] | null>(null);
@@ -245,6 +247,11 @@
           {#if caps.emergency_stop}
             <button class="estop" onclick={emergencyStop} title="Natychmiastowe zatrzymanie (M112) – potem restart firmware">
               ⏻ STOP
+            </button>
+          {/if}
+          {#if onlimits && current.kind === "moonraker"}
+            <button class="small" onclick={() => onlimits(current)} title="Odczytaj z Klippera przyspieszenia i prędkości do szacowania czasu">
+              Pobierz limity
             </button>
           {/if}
           <button class="small" onclick={() => onedit(current)}>Edytuj</button>

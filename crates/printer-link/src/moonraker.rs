@@ -51,6 +51,60 @@ async fn objects(p: &Printer) -> Vec<String> {
     list
 }
 
+/// Limity ruchu Klippera: bieżące z `toolhead` (uwzględniają SET_VELOCITY_LIMIT)
+/// i z `configfile.settings` (Z, ekstruder).
+pub async fn machine_limits(p: &Printer) -> Result<crate::MachineLimits> {
+    let v = p.get_json("/printer/objects/query?toolhead&configfile=settings").await?;
+    Ok(limits_from(&v["result"]["status"]))
+}
+
+pub(crate) fn limits_from(s: &Value) -> crate::MachineLimits {
+    let th = &s["toolhead"];
+    let cfg = &s["configfile"]["settings"];
+    let f = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|x| x.trim().parse().ok()));
+    let mut out: Vec<(String, Value)> = vec![("gcode_flavor".into(), json!("klipper"))];
+    let mut put = |k: &str, v: Option<f64>| {
+        if let Some(v) = v.filter(|v| v.is_finite() && *v > 0.0) {
+            out.push((k.to_string(), json!((v * 1000.0).round() / 1000.0)));
+        }
+    };
+    let vel = f(&th["max_velocity"]).or_else(|| f(&cfg["printer"]["max_velocity"]));
+    let acc = f(&th["max_accel"]).or_else(|| f(&cfg["printer"]["max_accel"]));
+    let mut notes = Vec::new();
+    for (key, cur) in [("max_accel", acc), ("max_velocity", vel)] {
+        if let (Some(c), Some(file)) = (cur, f(&cfg["printer"][key]))
+            && (c - file).abs() > 0.5
+        {
+            notes.push(format!(
+                "{key}: bieżąca wartość {c} różni się od printer.cfg ({file}) – zmienił ją SET_VELOCITY_LIMIT albo makro; pobrano bieżącą."
+            ));
+        }
+    }
+    put("machine_max_speed_x", vel);
+    put("machine_max_speed_y", vel);
+    put("machine_max_acceleration_x", acc);
+    put("machine_max_acceleration_y", acc);
+    put("machine_max_acceleration_extruding", acc);
+    put("machine_max_acceleration_travel", acc);
+    put("machine_max_speed_z", f(&cfg["printer"]["max_z_velocity"]));
+    put("machine_max_acceleration_z", f(&cfg["printer"]["max_z_accel"]));
+    put("machine_max_speed_e", f(&cfg["extruder"]["max_extrude_only_velocity"]));
+    put("machine_max_acceleration_e", f(&cfg["extruder"]["max_extrude_only_accel"]));
+    put(
+        "machine_square_corner_velocity",
+        f(&th["square_corner_velocity"]).or_else(|| f(&cfg["printer"]["square_corner_velocity"])),
+    );
+    // minimum_cruise_ratio (nowy Klipper) albo max_accel_to_decel (stary): ratio = 1 − decel/accel.
+    let ratio = f(&th["minimum_cruise_ratio"]).or_else(|| {
+        let d = f(&th["max_accel_to_decel"])?;
+        acc.map(|a| (1.0 - d / a).clamp(0.0, 0.99))
+    });
+    if let Some(r) = ratio.filter(|r| (0.0..1.0).contains(r)) {
+        out.push(("machine_min_cruise_ratio".into(), json!((r * 1000.0).round() / 10.0)));
+    }
+    crate::MachineLimits { values: out, notes }
+}
+
 pub async fn status(p: &Printer) -> Result<Status> {
     let sensors: Vec<String> = objects(p).await.into_iter().filter(|o| is_sensor(o)).collect();
     let mut query = String::from(
@@ -363,6 +417,30 @@ pub async fn filaments(p: &Printer) -> Result<Vec<crate::FilamentSlot>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn klipper_limits() {
+        use serde_json::json;
+        let s = json!({
+            "toolhead": {"max_velocity": 500.0, "max_accel": 20000.0, "minimum_cruise_ratio": 0.5, "square_corner_velocity": 5.0},
+            "configfile": {"settings": {
+                "printer": {"max_z_velocity": 20.0, "max_z_accel": 500.0},
+                "extruder": {"max_extrude_only_velocity": 80.0, "max_extrude_only_accel": 5000.0}
+            }}
+        });
+        let l: std::collections::HashMap<_, _> = super::limits_from(&s).values.into_iter().collect();
+        assert_eq!(l["gcode_flavor"], json!("klipper"));
+        assert_eq!(l["machine_max_acceleration_x"], json!(20000.0));
+        assert_eq!(l["machine_max_speed_z"], json!(20.0));
+        assert_eq!(l["machine_max_speed_e"], json!(80.0));
+        assert_eq!(l["machine_square_corner_velocity"], json!(5.0));
+        assert_eq!(l["machine_min_cruise_ratio"], json!(50.0));
+        // Stary Klipper: max_accel_to_decel = połowa przyspieszenia → 50%.
+        let old = json!({"toolhead": {"max_accel": 10000.0, "max_accel_to_decel": 5000.0}});
+        let l: std::collections::HashMap<_, _> = super::limits_from(&old).values.into_iter().collect();
+        assert_eq!(l["machine_min_cruise_ratio"], json!(50.0));
+        assert!(!l.contains_key("machine_max_speed_z"));
+    }
     #[test]
     fn hides_internal_macros() {
         for m in ["_HOME", "M109", "G28", "T0", "PAUSE", "START_PRINT"] {

@@ -279,6 +279,12 @@ export interface OrcaImported {
   };
 }
 
+/** Limity ruchu odczytane z drukarki: pary klucz ustawienia → wartość. */
+export interface MachineLimits {
+  values: [string, unknown][];
+  notes: string[];
+}
+
 export const api = {
   schema: () => invoke<SettingDef[]>("get_schema"),
   presets: () => invoke<LibraryInfo>("list_presets"),
@@ -321,6 +327,7 @@ export const api = {
   removePrinter: (id: string) => invoke<void>("remove_printer", { id }),
   testPrinter: (entry: PrinterEntry, secret: string | null) => invoke<PrinterInfo>("test_printer", { entry, secret }),
   printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
+  printerLimits: (id: string) => invoke<MachineLimits>("printer_limits", { id }),
   sendToPrinter: (id: string, filename: string, start: boolean, estimatedS: number | null, filamentMm: number | null) =>
     invoke<void>("send_to_printer", { id, filename, start, estimatedS, filamentMm }),
   farmState: () => invoke<FarmView>("farm_state"),

@@ -302,6 +302,10 @@ export const SETTING_HELP: Record<string, string> = {
   machine_max_jerk_y: "Jerk osi Y.",
   machine_max_jerk_z: "Jerk osi Z.",
   machine_max_jerk_e: "Jerk ekstrudera.",
+  machine_square_corner_velocity:
+    "Klipper: prędkość, z jaką drukarka przejeżdża narożnik 90° (square_corner_velocity z printer.cfg). Używana do szacowania czasu zamiast jerku, gdy wybrany jest G-code Klippera.",
+  machine_min_cruise_ratio:
+    "Klipper: minimum_cruise_ratio – jaka część krótkiego ruchu ma przebiegać ze stałą prędkością (dawniej max_accel_to_decel). Wpływa na szacowany czas.",
 
   // G-code drukarki
   start_gcode:

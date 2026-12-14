@@ -264,7 +264,10 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     // Rzadkie wypełnienie.
     if !surf.sparse.is_empty() && p.sparse_density > 0.0 {
         let w = if first { p.first_layer_width } else { p.infill_width };
-        let s = spacing(w, height);
+        // Geometria wzoru z nominalnej wysokości warstwy i szerokości linii, a nie z bieżącej warstwy:
+        // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
+        // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
+        let s = spacing(p.infill_width, p.layer_height);
         match p.sparse_pattern {
             SparsePattern::Lines | SparsePattern::Grid => {
                 // Siatka = dwa kierunki, każdy drukowany osobnym zygzakiem.

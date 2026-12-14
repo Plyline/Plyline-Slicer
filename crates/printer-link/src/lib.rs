@@ -299,6 +299,15 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Limity ruchu odczytane z drukarki.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct MachineLimits {
+    /// Klucz ustawienia slicera → wartość.
+    pub values: Vec<(String, serde_json::Value)>,
+    /// Uwagi (np. różnica między bieżącą wartością a konfiguracją).
+    pub notes: Vec<String>,
+}
+
 /// Postęp wysyłania pliku: (wysłane bajty, wszystkie bajty).
 pub type Progress = std::sync::Arc<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -437,6 +446,19 @@ impl Printer {
             Kind::Bambu => bambu::status(self).await,
             Kind::Creality => creality::status(self).await,
             Kind::Marlin => marlin::status(self).await,
+        }
+    }
+
+    /// Limity ruchu z oprogramowania drukarki jako ustawienia slicera (klucz → wartość).
+    /// Tylko odczyt; obsługiwany Klipper (Moonraker).
+    pub async fn machine_limits(&self) -> Result<MachineLimits> {
+        match self.conn.kind {
+            Kind::Moonraker => moonraker::machine_limits(self).await,
+            Kind::Octoprint => Err(Error::Unsupported("OctoPrint")),
+            Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
+            Kind::Bambu => Err(Error::Unsupported("Bambu Lab")),
+            Kind::Creality => Err(Error::Unsupported("Creality (fabryczne oprogramowanie)")),
+            Kind::Marlin => Err(Error::Unsupported("Marlin (USB)")),
         }
     }
 

@@ -665,3 +665,61 @@ fn lightning_supports_top_and_is_anchored() {
         assert!(touches(l[0]) || touches(*l.last().unwrap()), "linia {k} bez oparcia: {l:?}");
     }
 }
+
+#[test]
+fn grid_does_not_shift_with_layer_height() {
+    // Zmienne wysokości warstw: linie siatki muszą leżeć w tych samych miejscach (daleko od 0 stołu).
+    let cfg = config(
+        "creality.k1.0.4",
+        &[("sparse_infill_pattern", serde_json::json!("grid")), ("adaptive_layer_height", serde_json::json!(true))],
+    );
+    let mut mesh = cube(20.0, (200.0, 200.0));
+    // Pochyła góra (z 20 do 12 mm) wymusza cieńsze warstwy w górnej części wydruku.
+    for v in mesh.vertices.iter_mut() {
+        if v.z > 10.0 && v.x > 210.0 {
+            v.z = 12.0;
+        }
+    }
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let mut heights = std::collections::BTreeSet::new();
+    let mut offsets: Vec<std::collections::BTreeSet<i64>> = Vec::new();
+    for l in &r.layers {
+        heights.insert((l.height * 1000.0).round() as i64);
+        let mut set = std::collections::BTreeSet::new();
+        for p in l.paths.iter().filter(|p| p.role == slicer::Role::SparseInfill) {
+            for w in p.points.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (dx, dy) = (core_geom::unscaled(b.x - a.x), core_geom::unscaled(b.y - a.y));
+                let len = dx.hypot(dy);
+                if len > 3.0 && (dx.abs() - dy.abs()).abs() < 0.05 * len {
+                    let (x, y) = (core_geom::unscaled(a.x), core_geom::unscaled(a.y));
+                    let c = if dx * dy > 0.0 { x - y } else { x + y };
+                    set.insert((c / std::f64::consts::SQRT_2 * 10.0).round() as i64);
+                }
+            }
+        }
+        if !set.is_empty() {
+            offsets.push(set);
+        }
+    }
+    assert!(heights.len() > 2, "test wymaga zmiennych wysokości: {heights:?}");
+    // Siatka z pierwszej warstwy wypełnienia; w kolejnych warstwach linie mają leżeć na tej samej
+    // siatce (pojedyncze łączniki przy zwężającej się górze dopuszczalne).
+    let base = &offsets[0];
+    let off =
+        offsets.iter().filter(|s| s.iter().filter(|c| !(-1..=1).any(|d| base.contains(&(*c + d)))).count() > 0).count();
+    assert!(off * 10 <= offsets.len(), "linie siatki przesuwają się w {off} z {} warstw", offsets.len());
+}
+
+#[test]
+fn gcode_contains_full_settings() {
+    let cfg = config("creality.k1.0.4", &[("sparse_infill_density", serde_json::json!(23))]);
+    let r = slicer::slice(&cube(10.0, (100.0, 100.0)), &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    let g = &out.text;
+    let start = g.find("; slicer_config = begin").expect("blok ustawień");
+    let block = &g[start..g.find("; slicer_config = end").unwrap()];
+    assert!(block.contains("; sparse_infill_density = 23\n"));
+    assert!(block.contains("; start_gcode = "));
+    assert_eq!(block.lines().count(), cfg.entries.len() + 1);
+}

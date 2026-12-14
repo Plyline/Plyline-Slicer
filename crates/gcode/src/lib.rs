@@ -241,6 +241,11 @@ impl S {
                     f("machine_max_jerk_z"),
                     f("machine_max_jerk_e"),
                 ],
+                // Klipper: złącza z square_corner_velocity zamiast jerku.
+                klipper: (s("gcode_flavor") == "klipper").then(|| estimate::KlipperLimits {
+                    scv: f("machine_square_corner_velocity"),
+                    min_cruise_ratio: f("machine_min_cruise_ratio") / 100.0,
+                }),
             },
             start: s("start_gcode"),
             end: s("end_gcode"),
@@ -1166,6 +1171,21 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         let _ = writeln!(footer, "; {k} = {v}");
     }
     let _ = writeln!(footer, "; prusaslicer_config = end");
+
+    // Pełny zapis ustawień użytych do cięcia (wszystkie klucze po złożeniu presetów i zmian
+    // użytkownika). Wartości per filament rozdzielone „;”, nowe linie zapisane jako „\n”.
+    let _ = writeln!(footer, "\n; slicer_config = begin");
+    let mut keys: Vec<&String> = cfg.entries.keys().collect();
+    keys.sort();
+    for k in keys {
+        let v = match &cfg.entries[k] {
+            config::Entry::Global(r) => value_text(&r.value),
+            config::Entry::PerExtruder(rs) => rs.iter().map(|r| value_text(&r.value)).collect::<Vec<_>>().join(";"),
+        };
+        let v = v.replace('\\', "\\\\").replace('\r', "").replace('\n', "\\n");
+        let _ = writeln!(footer, "; {k} = {v}");
+    }
+    let _ = writeln!(footer, "; slicer_config = end");
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| format!("szablon G-code: {e}")));
     warnings.dedup();

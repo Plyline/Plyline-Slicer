@@ -14,6 +14,7 @@
   import PresetDialog from "$lib/PresetDialog.svelte";
   import DevicePanel from "$lib/DevicePanel.svelte";
   import PrinterDialog from "$lib/PrinterDialog.svelte";
+  import LimitsDialog from "$lib/LimitsDialog.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
@@ -107,6 +108,7 @@
   let physical = $state<PrinterView[]>([]);
   let devicePrinter = $state("");
   let printerDialog = $state<{ edit: PrinterView | null } | null>(null);
+  let limitsFor = $state<PrinterView | null>(null);
   let sendOpen = $state(false);
   let orcaOpen = $state(false);
   // ---------- kalibracje ----------
@@ -814,6 +816,7 @@
         presetNames={names}
         onadd={() => (printerDialog = { edit: null })}
         onedit={(p) => (printerDialog = { edit: p })}
+        onlimits={(p) => (limitsFor = p)}
         onremoved={loadPrinters}
         filamentPresets={compatible.filaments.map((id) => ({ id, name: names[id] ?? id }))}
         onusefilament={(id, s) => {
@@ -1084,6 +1087,19 @@
       printerDialog = null;
       await loadPrinters();
       devicePrinter = entry.id;
+    }}
+  />
+{/if}
+
+{#if limitsFor}
+  <LimitsDialog
+    printer={limitsFor}
+    {schema}
+    current={value}
+    onclose={() => (limitsFor = null)}
+    onapply={(vals) => {
+      changes = { ...changes, ...Object.fromEntries(vals) };
+      limitsFor = null;
     }}
   />
 {/if}

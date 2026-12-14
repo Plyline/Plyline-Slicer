@@ -184,6 +184,13 @@ pub(crate) fn gcode_name(filename: &str) -> String {
     name
 }
 
+/// Limity ruchu odczytane z drukarki (tylko odczyt; Klipper).
+#[tauri::command]
+pub async fn printer_limits(state: State<'_, AppState>, id: String) -> CmdResult<printer_link::MachineLimits> {
+    let p = link(&state, &id)?;
+    p.machine_limits().await.map_err(|e| e.to_string())
+}
+
 /// Wysyła ostatnio wygenerowany G-code.
 #[tauri::command]
 pub async fn send_to_printer(
