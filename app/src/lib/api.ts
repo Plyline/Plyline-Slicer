@@ -298,6 +298,9 @@ export interface MachineLimits {
 }
 
 export const api = {
+  /** Dodatkowe języki z folderu `lang` (dane aplikacji i obok programu). */
+  listLanguages: () =>
+    invoke<{ dir: string; files: { path: string; content: Record<string, string> }[]; errors: string[] }>("list_languages"),
   schema: () => invoke<SettingDef[]>("get_schema"),
   presets: () => invoke<LibraryInfo>("list_presets"),
   compatible: (printer: string) =>

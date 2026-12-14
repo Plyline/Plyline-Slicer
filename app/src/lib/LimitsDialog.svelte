@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Porównanie limitów ruchu z drukarki (Klipper) z bieżącymi ustawieniami i ich przejęcie. -->
 <script lang="ts">
+  import { label, t } from "./i18n.svelte";
   import PresetDialog from "./PresetDialog.svelte";
   import { api } from "./api";
   import type { PrinterView, SettingDef } from "./api";
@@ -32,7 +33,7 @@
         rows = l.values.map(([key, got]) => {
           const def = schema.find((d) => d.key === key);
           const now = current(key);
-          return { key, label: def?.label.pl ?? key, unit: def?.unit ?? "", now, got, take: !same(now, got) };
+          return { key, label: def ? label(def.label) : key, unit: def?.unit ?? "", now, got, take: !same(now, got) };
         });
       })
       .catch((e) => (error = String(e)))

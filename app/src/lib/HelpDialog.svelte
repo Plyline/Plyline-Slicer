@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Pomoc (F1): tematy, opisy wszystkich ustawień z wyszukiwarką i odnośnikami. -->
 <script lang="ts">
+  import { label as tLabel, t } from "./i18n.svelte";
   import { tick } from "svelte";
   import type { SettingDef } from "./api";
   import { CATEGORY, renderHelp, SETTING_HELP, TOPICS } from "./help";
@@ -36,7 +37,7 @@
     }
     return m;
   });
-  const label = (k: string) => byKey.get(k)?.label.pl ?? k;
+  const label = (k: string) => (byKey.get(k) ? tLabel(byKey.get(k)!.label) : k);
   const topicTitle = (id: string) => TOPICS.find((t) => t.id === id)?.title ?? id;
   const html = (text: string) => renderHelp(text, label, topicTitle);
 
@@ -45,7 +46,7 @@
     if (!q) return null;
     const topics = TOPICS.filter((t) => `${t.title} ${t.body}`.toLowerCase().includes(q));
     const settings = schema.filter((d) =>
-      `${d.label.pl} ${d.label.en} ${d.key} ${SETTING_HELP[d.key] ?? ""}`.toLowerCase().includes(q),
+      `${tLabel(d.label)} ${tLabel(d.label)} ${d.label.en} ${d.key} ${SETTING_HELP[d.key] ?? ""}`.toLowerCase().includes(q),
     );
     return { topics, settings };
   });
@@ -153,7 +154,7 @@
           {/each}
           {#each results.settings as d (d.key)}
             <button class="result" onclick={() => go(d.key)}>
-              <b>{d.label.pl}</b>
+              <b>{tLabel(d.label)}</b>
               <span>{OWNERS.find((o) => o[0] === d.owner)?.[1]} › {CATEGORY[d.category] ?? d.category}</span>
             </button>
           {:else}
@@ -174,7 +175,7 @@
             {#if d}
               <section class="setting" class:focus={k === focus} data-setting={k}>
                 <div class="head">
-                  <b>{d.label.pl}</b>
+                  <b>{tLabel(d.label)}</b>
                   <code>{d.key}</code>
                 </div>
                 <div class="meta">{meta(d)}</div>

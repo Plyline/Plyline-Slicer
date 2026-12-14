@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Modyfikatory obiektu: własne ustawienia i zakresy wysokości z innymi ustawieniami. -->
 <script lang="ts">
+  import { label, t } from "./i18n.svelte";
   import type { Changes, RangeSettings, SettingDef } from "./api";
   import type { PlateObject } from "./scene";
   import { placement } from "./scene";
@@ -78,7 +79,7 @@
     {@const d = defs.get(key)}
     {#if d}
       <div class="row" data-key={key}>
-        <span class="lbl" title={key}>{d.label.pl}</span>
+        <span class="lbl" title={key}>{label(d.label)}</span>
         {#if d.type === "bool"}
           <input type="checkbox" checked={Boolean(v)} onchange={(e) => set(setIn(ch, key, e.currentTarget.checked))} />
         {:else if d.type === "enum"}
@@ -107,7 +108,7 @@
     {#each CATEGORIES as c (c)}
       <optgroup label={CATEGORY[c] ?? c}>
         {#each allowed(inRange).filter((d) => d.category === c && !(d.key in ch)) as d (d.key)}
-          <option value={d.key}>{d.label.pl}</option>
+          <option value={d.key}>{label(d.label)}</option>
         {/each}
       </optgroup>
     {/each}

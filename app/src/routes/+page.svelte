@@ -16,6 +16,7 @@
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
+  import { i18n, t, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
@@ -122,6 +123,20 @@
   /** Preset drukarki, którym pocięto aktualny G-code. */
   let slicedPrinter = $state("");
 
+  /** Folder dodatkowych języków (do pokazania w pomocy). */
+  let langDir = $state("");
+  async function loadLanguages() {
+    try {
+      const l = await api.listLanguages();
+      langDir = l.dir;
+      const errs = [...l.errors, ...addLanguages(l.files)];
+      if (errs.length) error = errs.join("\n");
+      setLanguage(i18n.code);
+    } catch {
+      /* bez dodatkowych języków */
+    }
+  }
+
   async function loadPrinters() {
     try {
       physical = await api.listPrinters();
@@ -183,7 +198,7 @@
 
   onMount(async () => {
     try {
-      [schema] = await Promise.all([api.schema(), loadLibrary(), loadPrinters()]);
+      [schema] = await Promise.all([api.schema(), loadLibrary(), loadPrinters(), loadLanguages()]);
       const saved = loadSelection();
       printer = saved.printer && byId.get(saved.printer)?.kind === "printer" ? saved.printer : (printers[0]?.id ?? "");
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
@@ -771,6 +786,9 @@
       <button class:active={tab === "device"} onclick={() => (tab = "device")}>Urządzenie</button>
     </nav>
     <div class="spacer"></div>
+    <select class="lang" value={i18n.code} onchange={(e) => setLanguage(e.currentTarget.value)} title={t("Language")} aria-label={t("Language")}>
+      {#each i18n.languages as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+    </select>
     <button class="ghost" onclick={openProject} disabled={!!busy} title="Otwórz projekt 3MF (Ctrl+Shift+O)">Otwórz…</button>
     <button class="ghost" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title="Zapisz projekt 3MF (Ctrl+S, „zapisz jako”: Ctrl+Shift+S)">
       Zapisz{dirty ? " •" : ""}
@@ -1666,6 +1684,10 @@
     border-radius: 5px;
     padding: 3px 8px;
     cursor: pointer;
+  }
+  .lang {
+    width: auto;
+    max-width: 120px;
   }
   .help-btn {
     width: 30px;

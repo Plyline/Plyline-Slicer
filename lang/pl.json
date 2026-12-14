@@ -1,0 +1,6 @@
+{
+  "en": "pl",
+  "name": "Polski",
+  "Language": "Język",
+  "Language file {path} has no \"en\" (language code) or \"name\" header": "Plik języka {path} nie ma nagłówka \"en\" (kod języka) albo \"name\""
+}

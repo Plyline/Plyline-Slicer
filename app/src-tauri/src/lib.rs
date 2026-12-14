@@ -25,6 +25,8 @@ struct ObjectStore {
 pub(crate) struct AppState {
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
+    /// Folder dodatkowych języków (dane aplikacji).
+    lang_dir: PathBuf,
     load_diagnostics: Vec<Diagnostic>,
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
@@ -612,6 +614,51 @@ fn system_profiles_dir(app: &tauri::App) -> PathBuf {
     app.path().resource_dir().map(|d| d.join("profiles")).unwrap_or_else(|_| PathBuf::from("profiles"))
 }
 
+const EXAMPLE_LANG: &str = include_str!("../../../lang/example.json");
+
+#[derive(Serialize)]
+struct LangFile {
+    path: String,
+    content: serde_json::Value,
+}
+
+/// Folder dodatkowych języków i pliki `*.json` z niego oraz z folderu `lang` obok programu.
+#[derive(Serialize)]
+struct Languages {
+    dir: String,
+    files: Vec<LangFile>,
+    errors: Vec<String>,
+}
+
+#[tauri::command]
+fn list_languages(state: State<AppState>) -> Languages {
+    let mut dirs = vec![state.lang_dir.clone()];
+    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("lang"))) {
+        dirs.push(exe);
+    }
+    let (mut files, mut errors) = (Vec::new(), Vec::new());
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut paths: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")))
+            // example.json to wzór do tłumaczenia, nie język.
+            .filter(|p| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("example.json")))
+            .collect();
+        paths.sort();
+        for p in paths {
+            match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| {
+                serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+            }) {
+                Ok(v) if v.is_object() => files.push(LangFile { path: p.display().to_string(), content: v }),
+                Ok(_) => errors.push(format!("{}: not a JSON object", p.display())),
+                Err(e) => errors.push(format!("{}: {e}", p.display())),
+            }
+        }
+    }
+    Languages { dir: state.lang_dir.display().to_string(), files, errors }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -622,12 +669,17 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let user_dir = data_dir.join("profiles");
             std::fs::create_dir_all(&user_dir)?;
+            let lang_dir = data_dir.join("lang");
+            std::fs::create_dir_all(&lang_dir)?;
+            // Wzór pliku tłumaczenia – zawsze aktualny (nie jest wczytywany jako język).
+            let _ = std::fs::write(lang_dir.join("example.json"), EXAMPLE_LANG);
             let mut lib = PresetLibrary::new();
             let mut diags = lib.load_dir(&system, Origin::System);
             diags.extend(lib.load_dir(&user_dir, Origin::User));
             app.manage(AppState {
                 library: RwLock::new(lib),
                 user_dir,
+                lang_dir,
                 load_diagnostics: diags,
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
@@ -650,6 +702,7 @@ pub fn run() {
             orca_import::orca_scan,
             orca_import::orca_import,
             create_calibration,
+            list_languages,
             remove_objects,
             slice_model,
             save_gcode,

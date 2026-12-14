@@ -1,0 +1,6 @@
+{
+  "en": "en",
+  "name": "English",
+  "Language": "Language",
+  "Language file {path} has no \"en\" (language code) or \"name\" header": "Language file {path} has no \"en\" (language code) or \"name\" header"
+}

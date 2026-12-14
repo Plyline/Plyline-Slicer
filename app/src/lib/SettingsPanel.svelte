@@ -2,6 +2,7 @@
 <!-- Edytor ustawień jednego typu presetu, generowany ze schematu.
      Przy każdej wartości widać, z której warstwy i którego presetu pochodzi. -->
 <script lang="ts">
+  import { label, t } from "./i18n.svelte";
   import type { Changes, Diagnostic, Entry, Layer, Level, PresetType, Resolved, SettingDef } from "./api";
   import { first } from "./api";
   import { CATEGORY, SETTING_HELP } from "./help";
@@ -45,7 +46,7 @@
       if (def.owner !== owner) continue;
       if (!q && categories && !categories.includes(def.category)) continue;
       if (q) {
-        if (!`${def.label.pl} ${def.label.en} ${def.key}`.toLowerCase().includes(q)) continue;
+        if (!`${label(def.label)} ${label(def.label)} ${def.label.en} ${def.key}`.toLowerCase().includes(q)) continue;
       } else if (LEVELS.indexOf(def.level) > maxLevel) continue;
       const list = out.get(def.category) ?? [];
       list.push(def);
@@ -111,7 +112,7 @@
         {#if r}
           <div class="row" class:changed class:multiline={def.type === "gcode"} data-key={def.key}>
             <label for={`s-${def.key}`} title={tip(def.key)}>
-              {def.label.pl}
+              {label(def.label)}
               {#if onhelp}
                 <button class="help" tabindex="-1" title="Opis ustawienia (F1)" onclick={(e) => { e.preventDefault(); onhelp(def.key); }}>?</button>
               {/if}
