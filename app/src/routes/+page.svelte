@@ -391,6 +391,18 @@
     getCurrentWindow().setTitle(title).catch(() => {});
   });
 
+  // Własne przyciski okna (systemowa ramka jest wyłączona).
+  const appWindow = getCurrentWindow();
+  let maximized = $state(false);
+  onMount(() => {
+    const sync = () => appWindow.isMaximized().then((m) => (maximized = m)).catch(() => {});
+    sync();
+    const un = appWindow.onResized(sync);
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
   onMount(() => {
     const un = getCurrentWindow().onCloseRequested(async (ev) => {
       if (!dirty) return;
@@ -813,8 +825,9 @@
 
 <div class="app">
   <UpdateBanner />
-  <header>
-    <div class="brand">
+  <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
+  <header data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
       <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
         <path d="M3 18 13 23 23 18" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
         <path d="M3 13 13 18 23 13" fill="none" stroke="var(--accent)" stroke-opacity=".7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
@@ -828,7 +841,7 @@
       <button class:active={tab === "preview"} onclick={showPreview}>{t("Preview")}</button>
       <button class:active={tab === "device"} onclick={() => (tab = "device")}>{t("Device")}</button>
     </nav>
-    <div class="project" title={projectPath || undefined}>
+    <div class="project" data-tauri-drag-region title={projectPath || undefined}>
       {#if projectName}
         <span class="pname">{projectName.replace(/\.3mf$/i, "")}</span><span class="pext">.3mf</span>
       {:else}
@@ -857,6 +870,13 @@
       </button>
       <button class="hbtn" onclick={exportGcode} disabled={!sliced || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
       <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
+    </div>
+    <div class="winctl">
+      <button onclick={() => appWindow.minimize()} title={t("Minimize")} aria-label={t("Minimize")}><Icon name="winMin" size={16} stroke={1.4} /></button>
+      <button onclick={() => appWindow.toggleMaximize()} title={maximized ? t("Restore") : t("Maximize")} aria-label={maximized ? t("Restore") : t("Maximize")}>
+        <Icon name={maximized ? "winRestore" : "winMax"} size={16} stroke={1.4} />
+      </button>
+      <button class="wclose" onclick={() => appWindow.close()} title={t("Close")} aria-label={t("Close")}><Icon name="winClose" size={16} stroke={1.4} /></button>
     </div>
   </header>
 
@@ -1317,9 +1337,35 @@
     display: flex;
     align-items: center;
     gap: 16px;
-    padding: 0 12px 0 16px;
+    padding: 0 0 0 16px;
+    user-select: none;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+  }
+  .winctl {
+    align-self: stretch;
+    display: flex;
+    margin-left: -4px;
+  }
+  .winctl button {
+    width: 46px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 0;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .winctl button:hover {
+    background: #1f232b;
+    color: var(--text);
+  }
+  .winctl .wclose:hover {
+    background: #c42b1c;
+    color: #fff;
   }
   .brand {
     display: flex;

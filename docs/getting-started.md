@@ -13,7 +13,9 @@ Plyline Slicer has three tabs at the top of the window:
 The header shows the project name (an amber dot marks unsaved changes) and holds icon buttons for
 **Add model**, **Open / Save** (3MF projects), **Calibration**, the language selector and **Help**,
 followed by the amber **Slice plate** button, **Export G-code** and **Send** (to a printer). Hover
-over an icon to see its name and shortcut.
+over an icon to see its name and shortcut. The header is also the window's title bar: drag it to
+move the window, double-click it to maximize, and use the minimize / maximize / close buttons at its
+right end.
 
 The window has three columns: the **setup panel** on the left (printer, filaments, objects), the
 **3D view** in the middle with a floating vertical toolbar, and the **process panel** on the right

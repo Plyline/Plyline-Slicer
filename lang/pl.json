@@ -1132,5 +1132,10 @@
   "No connection to the printer": "Brak połączenia z drukarką",
   "Check that the printer is on and connected to the same network.": "Sprawdź, czy drukarka jest włączona i podłączona do tej samej sieci.",
   "the printer is not responding": "drukarka nie odpowiada",
-  "Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”.": "Liczba ekstruderów (głowic) drukarki, dostępna w szablonach G-code. Druk wielokolorowy wynika z listy filamentów: każdy filament dostaje własny numer narzędzia (T0, T1…), a to, czy filamenty dzielą jedną dyszę, ustawia „Jedna dysza dla wielu filamentów”."
+  "Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”.": "Liczba ekstruderów (głowic) drukarki, dostępna w szablonach G-code. Druk wielokolorowy wynika z listy filamentów: każdy filament dostaje własny numer narzędzia (T0, T1…), a to, czy filamenty dzielą jedną dyszę, ustawia „Jedna dysza dla wielu filamentów”.",
+  "Minimize": "Minimalizuj",
+  "Maximize": "Maksymalizuj",
+  "Restore": "Przywróć",
+  "Collapse": "Zwiń",
+  "Expand": "Rozwiń"
 }

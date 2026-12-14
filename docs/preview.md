@@ -55,7 +55,9 @@ Numeric modes use a blue → green → yellow → red gradient with the range sh
 ## Statistics
 
 The legend lists, for every feature, its **time**, **share of the print time** and **filament
-used**, plus a row for *Travel, retractions*. The summary shows:
+used**, plus a row for *Travel, retractions*. The arrow next to the mode selector collapses the
+legend to a single line with the print time and weight (in low windows it starts collapsed; your
+choice is remembered). The summary shows:
 
 - **Print time** – from the motion-planner estimate (see
   [G-code → print time estimation](gcode.md#print-time-estimation)),

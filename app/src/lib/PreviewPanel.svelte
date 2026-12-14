@@ -57,6 +57,24 @@
     move = -1;
   });
 
+  // Zwinięcie legendy: wybór użytkownika, a bez niego – zwinięta w niskim oknie.
+  const LEGEND_KEY = "plyline.legendOpen";
+  let winH = $state(900);
+  let legendChoice = $state<boolean | null>(
+    typeof localStorage !== "undefined" && localStorage.getItem(LEGEND_KEY) !== null
+      ? localStorage.getItem(LEGEND_KEY) === "1"
+      : null,
+  );
+  const legendOpen = $derived(legendChoice ?? winH >= 820);
+  function toggleLegend() {
+    legendChoice = !legendOpen;
+    try {
+      localStorage.setItem(LEGEND_KEY, legendChoice ? "1" : "0");
+    } catch {
+      /* brak dostępu do pamięci – tylko na tę sesję */
+    }
+  }
+
   function onKey(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
     if (e.key === "ArrowUp") layerHi = Math.min(n - 1, layerHi + 1);
@@ -68,15 +86,31 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window bind:innerHeight={winH} onkeydown={onKey} />
 
-<div class="legend glass">
+<!-- Legendę można zwinąć do jednego wiersza (zapamiętywane), żeby nie zasłaniała modelu. -->
+
+<div class="legend glass" class:collapsed={!legendOpen}>
   <div class="mode">
     <Icon name="layers" size={15} />
     <select bind:value={colorMode} aria-label={t("Color mode")}>
       {#each COLOR_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
     </select>
+    <button
+      class="fold"
+      class:open={legendOpen}
+      onclick={toggleLegend}
+      title={legendOpen ? t("Collapse") : t("Expand")}
+      aria-label={legendOpen ? t("Collapse") : t("Expand")}
+      aria-expanded={legendOpen}><Icon name="chevron" size={15} /></button>
   </div>
+
+  {#if !legendOpen}
+    <div class="mini">
+      <span>{t("Print time")}</span><b>{formatTime(sliced.stats.time_s)}</b>
+      <span>{sliced.stats.filament_g.toFixed(1)} g</span>
+    </div>
+  {:else}
 
   {#if colorMode === "filament"}
     <table>
@@ -143,6 +177,7 @@
     <div><span>{t("Layers")}</span><b>{n}</b></div>
     {#if filamentDensity > 0}<div><span>{t("Density")}</span><b>{filamentDensity} g/cm³</b></div>{/if}
   </div>
+  {/if}
 </div>
 
 <div class="vslider">
@@ -203,6 +238,51 @@
     overflow-x: hidden;
     padding: 10px 12px 12px;
     font-size: 12px;
+  }
+  .legend.collapsed {
+    width: 300px;
+  }
+  .fold {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    margin-left: 6px;
+    padding: 0;
+    background: none;
+    border: 1px solid var(--card-line);
+    border-radius: 8px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.2s ease, background-color 0.2s ease;
+  }
+  .fold:hover {
+    color: var(--text);
+    background: #1c2028;
+  }
+  .fold :global(svg) {
+    transition: transform 0.25s var(--ease-out);
+  }
+  .fold.open :global(svg) {
+    transform: rotate(180deg);
+  }
+  .mini {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 4px 0;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .mini b {
+    font-family: var(--mono);
+    font-weight: 500;
+    color: var(--accent-hi);
+  }
+  .mini span:last-child {
+    margin-left: auto;
+    font-family: var(--mono);
   }
   .mode {
     position: relative;
