@@ -180,6 +180,40 @@ def draw_top(layer, box, size_px, colour=role_colour, ss=3, bg=BG, line_scale=0.
     return im.resize(size_px, Image.LANCZOS)
 
 
+def draw_layer(d, segs, z, drop, k, ox, oy, proj, colour, depth):
+    """One layer of beads in two passes: all sides (darker) first, then all tops. Consecutive
+    segments of one colour that touch are drawn as one polyline with rounded joints – per-segment
+    end caps lined up at the vertices of curves layer after layer and left vertical stripes."""
+    chains = []  # [points on screen, colour, width, depth]
+    last = None
+    for s in segs:
+        c = colour(s)
+        a, b = proj(s[0], s[1], z), proj(s[2], s[3], z)
+        a = (ox + a[0] * k, oy + a[1] * k)
+        b = (ox + b[0] * k, oy + b[1] * k)
+        lw = max(1.0, s[5] * k * 0.95)
+        if last and last[1] == c and abs(last[2] - lw) < 0.01 and math.dist(last[0][-1], a) < 0.5:
+            last[0].append(b)
+            last[3] = max(last[3], depth(s))
+        else:
+            last = [[a, b], c, lw, depth(s)]
+            chains.append(last)
+    chains.sort(key=lambda ch: -ch[3])  # painter's order: far first
+    for pts, c, lw, _ in chains:
+        side = shade(c, 0.55)
+        dp = [(x, y + drop * 0.5) for x, y in pts]
+        d.line(dp, fill=side, width=round(lw), joint="curve")
+        r = lw / 2
+        for p in (dp[0], dp[-1]):
+            d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=side)
+    for pts, c, lw, _ in chains:
+        w = round(lw * 0.8)
+        d.line(pts, fill=c, width=w, joint="curve")
+        r2 = w / 2
+        for p in (pts[0], pts[-1]):
+            d.ellipse([p[0] - r2, p[1] - r2, p[0] + r2, p[1] + r2], fill=c)
+
+
 def draw_oblique(layers, size_px, az=-35.0, el=35.0, colour=role_colour, ss=2, bg=BG, box=None, margin=0.06):
     """Oblique 3D render of layers (painter's order: bottom to top, far to near)."""
     ca, sa = math.cos(math.radians(az)), math.sin(math.radians(az))
@@ -213,25 +247,8 @@ def draw_oblique(layers, size_px, az=-35.0, el=35.0, colour=role_colour, ss=2, b
     d = ImageDraw.Draw(im)
     for li, l in enumerate(layers):
         drop = l.h * ce * k  # visible side of a bead
-        segs = sorted(l.segs, key=lambda s: -max(rot(s[0], s[1])[1], rot(s[2], s[3])[1]))
-        for s in segs:
-            c = colour(s)
-            a = proj(s[0], s[1], l.z)
-            b = proj(s[2], s[3], l.z)
-            a = (ox + a[0] * k, oy + a[1] * k)
-            b = (ox + b[0] * k, oy + b[1] * k)
-            lw = max(1.0, s[5] * k * 0.95)
-            # Side of the bead (darker), then the top.
-            side = shade(c, 0.55)
-            d.line([(a[0], a[1] + drop * 0.5), (b[0], b[1] + drop * 0.5)], fill=side, width=round(lw + 0.5))
-            r = lw / 2
-            for p in (a, b):
-                d.ellipse([p[0] - r, p[1] - r + drop * 0.5, p[0] + r, p[1] + r + drop * 0.5], fill=side)
-            top = shade(c, 1.0)
-            d.line([a, b], fill=top, width=round(lw * 0.8))
-            r2 = lw * 0.4
-            for p in (a, b):
-                d.ellipse([p[0] - r2, p[1] - r2, p[0] + r2, p[1] + r2], fill=top)
+        draw_layer(d, l.segs, l.z, drop, k, ox, oy, proj, colour,
+                   lambda s: max(rot(s[0], s[1])[1], rot(s[2], s[3])[1]))
     return im.resize(size_px, Image.LANCZOS)
 
 

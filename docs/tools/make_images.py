@@ -119,7 +119,7 @@ def preview_speed(layers):
 
 def infill(job):
     names = [("lines", "lines / rectilinear"), ("grid", "grid"), ("gyroid", "gyroid"), ("honeycomb", "honeycomb"),
-             ("cubic", "cubic"), ("lightning", "lightning"), ("concentric", "concentric")]
+             ("cubic", "cubic"), ("concentric", "concentric")]
     panels, all_layers, shown = [], [], []
     for key, label in names:
         layers = job.slice("inf_" + key, "block", f"sparse_infill_pattern={key}", "sparse_infill_density=20")
@@ -127,11 +127,7 @@ def infill(job):
         box = grow(rg.bounds(layers[5:]), 0.4)
         panels.append(panel(rg.draw_top(layers[44], box, (320, 320)), label))
         shown.append([layers[44]])
-    # Lightning: lower layer – the branches thin out downwards.
-    lt = all_layers[5]
-    box = grow(rg.bounds(lt[5:]), 0.4)
-    panels.append(panel(rg.draw_top(lt[25], box, (320, 320)), "lightning, layer 26"))
-    rows = [rg.stack(panels[:4], "h", gap=18), rg.stack(panels[4:], "h", gap=18)]
+    rows = [rg.stack(panels[:3], "h", gap=18), rg.stack(panels[3:], "h", gap=18)]
     grid = rg.stack(rows, gap=14)
     head = Image.new("RGB", (grid.width, 40), rg.BG)
     ImageDraw.Draw(head).text((grid.width / 2, 20), "30 × 30 mm block, 20 % infill, layer 45 of 60",

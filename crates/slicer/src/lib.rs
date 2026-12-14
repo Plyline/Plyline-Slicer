@@ -9,7 +9,6 @@ pub mod calib;
 pub mod fuzzy;
 pub mod infill;
 pub mod interlock;
-pub mod lightning;
 pub mod medial;
 pub mod overhang;
 pub mod paint;
@@ -238,8 +237,6 @@ struct LayerCtx<'a> {
     below: &'a [ExPolygon],
     /// Rzut wszystkich warstw powyżej (prasowanie `topmost`).
     above: &'a [ExPolygon],
-    /// Linie lightning całej warstwy.
-    lightning: &'a [core_geom::Polyline],
 }
 
 fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> IslandPlan {
@@ -455,15 +452,6 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
                     link_area: link_area.clone(),
                     max_link_mm: (2.0 * gap_mm).min(15.0),
                 });
-            }
-        }
-        SparsePattern::Lightning => {
-            // Drzewa policzone dla całej warstwy – tu tylko część w tej wyspie (do połowy linii w ścianę,
-            // żeby gałęzie były zakotwiczone).
-            let region = clip::offset(area, scaled(w / 2.0), Join::Miter);
-            let lines = clip::clip_polylines(ctx.lightning, &region);
-            if !lines.is_empty() {
-                plan.free_lines.push((Role::SparseInfill, w, lines));
             }
         }
         SparsePattern::Concentric => {
@@ -893,21 +881,6 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
         regions::refine_infill(&mut surfaces, &specs, &g.params.base);
         timer.lap(Stage::Surfaces);
-        let base = &g.params.base;
-        let light: Vec<Vec<core_geom::Polyline>> =
-            if base.sparse_pattern == SparsePattern::Lightning && base.sparse_density > 0.0 {
-                let s = spacing(base.infill_width, base.layer_height);
-                lightning::generate(
-                    &surfaces,
-                    &specs,
-                    s / base.sparse_density,
-                    base.infill_width,
-                    base.lightning_prune_tan,
-                    base.lightning_straighten_tan,
-                )
-            } else {
-                vec![Vec::new(); n]
-            };
         let plans: Vec<Vec<IslandPlan>> = (0..n)
             .into_par_iter()
             .map(|li| {
@@ -922,7 +895,6 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                             height: specs[li].height,
                             below: if li > 0 { &slices[li - 1] } else { &[] },
                             above: &above[li],
-                            lightning: &light[li],
                         };
                         let pp = params_at(gi, li);
                         let base = p.gcode.flow_ratio;

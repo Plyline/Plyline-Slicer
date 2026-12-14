@@ -143,11 +143,13 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
     Some(match (key, v) {
         ("sparse_infill_pattern", "line") => "lines",
         ("sparse_infill_pattern", "zig-zag" | "alignedrectilinear" | "rectilinear") => "rectilinear",
-        ("sparse_infill_pattern", "grid" | "triangles" | "tri-hexagon" | "stars" | "crosshatch") => "grid",
+        // Lightning nie jest obsługiwany: najbliższe lekkie wypełnienie to grid.
+        ("sparse_infill_pattern", "grid" | "triangles" | "tri-hexagon" | "stars" | "crosshatch" | "lightning") => {
+            "grid"
+        }
         ("sparse_infill_pattern", "cubic" | "adaptivecubic" | "quartercubic" | "supportcubic") => "cubic",
         ("sparse_infill_pattern", "honeycomb" | "3dhoneycomb") => "honeycomb",
         ("sparse_infill_pattern", "gyroid") => "gyroid",
-        ("sparse_infill_pattern", "lightning") => "lightning",
         ("sparse_infill_pattern", "concentric") => "concentric",
         ("top_surface_pattern" | "bottom_surface_pattern", "monotonic") => "monotonic",
         ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline" | "monotoniclines") => "monotonic_lines",

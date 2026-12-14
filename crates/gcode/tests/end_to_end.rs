@@ -231,16 +231,12 @@ fn all_sparse_patterns_print() {
             .sum();
         (sparse, gcode::generate(&result, &cfg, &job()).stats.filament_mm)
     };
-    let (grid, grid_total) = fil("grid");
+    let (grid, _) = fil("grid");
     for pattern in ["lines", "cubic", "gyroid", "honeycomb"] {
         let (len, _) = fil(pattern);
         // Ta sama gęstość ⇒ podobna długość linii na warstwie (±35%).
         assert!((len / grid - 1.0).abs() < 0.35, "{pattern}: {len:.0} mm vs grid {grid:.0} mm");
     }
-    // Lightning: kostka ma górę tylko na szczycie – w środku wysokości prawie nic, całość mniej niż grid.
-    let (mid, total) = fil("lightning");
-    assert!(mid < grid * 0.5, "lightning w połowie wysokości: {mid:.0} mm");
-    assert!(total < grid_total * 0.9);
 }
 
 #[test]
@@ -630,48 +626,6 @@ fn two_filaments_with_prime_tower() {
 }
 
 #[test]
-fn lightning_supports_top_and_is_anchored() {
-    let cfg = config("creality.k1.0.4", &[("sparse_infill_pattern", serde_json::json!("lightning"))]);
-    let mesh = cube(20.0, (100.0, 100.0));
-    let r = slicer::slice(&mesh, &cfg).unwrap();
-    let top_shells = cfg.f64("top_shell_layers").unwrap() as usize;
-    let under_top = &r.layers[r.layers.len() - top_shells - 1];
-    let lines: Vec<Vec<(f64, f64)>> = under_top
-        .paths
-        .iter()
-        .filter(|p| p.role == slicer::Role::SparseInfill)
-        .map(|p| p.points.iter().map(|q| (core_geom::unscaled(q.x), core_geom::unscaled(q.y))).collect())
-        .collect();
-    assert!(!lines.is_empty());
-    let seg_d = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l2 = dx * dx + dy * dy;
-        let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
-    };
-    let dist =
-        |p: (f64, f64)| lines.iter().flat_map(|l| l.windows(2)).map(|w| seg_d(p, w[0], w[1])).fold(f64::MAX, f64::min);
-    // Odstęp linii przy 15–20%: ~2–3 mm; żaden punkt pod górą nie jest dalej niż odstęp.
-    let mut worst: f64 = 0.0;
-    for i in 0..15 {
-        for j in 0..15 {
-            let p = (102.5 + i as f64, 102.5 + j as f64);
-            worst = worst.max(dist(p));
-        }
-    }
-    assert!(worst < 3.5, "najdalszy punkt powierzchni od linii lightning: {worst:.2} mm");
-    // Każda linia kończy się przy ścianie albo na innej linii (nic nie wisi w powietrzu).
-    let wall = |p: (f64, f64)| (p.0 - 100.0).min(120.0 - p.0).min(p.1 - 100.0).min(120.0 - p.1);
-    for (k, l) in lines.iter().enumerate() {
-        let touches = |p: (f64, f64)| {
-            wall(p) < 1.6
-                || lines.iter().enumerate().any(|(m, o)| m != k && o.windows(2).any(|w| seg_d(p, w[0], w[1]) < 0.1))
-        };
-        assert!(touches(l[0]) || touches(*l.last().unwrap()), "linia {k} bez oparcia: {l:?}");
-    }
-}
-
-#[test]
 fn grid_does_not_shift_with_layer_height() {
     // Zmienne wysokości warstw: linie siatki muszą leżeć w tych samych miejscach (daleko od 0 stołu).
     let cfg = config(
@@ -942,82 +896,6 @@ fn preview_temperatures_follow_gcode() {
 }
 
 #[test]
-fn lightning_trees_reach_the_walls_on_every_layer() {
-    // Każde drzewo lightning (zbiór stykających się linii) na każdej warstwie dochodzi do ściany –
-    // także niżej, gdzie gałęzie są już przycięte.
-    for (density, size) in [(15, (20.0, 20.0, 20.0)), (20, (30.0, 30.0, 12.0)), (10, (40.0, 25.0, 15.0))] {
-        lightning_check(density, size);
-    }
-}
-
-fn lightning_check(density: u32, (sx, sy, sz): (f64, f64, f64)) {
-    let cfg = config(
-        "creality.k1.0.4",
-        &[
-            ("sparse_infill_pattern", serde_json::json!("lightning")),
-            ("sparse_infill_density", serde_json::json!(density)),
-        ],
-    );
-    let mesh = mesh::primitives::cuboid(core_geom::Vec3::new(100.0, 100.0, 0.0), core_geom::Vec3::new(sx, sy, sz));
-    let r = slicer::slice(&mesh, &cfg).unwrap();
-    let seg_d = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l2 = dx * dx + dy * dy;
-        let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
-    };
-    let wall = |p: (f64, f64)| (p.0 - 100.0).min(100.0 + sx - p.0).min(p.1 - 100.0).min(100.0 + sy - p.1);
-    let mut bad = Vec::new();
-    for (li, layer) in r.layers.iter().enumerate() {
-        let lines: Vec<Vec<(f64, f64)>> = layer
-            .paths
-            .iter()
-            .filter(|p| p.role == slicer::Role::SparseInfill)
-            .map(|p| p.points.iter().map(|q| (core_geom::unscaled(q.x), core_geom::unscaled(q.y))).collect())
-            .collect();
-        let n = lines.len();
-        let touch = |a: &Vec<(f64, f64)>, b: &Vec<(f64, f64)>| {
-            a.iter().any(|p| b.windows(2).any(|w| seg_d(*p, w[0], w[1]) < 0.15))
-                || b.iter().any(|p| a.windows(2).any(|w| seg_d(*p, w[0], w[1]) < 0.15))
-        };
-        let mut comp: Vec<usize> = (0..n).collect();
-        fn find(c: &mut Vec<usize>, i: usize) -> usize {
-            if c[i] != i {
-                let r = find(c, c[i]);
-                c[i] = r;
-            }
-            c[i]
-        }
-        for i in 0..n {
-            for j in i + 1..n {
-                if touch(&lines[i], &lines[j]) {
-                    let (a, b) = (find(&mut comp, i), find(&mut comp, j));
-                    comp[a] = b;
-                }
-            }
-        }
-        let mut anchored = std::collections::HashMap::<usize, bool>::new();
-        for (i, line) in lines.iter().enumerate() {
-            let c = find(&mut comp, i);
-            let at_wall = line.iter().any(|p| wall(*p) < 1.6);
-            *anchored.entry(c).or_default() |= at_wall;
-        }
-        for (c, ok) in anchored {
-            if !ok {
-                bad.push((li, lines[c].clone()));
-            }
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "{sx}x{sy}x{sz} {density}%: {} drzew bez oparcia, np. warstwa {}: {:?}",
-        bad.len(),
-        bad[0].0,
-        bad[0].1
-    );
-}
-
-#[test]
 fn retraction_points_are_reported_per_layer() {
     // Dwa obiekty: przejazd między nimi wymaga retrakcji na każdej warstwie.
     let cfg = config("creality.k1.0.4", &[]);
@@ -1033,34 +911,4 @@ fn retraction_points_are_reported_per_layer() {
             assert!((90.0..=170.0).contains(&(*x as f64)) && (90.0..=120.0).contains(&(*y as f64)), "{x},{y}");
         }
     }
-}
-
-#[test]
-fn lightning_reaches_the_first_layers_unless_pruned() {
-    // Domyślnie (kąt przycinania 0) drzewa sięgają dołu; przy 40° (Cura) dół zostaje pusty.
-    let len_at = |prune: f64, li: usize| {
-        let cfg = config(
-            "creality.k1.0.4",
-            &[
-                ("sparse_infill_pattern", serde_json::json!("lightning")),
-                ("lightning_infill_prune_angle", serde_json::json!(prune)),
-            ],
-        );
-        let mesh =
-            mesh::primitives::cuboid(core_geom::Vec3::new(100.0, 100.0, 0.0), core_geom::Vec3::new(30.0, 30.0, 20.0));
-        let r = slicer::slice(&mesh, &cfg).unwrap();
-        r.layers[li]
-            .paths
-            .iter()
-            .filter(|p| p.role == slicer::Role::SparseInfill)
-            .flat_map(|p| {
-                p.points
-                    .windows(2)
-                    .map(|w| core_geom::unscaled(w[1].x - w[0].x).hypot(core_geom::unscaled(w[1].y - w[0].y)))
-            })
-            .sum::<f64>()
-    };
-    let bottom_default = len_at(0.0, 6);
-    assert!(bottom_default > 50.0, "brak lightning przy dole: {bottom_default:.1} mm");
-    assert!(len_at(40.0, 6) < bottom_default * 0.5);
 }

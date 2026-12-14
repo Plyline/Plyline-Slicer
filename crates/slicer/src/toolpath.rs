@@ -164,7 +164,7 @@ pub enum Stage {
     Walls,
     /// Podział wnętrza: rzadkie / pełne / górne / mosty.
     Surfaces,
-    /// Wypełnienie i ścieżki wysp (także lightning, wypełnianie szczelin, prasowanie).
+    /// Wypełnienie i ścieżki wysp (także wypełnianie szczelin, prasowanie).
     Infill,
     /// Podpory.
     Supports,

@@ -181,7 +181,7 @@ the same model always gives the same G-code.
 
 <sub>Each panel steps through the sparse infill of the same block one layer at a time, with the layer
 below dimmed: lines alternate direction, grid crosses on every layer, gyroid and cubic shift with
-height, honeycomb stacks into vertical cells, lightning grows branches only towards the top surface.
+height, honeycomb stacks into vertical cells.
 [Still image](images/infill-patterns.png).</sub>
 
 | Setting | Key | Notes |
@@ -198,7 +198,6 @@ height, honeycomb stacks into vertical cells, lightning grows branches only towa
 | `cubic` | Three directions shifting with height – in space, cubes standing on a corner. Similar strength in all directions without lines crossing in one layer. |
 | `gyroid` | A wavy minimal surface. Isotropic, good for loads from any side and for flexible filaments. |
 | `honeycomb` | Hexagons. Very stiff, slower. |
-| `lightning` | Only where it supports top surfaces: irregular branching trees that grow from the walls towards the middle (support points on a jittered grid, each joined to the nearest branch node or wall, so every tree is anchored on a wall). Going down, bends straighten by **Lightning straightening angle** (`lightning_infill_straightening_angle`, 40° as in Cura), so branches slope towards the walls and merge into forks. **Lightning prune angle** (`lightning_infill_prune_angle`) cuts branch tips back going down; the default 0 keeps the trees down to the first layer so the bottom of the part is not left empty (Cura and Orca use 40°: less material, almost no infill low in the part). The least material and time – for decorative models. |
 | `concentric` | Loops parallel to the walls. |
 
 Straight infill lines are printed **monotonically** (each line starts only after its neighbour in
@@ -227,8 +226,6 @@ once, on the top layer of the group, with path height equal to the group height 
 the matching volume). The rest of each layer's sparse area is printed normally. With 0.2 mm layers
 and a 0.4 mm nozzle the default limit (0.3 mm) combines nothing – use thinner layers or raise the
 limit to the nozzle diameter. Line direction alternates per group instead of per layer.
-
-Gradual and combined infill are not applied to the `lightning` pattern.
 
 ## Top and bottom surfaces
 

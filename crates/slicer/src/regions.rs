@@ -3,7 +3,7 @@
 //! górne i mosty.
 
 use crate::medial::{self, VarLine};
-use crate::params::{Params, SparsePattern, spacing};
+use crate::params::{Params, spacing};
 use crate::slice::LayerSpec;
 use core_geom::clip::{self, Join};
 use core_geom::{Coord, ExPolygon, Polygon, Polyline, scaled};
@@ -419,10 +419,10 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
 }
 
 /// Stopniowanie gęstości i łączenie warstw rzadkiego wypełnienia (po `classify`).
-/// `specs` – wysokości warstw. Nie dotyczy wzoru lightning (ma własne rozmieszczenie).
+/// `specs` – wysokości warstw.
 pub fn refine_infill(surfaces: &mut [Vec<IslandSurfaces>], specs: &[LayerSpec], p: &Params) {
     let o = p.infill_opts;
-    if p.sparse_density <= 0.0 || p.sparse_pattern == SparsePattern::Lightning || surfaces.len() != specs.len() {
+    if p.sparse_density <= 0.0 || surfaces.len() != specs.len() {
         return;
     }
     if o.gradual_steps > 0 && o.gradual_step_height > 0.0 {
@@ -575,9 +575,7 @@ pub(crate) mod tests {
             top_layers: 3,
             bottom_layers: 3,
             sparse_density: 0.15,
-            sparse_pattern: SparsePattern::Grid,
-            lightning_prune_tan: 0.0,
-            lightning_straighten_tan: 0.839,
+            sparse_pattern: crate::params::SparsePattern::Grid,
             top_pattern: SolidPattern::Lines,
             bottom_pattern: SolidPattern::Lines,
             infill_angle: 45.0,

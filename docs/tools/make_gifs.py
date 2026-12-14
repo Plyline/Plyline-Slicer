@@ -102,22 +102,8 @@ class Oblique:
     def add(self, l):
         k, d = self.k, self.d
         drop = l.h * self.ce * k
-        segs = sorted(l.segs, key=lambda s: -max(self.rot(s[0], s[1])[1], self.rot(s[2], s[3])[1]))
-        for s in segs:
-            c = self.colour(s)
-            a, b = self.proj(s[0], s[1], l.z), self.proj(s[2], s[3], l.z)
-            a = (self.ox + a[0] * k, self.oy + a[1] * k)
-            b = (self.ox + b[0] * k, self.oy + b[1] * k)
-            lw = max(1.0, s[5] * k * 0.95)
-            side = rg.shade(c, 0.55)
-            d.line([(a[0], a[1] + drop * 0.5), (b[0], b[1] + drop * 0.5)], fill=side, width=round(lw + 0.5))
-            r = lw / 2
-            for p in (a, b):
-                d.ellipse([p[0] - r, p[1] - r + drop * 0.5, p[0] + r, p[1] + r + drop * 0.5], fill=side)
-            d.line([a, b], fill=c, width=round(lw * 0.8))
-            r2 = lw * 0.4
-            for p in (a, b):
-                d.ellipse([p[0] - r2, p[1] - r2, p[0] + r2, p[1] + r2], fill=c)
+        rg.draw_layer(d, l.segs, l.z, drop, k, self.ox, self.oy, self.proj, self.colour,
+                      lambda s: max(self.rot(s[0], s[1])[1], self.rot(s[2], s[3])[1]))
 
     def snapshot(self):
         return self.im.resize(self.size, Image.LANCZOS)
@@ -204,7 +190,7 @@ def feature_types(job):
 
 
 INFILL = [("lines", "lines"), ("grid", "grid"), ("gyroid", "gyroid"), ("honeycomb", "honeycomb"),
-          ("cubic", "cubic"), ("lightning", "lightning"), ("concentric", "concentric")]
+          ("cubic", "cubic"), ("concentric", "concentric")]
 
 
 def infill(job):
@@ -233,7 +219,7 @@ def infill(job):
             else:
                 im = rg.draw_top(L[i], box, (S, S), ss=2)
             panels.append(titled(im, title))
-        # Eighth cell: layer counter and legend.
+        # Last cell: layer counter and legend.
         info = Image.new("RGB", panels[0].size, rg.BG)
         label(info, f"Layer {i + 1}", (S / 2, 46), 30, rg.FG, bold=True)
         label(info, f"of {n_layers}  ·  Z = {sets[0][i].z:.1f} mm", (S / 2, 82), 17)

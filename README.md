@@ -23,7 +23,7 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
   seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, one wall on top surfaces, fuzzy skin, seven sparse
-  infill patterns including gyroid, cubic and lightning, gradual and combined infill, vertical
+  infill patterns including gyroid, cubic and honeycomb, gradual and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.

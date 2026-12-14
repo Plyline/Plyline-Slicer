@@ -337,11 +337,10 @@ function infill(): string {
       hc += path(d + "Z", C.sparse, 2.2);
     }
   s += box(134, row2, "honeycomb", hc);
-  // lightning: przekrój z boku – gałęzie od górnej powierzchni do ścian
-  let lt = rect(254, row2, S, 12, C.top);
-  for (const x0 of [270, 290, 304, 318, 338]) lt += path(`M${x0} ${row2 + 12} Q ${x0 < 304 ? 262 : 346} ${row2 + 50} ${x0 < 304 ? 258 : 350} ${row2 + 90}`, C.sparse, 2.4);
-  lt += text(304, row2 + 64, t("(nothing)"), { color: C.muted, size: 10 });
-  s += box(254, row2, t("lightning (side view)"), lt);
+  // concentric: pętle równoległe do ścian
+  let cc = "";
+  for (let i = 0; i < 4; i++) cc += rect(254 + 6 + i * 11, row2 + 6 + i * 11, S - 12 - i * 22, S - 12 - i * 22, "none", `stroke="${C.sparse}" stroke-width="2.2"`);
+  s += box(254, row2, "concentric", cc);
   // prasowanie w miniaturze
   let ir = rect(374, row2 + 60, S, 14, C.top);
   for (let i = 0; i < 25; i++) ir += line(378 + i * 3.8, row2 + 56, 378 + i * 3.8, row2 + 60, "#ff9a9a", 'stroke-width="1"');
