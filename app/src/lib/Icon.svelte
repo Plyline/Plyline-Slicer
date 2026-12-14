@@ -65,6 +65,8 @@
     star: "m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.5 2.9 1-6.1L3.2 9.5l6.1-.9Z",
     upload: "M12 20V9M7 13l5-5 5 5M5 4h14",
     globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9Z",
+    wand: "M4 20 15 9M13 7l2-2 4 4-2 2ZM6 4v3M4.5 5.5h3M19 15v3M17.5 16.5h3",
+    presets: "M4 6h16M4 12h16M4 18h10M18 16l2 2-2 2",
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

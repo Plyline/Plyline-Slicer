@@ -16,6 +16,45 @@ export interface PresetSummary {
   verified: boolean;
 }
 
+/** Preset użytkownika w menedżerze presetów. */
+export interface UserPresetInfo {
+  id: string;
+  name: string;
+  kind: PresetType;
+  inherits: string | null;
+  /** Najbliższy preset systemowy w łańcuchu dziedziczenia. */
+  base: string | null;
+  base_name: string | null;
+  /** Czas modyfikacji pliku (sekundy od 1970). */
+  modified: number | null;
+  path: string | null;
+  /** Zgodne drukarki (dla drukarki – ona sama). */
+  printers: string[];
+  settings: number;
+  tags: string[];
+}
+
+export interface PresetImportResult {
+  imported: string[];
+  skipped: string[];
+}
+
+/** Stan kreatora pierwszego uruchomienia. */
+export interface SetupInfo {
+  done: boolean;
+  /** Drukarki wybrane w kreatorze („Moje drukarki”). */
+  printers: string[];
+  user_presets: number;
+}
+
+export interface BuiltinPrinter {
+  id: string;
+  name: string;
+  vendor: string;
+  model: string;
+  nozzle: number;
+}
+
 export interface Diagnostic {
   severity: "warning" | "error";
   preset?: string;
@@ -327,6 +366,17 @@ export const api = {
     slotChanges: Changes[] = [],
   ) => invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects, slotChanges }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  // ---------- menedżer presetów i kreator ----------
+  userPresets: () => invoke<UserPresetInfo[]>("user_presets"),
+  renamePreset: (id: string, name: string) => invoke<void>("rename_preset", { id, name }),
+  duplicatePreset: (id: string, name: string | null = null) => invoke<string>("duplicate_preset", { id, name }),
+  deletePresets: (ids: string[]) => invoke<void>("delete_presets", { ids }),
+  exportPresets: (ids: string[], path: string) => invoke<void>("export_presets", { ids, path }),
+  importPresets: (paths: string[]) => invoke<PresetImportResult>("import_presets_file", { paths }),
+  revealPresetsFolder: () => invoke<void>("reveal_presets_folder"),
+  setupState: () => invoke<SetupInfo>("setup_state"),
+  finishSetup: (printers: string[]) => invoke<void>("finish_setup", { printers }),
+  builtinPrinters: () => invoke<BuiltinPrinter[]>("builtin_printers"),
   // ---------- import z innych slicerów ----------
   orcaScan: (dir: string | null, files: string[]) => invoke<OrcaScan>("orca_scan", { dir, files }),
   orcaImport: (
