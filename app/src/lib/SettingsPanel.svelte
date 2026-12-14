@@ -128,7 +128,7 @@
             {@const changed = def.key in changes}
             {@const issue = issues.get(def.key)}
             {#if r}
-              <div class="row" class:changed class:multiline={def.type === "gcode"} data-key={def.key}>
+              <div class="row" class:changed class:bool={def.type === "bool"} data-key={def.key}>
                 <label for={`s-${def.key}`} title={tip(def.key)}>
                   {label(def.label)}
                   {#if onhelp}
@@ -341,13 +341,14 @@
   .collapse.open .group-body {
     padding-bottom: 10px;
   }
+  /* Opis na całą szerokość, pod nim pole (pole wyboru – w jednym wierszu z opisem). */
   .row {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 118px 84px;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 8px;
-    padding: 4px 6px 4px 8px;
+    gap: 5px 8px;
+    padding: 6px 6px 7px 8px;
     margin: 1px -6px;
     border-radius: 8px;
     transition: background-color 0.15s ease;
@@ -371,19 +372,30 @@
     transform: none;
     opacity: 1;
   }
-  .row.multiline {
-    grid-template-columns: 1fr 96px;
-  }
-  .row.multiline label {
+  .row > label {
     grid-column: 1;
+    grid-row: 1;
   }
-  .row.multiline .control {
+  .row > .control {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .row.multiline .meta {
+  .row > .meta {
     grid-column: 2;
     grid-row: 1;
+  }
+  .row.bool {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .row.bool > .control {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .row.bool > label {
+    grid-column: 2;
+  }
+  .row.bool > .meta {
+    grid-column: 3;
   }
   .row:hover {
     background: var(--hover);
@@ -399,9 +411,8 @@
   }
   label {
     font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
     transition: color 0.15s ease;
   }
   .help {
