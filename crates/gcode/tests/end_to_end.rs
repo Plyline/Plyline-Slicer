@@ -797,3 +797,40 @@ fn horizontal_hole_roof_raise() {
     let raised = split(&[("horizontal_hole_compensation", serde_json::json!(0.6))]);
     assert!(raised >= base + 2 && raised <= base + 4, "warstwy z otworem: {base} → {raised}");
 }
+
+#[test]
+fn sparse_links_follow_edges() {
+    // Obszar wypełnienia zmienia kształt z warstwy na warstwę (otwór poziomy) – łączniki linii
+    // siatki mają biec wzdłuż krawędzi, a nie na skos przez wnętrze.
+    let mut block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Otwór poziomy Ø14");
+    // Większy blok: 3× szerszy w X, żeby wnętrze było wyraźne.
+    for v in block.vertices.iter_mut() {
+        v.x = 120.0 + (v.x - 120.0) * 3.0;
+    }
+    let cfg = config("creality.k1.0.4", &[("sparse_infill_pattern", serde_json::json!("grid"))]);
+    let r = slicer::slice(&block, &cfg).unwrap();
+    let bb = block.bounding_box().unwrap();
+    let (cx, cz) = ((bb.min.x + bb.max.x) / 2.0, bb.max.z / 2.0);
+    let mut bad = Vec::new();
+    for l in &r.layers {
+        for p in l.paths.iter().filter(|p| p.role == slicer::Role::SparseInfill) {
+            for w in p.points.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (dx, dy) = (core_geom::unscaled(b.x - a.x), core_geom::unscaled(b.y - a.y));
+                let len = dx.hypot(dy);
+                if len < 0.5 || (dx.abs() - dy.abs()).abs() < 0.05 * len {
+                    continue;
+                }
+                let (mx, my) = (core_geom::unscaled(a.x + b.x) / 2.0, core_geom::unscaled(a.y + b.y) / 2.0);
+                let wall = (mx - bb.min.x).min(bb.max.x - mx).min(my - bb.min.y).min(bb.max.y - my);
+                // Krawędź otworu w tej warstwie: |x − cx| = √(r² − (z − cz)²).
+                let half = (49.0 - (l.z - cz).powi(2)).max(0.0).sqrt() * 3.0;
+                let hole = ((mx - cx).abs() - half).abs();
+                if wall > 2.0 && (half == 0.0 || hole > 2.0) {
+                    bad.push((l.z, mx, my, len));
+                }
+            }
+        }
+    }
+    assert!(bad.len() <= 8, "łączniki przez wnętrze ({}): {bad:?}", bad.len());
+}

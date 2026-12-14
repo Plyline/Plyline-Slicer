@@ -277,7 +277,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     (2.0 * s / p.sparse_density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
                 };
                 let region = inset(&surf.sparse, w);
-                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                let link_area = edge_band(&region, s, w);
                 for angle in angles {
                     let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
                     plan.ordered_lines.push(LineGroup {
@@ -308,7 +308,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             SparsePattern::Cubic => {
                 let region = inset(&surf.sparse, w);
                 let gap = 3.0 * s / p.sparse_density;
-                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                let link_area = edge_band(&region, s, w);
                 for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
                     plan.ordered_lines.push(LineGroup {
                         role: Role::SparseInfill,
@@ -330,7 +330,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     let side = 4.0 / (1.5 * 3f64.sqrt()) * s / p.sparse_density;
                     (infill::honeycomb(&region, side, w), side)
                 };
-                let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
+                let link_area = edge_band(&region, s, w);
                 plan.ordered_lines.push(LineGroup {
                     role: Role::SparseInfill,
                     width: w,
@@ -404,6 +404,15 @@ struct Group<'a> {
 /// Tnie jedną siatkę z jedną konfiguracją.
 pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
     slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new() }], cfg)
+}
+
+/// Pas przy krawędzi obszaru linii wypełnienia rzadkiego: łączniki między końcami linii muszą
+/// biec wzdłuż krawędzi. Bez tego prosty łącznik mógł przeciąć wnętrze na skos, a przy zmianie
+/// kształtu obszaru (napis, wcięcie) łączniki zmieniały przebieg z warstwy na warstwę.
+fn edge_band(region: &[ExPolygon], s: f64, w: f64) -> Vec<ExPolygon> {
+    let outer = clip::offset(region, scaled(s / 4.0), Join::Miter);
+    let inner = clip::offset(region, -scaled(1.5 * w), Join::Miter);
+    clip::difference(&outer, &inner)
 }
 
 /// Kompensacja XY: kontury zewnętrzne przesunięte o `contour`, otwory powiększone o `hole`
