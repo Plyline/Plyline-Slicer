@@ -383,10 +383,7 @@ mod tests {
                 {"id": 1, "vendor": "", "type": "", "color": "", "name": "", "percent": -1}]}]}});
         let s = parse_filaments(&r);
         assert_eq!(s.len(), 3);
-        assert_eq!(
-            (s[0].unit.as_str(), s[0].color.as_deref(), s[0].name.clone()),
-            ("external", Some("#FF0000"), None)
-        );
+        assert_eq!((s[0].unit.as_str(), s[0].color.as_deref(), s[0].name.clone()), ("external", Some("#FF0000"), None));
         assert_eq!((s[1].unit.as_str(), s[1].slot, s[1].name.as_deref()), ("CFS 1", 1, Some("Creality Hyper PETG")));
         assert_eq!(s[1].color.as_deref(), Some("#0A1B2C"));
         assert!(s[1].active);

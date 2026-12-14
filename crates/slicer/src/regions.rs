@@ -50,10 +50,14 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         return out;
     }
     let base = std::slice::from_ref(island);
-    // Fragmenty, w których nie mieści się zewnętrzny obwód.
-    let thin_region = if p.thin_walls {
+    // Rzeczywista szerokość obwodu zewnętrznego (na warstwie cegiełkowej szersza niż zwykła).
+    let wall_w = out.widths.first().copied().unwrap_or(outer_w).max(outer_w);
+    // Fragmenty, w których nie mieści się zewnętrzny obwód. Na warstwie cegiełkowej liczone
+    // z szerokości szerokiego obwodu – inaczej wąski ząb, w który szeroki obwód nie wchodzi,
+    // zostawał pusty i dostawał tylko osobny, niepołączony kawałek wypełnienia szczelin.
+    let thin_region = if p.thin_walls || wall_w > outer_w + 1e-6 {
         let opened =
-            clip::offset(&clip::offset(base, -scaled(outer_w / 2.0), Join::Miter), scaled(outer_w / 2.0), Join::Miter);
+            clip::offset(&clip::offset(base, -scaled(wall_w / 2.0), Join::Miter), scaled(wall_w / 2.0), Join::Miter);
         let d = clip::difference(base, &opened);
         clip::opening(&d, scaled(0.01))
     } else {
@@ -63,7 +67,7 @@ pub fn make_walls(island: &ExPolygon, p: &Params, layer_height: f64, first_layer
         let min_feature = 0.3 * outer_w;
         let min_bead = 0.8 * outer_w;
         for l in medial::centerlines(&thin_region, 0.04) {
-            for part in medial::split_by_width(&medial::decimate(&l, 0.05), min_feature, outer_w) {
+            for part in medial::split_by_width(&medial::decimate(&l, 0.05), min_feature, wall_w) {
                 if part.length_mm() < outer_w {
                     continue;
                 }
@@ -351,6 +355,40 @@ pub(crate) mod tests {
         // Wąski pasek: szerokie obwody się nie mieszczą – zwykłe.
         let thin = make_walls(&square(1.4), &p, 0.2, false, true);
         assert!(thin.widths.iter().all(|&w| w == 0.45));
+    }
+
+    #[test]
+    fn brick_layer_narrow_tooth_gets_thin_wall() {
+        // Kwadrat z wąskim zębem (0,8 × 3 mm): zwykły obwód wchodzi w ząb, szeroki cegiełkowy nie.
+        let mm = Point::from_mm;
+        let island = ExPolygon {
+            contour: Polygon::new(vec![
+                mm(0.0, 0.0),
+                mm(20.0, 0.0),
+                mm(20.0, 9.6),
+                mm(23.0, 9.6),
+                mm(23.0, 10.4),
+                mm(20.0, 10.4),
+                mm(20.0, 20.0),
+                mm(0.0, 20.0),
+            ]),
+            holes: vec![],
+        };
+        let p = Params { wall_loops: 2, thin_walls: false, gap_fill: true, ..params() };
+        let brick = make_walls(&island, &p, 0.2, false, true);
+        assert!(brick.widths[0] > 0.6, "{:?}", brick.widths);
+        // Ząb wypełnia cienka ściana sięgająca do obwodu, a nie osobny kawałek wypełnienia szczelin.
+        let tooth: f64 = brick.thin.iter().map(|l| l.length_mm()).sum();
+        assert!(tooth > 2.0, "cienka ściana w zębie: {tooth} mm");
+        let reach = brick.thin.iter().flat_map(|l| l.points.iter()).map(|q| q.x).min().unwrap();
+        assert!(
+            core_geom::unscaled(reach) < 20.3,
+            "cienka ściana nie dochodzi do obwodu: {}",
+            core_geom::unscaled(reach)
+        );
+        let gaps_in_tooth =
+            brick.gaps.iter().flat_map(|g| g.points.iter()).filter(|q| core_geom::unscaled(q.x) > 20.5).count();
+        assert_eq!(gaps_in_tooth, 0);
     }
 
     #[test]
