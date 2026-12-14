@@ -35,6 +35,7 @@
   let local = $state<LocalLine[]>([]);
   let cams = $state<Webcam[]>([]);
   let camIndex = $state(0);
+  let camError = $state("");
 
   /** Pulpit wszystkich drukarek zamiast jednej. */
   const FARM = "@pulpit";
@@ -114,6 +115,7 @@
     const p = current;
     cams = [];
     camIndex = 0;
+    camError = "";
     local = [];
     actionError = "";
     if (!p || !p.capabilities.camera || p.camera_url) return;
@@ -121,7 +123,9 @@
       (c) => {
         if (current?.id === p.id) cams = c;
       },
-      () => {},
+      (e) => {
+        if (current?.id === p.id) camError = String(e);
+      },
     );
   });
 
@@ -297,6 +301,8 @@
             </div>
           {/if}
         </div>
+
+        {#if camError}<p class="muted cam-note">Kamera: {camError}</p>{/if}
 
         {#if caps.filaments && (slots?.length || slotsError)}
           <div class="card slots">

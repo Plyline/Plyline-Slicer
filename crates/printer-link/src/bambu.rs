@@ -84,7 +84,7 @@ fn tls() -> TlsConnector {
 }
 
 /// Adres i port z wpisu użytkownika (`192.168.1.20`, `192.168.1.20:8883`).
-fn split_host(host: &str, default_port: u16) -> (String, u16) {
+pub(crate) fn split_host(host: &str, default_port: u16) -> (String, u16) {
     let h = host.trim().trim_start_matches("mqtts://").trim_end_matches('/');
     match h.rsplit_once(':') {
         Some((a, p)) if !a.contains(':') => (a.to_string(), p.parse().unwrap_or(default_port)),
@@ -92,7 +92,7 @@ fn split_host(host: &str, default_port: u16) -> (String, u16) {
     }
 }
 
-async fn connect_tls(host: &str, port: u16) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
+pub(crate) async fn connect_tls(host: &str, port: u16) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
     let addr = format!("{host}:{port}");
     let err = |e: String| Error::Connect(addr.clone(), e);
     let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr))

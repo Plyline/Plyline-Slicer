@@ -28,9 +28,17 @@
     showTravel: boolean;
     onselect: (id: number | null, additive: boolean) => void;
     onchange: (id: number, change: ObjectChange) => void;
+    /** Kolor filamentu (`#RRGGBB`, także z kanałem alfa); pusty = kolor motywu. */
+    modelColor?: string;
   }
-  let { bed, objects, selected, mode, tool, preview, layerLo, layerHi, move, showTravel, onselect, onchange }: Props =
+  let { bed, objects, selected, mode, tool, preview, layerLo, layerHi, move, showTravel, onselect, onchange, modelColor = "" }: Props =
     $props();
+
+  /** `#RRGGBB` z wartości ustawienia albo null. */
+  function filamentColor(c: string): string | null {
+    const m = /^#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?$/.exec(c.trim());
+    return m ? `#${m[1]}` : null;
+  }
 
   let host: HTMLDivElement;
   let renderer: THREE.WebGLRenderer | undefined;
@@ -162,7 +170,7 @@
       const mat = m.material as THREE.MeshStandardMaterial;
       const sel = selected.includes(o.id);
       const ok = fitsBed(pl, bed);
-      mat.color.set(ok ? css("--model") : css("--model-bad"));
+      mat.color.set(ok ? (filamentColor(modelColor) ?? css("--model")) : css("--model-bad"));
       mat.emissive.set(sel ? css("--model-selected") : "#000000");
       mat.emissiveIntensity = sel ? 0.35 : 0;
       m.visible = mode === "prepare";

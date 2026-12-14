@@ -139,6 +139,15 @@
                   onchange={(e) => onchange(def.key, e.currentTarget.value)}
                 ></textarea>
               {:else if def.type === "string"}
+                {#if def.key.endsWith("_colour")}
+                  <input
+                    class="swatch"
+                    type="color"
+                    aria-label="Wybierz kolor"
+                    value={/^#[0-9a-fA-F]{6}/.test(String(r.value)) ? String(r.value).slice(0, 7) : "#ffffff"}
+                    onchange={(e) => onchange(def.key, e.currentTarget.value.toUpperCase())}
+                  />
+                {/if}
                 <input
                   id={`s-${def.key}`}
                   type="text"
@@ -330,5 +339,15 @@
     color: var(--muted);
     padding: 24px 0;
     text-align: center;
+  }
+  .swatch {
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: none;
+    flex: none;
+    cursor: pointer;
   }
 </style>

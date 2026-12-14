@@ -233,3 +233,64 @@ async fn bambu_wrong_access_code() {
     });
     assert!(p.status().await.unwrap_err().to_string().contains("numer seryjny"));
 }
+
+/// Kamera P1/A1: sprawdza pakiet logowania i wysyła klatki JPEG co 30 ms.
+async fn camera(listener: TcpListener) {
+    let tls = acceptor();
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else { return };
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            let Ok(mut s) = tls.accept(tcp).await else { return };
+            let mut auth = [0u8; 80];
+            s.read_exact(&mut auth).await.unwrap();
+            assert_eq!(&auth[16..20], b"bblp");
+            assert_eq!(&auth[48..56], CODE.as_bytes());
+            for i in 0u8.. {
+                let jpeg = [0xFF, 0xD8, i, 0xFF, 0xD9];
+                let mut head = [0u8; 16];
+                head[..4].copy_from_slice(&(jpeg.len() as u32).to_le_bytes());
+                if s.write_all(&head).await.is_err() || s.write_all(&jpeg).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            }
+        });
+    }
+}
+
+#[tokio::test]
+async fn bambu_camera_as_local_mjpeg() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cam_port = l.local_addr().unwrap().port();
+    tokio::spawn(camera(l));
+    let p = printer(1, CODE).with_camera_port(cam_port);
+    let cams = p.webcams().await.unwrap();
+    let snap = cams[0].snapshot_url.clone().unwrap();
+    assert!(snap.starts_with("http://127.0.0.1:"), "{snap}");
+    let img = reqwest::get(&snap).await.unwrap();
+    assert_eq!(img.headers()["content-type"], "image/jpeg");
+    let body = img.bytes().await.unwrap();
+    assert_eq!((body[0], body[1], body.len()), (0xFF, 0xD8, 5));
+    // Kolejne zdjęcie to nowsza klatka.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let body2 = reqwest::get(&snap).await.unwrap().bytes().await.unwrap();
+    assert_ne!(body[2], body2[2]);
+    // Strumień MJPEG.
+    let mut stream = reqwest::get(cams[0].stream_url.clone().unwrap()).await.unwrap();
+    assert!(stream.headers()["content-type"].to_str().unwrap().starts_with("multipart/x-mixed-replace"));
+    let chunk = stream.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&chunk).contains("--klatka"));
+    // Ten sam adres przy kolejnym pytaniu (jedno połączenie z kamerą).
+    assert_eq!(p.webcams().await.unwrap()[0].snapshot_url.as_deref(), Some(snap.as_str()));
+}
+
+#[tokio::test]
+async fn bambu_x1_camera_is_explained() {
+    // Zamknięty port 6000 → komunikat o RTSPS, bez kodu dostępu w treści.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    let e = printer(1, CODE).with_camera_port(port).webcams().await.unwrap_err().to_string();
+    assert!(e.contains("RTSPS") && e.contains("VLC") && !e.contains(CODE), "{e}");
+}

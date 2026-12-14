@@ -755,6 +755,11 @@
         filamentPresets={compatible.filaments.map((id) => ({ id, name: names[id] ?? id }))}
         onusefilament={(id, s) => {
           filament = id;
+          // Kolor prawdziwej szpuli (po zmianie presetu, który ma własny kolor).
+          if (s.color) {
+            const c = s.color;
+            setTimeout(() => setValue("filament_colour", c), 0);
+          }
           notice = `Filament: ${names[id] ?? id} (${s.unit}${s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}${s.name ? ` – ${s.name}` : ""})`;
         }}
       />
@@ -884,6 +889,7 @@
         {showTravel}
         {onselect}
         onchange={changeObject}
+        modelColor={String(value("filament_colour") ?? "")}
       />
 
       {#if tab === "prepare"}

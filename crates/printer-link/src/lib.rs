@@ -12,6 +12,7 @@
 //! Status HTTP odczytywany jest odpytywaniem (polling); Bambu Lab trzyma stałe połączenie MQTT.
 
 pub mod bambu;
+pub mod bambu_cam;
 pub mod creality;
 pub mod digest;
 pub mod discovery;
@@ -186,7 +187,7 @@ impl Kind {
                 files: false,
                 macros: false,
                 history: false,
-                camera: false,
+                camera: true,
                 emergency_stop: false,
                 filaments: true,
             },
@@ -347,6 +348,9 @@ pub struct Printer {
     marlin: std::sync::Mutex<Option<std::sync::Arc<marlin::Session>>>,
     /// Port wysyłki plików, gdy inny niż domyślny (FTPS Bambu, HTTP Creality).
     file_port: Option<u16>,
+    /// Kamera Bambu P1/A1 (lokalny serwer MJPEG).
+    bambu_cam: std::sync::Mutex<Option<bambu_cam::Camera>>,
+    camera_port: Option<u16>,
 }
 
 impl Printer {
@@ -363,7 +367,15 @@ impl Printer {
             creality: std::sync::Mutex::new(None),
             marlin: std::sync::Mutex::new(None),
             file_port: None,
+            bambu_cam: std::sync::Mutex::new(None),
+            camera_port: None,
         }
+    }
+
+    /// Inny port kamery (Bambu P1/A1; testy).
+    pub fn with_camera_port(mut self, port: u16) -> Printer {
+        self.camera_port = Some(port);
+        self
     }
 
     /// Inny port wysyłki plików (FTPS Bambu, HTTP Creality; testy, przekierowania portów).
@@ -498,7 +510,8 @@ impl Printer {
             Kind::Moonraker => moonraker::webcams(self).await,
             Kind::Octoprint => octoprint::webcams(self).await,
             Kind::Creality => creality::webcams(self).await,
-            Kind::Prusalink | Kind::Bambu | Kind::Marlin => Err(Error::Unsupported(self.name())),
+            Kind::Bambu => bambu_cam::webcams(self).await,
+            Kind::Prusalink | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
 
