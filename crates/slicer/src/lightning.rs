@@ -17,6 +17,20 @@ struct Node {
     alive: bool,
 }
 
+/// Deterministyczny skrót dwóch liczb całkowitych.
+fn hash2(a: i64, b: i64) -> u64 {
+    let mut h = (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^ (h >> 29)
+}
+
+/// Przesunięcie punktu siatki (-0.5..0.5 w każdej osi), stałe dla danej komórki.
+fn jitter(ix: i64, iy: i64) -> (f64, f64) {
+    let h = hash2(ix, iy);
+    ((h & 0xffff) as f64 / 65535.0 - 0.5, ((h >> 16) & 0xffff) as f64 / 65535.0 - 0.5)
+}
+
 fn dist(a: Point, b: Point) -> f64 {
     ((a.x - b.x) as f64).hypot((a.y - b.y) as f64)
 }
@@ -54,15 +68,6 @@ fn seg_dist(p: Point, a: Point, b: Point) -> f64 {
     let t =
         if len2 > 0.0 { (((p.x - a.x) as f64 * abx + (p.y - a.y) as f64 * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
     ((p.x - a.x) as f64 - abx * t).hypot((p.y - a.y) as f64 - aby * t)
-}
-
-/// Rzut punktu na odcinek.
-fn project(p: Point, a: Point, b: Point) -> Point {
-    let (abx, aby) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
-    let len2 = abx * abx + aby * aby;
-    let t =
-        if len2 > 0.0 { (((p.x - a.x) as f64 * abx + (p.y - a.y) as f64 * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
-    Point::new(a.x + (abx * t) as i64, a.y + (aby * t) as i64)
 }
 
 /// Odcinek leży w regionie (sprawdzane w kilku punktach).
@@ -165,19 +170,22 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                     continue;
                 };
                 let mut any = false;
-                // Globalna siatka (te same punkty na kolejnych warstwach).
-                let mut y = bb.min.y.div_euclid(g) * g + g / 2;
-                while y <= bb.max.y {
-                    let mut x = bb.min.x.div_euclid(g) * g + g / 2;
-                    while x <= bb.max.x {
-                        let p = Point::new(x, y);
+                // Globalna siatka (te same punkty na kolejnych warstwach) z deterministycznym
+                // przesunięciem każdego punktu – bez regularnej siatki gałęzie nie układają się
+                // w równoległe „grzebienie”, tylko w nieregularne drzewa jak w Curze.
+                let (ix0, iy0) = (bb.min.y.div_euclid(g) - 1, bb.max.y.div_euclid(g) + 1);
+                for iy in ix0..=iy0 {
+                    for ix in (bb.min.x.div_euclid(g) - 1)..=(bb.max.x.div_euclid(g) + 1) {
+                        let (jx, jy) = jitter(ix, iy);
+                        let p = Point::new(
+                            ix * g + g / 2 + (jx * 0.7 * g as f64) as i64,
+                            iy * g + g / 2 + (jy * 0.7 * g as f64) as i64,
+                        );
                         if ex.contains(p) {
                             fresh.push(p);
                             any = true;
                         }
-                        x += g;
                     }
-                    y += g;
                 }
                 if !any {
                     // Mała powierzchnia: jeden punkt w środku obwiedni, jeśli leży w środku.
@@ -207,19 +215,19 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                 .filter(|p| !near(*p, &nodes))
                 .filter_map(|p| nearest_boundary(&sparse, p).map(|(q, d)| (p, q, d)))
                 .collect();
-            fresh.sort_by(|a, b| a.2.total_cmp(&b.2));
+            // Najpierw najbliższe ściany, a w podobnej odległości (pasmo co pół odstępu) kolejność
+            // pseudolosowa – drzewa rosną od ścian, ale się rozgałęziają.
+            let band = g as f64 * 0.5;
+            fresh.sort_by_key(|(p, _, d)| ((d / band) as i64, hash2(p.x / 97, p.y / 89)));
             for (p, wall, dw) in fresh {
                 if near(p, &nodes) {
                     continue;
                 }
-                // Najbliższy punkt gałęzi (węzeł albo rzut na odcinek) bliżej niż ściana – dołącz tam;
-                // inaczej nowa gałąź do ściany.
+                // Najbliższy węzeł gałęzi (punkt podparcia, nie rzut na odcinek – stąd ukośne,
+                // rozgałęzione linie) bliżej niż ściana – dołącz tam; inaczej nowa gałąź do ściany.
                 let mut best: Option<(usize, Point, f64)> = None;
                 for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.alive) {
-                    let q = match n.parent {
-                        Some(par) => project(p, n.pos, nodes[par].pos),
-                        None => n.pos,
-                    };
+                    let q = n.pos;
                     let d = dist(p, q);
                     if d < dw && best.is_none_or(|b| d < b.2) {
                         best = Some((i, q, d));

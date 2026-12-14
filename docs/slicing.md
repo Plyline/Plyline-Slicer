@@ -198,7 +198,7 @@ height, honeycomb stacks into vertical cells, lightning grows branches only towa
 | `cubic` | Three directions shifting with height – in space, cubes standing on a corner. Similar strength in all directions without lines crossing in one layer. |
 | `gyroid` | A wavy minimal surface. Isotropic, good for loads from any side and for flexible filaments. |
 | `honeycomb` | Hexagons. Very stiff, slower. |
-| `lightning` | Only where it supports top surfaces: branching trees that grow from the walls towards the middle (every tree is anchored on a wall) and are pruned downwards at 45° back towards the walls. The least material and time – for decorative models. |
+| `lightning` | Only where it supports top surfaces: irregular branching trees that grow from the walls towards the middle (support points on a jittered grid, each joined to the nearest branch node or wall, so every tree is anchored on a wall) and are pruned downwards at 45° back towards the walls. The least material and time – for decorative models. |
 | `concentric` | Loops parallel to the walls. |
 
 Straight infill lines are printed **monotonically** (each line starts only after its neighbour in
