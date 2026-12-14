@@ -106,8 +106,11 @@ Requirements:
 - **Linux:** the Tauri system dependencies (WebKitGTK etc.) – see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
-# tests of all Rust crates
+# tests of all Rust crates (including the golden G-code regression tests)
 cargo test --workspace
+
+# slicing benchmarks (see docs/building.md)
+cargo bench -p gcode
 
 # desktop app in development mode (hot reload of the frontend)
 cd app

@@ -28,7 +28,7 @@ use plan::{IslandPlan, LineGroup, SeamState};
 use rayon::prelude::*;
 use regions::{IslandSurfaces, IslandWalls};
 use thiserror::Error;
-pub use toolpath::{ExtrusionPath, LayerOverrides, LayerToolpaths, Role, SliceResult};
+pub use toolpath::{ExtrusionPath, LayerOverrides, LayerToolpaths, Role, SliceResult, Stage};
 
 #[derive(Debug, Error, PartialEq)]
 pub enum SliceError {
@@ -486,6 +486,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
+    let mut timer = Timer::new();
     let mut p = Params::from_config(cfg);
     check_params(&p)?;
     let mut warnings: Vec<String> =
@@ -602,6 +603,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
     });
     let n = specs.len();
+    timer.lap(Stage::Prepare);
 
     // Kontury każdej grupy i suma płyty (mosty, podpory, skirt, prasowanie).
     let group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
@@ -650,6 +652,8 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
     }
 
+    timer.lap(Stage::Slice);
+
     // Tryb wazy: nad warstwami dolnymi jeden obwód, bez wypełnienia i powłok górnych.
     let spiral_from = if p.spiral { p.bottom_layers.max(1) } else { usize::MAX };
     if p.spiral {
@@ -688,6 +692,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
 
     let mut group_plans: Vec<Vec<Vec<IslandPlan>>> = Vec::with_capacity(groups.len());
     let mut thin = 0;
+    timer.lap(Stage::Prepare);
     for (gi, g) in groups.iter().enumerate() {
         let gs = &group_slices[gi];
         let walls: Vec<Vec<IslandWalls>> = gs
@@ -701,12 +706,14 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             })
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
+        timer.lap(Stage::Walls);
         let mut surfaces = regions::classify(&walls, &g.params.base);
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();
             }
         }
+        timer.lap(Stage::Surfaces);
         let base = &g.params.base;
         let light: Vec<Vec<core_geom::Polyline>> =
             if base.sparse_pattern == SparsePattern::Lightning && base.sparse_density > 0.0 {
@@ -743,6 +750,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             })
             .collect();
         group_plans.push(plans);
+        timer.lap(Stage::Infill);
     }
     if thin > 0 {
         warnings.push(i18n::trn!(
@@ -752,6 +760,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     }
 
     let supports = support::generate(&slices, &specs, &p);
+    timer.lap(Stage::Supports);
     let mut plans: Vec<Vec<IslandPlan>> = (0..n).map(|_| Vec::new()).collect();
     for gp in group_plans {
         for (li, l) in gp.into_iter().enumerate() {
@@ -763,6 +772,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             l.extend(sp.split_by(|r| p.tools.for_role(r)));
         }
     }
+    timer.lap(Stage::Supports);
 
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
     let mut by_tool: Vec<Vec<(usize, Vec<IslandPlan>)>> = Vec::with_capacity(n);
@@ -911,5 +921,29 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             overrides: ov,
         });
     }
-    Ok(SliceResult { layers, warnings })
+    timer.lap(Stage::Ordering);
+    Ok(SliceResult { layers, warnings, timings: timer.stages })
+}
+
+/// Pomiar czasu etapów: `lap` dolicza czas od poprzedniego pomiaru do etapu
+/// (etapy powtarzane dla kilku grup sumują się, kolejność wg pierwszego wystąpienia).
+struct Timer {
+    last: std::time::Instant,
+    stages: Vec<(Stage, std::time::Duration)>,
+}
+
+impl Timer {
+    fn new() -> Self {
+        Timer { last: std::time::Instant::now(), stages: Vec::new() }
+    }
+
+    fn lap(&mut self, stage: Stage) {
+        let now = std::time::Instant::now();
+        let d = now - self.last;
+        self.last = now;
+        match self.stages.iter_mut().find(|(s, _)| *s == stage) {
+            Some(e) => e.1 += d,
+            None => self.stages.push((stage, d)),
+        }
+    }
 }

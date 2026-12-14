@@ -1,0 +1,84 @@
+{
+  "layers": 30,
+  "layer_z": [
+    0.2,
+    0.4,
+    0.6,
+    0.8,
+    1.0,
+    1.2,
+    1.4,
+    1.6,
+    1.8,
+    2.0,
+    2.2,
+    2.4,
+    2.6,
+    2.8,
+    3.0,
+    3.2,
+    3.4,
+    3.6,
+    3.8,
+    4.0,
+    4.2,
+    4.4,
+    4.6,
+    4.8,
+    5.0,
+    5.2,
+    5.4,
+    5.6,
+    5.8,
+    6.0
+  ],
+  "roles": {
+    "External perimeter": {
+      "filament_mm": 77.794,
+      "path_mm": 2289.2
+    },
+    "Internal infill": {
+      "filament_mm": 51.75,
+      "path_mm": 1528.895
+    },
+    "Perimeter": {
+      "filament_mm": 71.122,
+      "path_mm": 2093.04
+    },
+    "Skirt/Brim": {
+      "filament_mm": 33.619,
+      "path_mm": 962.228
+    },
+    "Solid infill": {
+      "filament_mm": 82.252,
+      "path_mm": 2392.953
+    },
+    "Top solid infill": {
+      "filament_mm": 12.756,
+      "path_mm": 376.865
+    },
+    "Wipe tower": {
+      "filament_mm": 761.053,
+      "path_mm": 22483.848
+    }
+  },
+  "travel_mm": 4215.13,
+  "retractions": 123,
+  "tool_changes": 31,
+  "extrusion_bbox": {
+    "min": [
+      96.771,
+      68.771,
+      0.2
+    ],
+    "max": [
+      144.229,
+      113.079,
+      6.0
+    ]
+  },
+  "time_s": 622.7,
+  "filament_mm": 1090.34,
+  "filament_g": 3.292,
+  "slice_warnings": 0
+}

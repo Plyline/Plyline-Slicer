@@ -2,6 +2,7 @@
 //! Siatka trójkątów z indeksowanymi wierzchołkami.
 
 pub mod obj;
+pub mod primitives;
 pub mod stl;
 pub mod threemf;
 
