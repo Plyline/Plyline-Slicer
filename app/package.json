@@ -1,5 +1,5 @@
 {
-  "name": "slicer-app",
+  "name": "plyline",
   "version": "0.1.0",
   "description": "Slicer FDM – interfejs (Svelte 5 + Three.js)",
   "type": "module",

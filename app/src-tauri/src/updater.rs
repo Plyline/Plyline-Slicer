@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 /// Repozytorium z wydaniami.
-pub const REPO: &str = "damian5602/slicer";
+pub const REPO: &str = "damian5602/plyline";
 /// Sprawdzanie aktualizacji przy starcie.
 pub const ENABLED: bool = false;
 
@@ -109,7 +109,7 @@ fn allowed_download(url: &str) -> bool {
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(concat!("slicer-app/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("plyline/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())

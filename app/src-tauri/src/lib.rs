@@ -674,8 +674,41 @@ fn list_languages(state: State<AppState>) -> Languages {
     Languages { dir: state.lang_dir.display().to_string(), files, errors }
 }
 
+/// Przenosi dane aplikacji sprzed zmiany identyfikatora (`dev.slicer.app` → `dev.plyline.app`):
+/// presety użytkownika, drukarki, kolejka, historia, języki oraz dane WebView (ustawienia
+/// interfejsu). Tylko gdy nowego folderu jeszcze nie ma; przed utworzeniem okna.
+fn migrate_old_identifier() {
+    const OLD: &str = "dev.slicer.app";
+    const NEW: &str = "dev.plyline.app";
+    let mut bases: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(windows) {
+        bases.extend(["APPDATA", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(Into::into));
+    } else if cfg!(target_os = "macos") {
+        if let Some(h) = std::env::var_os("HOME") {
+            let h = std::path::PathBuf::from(h);
+            bases.push(h.join("Library/Application Support"));
+            bases.push(h.join("Library/Caches"));
+        }
+    } else {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let data =
+            std::env::var_os("XDG_DATA_HOME").map(Into::into).or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+        let config =
+            std::env::var_os("XDG_CONFIG_HOME").map(Into::into).or_else(|| home.as_ref().map(|h| h.join(".config")));
+        bases.extend(data);
+        bases.extend(config);
+    }
+    for base in bases {
+        let (old, new) = (base.join(OLD), base.join(NEW));
+        if old.is_dir() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    migrate_old_identifier();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())

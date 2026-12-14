@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `slicer-cli` – operacje na presetach i modelach z wiersza poleceń.
+//! `plyline-cli` – operacje na presetach i modelach z wiersza poleceń.
 
 use clap::{Parser, Subcommand};
 use config::{
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "slicer-cli", version, about = "FDM slicer – command-line tool")]
+#[command(name = "plyline-cli", version, about = "Plyline Slicer – command-line tool")]
 struct Cli {
     /// System preset directory (default: `profiles` or $SLICER_PROFILES).
     #[arg(long, global = true)]

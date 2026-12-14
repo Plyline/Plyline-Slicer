@@ -15,7 +15,9 @@ use tauri::State;
 
 use crate::AppState;
 
-const KEYRING_SERVICE: &str = "dev.slicer.app/printer";
+const KEYRING_SERVICE: &str = "dev.plyline.app/printer";
+/// Usługa sprzed zmiany nazwy (hasła przenoszone przy pierwszym odczycie).
+const OLD_KEYRING_SERVICE: &str = "dev.slicer.app/printer";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterEntry {
@@ -80,7 +82,16 @@ fn keyring_entry(id: &str) -> CmdResult<keyring::Entry> {
 }
 
 fn stored_secret(id: &str) -> Option<String> {
-    keyring_entry(id).ok()?.get_password().ok()
+    if let Some(s) = keyring_entry(id).ok().and_then(|e| e.get_password().ok()) {
+        return Some(s);
+    }
+    // Hasło zapisane przed zmianą nazwy aplikacji: przenieś pod nową usługę.
+    let old = keyring::Entry::new(OLD_KEYRING_SERVICE, id).ok()?;
+    let secret = old.get_password().ok()?;
+    if keyring_entry(id).ok().and_then(|e| e.set_password(&secret).ok()).is_some() {
+        let _ = old.delete_credential();
+    }
+    Some(secret)
 }
 
 fn connection(e: &PrinterEntry, secret: Option<String>) -> Connection {

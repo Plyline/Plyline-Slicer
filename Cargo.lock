@@ -2946,6 +2946,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "plyline"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "core-geom",
+ "gcode",
+ "i18n",
+ "indexmap 2.15.0",
+ "keyring",
+ "mesh",
+ "printer-link",
+ "profiles-io",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "slicer",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tokio",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3827,30 +3851,6 @@ dependencies = [
  "serde_json",
  "spade",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "slicer-app"
-version = "0.1.0"
-dependencies = [
- "config",
- "core-geom",
- "gcode",
- "i18n",
- "indexmap 2.15.0",
- "keyring",
- "mesh",
- "printer-link",
- "profiles-io",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "slicer",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tokio",
 ]
 
 [[package]]
