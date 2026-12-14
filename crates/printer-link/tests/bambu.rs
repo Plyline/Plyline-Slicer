@@ -286,11 +286,217 @@ async fn bambu_camera_as_local_mjpeg() {
 }
 
 #[tokio::test]
-async fn bambu_x1_camera_is_explained() {
-    // Zamknięty port 6000 → komunikat o RTSPS, bez kodu dostępu w treści.
+async fn bambu_camera_missing_is_explained() {
+    // Zamknięte porty 6000 i RTSPS → komunikat o „LAN Only Liveview”, bez kodu dostępu w treści.
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     drop(l);
-    let e = printer(1, CODE).with_camera_port(port).webcams().await.unwrap_err().to_string();
-    assert!(e.contains("RTSPS") && e.contains("VLC") && !e.contains(CODE), "{e}");
+    let e = printer(1, CODE).with_camera_port(port).with_rtsp_port(port).webcams().await.unwrap_err().to_string();
+    assert!(e.contains("RTSPS") && e.contains("LAN Only Liveview") && !e.contains(CODE), "{e}");
+}
+
+/// Klatki H.264 (Annex B) z kodera OpenH264: obraz kluczowy i klatki P.
+fn h264_frames(w: usize, h: usize, n: usize) -> Vec<Vec<Vec<u8>>> {
+    let mut enc = openh264::encoder::Encoder::new().unwrap();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let rgb: Vec<u8> = (0..w * h).flat_map(|p| [((p + i * 7) % 256) as u8, (p / w * 4) as u8, 128]).collect();
+        let yuv = openh264::formats::YUVBuffer::from_rgb8_source(openh264::formats::RgbSliceU8::new(&rgb, (w, h)));
+        let bits = enc.encode(&yuv).unwrap().to_vec();
+        let nals: Vec<Vec<u8>> = openh264::nal_units(&bits)
+            .map(|n| {
+                let start = n.iter().position(|&b| b != 0).unwrap() + 1; // za 00 00 (00) 01
+                n[start..].to_vec()
+            })
+            .collect();
+        out.push(nals);
+    }
+    out
+}
+
+/// Pakiety RTP jednej klatki: SPS+PPS w STAP-A, duże NAL we fragmentach FU-A.
+fn packetize(nals: &[Vec<u8>], seq: &mut u16, ts: u32) -> Vec<Vec<u8>> {
+    let mut payloads: Vec<Vec<u8>> = Vec::new();
+    let (params, rest): (Vec<_>, Vec<_>) = nals.iter().partition(|n| matches!(n[0] & 0x1F, 7 | 8));
+    if !params.is_empty() {
+        let mut stap = vec![24];
+        for p in params {
+            stap.extend_from_slice(&(p.len() as u16).to_be_bytes());
+            stap.extend_from_slice(p);
+        }
+        payloads.push(stap);
+    }
+    for n in rest {
+        if n.len() <= 120 {
+            payloads.push(n.clone());
+            continue;
+        }
+        let chunks: Vec<&[u8]> = n[1..].chunks(100).collect();
+        for (i, c) in chunks.iter().enumerate() {
+            let mut fu = vec![(n[0] & 0xE0) | 28, n[0] & 0x1F];
+            if i == 0 {
+                fu[1] |= 0x80;
+            }
+            if i == chunks.len() - 1 {
+                fu[1] |= 0x40;
+            }
+            fu.extend_from_slice(c);
+            payloads.push(fu);
+        }
+    }
+    let count = payloads.len();
+    payloads
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            *seq = seq.wrapping_add(1);
+            let mut rtp = vec![0x80, 96 | if i == count - 1 { 0x80 } else { 0 }];
+            rtp.extend_from_slice(&seq.to_be_bytes());
+            rtp.extend_from_slice(&ts.to_be_bytes());
+            rtp.extend_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+            rtp.extend_from_slice(&p);
+            let mut framed = vec![b'$', 0];
+            framed.extend_from_slice(&(rtp.len() as u16).to_be_bytes());
+            framed.extend_from_slice(&rtp);
+            framed
+        })
+        .collect()
+}
+
+/// Atrapa kamery X1: RTSPS z Digest, SDP z H.264, RTP przeplatany po PLAY.
+async fn rtsp_camera(listener: TcpListener, port: u16, requests: mpsc::UnboundedSender<String>) {
+    let tls = acceptor();
+    let frames = Arc::new(h264_frames(64, 48, 30));
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else { return };
+        let (tls, frames, requests) = (tls.clone(), frames.clone(), requests.clone());
+        tokio::spawn(async move {
+            let Ok(s) = tls.accept(tcp).await else { return };
+            let (rd, mut wr) = tokio::io::split(s);
+            let mut rd = BufReader::new(rd);
+            let base = format!("rtsps://127.0.0.1:{port}/streaming/live/1");
+            loop {
+                let mut head = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    if rd.read_line(&mut line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    head.push(line.trim().to_string());
+                }
+                let (method, uri) = {
+                    let mut p = head[0].split_whitespace();
+                    (p.next().unwrap().to_string(), p.next().unwrap().to_string())
+                };
+                let hdr = |name: &str| {
+                    head.iter()
+                        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)))
+                        .map(|(_, v)| v.trim().to_string())
+                };
+                let cseq = hdr("CSeq").unwrap();
+                requests.send(format!("{method} {uri}")).unwrap();
+                // Digest bez qop: odpowiedź zależy tylko od kodu, metody i adresu.
+                let authorized = hdr("Authorization").is_some_and(|a| {
+                    let mut ch =
+                        printer_link::digest::parse(r#"Digest realm="LIVE555 Streaming Media", nonce="n0nce""#)
+                            .unwrap();
+                    let want = printer_link::digest::authorization(&mut ch, "bblp", CODE, &method, &uri, "x");
+                    let resp =
+                        |h: &str| h.split("response=\"").nth(1).map(|r| r.split('"').next().unwrap().to_string());
+                    a.contains("username=\"bblp\"") && resp(&a) == resp(&want)
+                });
+                let reply = |code: &str, extra: String, body: String| {
+                    format!("RTSP/1.0 {code}\r\nCSeq: {cseq}\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len())
+                };
+                let out = match method.as_str() {
+                    "OPTIONS" => {
+                        reply("200 OK", "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n".into(), String::new())
+                    }
+                    _ if !authorized => reply(
+                        "401 Unauthorized",
+                        "WWW-Authenticate: Digest realm=\"LIVE555 Streaming Media\", nonce=\"n0nce\"\r\n".into(),
+                        String::new(),
+                    ),
+                    "DESCRIBE" => {
+                        let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=live\r\nt=0 0\r\n\
+                                   m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n\
+                                   a=fmtp:96 packetization-mode=1\r\na=control:track1\r\n";
+                        reply(
+                            "200 OK",
+                            format!("Content-Type: application/sdp\r\nContent-Base: {base}/\r\n"),
+                            sdp.into(),
+                        )
+                    }
+                    "SETUP" => {
+                        assert_eq!(uri, format!("{base}/track1"));
+                        assert!(hdr("Transport").unwrap().contains("interleaved=0-1"));
+                        reply(
+                            "200 OK",
+                            "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 5150;timeout=60\r\n".into(),
+                            String::new(),
+                        )
+                    }
+                    "PLAY" => {
+                        assert_eq!(hdr("Session").as_deref(), Some("5150"));
+                        wr.write_all(reply("200 OK", "Session: 5150\r\n".into(), String::new()).as_bytes())
+                            .await
+                            .unwrap();
+                        let mut seq = 0u16;
+                        for (i, f) in frames.iter().cycle().enumerate() {
+                            for pkt in packetize(f, &mut seq, i as u32 * 3600) {
+                                if wr.write_all(&pkt).await.is_err() {
+                                    return;
+                                }
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                        }
+                        return;
+                    }
+                    _ => reply("200 OK", String::new(), String::new()),
+                };
+                wr.write_all(out.as_bytes()).await.unwrap();
+            }
+        });
+    }
+}
+
+#[tokio::test]
+async fn bambu_x1_camera_over_rtsps() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (tx, mut requests) = mpsc::unbounded_channel();
+    tokio::spawn(rtsp_camera(l, port, tx));
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_port = closed.local_addr().unwrap().port();
+    drop(closed);
+    // Numer seryjny X1C – najpierw RTSPS.
+    let p = Printer::new(Connection {
+        kind: Kind::Bambu,
+        host: "127.0.0.1".into(),
+        user: Some("00M09A000000001".into()),
+        secret: Some(CODE.into()),
+    })
+    .with_camera_port(closed_port)
+    .with_rtsp_port(port);
+    let cams = p.webcams().await.unwrap();
+    let snap = cams[0].snapshot_url.clone().unwrap();
+    let img = reqwest::get(&snap).await.unwrap();
+    assert_eq!(img.status(), 200);
+    assert_eq!(img.headers()["content-type"], "image/jpeg");
+    let jpeg = img.bytes().await.unwrap();
+    assert_eq!((jpeg[0], jpeg[1]), (0xFF, 0xD8));
+    // Wymiary z nagłówka SOF0 = wymiary strumienia H.264.
+    let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    let dim = |i: usize| u16::from_be_bytes([jpeg[sof + i], jpeg[sof + i + 1]]);
+    assert_eq!((dim(7), dim(5)), (64, 48));
+    let mut seen = Vec::new();
+    while let Ok(r) = requests.try_recv() {
+        seen.push(r.split_whitespace().next().unwrap().to_string());
+    }
+    for m in ["OPTIONS", "DESCRIBE", "SETUP", "PLAY"] {
+        assert!(seen.contains(&m.to_string()), "{seen:?}");
+    }
 }

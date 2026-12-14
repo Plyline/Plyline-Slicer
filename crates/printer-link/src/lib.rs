@@ -9,7 +9,9 @@
 //! - [`creality`] – Creality OS bez roota (WebSocket 9999 + HTTP),
 //! - [`marlin`] – Marlin przez USB (strumieniowanie G-code z portu szeregowego).
 //!
-//! Status HTTP odczytywany jest odpytywaniem (polling); Bambu Lab trzyma stałe połączenie MQTT.
+//! Status OctoPrint i PrusaLink odczytywany jest odpytywaniem (polling); Moonraker subskrybuje
+//! status przez WebSocket (z HTTP jako zapasem), Bambu Lab trzyma stałe połączenie MQTT,
+//! Creality OS – WebSocket.
 
 pub mod bambu;
 pub mod bambu_cam;
@@ -18,8 +20,10 @@ pub mod digest;
 pub mod discovery;
 pub mod marlin;
 pub mod moonraker;
+mod moonraker_ws;
 pub mod octoprint;
 pub mod prusalink;
+pub mod rtsp;
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -397,6 +401,8 @@ pub struct Printer {
     digest: std::sync::Mutex<Option<digest::Challenge>>,
     /// Lista obiektów Klippera (Moonraker).
     objects: std::sync::Mutex<Option<Vec<String>>>,
+    /// Subskrypcja statusu przez WebSocket (Moonraker).
+    moonraker_ws: std::sync::Mutex<Option<std::sync::Arc<moonraker_ws::Session>>>,
     /// Stałe połączenie MQTT (Bambu Lab).
     bambu: std::sync::Mutex<Option<std::sync::Arc<bambu::Session>>>,
     /// Stałe połączenie WebSocket (Creality OS).
@@ -405,9 +411,11 @@ pub struct Printer {
     marlin: std::sync::Mutex<Option<std::sync::Arc<marlin::Session>>>,
     /// Port wysyłki plików, gdy inny niż domyślny (FTPS Bambu, HTTP Creality).
     file_port: Option<u16>,
-    /// Kamera Bambu P1/A1 (lokalny serwer MJPEG).
+    /// Kamera Bambu Lab (lokalny serwer MJPEG; P1/A1 przez TLS :6000, X1/H2D przez RTSPS).
     bambu_cam: std::sync::Mutex<Option<bambu_cam::Camera>>,
     camera_port: Option<u16>,
+    /// Port RTSPS kamery Bambu X1/H2D, gdy inny niż 322 (testy).
+    rtsp_port: Option<u16>,
 }
 
 impl Printer {
@@ -420,18 +428,26 @@ impl Printer {
             upload_http: client(Duration::from_secs(600)),
             digest: std::sync::Mutex::new(None),
             objects: std::sync::Mutex::new(None),
+            moonraker_ws: std::sync::Mutex::new(None),
             bambu: std::sync::Mutex::new(None),
             creality: std::sync::Mutex::new(None),
             marlin: std::sync::Mutex::new(None),
             file_port: None,
             bambu_cam: std::sync::Mutex::new(None),
             camera_port: None,
+            rtsp_port: None,
         }
     }
 
-    /// Inny port kamery (Bambu P1/A1; testy).
+    /// Inny port kamery JPEG (Bambu P1/A1; testy).
     pub fn with_camera_port(mut self, port: u16) -> Printer {
         self.camera_port = Some(port);
+        self
+    }
+
+    /// Inny port kamery RTSPS (Bambu X1/H2D; testy).
+    pub fn with_rtsp_port(mut self, port: u16) -> Printer {
+        self.rtsp_port = Some(port);
         self
     }
 

@@ -18,3 +18,7 @@ Zależności (licencje własne, zgodne z AGPL-3.0):
 - Svelte, SvelteKit, Vite (MIT)
 - three.js (MIT)
 - serde, serde_json, indexmap, thiserror, clap (MIT / Apache-2.0)
+- OpenH264 (BSD-2-Clause, Cisco Systems) przez crate openh264 (BSD-2-Clause) –
+  dekodowanie obrazu H.264 kamer Bambu Lab X1/H2D; kompilowany ze źródeł, bez
+  binariów Cisco (licencja patentowa Cisco obejmuje tylko ich binaria)
+- jpeg-encoder (MIT / Apache-2.0 i IJG)
