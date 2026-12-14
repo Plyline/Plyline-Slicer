@@ -853,6 +853,11 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     em.retract();
     em.set_fan(0.0);
+    // Zakresy zmieniały PA (kalibracja) – przywróć wartość presetu, żeby nie została
+    // na następne wydruki. PA 0 w presecie = wartość z firmware, nieznana slicerowi.
+    if force_pa && s.pa > 0.0 {
+        em.set_pa(s.pa);
+    }
     let fend = render_tpl(&s.filament_end, total_layers, em.st.z, em.st.filament_mm);
     if !fend.trim().is_empty() {
         em.line(fend.trim_end());

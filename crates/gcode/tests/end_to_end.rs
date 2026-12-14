@@ -533,6 +533,12 @@ fn calibration_models_change_gcode() {
     let pa: Vec<&str> = g.lines().filter(|l| l.starts_with("SET_PRESSURE_ADVANCE")).collect();
     assert_eq!(pa.len(), 5, "{pa:?}");
     assert_eq!(pa[4], "SET_PRESSURE_ADVANCE ADVANCE=0.04");
+    // Preset z własnym PA – po wieży wraca do niego przed G-code końcowym.
+    let base_pa = config("creality.k1.0.4", &[("pressure_advance", serde_json::json!(0.025))]);
+    let r = slice_calib(&c.objects[0], "creality.k1.0.4", (150.0, 150.0)).0;
+    let g2 = gcode::generate(&r, &base_pa, &job()).text;
+    let last = g2.lines().filter(|l| l.starts_with("SET_PRESSURE_ADVANCE")).last().unwrap();
+    assert_eq!(last, "SET_PRESSURE_ADVANCE ADVANCE=0.025");
 
     // Wieża retrakcji: długość retrakcji rośnie z wysokością.
     let c = req(CalibKind::Retraction, 0.5, 1.5, 0.5);

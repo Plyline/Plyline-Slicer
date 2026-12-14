@@ -278,7 +278,9 @@ fn pressure_advance(r: &CalibRequest) -> Result<Calibration, String> {
         instructions: "Pressure advance rośnie od dołu wieży co 2 mm. Oglądaj narożniki i ścianki tuż za nimi: \
 przy za małym PA narożniki są wybrzuszone, a za narożnikiem ścianka jest cieńsza; przy za dużym narożniki są \
 zaokrąglone lub niedolane, a przed narożnikiem pojawiają się przerwy. Zmierz wysokość (suwmiarką) najlepszego \
-miejsca i odczytaj wartość z tabeli. Najlepiej widać to przy dużych prędkościach i przyspieszeniach ścian."
+miejsca i odczytaj wartość z tabeli. Najlepiej widać to przy dużych prędkościach i przyspieszeniach ścian. Po wydruku drukarka zostaje z ostatnią wartością z wieży, jeśli preset filamentu nie ma \
+własnego PA (0 = wartość z firmware): zrestartuj firmware (Klipper: FIRMWARE_RESTART) albo od razu wpisz znalezioną \
+wartość do presetu filamentu lub konfiguracji drukarki."
             .into(),
     })
 }
