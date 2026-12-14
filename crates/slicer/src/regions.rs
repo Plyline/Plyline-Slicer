@@ -33,7 +33,10 @@ pub struct IslandSurfaces {
     pub sparse: Vec<ExPolygon>,
     pub solid: Vec<ExPolygon>,
     pub top: Vec<ExPolygon>,
+    /// Most zewnętrzny: nad pustką (warstwą niżej nie ma modelu), z zakotwieniem.
     pub bridge: Vec<ExPolygon>,
+    /// Most wewnętrzny: pełne wypełnienie leżące na rzadkim wypełnieniu warstwy niżej.
+    pub internal_bridge: Vec<ExPolygon>,
 }
 
 fn loops(ex: &[ExPolygon]) -> Vec<Polygon> {
@@ -200,11 +203,9 @@ fn intersect_all(base: Vec<ExPolygon>, others: &[&Vec<ExPolygon>]) -> Vec<ExPoly
 ///
 /// Rzadkie wypełnienie = obszar, który jest wypełniany także w `top_layers`
 /// warstwach powyżej i `bottom_layers` poniżej. Reszta jest pełna i dzieli się na:
-/// górną (odsłoniętą od góry), most (bez podparcia od dołu, poza pierwszą
-/// warstwą) i wewnętrzną pełną.
-/// Jak daleko linie mostu wchodzą na podporę [mm].
-const BRIDGE_ANCHOR_MM: f64 = 2.0;
-
+/// górną (odsłoniętą od góry), most zewnętrzny (bez podparcia od dołu, poza pierwszą
+/// warstwą; poszerzony o zakotwienie `bridge.anchor` na podparciu), most wewnętrzny
+/// (na rzadkim wypełnieniu warstwy niżej) i wewnętrzną pełną.
 pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurfaces>> {
     let n = walls.len();
     let fill: Vec<Vec<ExPolygon>> = walls
@@ -214,8 +215,7 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
     let islands: Vec<Vec<ExPolygon>> = walls.iter().map(|l| l.iter().map(|w| w.island.clone()).collect()).collect();
     let empty: Vec<ExPolygon> = Vec::new();
     let infill_s = scaled(spacing(p.infill_width, p.layer_height));
-
-    (0..n)
+    let sparse_layers: Vec<Vec<ExPolygon>> = (0..n)
         .into_par_iter()
         .map(|li| {
             let mut neighbours: Vec<&Vec<ExPolygon>> = Vec::new();
@@ -226,16 +226,37 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
                 neighbours.push(if li >= k { &fill[li - k] } else { &empty });
             }
             // Wąskie paski rzadkiego wypełnienia i tak by się nie wydrukowały – idą do pełnego.
-            let sparse_layer = clip::opening(&intersect_all(fill[li].clone(), &neighbours), infill_s / 2);
+            clip::opening(&intersect_all(fill[li].clone(), &neighbours), infill_s / 2)
+        })
+        .collect();
+    // Przy 0% wypełnienia pod pełną warstwą jest pustka między ścianami – to most zewnętrzny.
+    let hollow = p.sparse_density <= 0.0;
+
+    (0..n)
+        .into_par_iter()
+        .map(|li| {
+            let sparse_layer = &sparse_layers[li];
             let above = islands.get(li + 1).unwrap_or(&empty);
             let exposed_top = clip::difference(&fill[li], above);
             // Obszar bez podparcia, poszerzony o zakotwienie na podporach (jak w PrusaSlicer),
             // z pominięciem drobnych resztek węższych niż linia.
-            let exposed_bottom = if li == 0 {
-                Vec::new()
+            // Drobne otwory (węższe niż linia) zostają pominięte, ale każda dziura, przez którą
+            // przechodzi choć jedna linia, dostaje most – także mały otwór.
+            let (exposed_bottom, over_sparse) = if li == 0 {
+                (Vec::new(), Vec::new())
             } else {
-                let raw = clip::opening(&clip::difference(&fill[li], &islands[li - 1]), infill_s / 2);
-                clip::offset(&raw, scaled(BRIDGE_ANCHOR_MM), Join::Miter)
+                let mut below = islands[li - 1].clone();
+                if hollow {
+                    below = clip::difference(&below, &sparse_layers[li - 1]);
+                }
+                let raw = clip::opening(&clip::difference(&fill[li], &below), infill_s / 2);
+                let exposed = clip::offset(&raw, scaled(p.bridge.anchor), Join::Miter);
+                let over = if hollow {
+                    Vec::new()
+                } else {
+                    clip::opening(&clip::intersection(&fill[li], &sparse_layers[li - 1]), infill_s / 2)
+                };
+                (exposed, over)
             };
 
             walls[li]
@@ -244,7 +265,15 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
                     if w.fill_area.is_empty() {
                         return IslandSurfaces::default();
                     }
-                    let sparse = clip::intersection(&w.fill_area, &sparse_layer);
+                    let mut sparse = clip::intersection(&w.fill_area, sparse_layer);
+                    // Zakotwienie mostu ma pierwszeństwo przed rzadkim wypełnieniem: linie mostu
+                    // wchodzą na podparcie (np. słupek wypełniony rzadko) na pełną długość.
+                    if !exposed_bottom.is_empty() && !sparse.is_empty() {
+                        let anchors = clip::intersection(&sparse, &exposed_bottom);
+                        if !anchors.is_empty() {
+                            sparse = clip::opening(&clip::difference(&sparse, &anchors), infill_s / 2);
+                        }
+                    }
                     let solid_all = clip::difference(&w.fill_area, &sparse);
                     let top = clip::intersection(&solid_all, &exposed_top);
                     let rest = clip::difference(&solid_all, &top);
@@ -257,7 +286,15 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
                         let bridge = clip::difference(&rest, &solid);
                         (solid, bridge)
                     };
-                    IslandSurfaces { sparse, solid, top, bridge }
+                    // Pierwsza pełna warstwa nad rzadkim wypełnieniem: most wewnętrzny.
+                    let internal_bridge = if over_sparse.is_empty() || solid.is_empty() {
+                        Vec::new()
+                    } else {
+                        clip::opening(&clip::intersection(&solid, &over_sparse), infill_s / 2)
+                    };
+                    let solid =
+                        if internal_bridge.is_empty() { solid } else { clip::difference(&solid, &internal_bridge) };
+                    IslandSurfaces { sparse, solid, top, bridge, internal_bridge }
                 })
                 .collect()
         })
@@ -312,6 +349,7 @@ pub(crate) mod tests {
             bed_circle: false,
             max_height: 250.0,
             support: None,
+            bridge: BridgeParams::default(),
             brick_layers: false,
             spiral: false,
             adaptive: None,

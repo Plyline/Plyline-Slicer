@@ -154,9 +154,9 @@ fn multi_object_per_object_settings() {
     let cfg = config("creality.k1max.0.4", PLA, &[("sparse_infill_density", json!(15))]);
     let dense = config("creality.k1max.0.4", PLA, &[("sparse_infill_density", json!(100)), ("wall_loops", json!(4))]);
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
-        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![] },
-        slicer::SliceObject { mesh: &c, config: None, ranges: vec![] },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &c, config: None, ranges: vec![], paint: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     run("multi_object_per_object_settings", &cfg, result, &job(&[("A", &a), ("B", &b), ("C", &c)]));
@@ -171,8 +171,8 @@ fn two_filaments_prime_tower() {
     let a = cuboid(Vec3::new(100.0, 100.0, 0.0), Vec3::new(10.0, 10.0, 6.0));
     let b = cuboid(Vec3::new(130.0, 100.0, 0.0), Vec3::new(10.0, 10.0, 6.0));
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![] },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     run("two_filaments_prime_tower", &cfg, result, &job(&[]));

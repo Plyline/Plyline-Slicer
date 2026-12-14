@@ -6,7 +6,8 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Viewport from "$lib/Viewport.svelte";
-  import type { ObjectChange, Tool } from "$lib/Viewport.svelte";
+  import type { ObjectChange, PaintMode, Tool } from "$lib/Viewport.svelte";
+  import PaintPanel from "$lib/PaintPanel.svelte";
   import SettingsPanel from "$lib/SettingsPanel.svelte";
   import ObjectPanel from "$lib/ObjectPanel.svelte";
   import ObjectSettings from "$lib/ObjectSettings.svelte";
@@ -44,7 +45,7 @@
     SliceSummary,
   } from "$lib/api";
   import type { Bed, PlateObject } from "$lib/scene";
-  import { arrange, bedRect, fitsBed, freeSpot, placement } from "$lib/scene";
+  import { arrange, bedRect, fitsBed, freeSpot, newPaint, paintFromSets, paintToSets, placement } from "$lib/scene";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
 
@@ -110,6 +111,8 @@
   let objects = $state<PlateObject[]>([]);
   let selected = $state<number[]>([]);
   let tool = $state<Tool>("move");
+  let paintMode = $state<PaintMode>("seam");
+  let brush = $state(2);
   let tab = $state<"prepare" | "preview" | "device">("prepare");
 
   // ---------- drukarki fizyczne ----------
@@ -265,7 +268,7 @@
   });
 
   // Każda zmiana ustawień albo płyty unieważnia wynik cięcia.
-  const plateKey = $derived(objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale}`).join("|"));
+  const plateKey = $derived(objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0}`).join("|"));
   $effect(() => {
     void [printer, JSON.stringify(filaments), JSON.stringify(slotChanges), process, JSON.stringify(changes), plateKey];
     sliced = null;
@@ -410,7 +413,7 @@
   let savedState = $state("[]");
   const projectState = $derived(
     JSON.stringify([
-      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? []]),
+      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? [], o.paint?.rev ?? 0]),
       printer,
       filament,
       extra,
@@ -485,6 +488,7 @@
         changes: $state.snapshot(o.changes) ?? {},
         ranges: $state.snapshot(o.ranges) ?? [],
         matrix: Array.from(placement(o).matrix.elements),
+        paint: paintToSets(o.paint),
       }));
       await api.saveProject(path, settings, objs);
       projectPath = path;
@@ -584,6 +588,7 @@
               scale: l.state?.scale ?? [1, 1, 1],
               changes: l.state?.changes ?? {},
               ranges: l.state?.ranges ?? [],
+              paint: paintFromSets(l.paint, l.triangles),
             });
           }
           projectPath = path;
@@ -602,6 +607,7 @@
             y: 0,
             rot: [0, 0, 0],
             scale: [1, 1, 1],
+            paint: paintFromSets(l.paint, l.triangles),
           };
           Object.assign(o, freeSpot([...objects, ...added], o, bed));
           added.push(o);
@@ -741,6 +747,7 @@
         matrix: Array.from(placement(o).matrix.elements),
         changes: $state.snapshot(o.changes) ?? {},
         ranges: $state.snapshot(o.ranges) ?? [],
+        paint: paintToSets(o.paint),
       }));
       const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
       // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
@@ -827,6 +834,7 @@
     else if (k === "e") tool = "rotate";
     else if (k === "s" && !e.ctrlKey) tool = "scale";
     else if (k === "f") tool = "layflat";
+    else if (k === "p") tool = "paint";
     else return;
     e.preventDefault();
   }
@@ -852,7 +860,32 @@
     { id: "rotate", label: t("Rotate"), key: "E", icon: "rotate" },
     { id: "scale", label: t("Resize"), key: "S", icon: "scale" },
     { id: "layflat", label: t("Lay on face (click a model face)"), key: "F", icon: "face" },
+    { id: "paint", label: t("Paint seam and supports on the model"), key: "P", icon: "brush" },
   ]);
+
+  /** Pomalowane trójkąty zaznaczonych obiektów. */
+  const paintedSel = $derived.by(() => {
+    let seam = 0, support = 0;
+    for (const o of objects) {
+      if (!selected.includes(o.id) || !o.paint) continue;
+      for (let i = 0; i < o.paint.seam.length; i++) {
+        if (o.paint.seam[i]) seam++;
+        if (o.paint.support[i]) support++;
+      }
+    }
+    return { seam, support };
+  });
+
+  /** Usuwa malowanie szwu albo podpór z zaznaczonych obiektów. */
+  function clearPaint(what: "seam" | "support") {
+    objects = objects.map((o) => {
+      if (!selected.includes(o.id) || !o.paint) return o;
+      const n = o.paint.seam.length;
+      const seam = what === "seam" ? new Uint8Array(n) : o.paint.seam;
+      const support = what === "support" ? new Uint8Array(n) : o.paint.support;
+      return { ...o, paint: newPaint(seam, support) };
+    });
+  }
   const TAB_IDS = ["prepare", "preview", "device"] as const;
 </script>
 
@@ -1139,6 +1172,8 @@
         {onselect}
         onchange={changeObject}
         modelColors={filamentColors}
+        {paintMode}
+        {brush}
       />
 
       {#if tab === "prepare"}
@@ -1157,8 +1192,13 @@
           <button onclick={() => viewport?.setView("front")} title={t("Front view")} aria-label={t("Front view")}><Icon name="front" /></button>
         </div>
 
+        {#if tool === "paint"}
+          <PaintPanel bind:mode={paintMode} bind:brush painted={paintedSel} hasSelection={selected.length > 0} onclear={clearPaint} />
+        {/if}
         {#if selectedObject}
-          <ObjectPanel object={selectedObject} onchange={(ch) => changeObject(selectedObject.id, ch)} oncenter={centerSelected} />
+          {#if tool !== "paint"}
+            <ObjectPanel object={selectedObject} onchange={(ch) => changeObject(selectedObject.id, ch)} oncenter={centerSelected} />
+          {/if}
           <ObjectSettings
             object={selectedObject}
             {schema}

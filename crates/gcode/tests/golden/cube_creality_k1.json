@@ -107,6 +107,10 @@
       "filament_mm": 264.968,
       "path_mm": 7818.6
     },
+    "Internal bridge infill": {
+      "filament_mm": 27.466,
+      "path_mm": 811.44
+    },
     "Internal infill": {
       "filament_mm": 544.369,
       "path_mm": 16082.656
@@ -120,15 +124,15 @@
       "path_mm": 99.076
     },
     "Solid infill": {
-      "filament_mm": 197.702,
-      "path_mm": 5750.219
+      "filament_mm": 169.422,
+      "path_mm": 4914.737
     },
     "Top solid infill": {
       "filament_mm": 29.351,
       "path_mm": 867.128
     }
   },
-  "travel_mm": 4051.68,
+  "travel_mm": 4034.36,
   "retractions": 101,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -143,8 +147,8 @@
       20.0
     ]
   },
-  "time_s": 833.9,
-  "filament_mm": 1294.08,
-  "filament_g": 3.86,
+  "time_s": 841.7,
+  "filament_mm": 1293.26,
+  "filament_g": 3.857,
   "slice_warnings": 0
 }

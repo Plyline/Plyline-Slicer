@@ -199,6 +199,9 @@ struct LoadedObject {
     warnings: Vec<String>,
     /// Położenie i ustawienia zapisane w projekcie (tylko przy otwieraniu projektu tej aplikacji).
     state: Option<project::ObjectState>,
+    /// Malowanie szwu i podpór z pliku 3MF (także z PrusaSlicera / Orca).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paint: Option<project::PaintSets>,
 }
 
 #[derive(Serialize)]
@@ -209,22 +212,25 @@ struct LoadedModel {
 }
 
 /// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
-type Loaded = (Vec<(String, mesh::TriangleMesh, Option<project::ObjectState>)>, Option<project::ProjectSettings>);
+/// Wczytany obiekt: nazwa, siatka, stan z projektu, malowanie.
+type LoadedMesh = (String, mesh::TriangleMesh, Option<project::ObjectState>, mesh::paint::FacetPaint);
+type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>);
 
 fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if !is_3mf {
-        return Ok((mesh::load(p)?.into_iter().map(|(n, m)| (n, m, None)).collect(), None));
+        return Ok((mesh::load(p)?.into_iter().map(|(n, m)| (n, m, None, Default::default())).collect(), None));
     }
     let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let archive = mesh::threemf::read(&bytes)?;
     if let Some((settings, objs)) = project::read_project(&archive)? {
-        let meshes = archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.state))).collect();
+        let meshes =
+            archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.state), it.paint)).collect();
         return Ok((meshes, Some(settings)));
     }
-    // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI).
-    let flat = mesh::threemf::parse(&bytes)?;
-    Ok((flat.into_iter().map(|(n, m)| (n, m, None)).collect(), None))
+    // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI);
+    // kolejność trójkątów zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
+    Ok((archive.items.into_iter().map(|it| (it.name.clone(), it.placed_mesh(), None, it.paint)).collect(), None))
 }
 
 /// Kładzie siatkę na stole, zapamiętuje ją pod nowym id i zwraca opis dla GUI.
@@ -233,6 +239,7 @@ fn register_mesh(
     name: String,
     mut m: mesh::TriangleMesh,
     obj_state: Option<project::ObjectState>,
+    paint: &mesh::paint::FacetPaint,
 ) -> Option<LoadedObject> {
     if m.is_empty() {
         return None;
@@ -271,6 +278,7 @@ fn register_mesh(
         volume_cm3: m.volume().abs() / 1000.0,
         warnings,
         state: obj_state,
+        paint: (!paint.is_empty()).then(|| project::PaintSets::from_facets(paint)),
     };
     objects.meshes.insert(id, m);
     Some(o)
@@ -307,7 +315,7 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
                 })
                 .collect(),
         };
-        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st)));
+        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &Default::default()));
     }
     Ok(CalibModel {
         kind: c.kind,
@@ -326,8 +334,8 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (name, m, obj_state) in loaded {
-        if let Some(o) = register_mesh(&mut objects, name, m, obj_state) {
+    for (name, m, obj_state, paint) in loaded {
+        if let Some(o) = register_mesh(&mut objects, name, m, obj_state, &paint) {
             out.push(o);
         }
     }
@@ -371,6 +379,9 @@ struct PlacedObject {
     /// Zakresy wysokości z innymi ustawieniami.
     #[serde(default)]
     ranges: Vec<project::RangeSettings>,
+    /// Malowanie szwu i podpór (numery trójkątów siatki).
+    #[serde(default)]
+    paint: project::PaintSets,
 }
 
 #[derive(Serialize)]
@@ -495,11 +506,13 @@ async fn slice_model(
     // Obiekty we współrzędnych drukarki; scalona siatka do miniatur.
     let mut merged = mesh::TriangleMesh::default();
     let mut placed_all = Vec::new();
+    let mut paints: Vec<Option<mesh::paint::FacetPaint>> = Vec::new();
     {
         let store = state.objects.lock().map_err(|e| e.to_string())?;
         for o in &objects {
             let m = store.meshes.get(&o.id).ok_or_else(|| i18n::tr!("no object {id}", id = o.id))?;
             let placed = placed_mesh(m, &o.matrix);
+            paints.push((!o.paint.is_empty()).then(|| o.paint.to_facets(placed.triangles.len())));
             let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
             job.objects.push(gcode::objects::ObjectInfo::from_mesh(&label, &placed));
             let base = merged.vertices.len() as u32;
@@ -515,8 +528,10 @@ async fn slice_model(
         let objs: Vec<slicer::SliceObject> = placed_all
             .iter()
             .zip(&obj_cfgs)
-            .map(|(m, c)| slicer::SliceObject {
+            .zip(&paints)
+            .map(|((m, c), paint)| slicer::SliceObject {
                 mesh: m,
+                paint: paint.as_ref(),
                 config: c.config.as_ref(),
                 ranges: c
                     .ranges

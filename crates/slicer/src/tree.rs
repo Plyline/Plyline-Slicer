@@ -183,9 +183,10 @@ pub fn generate(
     p: &Params,
     sp: &SupportParams,
     tp: &TreeParams,
+    paint: &[crate::paint::LayerPaint],
 ) -> Vec<SupportLayer> {
     let n = slices.len();
-    let over = overhangs(slices, specs, sp);
+    let over = overhangs(slices, specs, sp, paint);
     let top_gap = gap_layers(sp.top_z, p.layer_height);
     let bottom_gap = gap_layers(sp.bottom_z, p.layer_height);
     let xy = sp.xy_distance;
@@ -414,7 +415,7 @@ mod tests {
 
     fn run(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params) -> Vec<SupportLayer> {
         let sp = p.support.as_ref().unwrap();
-        generate(slices, specs, p, sp, sp.tree.as_ref().unwrap())
+        generate(slices, specs, p, sp, sp.tree.as_ref().unwrap(), &[])
     }
 
     #[test]

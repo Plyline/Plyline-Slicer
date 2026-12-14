@@ -2,6 +2,8 @@
 //! Projekt jako 3MF: siatki obiektów w ich własnym układzie z transformacją w `<build>`
 //! (czytelne dla PrusaSlicera, Orca i Bambu Studio) oraz `Metadata/slicer_project.json`
 //! ze stanem aplikacji (presety, zmiany ustawień, położenie, obrót i skala obiektów).
+//! Malowanie szwu i podpór jest zapisane przy trójkątach siatki w atrybutach PrusaSlicera
+//! i Orca (`slic3rpe:custom_seam` / `paint_seam`, `slic3rpe:custom_supports` / `paint_supports`).
 
 use crate::{AppState, CmdResult};
 use indexmap::IndexMap;
@@ -11,6 +13,58 @@ use tauri::State;
 pub const PROJECT_FILE: &str = "Metadata/slicer_project.json";
 const FORMAT: &str = "slicer-project";
 const VERSION: u32 = 1;
+
+/// Malowanie obiektu w postaci dla GUI: numery pomalowanych trójkątów siatki (rosnąco).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaintSets {
+    /// Szew wymuszony.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam: Vec<u32>,
+    /// Szew zablokowany (np. z pliku PrusaSlicera).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam_block: Vec<u32>,
+    /// Podpory wymuszone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enforce: Vec<u32>,
+    /// Podpory zablokowane.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block: Vec<u32>,
+}
+
+impl PaintSets {
+    pub fn is_empty(&self) -> bool {
+        self.seam.is_empty() && self.seam_block.is_empty() && self.enforce.is_empty() && self.block.is_empty()
+    }
+
+    /// Stany trójkątów siatki o `triangles` trójkątach (numery spoza siatki są pomijane).
+    pub fn to_facets(&self, triangles: usize) -> mesh::paint::FacetPaint {
+        use mesh::paint::{BLOCKER, ENFORCER, FacetPaint};
+        let mut f = FacetPaint::default();
+        let put = |list: &mut Vec<u8>, ids: &[u32], state: u8| {
+            for &i in ids.iter().filter(|&&i| (i as usize) < triangles) {
+                FacetPaint::set(list, i as usize, state);
+            }
+        };
+        put(&mut f.seam, &self.seam, ENFORCER);
+        put(&mut f.seam, &self.seam_block, BLOCKER);
+        put(&mut f.support, &self.enforce, ENFORCER);
+        put(&mut f.support, &self.block, BLOCKER);
+        f
+    }
+
+    pub fn from_facets(f: &mesh::paint::FacetPaint) -> PaintSets {
+        use mesh::paint::{BLOCKER, ENFORCER};
+        let ids = |list: &[u8], state: u8| -> Vec<u32> {
+            list.iter().enumerate().filter(|&(_, &s)| s == state).map(|(i, _)| i as u32).collect()
+        };
+        PaintSets {
+            seam: ids(&f.seam, ENFORCER),
+            seam_block: ids(&f.seam, BLOCKER),
+            enforce: ids(&f.support, ENFORCER),
+            block: ids(&f.support, BLOCKER),
+        }
+    }
+}
 
 /// Położenie obiektu tak, jak trzyma je GUI.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -91,7 +145,13 @@ pub struct SaveObject {
     state: ObjectState,
     /// Macierz 4×4 kolumnami (jak `Matrix4.elements` w Three.js).
     matrix: [f64; 16],
+    /// Malowanie szwu i podpór.
+    #[serde(default)]
+    paint: PaintSets,
 }
+
+/// Obiekt projektu do zapisu: nazwa, siatka, macierz GUI, stan i malowanie.
+pub type ProjectMesh = (String, mesh::TriangleMesh, [f64; 16], ObjectState, mesh::paint::FacetPaint);
 
 /// Macierz Three.js (kolumnami, wektor kolumnowy) → 12 liczb 3MF (wektor wierszowy).
 fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
@@ -99,16 +159,14 @@ fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
 }
 
 /// Buduje archiwum projektu.
-pub fn build_project(
-    meshes: &[(String, mesh::TriangleMesh, [f64; 16], ObjectState)],
-    settings: &ProjectSettings,
-) -> Result<Vec<u8>, String> {
+pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Result<Vec<u8>, String> {
     let items: Vec<mesh::threemf::BuildItem> = meshes
         .iter()
-        .map(|(name, m, mat, _)| mesh::threemf::BuildItem {
+        .map(|(name, m, mat, _, paint)| mesh::threemf::BuildItem {
             name: name.clone(),
             mesh: m.clone(),
             transform: to_3mf(mat),
+            paint: paint.clone(),
         })
         .collect();
     let json = ProjectJson {
@@ -117,7 +175,7 @@ pub fn build_project(
         settings: settings.clone(),
         objects: meshes
             .iter()
-            .map(|(name, _, _, state)| ProjectObject { name: name.clone(), state: state.clone() })
+            .map(|(name, _, _, state, _)| ProjectObject { name: name.clone(), state: state.clone() })
             .collect(),
     };
     let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
@@ -191,7 +249,8 @@ pub fn save_project(
             .into_iter()
             .map(|o| {
                 let m = store.meshes.get(&o.id).cloned().ok_or_else(|| i18n::tr!("no object {id}", id = o.id))?;
-                Ok((o.name, m, o.matrix, o.state))
+                let paint = o.paint.to_facets(m.triangles.len());
+                Ok((o.name, m, o.matrix, o.state, paint))
             })
             .collect::<CmdResult<Vec<_>>>()?
     };
@@ -246,7 +305,9 @@ mod tests {
             changes: obj_changes,
             ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
         };
-        let bytes = build_project(&[("kostka".into(), cube(), mat, state.clone())], &settings).unwrap();
+        let paint = PaintSets { seam: vec![1], enforce: vec![0, 2], block: vec![3], ..Default::default() };
+        let bytes =
+            build_project(&[("kostka".into(), cube(), mat, state.clone(), paint.to_facets(4))], &settings).unwrap();
         let archive = mesh::threemf::read(&bytes).unwrap();
         assert!(archive.extra.contains_key("Metadata/thumbnail.png"));
         let (s, objs) = read_project(&archive).unwrap().unwrap();
@@ -256,6 +317,8 @@ mod tests {
         assert_eq!(s.extra_filaments[0].colour, "#E53935");
         assert_eq!(objs[0].state, state);
         assert_eq!(objs[0].name, "kostka");
+        // Malowanie wraca na te same trójkąty.
+        assert_eq!(PaintSets::from_facets(&archive.items[0].paint), paint);
         assert_eq!(archive.items[0].transform[9], 120.0);
         assert_eq!(archive.items[0].transform[8], 2.0);
         // Inny program widzi obiekt na stole w tym samym miejscu.

@@ -326,8 +326,8 @@ fn per_object_settings() {
         &[("sparse_infill_density", serde_json::json!(100)), ("wall_loops", serde_json::json!(4))],
     );
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
-        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![] },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![], paint: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     let l = &result.layers[50];
@@ -352,7 +352,7 @@ fn per_object_settings() {
     // 100% → pełne linie (rzadkie przy gęstości 100% liczone jak pełne) – dużo więcej materiału.
     assert!(fill_b + solid_b > 4.0 * fill_a, "a={fill_a:.0} b={:.0}", fill_b + solid_b);
     // Bez zmian ustawień wynik identyczny jak z `slice`.
-    let plain = [slicer::SliceObject { mesh: &a, config: None, ranges: vec![] }];
+    let plain = [slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None }];
     let r1 = slicer::slice_objects(&plain, &cfg).unwrap();
     let r2 = slicer::slice(&a, &cfg).unwrap();
     assert_eq!(
@@ -374,6 +374,7 @@ fn height_range_changes_layer_height_and_infill() {
         mesh: &a,
         config: None,
         ranges: vec![slicer::HeightRange { from_z: 10.0, to_z: 20.0, config: &range }],
+        paint: None,
     }];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     // 0–10 mm po 0.2 (50 warstw), 10–20 mm po 0.1 (100 warstw).
@@ -514,6 +515,7 @@ fn slice_calib(o: &slicer::calib::CalibObject, printer: &str, at: (f64, f64)) ->
             .zip(&range_cfgs)
             .map(|(r, c)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: c })
             .collect(),
+        paint: None,
     }];
     let r = slicer::slice_objects(&objs, &base).unwrap();
     let g = gcode::generate(&r, &base, &job()).text;
@@ -589,8 +591,8 @@ fn two_filaments_with_prime_tower() {
     let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
     let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![] },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     assert_eq!(r.used_extruders(), vec![0, 1]);
@@ -924,8 +926,8 @@ fn preview_temperatures_follow_gcode() {
     let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
     let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![] },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     let out = gcode::generate(&r, &cfg, &job());

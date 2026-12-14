@@ -5,8 +5,12 @@
 //! 2. Obszar podpór rośnie od nawisu w dół (z odstępem Z od góry) aż do stołu
 //!    albo do modelu (z odstępem Z od dołu); zawsze z odstępem XY od modelu.
 //! 3. Kilka warstw tuż pod nawisem to gęsty interfejs, niżej rzadka podstawa.
+//!
+//! Malowanie na modelu: obszar wymuszenia dodaje nawisy niezależnie od kąta (wystarczy,
+//! że warstwa wystaje poza niższą), obszar blokady usuwa nawisy – pod nim podpór nie ma.
 
 use crate::infill;
+use crate::paint::LayerPaint;
 use crate::params::{Params, SupportParams, spacing};
 use crate::plan::{IslandPlan, LineGroup};
 use crate::slice::LayerSpec;
@@ -37,32 +41,49 @@ pub(crate) fn gap_layers(dist: f64, layer_height: f64) -> usize {
     if dist <= 1e-6 { 0 } else { ((dist / layer_height) - 0.01).ceil().max(1.0) as usize }
 }
 
-/// Nawisy każdej warstwy (warstwa 0 leży na stole – brak nawisów).
-pub fn overhangs(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], sp: &SupportParams) -> Vec<Vec<ExPolygon>> {
+/// Nawisy każdej warstwy (warstwa 0 leży na stole – brak nawisów). Próg kąta 0° wyłącza
+/// wykrywanie automatyczne – zostają tylko nawisy z malowania (`paint`, może być puste).
+pub fn overhangs(
+    slices: &[Vec<ExPolygon>],
+    specs: &[LayerSpec],
+    sp: &SupportParams,
+    paint: &[LayerPaint],
+) -> Vec<Vec<ExPolygon>> {
     let angle = sp.threshold_angle.clamp(0.0, 90.0);
     let mut out = vec![Vec::new(); slices.len()];
-    if angle <= 0.0 {
-        return out;
-    }
     // Tylko szum numeryczny: wąskie paski na łagodnych skosach muszą zostać.
     let sliver = scaled(0.02);
     for i in 1..slices.len() {
-        let allow = scaled(specs[i].height / angle.to_radians().tan().max(1e-6));
-        let below = clip::offset(&slices[i - 1], allow, Join::Miter);
-        out[i] = clip::opening(&clip::difference(&slices[i], &below), sliver);
+        if angle > 0.0 {
+            let allow = scaled(specs[i].height / angle.to_radians().tan().max(1e-6));
+            let below = clip::offset(&slices[i - 1], allow, Join::Miter);
+            out[i] = clip::opening(&clip::difference(&slices[i], &below), sliver);
+        }
+        let Some(lp) = paint.get(i) else { continue };
+        if !lp.support_enforce.is_empty() {
+            // Wymuszenie: każda część warstwy wystająca poza niższą, bez dozwolonego wysięgu.
+            let region = clip::intersection(&slices[i], &lp.support_enforce);
+            let forced = clip::opening(&clip::difference(&region, &slices[i - 1]), sliver);
+            if !forced.is_empty() {
+                out[i] = clip::union(&[std::mem::take(&mut out[i]), forced].concat());
+            }
+        }
+        if !lp.support_block.is_empty() && !out[i].is_empty() {
+            out[i] = clip::opening(&clip::difference(&out[i], &lp.support_block), sliver);
+        }
     }
     out
 }
 
-pub fn generate(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params) -> Vec<SupportLayer> {
+pub fn generate(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params, paint: &[LayerPaint]) -> Vec<SupportLayer> {
     let n = slices.len();
     let Some(sp) = &p.support else {
         return vec![SupportLayer::default(); n];
     };
     if let Some(tree) = &sp.tree {
-        return crate::tree::generate(slices, specs, p, sp, tree);
+        return crate::tree::generate(slices, specs, p, sp, tree, paint);
     }
-    let over = overhangs(slices, specs, sp);
+    let over = overhangs(slices, specs, sp, paint);
     let top_gap = gap_layers(sp.top_z, p.layer_height);
     let bottom_gap = gap_layers(sp.bottom_z, p.layer_height);
     let xy = scaled(sp.xy_distance);
@@ -219,14 +240,14 @@ mod tests {
         let (slices, specs) = mushroom();
         let mut p = crate::regions::tests::params();
         p.support = Some(sp(false));
-        let over = overhangs(&slices, &specs, p.support.as_ref().unwrap());
+        let over = overhangs(&slices, &specs, p.support.as_ref().unwrap(), &[]);
         let cap = specs.iter().position(|s| s.z > 10.0 + 1e-9).unwrap();
         // Płyta minus słupek powiększony o dozwolony wysięg (h / tan 45° = 0.2 mm).
         let a = clip::area_mm2(&over[cap]);
         assert!((a - (900.0 - 10.4 * 10.4)).abs() < 0.5, "nawis {a}");
         assert!(over.iter().enumerate().all(|(i, o)| i == cap || o.is_empty()));
 
-        let sup = generate(&slices, &specs, &p);
+        let sup = generate(&slices, &specs, &p, &[]);
         // Odstęp Z: warstwa tuż pod płytą bez podpór, niżej interfejs.
         assert!(sup[cap - 1].is_empty());
         assert!(!sup[cap - 2].interface.is_empty() && !sup[cap - 3].interface.is_empty());
@@ -246,7 +267,7 @@ mod tests {
             specs.iter().enumerate().map(|(i, _)| square(50.0, 50.0, 2.0 + 0.35 * i as f64)).collect();
         let mut p = crate::regions::tests::params();
         p.support = Some(sp(false));
-        let sup = generate(&slices, &specs, &p);
+        let sup = generate(&slices, &specs, &p, &[]);
         let a = clip::area_mm2(&sup[5].footprint());
         assert!(a > 100.0, "pod skosem są podpory (pole {a})");
         for (k, l) in sup.iter().enumerate() {
@@ -274,14 +295,63 @@ mod tests {
             .collect();
         let mut p = crate::regions::tests::params();
         p.support = Some(sp(false));
-        let normal = generate(&slices, &specs, &p);
+        let normal = generate(&slices, &specs, &p, &[]);
         p.support = Some(sp(true));
-        let plate = generate(&slices, &specs, &p);
+        let plate = generate(&slices, &specs, &p, &[]);
         let above_block = specs.iter().position(|s| s.z > 3.0).unwrap();
         let probe = square(40.0, 50.0, 1.0);
         assert!(!clip::intersection(&normal[above_block].footprint(), &probe).is_empty());
         assert!(clip::intersection(&plate[above_block].footprint(), &probe).is_empty());
         // Z daleka od klocka podpory nadal są.
         assert!(!clip::intersection(&plate[above_block].footprint(), &square(62.0, 50.0, 1.0)).is_empty());
+    }
+
+    /// Malowanie: wymuszenie pod stromym skosem (bez podpór automatycznych).
+    #[test]
+    fn painted_enforcer_supports_steep_slope() {
+        // Promień rośnie o 0.1 mm na warstwę 0.2 mm – skos ~63° od poziomu, ponad próg 45°.
+        let specs = layer_specs(0.2, 0.2, 10.0);
+        let slices: Vec<Vec<ExPolygon>> =
+            specs.iter().enumerate().map(|(i, _)| square(50.0, 50.0, 2.0 + 0.1 * i as f64)).collect();
+        let mut p = crate::regions::tests::params();
+        p.support = Some(sp(false));
+        let auto = generate(&slices, &specs, &p, &[]);
+        assert!(auto.iter().all(|l| l.is_empty()), "skos stromszy niż próg – bez podpór");
+        // Pomalowana prawa połowa (x > 50).
+        let paint: Vec<LayerPaint> = specs
+            .iter()
+            .map(|_| LayerPaint { support_enforce: square(60.0, 50.0, 10.0), ..Default::default() })
+            .collect();
+        let sup = generate(&slices, &specs, &p, &paint);
+        let fp = sup[10].footprint();
+        assert!(clip::area_mm2(&fp) > 3.0, "pod pomalowanym skosem są podpory");
+        assert!(clip::intersection(&fp, &square(40.0, 50.0, 9.0)).is_empty(), "tylko pod pomalowaną częścią");
+        for (k, l) in sup.iter().enumerate() {
+            assert!(clip::intersection(&l.footprint(), &slices[k]).is_empty());
+        }
+        // Próg 0° (podpory wyłączone, tylko malowanie) daje te same podpory.
+        p.support = Some(SupportParams { threshold_angle: 0.0, ..sp(false) });
+        assert!(generate(&slices, &specs, &p, &[]).iter().all(|l| l.is_empty()));
+        assert!(!generate(&slices, &specs, &p, &paint)[10].is_empty());
+    }
+
+    /// Malowanie: blokada usuwa podpory pod częścią nawisu.
+    #[test]
+    fn painted_blocker_removes_support() {
+        let (slices, specs) = mushroom();
+        let mut p = crate::regions::tests::params();
+        p.support = Some(sp(false));
+        let cap = specs.iter().position(|s| s.z > 10.0 + 1e-9).unwrap();
+        // Lewa połowa płyty (x < 50) zablokowana na warstwach płyty.
+        let paint: Vec<LayerPaint> = (0..specs.len())
+            .map(|i| LayerPaint {
+                support_block: if i >= cap { square(35.0, 50.0, 15.0) } else { Vec::new() },
+                ..Default::default()
+            })
+            .collect();
+        let sup = generate(&slices, &specs, &p, &paint);
+        let fp = sup[2].footprint();
+        assert!(clip::intersection(&fp, &square(38.0, 50.0, 2.0)).is_empty(), "pod blokadą brak podpór");
+        assert!(!clip::intersection(&fp, &square(62.0, 50.0, 2.0)).is_empty(), "poza blokadą podpory zostają");
     }
 }

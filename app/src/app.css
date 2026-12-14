@@ -37,6 +37,10 @@
   --model: #e89a30;
   --model-bad: #c64a4a;
   --model-selected: #6fb7ff;
+  /* Malowanie na modelu: szew, wymuszenie i blokada podpór. */
+  --paint-seam: #e05ad8;
+  --paint-enforce: #4ade80;
+  --paint-block: #ef5a5a;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
   --display: "Space Grotesk", "Inter Variable", "Segoe UI", sans-serif;
   font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;

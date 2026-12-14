@@ -58,7 +58,8 @@ not open again by itself.
    `.model` files) is loaded as several objects.
 3. **Arrange** – select an object and move, rotate or scale it with the gizmo (W / E / S), lay it on
    a face (F, then click the face) or let the program arrange all objects (A). Objects always rest
-   on the bed; objects outside the printable area are reported before slicing.
+   on the bed; objects outside the printable area are reported before slicing. Optionally paint
+   seams and supports on the model (P, see [below](#painting-seams-and-supports)).
 4. **Adjust the process** – the process settings are grouped in tabs: *Quality*, *Strength*,
    *Speed*, *Support*, *Filaments* and *Others*.
 5. **Slice plate** (Ctrl+R) – slicing runs in the background (the button shimmers meanwhile);
@@ -66,6 +67,29 @@ not open again by itself.
    time, weight and layer count.
 6. **Export G-code…** saves the file; **Send to printer…** uploads it to a connected printer
    (optionally starting the print) or adds it to the [job queue](farm.md).
+
+## Painting seams and supports
+
+The **Paint** tool (brush icon in the vertical toolbar, key **P**) marks parts of the model surface.
+Its panel (bottom-left, in place of the object panel) has four modes:
+
+| Mode | Effect |
+|---|---|
+| **Seam** | The outer wall starts and ends in the painted area wherever a layer crosses it. |
+| **Support enforcer** | Painted overhangs get support even below the overhang threshold – and even with supports switched off. |
+| **Support blocker** | No support under the painted area. |
+| **Erase** | Removes paint of every kind. |
+
+Click or drag over a model to paint; hold **Shift** to erase the current kind. Dragging off the
+model rotates the view as usual. **Brush** sets the radius in mm: every triangle whose centre lies
+within the radius of the pointer is painted (0 = only the triangle under the pointer); a ring on the
+model shows the brush. Painting works on whole mesh triangles. **Clear seam** / **Clear supports**
+remove the paint of the selected objects. Painted triangles are shown in magenta (seam), green
+(enforcer) and red (blocker).
+
+Paint is sent to the slicer with the plate, saved in the 3MF project and compatible with PrusaSlicer
+and OrcaSlicer / Bambu Studio, both ways (see [Supports](supports.md#painted-enforcers-and-blockers)
+and [Slicing](slicing.md#seams)).
 
 ## Settings panel
 
@@ -107,8 +131,9 @@ Notes:
 
 **Save** (Ctrl+S, *save as*: Ctrl+Shift+S) writes a 3MF project: meshes with their transforms in the
 standard `<build>` section, plus `Metadata/slicer_project.json` with the selected presets, unsaved
-setting changes, object modifiers, extra filaments and a thumbnail. PrusaSlicer, OrcaSlicer and
-Bambu Studio can open the geometry of such a project. A dot next to *Save* and in the window title
+setting changes, object modifiers, extra filaments and a thumbnail; seam and support paint is stored
+on the mesh triangles. PrusaSlicer, OrcaSlicer and Bambu Studio can open the geometry (and the
+paint) of such a project. A dot next to *Save* and in the window title
 marks unsaved changes, and the app asks before closing with unsaved changes. **Open…**
 (Ctrl+Shift+O) loads a project; if its presets are missing, the current ones are used.
 
@@ -122,6 +147,7 @@ marks unsaved changes, and the app asks before closing with unsaved changes. **O
 | Ctrl+Shift+O | Open project |
 | Ctrl+R | Slice plate |
 | W / E / S / F | Move / rotate / scale / lay on face |
+| P | Paint seam and supports |
 | A | Arrange objects |
 | Ctrl+A, Esc | Select all, deselect |
 | Ctrl+D, Delete | Duplicate, delete selection |

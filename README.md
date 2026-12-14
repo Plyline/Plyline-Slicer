@@ -22,11 +22,12 @@ gyroid infill and skirt, cut at mid-height.</sub>
 - **Slicing engine** – walls with selectable order, variable-width thin walls and gap fill,
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random), seven sparse
   infill patterns including gyroid, cubic and lightning, monotonic top surfaces, anchored bridges
-  with automatic direction, ironing, spiral vase mode, adaptive layer height, XY contour / hole
+  with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
   compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)
-- **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps
-  and a "from build plate only" option. → [Supports](docs/supports.md)
+- **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,
+  a "from build plate only" option and support enforcers / blockers painted on the model.
+  → [Supports](docs/supports.md)
 - **Per-object settings and height ranges** – different walls, infill or layer height for one
   object or for a slice of it. → [Using the app](docs/getting-started.md#object-modifiers-and-height-ranges)
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
@@ -86,7 +87,7 @@ colours as the app's preview.
 |---|---|
 | [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
 | [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations |
-| [Supports](docs/supports.md) | Normal and tree supports and their settings |
+| [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
 | [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, import from OrcaSlicer and PrusaSlicer |

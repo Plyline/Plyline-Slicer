@@ -85,12 +85,75 @@ fn link_inside(a: Point, b: Point, area: &[ExPolygon], width: f64) -> bool {
     })
 }
 
+#[derive(Default)]
 pub struct SeamState {
     pub mode: Seam,
     /// Szew poprzedniej warstwy (dla trybu `aligned`).
     pub previous: Option<Point>,
     pub current: Option<Point>,
     pub layer: usize,
+    /// Malowanie szwu na bieżącej warstwie: odcinki, przy których szew ma wypaść
+    /// (`enforce`) albo których ma unikać (`block`) – tylko obwód zewnętrzny.
+    pub enforce: Vec<(Point, Point)>,
+    pub block: Vec<(Point, Point)>,
+}
+
+/// Jak daleko od pomalowanego odcinka może leżeć szew obwodu zewnętrznego [mm]
+/// (oś obwodu leży pół linii w głąb od powierzchni modelu).
+const PAINT_TOL_MM: f64 = 1.0;
+
+/// Szew obwodu zewnętrznego z malowania: punkt obwodu najbliższy pomalowanemu miejscu
+/// (wstawiany jako nowy wierzchołek), spośród kilku – najbliższy szwowi wybranemu
+/// zwykłym trybem. Bez wymuszenia: zwykły szew, ale poza miejscami zablokowanymi.
+fn painted_seam(poly: &mut Polygon, pos: Point, seam: &mut SeamState, loop_no: usize) -> usize {
+    use crate::paint::closest_on_segment;
+    let tol2 = (scaled(PAINT_TOL_MM) as f64).powi(2);
+    let n = poly.points.len();
+    let default = seam_index(poly, pos, seam, loop_no);
+    let reference = poly.points[default];
+    let mut best: Option<(i128, usize, Point)> = None;
+    // Punkty pomalowanych odcinków co ~1 mm (długie odcinki dużych trójkątów).
+    let step = scaled(1.0) as f64;
+    let samples = seam.enforce.iter().flat_map(|&(a, b)| {
+        let k = ((a.distance_to(b) / step).ceil() as usize).clamp(1, 64);
+        (0..=k).map(move |i| {
+            let t = i as f64 / k as f64;
+            Point::new(a.x + ((b.x - a.x) as f64 * t) as i64, a.y + ((b.y - a.y) as f64 * t) as i64)
+        })
+    });
+    for m in samples {
+        let near = (0..n)
+            .map(|k| {
+                let (d, q) = closest_on_segment(m, poly.points[k], poly.points[(k + 1) % n]);
+                (d, k, q)
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        if let Some((_, k, q)) = near.filter(|x| x.0 <= tol2) {
+            let r = dist2(q, reference);
+            if best.is_none_or(|b| r < b.0) {
+                best = Some((r, k, q));
+            }
+        }
+    }
+    if let Some((_, k, q)) = best {
+        let next = (k + 1) % n;
+        if q == poly.points[k] {
+            return k;
+        }
+        if q == poly.points[next] {
+            return next;
+        }
+        poly.points.insert(k + 1, q);
+        return k + 1;
+    }
+    if seam.block.is_empty() {
+        return default;
+    }
+    let blocked = |p: Point| seam.block.iter().any(|&(a, b)| closest_on_segment(p, a, b).0 <= tol2);
+    if !blocked(poly.points[default]) {
+        return default;
+    }
+    (0..n).filter(|&i| !blocked(poly.points[i])).min_by_key(|&i| dist2(poly.points[i], reference)).unwrap_or(default)
 }
 
 fn dist2(a: Point, b: Point) -> i128 {
@@ -295,11 +358,15 @@ pub fn order_layer(
                 let j = (0..todo.len())
                     .min_by_key(|&j| todo[j].points.iter().map(|p| dist2(*p, *pos)).min().unwrap_or(i128::MAX))
                     .unwrap();
-                let poly = todo.swap_remove(j);
+                let mut poly = todo.swap_remove(j);
                 if poly.points.len() < 3 {
                     continue;
                 }
-                let start = seam_index(&poly, *pos, seam, loop_no);
+                let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
+                    painted_seam(&mut poly, *pos, seam, loop_no)
+                } else {
+                    seam_index(&poly, *pos, seam, loop_no)
+                };
                 loop_no += 1;
                 if role == Role::OuterWall {
                     seam.current = Some(poly.points[start]);

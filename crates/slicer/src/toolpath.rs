@@ -16,6 +16,8 @@ pub enum Role {
     SolidInfill,
     TopSolidInfill,
     BridgeInfill,
+    /// Most wewnętrzny: pierwsza pełna warstwa nad rzadkim wypełnieniem.
+    InternalBridgeInfill,
     Support,
     SupportInterface,
     Ironing,
@@ -35,6 +37,7 @@ impl Role {
             Role::SolidInfill => "Solid infill",
             Role::TopSolidInfill => "Top solid infill",
             Role::BridgeInfill => "Bridge infill",
+            Role::InternalBridgeInfill => "Internal bridge infill",
             Role::Support => "Support material",
             Role::SupportInterface => "Support material interface",
             Role::Ironing => "Ironing",

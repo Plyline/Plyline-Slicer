@@ -119,6 +119,7 @@ struct S {
     machine_accel_extrude: f64,
     machine_accel_travel: f64,
     bridge_flow: f64,
+    internal_bridge_flow: f64,
     max_speed_z: f64,
     limits: Limits,
     start: String,
@@ -195,6 +196,7 @@ impl S {
             (Role::SolidInfill, f("solid_infill_speed")),
             (Role::TopSolidInfill, f("top_surface_speed")),
             (Role::BridgeInfill, f("bridge_speed")),
+            (Role::InternalBridgeInfill, f("internal_bridge_speed")),
             (Role::Support, f("support_speed")),
             (Role::SupportInterface, f("support_interface_speed")),
             (Role::Ironing, f("ironing_speed")),
@@ -224,6 +226,7 @@ impl S {
             machine_accel_extrude: f("machine_max_acceleration_extruding"),
             machine_accel_travel: f("machine_max_acceleration_travel"),
             bridge_flow: f("bridge_flow"),
+            internal_bridge_flow: f("internal_bridge_flow"),
             max_speed_z: f("machine_max_speed_z"),
             limits: Limits {
                 max_speed: [
@@ -726,6 +729,7 @@ impl Emitter<'_> {
             let flow = path.flow
                 * match path.role {
                     Role::BridgeInfill => tflow * s.bridge_flow,
+                    Role::InternalBridgeInfill => tflow * s.internal_bridge_flow,
                     Role::Ironing => tflow * s.ironing_flow,
                     _ => tflow,
                 };

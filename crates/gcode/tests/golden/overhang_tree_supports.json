@@ -69,16 +69,20 @@
   ],
   "roles": {
     "Bridge infill": {
-      "filament_mm": 12.992,
-      "path_mm": 383.824
+      "filament_mm": 14.847,
+      "path_mm": 438.642
     },
     "External perimeter": {
       "filament_mm": 104.462,
       "path_mm": 3081.6
     },
+    "Internal bridge infill": {
+      "filament_mm": 19.438,
+      "path_mm": 574.266
+    },
     "Internal infill": {
-      "filament_mm": 74.342,
-      "path_mm": 2196.373
+      "filament_mm": 74.119,
+      "path_mm": 2189.787
     },
     "Perimeter": {
       "filament_mm": 97.268,
@@ -89,8 +93,8 @@
       "path_mm": 85.144
     },
     "Solid infill": {
-      "filament_mm": 125.627,
-      "path_mm": 3692.885
+      "filament_mm": 105.68,
+      "path_mm": 3103.603
     },
     "Support material": {
       "filament_mm": 44.135,
@@ -105,7 +109,7 @@
       "path_mm": 621.482
     }
   },
-  "travel_mm": 4918.97,
+  "travel_mm": 4918.44,
   "retractions": 497,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -120,8 +124,8 @@
       13.0
     ]
   },
-  "time_s": 607.4,
-  "filament_mm": 499.7,
-  "filament_g": 1.49,
+  "time_s": 615.1,
+  "filament_mm": 500.82,
+  "filament_g": 1.494,
   "slice_warnings": 0
 }
