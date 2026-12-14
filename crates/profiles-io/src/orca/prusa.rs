@@ -23,6 +23,7 @@ const KEYS: &[(&str, &str)] = &[
     ("bottom_fill_pattern", "bottom_surface_pattern"),
     ("first_layer_height", "initial_layer_height"),
     ("infill_overlap", "infill_wall_overlap"),
+    ("solid_infill_below_area", "minimum_sparse_infill_area"),
     ("extrusion_width", "line_width"),
     ("perimeter_extrusion_width", "inner_wall_line_width"),
     ("external_perimeter_extrusion_width", "outer_wall_line_width"),

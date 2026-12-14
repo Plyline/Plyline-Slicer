@@ -139,8 +139,27 @@ pub struct Params {
     pub tower: Option<TowerParams>,
     /// Struktura zazębiająca między filamentami (None = wyłączona).
     pub interlock: Option<crate::interlock::InterlockParams>,
+    /// Wytrzymałość wypełnienia: pionowe powłoki, stopniowanie, próg pola, łączenie warstw.
+    pub infill_opts: InfillOpts,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
+}
+
+/// Opcje wypełnienia wpływające na wytrzymałość (`Default` = wszystkie wyłączone).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct InfillOpts {
+    /// Pełne wypełnienie tam, gdzie obwody sąsiednich warstw (w zasięgu powłok górnych
+    /// i dolnych) nie pokrywają skosu / stopnia (`ensure_vertical_shell_thickness`).
+    pub ensure_vertical_shells: bool,
+    /// Ile razy gęstość wypełnienia spada o połowę w głąb od górnych powierzchni (Cura).
+    pub gradual_steps: usize,
+    /// Wysokość jednego stopnia gęstości [mm].
+    pub gradual_step_height: f64,
+    /// Obszary rzadkiego wypełnienia mniejsze niż to pole [mm²] stają się pełne.
+    pub solid_threshold_area: f64,
+    /// Łączenie rzadkiego wypełnienia kilku warstw: największa wysokość łączonej linii [mm]
+    /// (`None` = wyłączone).
+    pub combine_max_height: Option<f64>,
 }
 
 /// Filamenty (indeksy od 0) poszczególnych typów linii.
@@ -450,6 +469,20 @@ impl Params {
                 depth: (num(cfg, "interlocking_depth").round() as i64).max(1) as usize,
                 avoidance: (num(cfg, "interlocking_boundary_avoidance").round() as i64).max(0) as usize,
             }),
+            infill_opts: {
+                let nozzle = num(cfg, "nozzle_diameter");
+                let max_h = num(cfg, "infill_combination_max_layer_height");
+                // 0 = automatycznie (¾ średnicy dyszy); nigdy więcej niż średnica dyszy.
+                let max_h = if max_h > 0.0 { max_h } else { 0.75 * nozzle };
+                let max_h = if nozzle > 0.0 { max_h.min(nozzle) } else { max_h };
+                InfillOpts {
+                    ensure_vertical_shells: flag(cfg, "ensure_vertical_shell_thickness"),
+                    gradual_steps: (num(cfg, "gradual_infill_steps").max(0.0) as usize).min(5),
+                    gradual_step_height: num(cfg, "gradual_infill_step_height").max(0.0),
+                    solid_threshold_area: num(cfg, "solid_infill_threshold_area").max(0.0),
+                    combine_max_height: flag(cfg, "infill_combination").then_some(max_h).filter(|h| *h > 0.0),
+                }
+            },
             unsupported,
         }
     }
