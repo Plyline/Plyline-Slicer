@@ -103,6 +103,67 @@ joints of a brick wall. The walls are stronger and harder to delaminate.
 | `rear` | The back of the model (largest Y). |
 | `random` | A random point on each layer – scatters the seam. |
 
+### Scarf joint seam
+
+With **Scarf joint seam** (`seam_slope_type`) the start and the end of a wall loop are cut at a
+slant and overlap, like a scarf joint in woodworking, so the seam almost disappears:
+
+1. The loop starts low – **Scarf start height** (`seam_slope_start_height`, mm above the previous
+   layer) – and the nozzle climbs to the top of the layer over **Scarf length**
+   (`seam_slope_min_length`), or the whole loop with **Scarf around entire wall**
+   (`seam_slope_entire_loop`). The flow follows the height of the gap under the nozzle, changing in
+   **Scarf steps** (`seam_slope_steps`).
+2. The rest of the loop is printed normally.
+3. The nozzle then passes over the ramp again at full height with decreasing flow, adding exactly
+   the material the ramp was missing.
+
+`external` applies it to the outer walls of outer contours, `all` also to holes; **Scarf joint for
+inner walls** (`seam_slope_inner_walls`) adds the inner walls. The ramp is written as
+`G1 X… Y… Z… E…` moves (paths carry a per-point Z offset and flow factor). Not used on the first
+layer or in spiral vase mode. The setting applies to the whole plate (object and height-range
+overrides are ignored).
+
+### Overhangs
+
+| Setting | Key | What it does |
+|---|---|---|
+| Slow down for overhangs | `enable_overhang_speed` | On by default (as in Orca). Every wall is split by how much of its line hangs beyond the layer below. |
+| Overhang speed 10–25% … 75–100% | `overhang_1_4_speed` … `overhang_4_4_speed` | Speed of each degree; 0 = no change. A wall completely in the air uses `bridge_speed`. |
+| Reverse on even layers | `overhang_reverse`, `overhang_reverse_threshold` | Wall loops sticking out beyond the layer below by more than the threshold (% of the line width; 0 = all walls) are printed in the opposite direction on even layers. |
+| Extra perimeters on overhangs | `extra_perimeters_on_overhangs` | The part of the infill area that hangs in the air is printed with wall lines parallel to the edge of the supported part, from that edge outwards, instead of bridge infill. |
+| Make overhangs printable | `make_overhang_printable`, `make_overhang_printable_angle`, `make_overhang_printable_hole_size` | Changes the model: under every overhang flatter than the angle (from vertical) a cone of material is added, narrowing downwards by `layer height × tan(angle)` per layer. Holes smaller than the hole area stay open; larger holes in the layer above get filled. |
+
+The overhang degree is measured per segment against the outline of the layer below: 10–25%,
+25–50%, 50–75%, 75–100% of the line width outside it, or fully in the air. The split pieces keep
+their own speed in the G-code and in the [preview](preview.md) coloured by speed. Notes and
+simplifications:
+
+- Thin walls (variable-width centre lines) are not classified.
+- With fuzzy skin the support outline is grown by the fuzzy thickness, so the jitter is not seen as
+  an overhang.
+- Overhang walls keep the normal wall flow and fan (no bridge flow or overhang fan).
+- Reversal and the overhang split are plate-wide settings; reversal decides per loop (Orca decides
+  per island).
+- Extra perimeters on overhangs is a simplified version of PrusaSlicer's: it fills the whole
+  unsupported part of the infill area (up to 20 mm from the support), also where a bridge could be
+  anchored on both sides.
+
+### One wall on top surfaces
+
+**Only one wall on top surfaces** (`only_one_wall_top`): where a layer is not covered by the next
+one (a top surface), only the outer wall is printed and the space of the inner walls goes to the top
+infill; the inner walls only go around the covered part. Exposed areas narrower than
+**One wall threshold** (`min_width_top_surface`, default 3 × inner wall line width) keep all walls.
+
+### Fuzzy skin
+
+**Fuzzy skin** (`fuzzy_skin`) resamples the wall with points about **Fuzzy skin point distance**
+(`fuzzy_skin_point_distance`) apart and moves each of them sideways by a random amount up to
+**Fuzzy skin thickness** (`fuzzy_skin_thickness`) in both directions – a matte, textured surface.
+`external` – outer walls of outer contours, `all` – also around holes, `allwalls` – every wall.
+The first layer is left smooth. The random numbers come from a fixed seed (layer, loop, island), so
+the same model always gives the same G-code.
+
 ## Infill
 
 ![Sparse infill patterns](images/infill-patterns.png)
@@ -229,3 +290,5 @@ per extruder in the printer preset (`retraction_length`, `retraction_speed`, `de
   layer by layer (the slicer reports it as an unsupported feature).
 - **Wipe while retracting** (`wipe`) and **Binary G-code** (`binary_gcode`) are not implemented yet.
 - Unknown pattern or wall-order values fall back to `grid` / `inner_outer` with a warning.
+- Scarf seam, overhang reversal and the overhang speed split use the plate settings; per-object and
+  height-range values of these keys are ignored.
