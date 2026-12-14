@@ -263,7 +263,7 @@ impl Session {
     }
 
     /// Stan drukarki; przy pierwszym wywołaniu czeka na pełny raport (do `wait`).
-    async fn report(&self, wait: Duration) -> Result<Value> {
+    pub(crate) async fn report(&self, wait: Duration) -> Result<Value> {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let notified = self.changed.notified();

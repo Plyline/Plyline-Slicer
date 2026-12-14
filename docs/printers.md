@@ -12,7 +12,7 @@ G-code with one click, watch the print on camera and control the printer from th
 | **Klipper (Moonraker)** | ✓ | ✓ | ✓ | ✓ with responses | ✓ with thumbnails | ✓ | ✓ | ✓ | Spoolman (active spool) | ✓ |
 | **OctoPrint** | ✓ | ✓ | ✓ | ✓ (no responses) | ✓ | – | – | ✓ | – | – |
 | **PrusaLink** | ✓ | ✓ | ✓ | – | – | – | – | – | – | – |
-| **Bambu Lab (LAN)** | ✓ | ✓ | ✓ | ✓ | – | – | – | P1/A1 | AMS + external spool | – |
+| **Bambu Lab (LAN)** | ✓ | ✓ | ✓ | ✓ | – | – | – | ✓ | AMS + external spool | – |
 | **Creality OS** (stock K1/K2/Ender-3 V3/Hi) | ✓ | ✓ | ✓ | ✓ | – | – | – | ✓ (MJPEG) | CFS + external spool | – |
 | **Marlin over USB** | ✓ | streamed | ✓ | ✓ with responses | – | – | – | – | – | ✓ (M112) |
 
@@ -20,8 +20,15 @@ Motion and temperature controls are available for all connections except PrusaLi
 
 Connection details:
 
-- **Klipper (Moonraker)** – REST API on port 7125: status (layer, fan, speed/flow factors, position,
-  sensors), upload to `gcodes`, print control, `gcode/script`, file list with thumbnails, macros,
+- **Klipper (Moonraker)** – port 7125. Live status (layer, fan, speed/flow factors, position,
+  sensors) comes over Moonraker's WebSocket (`/websocket`, JSON-RPC): the program subscribes to the
+  Klipper objects with `printer.objects.subscribe` and merges the `notify_status_update` changes, so
+  it does not poll. The API key is sent in the `X-Api-Key` header of the WebSocket handshake and in
+  `server.connection.identify`. After a Klipper restart the subscription is renewed; a dropped
+  connection is re-established with a growing pause (1 s up to 60 s). While the WebSocket is not
+  available (old Moonraker, a proxy without WebSockets, `https://` address, Klipper not ready) the
+  status is read with the REST query `/printer/objects/query` as before. Everything else uses the
+  REST API: upload to `gcodes`, print control, `gcode/script`, file list with thumbnails, macros,
   job history, webcams from the Moonraker configuration, Spoolman spool through the Moonraker proxy.
 - **OctoPrint** – REST API with an API key.
 - **PrusaLink** – API v1 with HTTP Digest login (user + password) or an API key, storage selection,
@@ -31,9 +38,8 @@ Connection details:
   connection (TLS), with layers, chamber temperature and HMS messages. G-code is packed into a
   `.gcode.3mf` and uploaded over FTPS, then started without AMS (external spool) or – for
   multi-filament prints – with AMS mapping filament *n* → slot *n*. The printer preset must therefore
-  have a start G-code intended for Bambu printers. The P1/A1 camera (JPEG frames over TLS) is exposed
-  through a local HTTP server on 127.0.0.1 only while you watch it; X1 and H2D cameras stream RTSPS,
-  for which the program shows the address to open in e.g. VLC.
+  have a start G-code intended for Bambu printers. The built-in camera is exposed through a local HTTP
+  server on 127.0.0.1 and connected only while you watch it – see [Bambu Lab cameras](#bambu-lab-cameras).
 - **Creality OS (stock firmware, no root)** – a persistent WebSocket connection (port 9999) like
   Creality Print uses on the local network, upload over HTTP, camera MJPEG on port 8080. No password.
   A rooted printer running Moonraker should be added as Klipper instead.
@@ -94,11 +100,28 @@ The left list shows all printers with their state; the first item is the
 ## Cameras
 
 The camera address is taken from the printer (Moonraker webcam list, OctoPrint settings, Creality
-port 8080, Bambu P1/A1 built-in camera) or from the printer dialog. The view runs in an **adaptive
+port 8080, Bambu Lab built-in camera) or from the printer dialog. The view runs in an **adaptive
 mode**: it downloads successive snapshots (`?action=snapshot`) and shows each only after it is
 complete, so there is no stutter and no grey bands from half-received MJPEG frames. The counter in
 the corner shows the real frame rate; double-click or ⛶ enlarges the view. When a camera provides no
 snapshots, the regular MJPEG stream is used.
+
+### Bambu Lab cameras
+
+- **P1 and A1** send JPEG frames over TLS on port 6000 (login `bblp` + access code).
+- **X1 and H2D** stream video over RTSPS: `rtsps://bblp:<access code>@<printer>:322/streaming/live/1`.
+  Turn on **LAN Only Liveview** on the printer screen (Settings → Network), otherwise the stream is
+  off. The program has its own small RTSP client (`OPTIONS`, `DESCRIBE`, `SETUP` with RTP inside the
+  TLS connection, `PLAY`, Digest or Basic login), decodes the H.264 video with OpenH264 (built from
+  source into the program) and turns it into JPEG frames for the camera view – up to 10 frames per
+  second, enough to watch a print but not a smooth video. Streams sent as RTP/JPEG (MJPEG) are
+  handled too; other codecs (e.g. H.265) give the message "the camera stream uses …, which this
+  program cannot decode".
+
+Which camera a Bambu printer has is decided by the RTSP address the printer reports over MQTT
+(`ipcam.rtsp_url`), the model name or the serial number (X1C `00M…`, X1E `03W…`, H2D `094…`); when
+unsure, the program checks which port answers. Decoding a 1080p stream takes some CPU time while the
+camera view is open; nothing runs when nobody watches.
 
 ## Machine limits from Klipper
 

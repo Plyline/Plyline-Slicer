@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Moonraker (Klipper): REST API.
+//! Moonraker (Klipper): REST API, status przez WebSocket ([`crate::moonraker_ws`])
+//! z odpytywaniem HTTP jako zapasem.
 //! <https://moonraker.readthedocs.io/en/latest/web_api/>
 
 use crate::{
@@ -108,7 +109,28 @@ pub(crate) fn limits_from(s: &Value) -> crate::MachineLimits {
     crate::MachineLimits { values: out, notes }
 }
 
+/// Sesja WebSocket drukarki (tworzona przy pierwszym odczycie statusu).
+fn ws_session(p: &Printer) -> std::sync::Arc<crate::moonraker_ws::Session> {
+    let mut slot = p.moonraker_ws.lock().unwrap();
+    if let Some(s) = slot.as_ref() {
+        return s.clone();
+    }
+    let key = if p.conn.user.is_none() { p.conn.secret.clone().filter(|k| !k.is_empty()) } else { None };
+    let s = std::sync::Arc::new(crate::moonraker_ws::Session::start(crate::moonraker_ws::ws_url(&p.base), key));
+    *slot = Some(s.clone());
+    s
+}
+
+/// Status: z subskrypcji WebSocket, a gdy ta nie działa – zapytaniem HTTP.
 pub async fn status(p: &Printer) -> Result<Status> {
+    if let Some((s, sensors)) = ws_session(p).snapshot(std::time::Duration::from_secs(2)).await {
+        return Ok(parse_status(&s, &sensors));
+    }
+    status_http(p).await
+}
+
+/// Status odpytaniem `/printer/objects/query` (zapas, gdy WebSocket nie działa).
+pub(crate) async fn status_http(p: &Printer) -> Result<Status> {
     let sensors: Vec<String> = objects(p).await.into_iter().filter(|o| is_sensor(o)).collect();
     let mut query = String::from(
         "/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status&webhooks\
@@ -119,7 +141,11 @@ pub async fn status(p: &Printer) -> Result<Status> {
         query.push_str(&encode(s, false));
     }
     let v = p.get_json(&query).await?;
-    let s = &v["result"]["status"];
+    Ok(parse_status(&v["result"]["status"], &sensors))
+}
+
+/// Status ze stanu obiektów Klippera (`result.status` zapytania albo scalona subskrypcja).
+pub(crate) fn parse_status(s: &Value, sensors: &[String]) -> Status {
     let klippy = text(s, &["webhooks", "state"]).unwrap_or_else(|| "ready".into());
     let ps = text(s, &["print_stats", "state"]).unwrap_or_else(|| "standby".into());
     let state = if klippy != "ready" {
@@ -164,7 +190,7 @@ pub async fn status(p: &Printer) -> Result<Status> {
         })
         .collect();
     let layer = |k: &str| num(s, &["print_stats", "info", k]).map(|x| x as u32);
-    Ok(Status {
+    Status {
         state,
         message,
         file,
@@ -181,7 +207,7 @@ pub async fn status(p: &Printer) -> Result<Status> {
         position,
         homed: text(s, &["toolhead", "homed_axes"]),
         sensors,
-    })
+    }
 }
 
 pub async fn upload(
