@@ -172,9 +172,6 @@ lang/           interface translations (en.json, pl.json, example.json template)
 docs/           documentation, images and the scripts that render them
 ```
 
-[`SPIS-SYSTEMU.md`](SPIS-SYSTEMU.md) is a (Polish) map of all modules and
-[`PLAN.md`](PLAN.md) the (Polish) development plan.
-
 ## Translations
 
 The interface is available in English and Polish and follows the system language automatically
