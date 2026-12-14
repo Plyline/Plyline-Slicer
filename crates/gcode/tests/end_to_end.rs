@@ -912,3 +912,17 @@ fn retraction_points_are_reported_per_layer() {
         }
     }
 }
+
+#[test]
+fn combined_infill_every_second_layer_by_default() {
+    // Warstwy 0.2 mm, dysza 0.4 mm: domyślny limit (średnica dyszy) łączy po dwie warstwy.
+    let cfg = config(
+        "creality.k1.0.4",
+        &[("infill_combination", serde_json::json!(true)), ("layer_height", serde_json::json!(0.2))],
+    );
+    let r = slicer::slice(&cube(20.0, (100.0, 100.0)), &cfg).unwrap();
+    let has: Vec<bool> =
+        r.layers[10..40].iter().map(|l| l.paths.iter().any(|p| p.role == slicer::Role::SparseInfill)).collect();
+    let printed = has.iter().filter(|h| **h).count();
+    assert!((13..=17).contains(&printed), "wypełnienie na {printed} z 30 warstw: {has:?}");
+}

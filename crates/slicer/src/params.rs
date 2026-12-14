@@ -592,8 +592,8 @@ impl Params {
             infill_opts: {
                 let nozzle = num(cfg, "nozzle_diameter");
                 let max_h = num(cfg, "infill_combination_max_layer_height");
-                // 0 = automatycznie (¾ średnicy dyszy); nigdy więcej niż średnica dyszy.
-                let max_h = if max_h > 0.0 { max_h } else { 0.75 * nozzle };
+                // 0 = automatycznie (średnica dyszy, jak w Orce); nigdy więcej niż średnica dyszy.
+                let max_h = if max_h > 0.0 { max_h } else { nozzle };
                 let max_h = if nozzle > 0.0 { max_h.min(nozzle) } else { max_h };
                 InfillOpts {
                     ensure_vertical_shells: flag(cfg, "ensure_vertical_shell_thickness"),

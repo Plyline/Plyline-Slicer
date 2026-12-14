@@ -212,7 +212,7 @@ the boundary where the connector stays inside the area; curved patterns go to th
 | Gradual infill steps | `gradual_infill_steps` | 0 (off) | Cura-style gradual infill: the full `sparse_infill_density` is used only within one step below top surfaces; every step further down the density halves, this many times (0–5). |
 | Gradual infill step height | `gradual_infill_step_height` | 1.5 mm | Height of one density step. |
 | Combine infill | `infill_combination` | off | Sparse infill printed every N layers with lines N layers tall (OrcaSlicer `infill_combination`, PrusaSlicer `infill_every_layers`). |
-| Combined infill max layer height | `infill_combination_max_layer_height` | ¾ × nozzle | As many layers are combined as fit in this height; never more than the nozzle diameter. 0 = ¾ × nozzle. OrcaSlicer percentages are converted from the nozzle diameter. |
+| Combined infill max layer height | `infill_combination_max_layer_height` | nozzle diameter | As many layers are combined as fit in this height; never more than the nozzle diameter. 0 = nozzle diameter. OrcaSlicer percentages are converted from the nozzle diameter. |
 
 **Gradual infill.** For every point of the sparse area the slicer looks up how far the sparse
 infill continues above it. Within `gradual_infill_step_height` of its end (the bottom of a top
@@ -224,8 +224,8 @@ denser ones. Strips of a sparser step narrower than about two lines are merged i
 within the limit; the part of the sparse area that is sparse in *all* layers of a group is printed
 once, on the top layer of the group, with path height equal to the group height (the G-code extrudes
 the matching volume). The rest of each layer's sparse area is printed normally. With 0.2 mm layers
-and a 0.4 mm nozzle the default limit (0.3 mm) combines nothing – use thinner layers or raise the
-limit to the nozzle diameter. Line direction alternates per group instead of per layer.
+and a 0.4 mm nozzle the default limit (0.4 mm) prints the infill every second layer with 0.4 mm
+tall lines; with 0.1 mm layers every fourth. The line width is `infill_line_width`. Line direction alternates per group instead of per layer.
 
 ## Top and bottom surfaces
 
