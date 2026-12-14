@@ -42,7 +42,9 @@ gyroid infill and skirt, cut at mid-height.</sub>
   configuration embedded at the end of the file. → [G-code](docs/gcode.md)
 - **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
-  **OrcaSlicer** and **PrusaSlicer**. → [Presets](docs/presets.md)
+  **OrcaSlicer** and **PrusaSlicer**; a **preset manager** (rename, duplicate, delete, export/import)
+  and a **first-start setup wizard** (language, printers, import, network printer).
+  → [Presets](docs/presets.md)
 - **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS
   and Marlin over USB: network discovery, upload with progress, live status, cameras, console,
   files, macros, filament slots and Klipper machine limits. → [Printers](docs/printers.md)

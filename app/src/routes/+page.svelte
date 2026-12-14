@@ -24,6 +24,8 @@
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
+  import PresetManager from "$lib/PresetManager.svelte";
+  import SetupWizard from "$lib/SetupWizard.svelte";
   import { api, at, first, formatTime, ROLE_INFO, WIZARD_KINDS } from "$lib/api";
   import type {
     Changes,
@@ -117,6 +119,10 @@
   let limitsFor = $state<PrinterView | null>(null);
   let sendOpen = $state(false);
   let orcaOpen = $state(false);
+  let managerOpen = $state(false);
+  let wizardOpen = $state(false);
+  /** Drukarki wybrane w kreatorze pierwszego uruchomienia (grupa „Moje drukarki”). */
+  let myPrinters = $state<string[]>([]);
   // ---------- kalibracje ----------
   let calibOpen = $state(false);
   let calib = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
@@ -210,6 +216,12 @@
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
       if (saved.process && byId.has(saved.process)) process = saved.process;
       const args = await api.startupArgs();
+      // Kreator przy pierwszym uruchomieniu: bez presetów użytkownika i bez zapisanego „ukończono”.
+      const setup = await api.setupState().catch(() => null);
+      if (setup) {
+        myPrinters = setup.printers;
+        if (!setup.done && setup.user_presets === 0 && !args.files.length) wizardOpen = true;
+      }
       if (args.device) tab = "device";
       if (args.help != null) help = args.help;
       if (args.files.length) {
@@ -361,11 +373,34 @@
   function grouped(ids: string[]): [string, PresetSummary[]][] {
     const list = ids.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p);
     const orca = (p: PresetSummary) => p.tags.includes("source:orca") || p.tags.includes("source:prusaslicer");
+    const mine = (p: PresetSummary) => p.kind === "printer" && myPrinters.includes(p.id);
     return [
+      [t("My printers"), list.filter((p) => p.origin === "system" && mine(p))],
       [t("Custom"), list.filter((p) => p.origin === "user" && !orca(p))],
       [t("Imported presets"), list.filter((p) => p.origin === "user" && orca(p))],
-      [t("System"), list.filter((p) => p.origin === "system")],
+      [t("System"), list.filter((p) => p.origin === "system" && !mine(p))],
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
+  }
+
+  /** Po zmianach w menedżerze presetów: biblioteka od nowa; usunięty wybór zastępuje najbliższy
+   *  istniejący preset bazowy, a gdy go nie ma – pierwszy zgodny. */
+  async function presetsChanged() {
+    const old = byId;
+    await loadLibrary();
+    const base = (id: string) => {
+      for (let cur = old.get(id)?.inherits ?? null, n = 0; cur && n < 32; cur = old.get(cur)?.inherits ?? null, n++) {
+        if (byId.has(cur)) return cur;
+      }
+      return "";
+    };
+    if (!byId.has(printer)) printer = base(printer) || myPrinters.find((id) => byId.has(id)) || printers[0]?.id || "";
+    if (!printer) return;
+    const c = await api.compatible(printer);
+    compatible = c;
+    const keep = (id: string, list: string[]) => (list.includes(id) ? id : list.includes(base(id)) ? base(id) : (list[0] ?? ""));
+    filament = keep(filament, c.filaments);
+    extra = extra.map((e) => ({ ...e, preset: keep(e.preset, c.filaments) }));
+    process = keep(process, c.processes);
   }
 
   // ---------- projekt ----------
@@ -861,6 +896,7 @@
           {#each i18n.languages as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
         </select>
       </label>
+      <button class="hbtn" onclick={() => (wizardOpen = true)} disabled={!!busy} title={t("Setup wizard…")} aria-label={t("Setup wizard…")}><Icon name="wand" /></button>
       <button class="hbtn" onclick={() => openHelp()} title={t("Help (F1)")} aria-label={t("Help")}><Icon name="help" /></button>
       <span class="vsep"></span>
       <button class="slice-btn" class:running={slicing} onclick={slice} disabled={!canSlice} title="Ctrl+R">
@@ -954,6 +990,7 @@
           <h3>{t("Printer")}{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
           <span class="head-btns">
             <button class="icon" title={t("Import a printer with filaments and processes from OrcaSlicer or PrusaSlicer")} onclick={() => (orcaOpen = true)} aria-label={t("Import")}><Icon name="import" size={15} /></button>
+            <button class="icon" title={t("Preset manager: rename, duplicate, delete, export and import your presets")} onclick={() => (managerOpen = true)} aria-label={t("Preset manager")}><Icon name="presets" size={15} /></button>
             <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")} aria-label={t("Edit printer settings")}><Icon name="edit" size={15} /></button>
           </span>
         </div>
@@ -1250,6 +1287,35 @@
       orcaOpen = false;
       await loadLibrary();
       if (ids.length) printer = ids[0];
+    }}
+  />
+{/if}
+
+{#if managerOpen}
+  <PresetManager
+    {names}
+    inUse={[printer, ...filaments, process]}
+    printerCount={printers.length}
+    onclose={() => (managerOpen = false)}
+    onchanged={presetsChanged}
+  />
+{/if}
+
+{#if wizardOpen}
+  <SetupWizard
+    {presets}
+    initial={myPrinters}
+    current={printer}
+    onclose={() => (wizardOpen = false)}
+    onlibrary={loadLibrary}
+    onprinters={loadPrinters}
+    onfinish={async (c) => {
+      wizardOpen = false;
+      myPrinters = c.printers;
+      await loadLibrary();
+      printer = c.printer;
+      if (c.filament) filament = c.filament;
+      if (c.process) process = c.process;
     }}
   />
 {/if}

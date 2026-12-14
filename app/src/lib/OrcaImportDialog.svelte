@@ -13,10 +13,12 @@
     onclose: () => void;
     /** Po imporcie: identyfikatory zaimportowanych drukarek. */
     onimported: (printers: string[]) => void;
+    /** Folder do przeszukania na start (np. dane Bambu Studio); domyślnie instalacje w systemie. */
+    initialDir?: string | null;
   }
-  let { onclose, onimported }: Props = $props();
+  let { onclose, onimported, initialDir = null }: Props = $props();
 
-  let dir = $state<string | null>(null);
+  let dir = $state<string | null>((() => initialDir)());
   let files = $state<string[]>([]);
   /** Zaznaczone własne filamenty/procesy: "kind|name". */
   let own = $state<string[]>([]);

@@ -11,7 +11,8 @@ Plyline Slicer has three tabs at the top of the window:
 | **Device** | Printers on your network or USB: status, camera, control, files, dashboard and job queue. See [Printers](printers.md) and [Print farm](farm.md). |
 
 The header shows the project name (an amber dot marks unsaved changes) and holds icon buttons for
-**Add model**, **Open / Save** (3MF projects), **Calibration**, the language selector and **Help**,
+**Add model**, **Open / Save** (3MF projects), **Calibration**, the language selector, the **Setup
+wizard** (magic wand) and **Help**,
 followed by the amber **Slice plate** button, **Export G-code** and **Send** (to a printer). Hover
 over an icon to see its name and shortcut. The header is also the window's title bar: drag it to
 move the window, double-click it to maximize, and use the minimize / maximize / close buttons at its
@@ -23,12 +24,35 @@ The window has three columns: the **setup panel** on the left (printer, filament
 (tabs, panels, dialogs, the slicing progress); with *reduce motion* enabled in the operating system,
 animations are switched off.
 
+## First start: setup wizard
+
+On the first start (no presets of your own yet) the **setup wizard** opens. It has five steps; each
+can be skipped and everything can be changed later. The wizard is also available any time from the
+magic-wand button in the header (*Setup wizard…*).
+
+1. **Welcome** – choose the interface language (or *Automatic*, the system language).
+2. **Printers** – pick one or more printers from the bundled presets, grouped by vendor (Prusa,
+   Bambu Lab, Creality), with a search field and a nozzle-size filter. The chosen printers appear at
+   the top of the printer list in the **My printers** group.
+3. **Import** – optionally import printers, filaments and processes from OrcaSlicer / PrusaSlicer
+   (installations are found automatically) or from a Bambu Studio data folder – the same import
+   dialog as on the *Printer* card (see [Presets](presets.md#importing-from-orcaslicer-and-prusaslicer)).
+4. **Network** – optionally add a printer on your network (Klipper, OctoPrint, PrusaLink, Bambu Lab,
+   Creality) with the usual printer dialog. Nothing is contacted until you press *Find printers on
+   the network* or *Test connection* yourself.
+5. **Done** – a summary; with several printers chosen, pick the one to start with. *Start slicing*
+   selects that printer with a matching filament (generic PLA if available) and process (0.20 mm if
+   available).
+
+Finishing or skipping the wizard is remembered in `setup.json` in the app data directory, so it does
+not open again by itself.
+
 ## Basic workflow
 
 1. **Choose presets**: the *Printer* and *Filament* cards in the left panel and the *Process* card
    in the right panel (see [Presets](presets.md)). The pencil button on a card edits that preset in
    a dialog; the import (arrow) button on the *Printer* card imports printers from OrcaSlicer or
-   PrusaSlicer.
+   PrusaSlicer, and the list button next to it opens the [preset manager](presets.md#preset-manager).
 2. **Add models** – *Add model…* (Ctrl+O) or drag STL, OBJ or 3MF files onto the window. A 3MF with
    several objects (including Bambu Studio / OrcaSlicer projects whose parts live in separate
    `.model` files) is loaded as several objects.

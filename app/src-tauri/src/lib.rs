@@ -3,6 +3,7 @@
 
 mod farm;
 mod orca_import;
+mod preset_manager;
 mod printers;
 mod project;
 mod updater;
@@ -754,6 +755,16 @@ pub fn run() {
             project::save_project,
             orca_import::orca_scan,
             orca_import::orca_import,
+            preset_manager::user_presets,
+            preset_manager::rename_preset,
+            preset_manager::duplicate_preset,
+            preset_manager::delete_presets,
+            preset_manager::export_presets,
+            preset_manager::import_presets_file,
+            preset_manager::reveal_presets_folder,
+            preset_manager::setup_state,
+            preset_manager::finish_setup,
+            preset_manager::builtin_printers,
             create_calibration,
             list_languages,
             set_language,

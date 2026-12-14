@@ -106,7 +106,32 @@ User presets are plain JSON files in the app data directory:
 | Windows | `%APPDATA%\dev.plyline.app\profiles` |
 | Linux | `~/.local/share/dev.plyline.app/profiles` |
 
-The lists group presets into **Custom** (your own), **Imported** and **System**.
+The lists group presets into **My printers** (printers chosen in the setup wizard), **Custom**
+(your own), **Imported** and **System**.
+
+## Preset manager
+
+The list button on the *Printer* card opens the **preset manager** with all your own presets
+(saved and imported) in three tabs: **Printers**, **Filaments** and **Processes**. Each row shows the
+system preset it is based on (and the user preset in between, if it inherits from another of yours),
+the number of stored settings and the date of the last change; presets selected right now are marked
+*in use*.
+
+- **Search** filters by name and base preset.
+- **Sort / group**: by name, by last modified, or grouped by compatible printer (filaments and
+  processes; presets compatible with every printer are in *All printers*) or by base preset
+  (printers).
+- **Rename** (pencil, or double-click the name) changes the display name; the id stays the same, so
+  projects and presets based on it keep working. Two presets of the same type cannot share a name.
+- **Duplicate** makes a copy named "… (copy)" and starts renaming it.
+- **Delete** (per row, or for all selected presets) asks for confirmation. A preset that other
+  presets of yours are based on can only be deleted together with them. If a deleted preset is in
+  use, the app switches to its base preset (or the first compatible one).
+- **Export…** writes the selected presets to one `.json` file (`"format": "plyline-presets"`),
+  together with your presets they are based on. **Import…** reads such a file (or a single preset
+  file from the profiles folder): identical presets are skipped, presets whose id or name is already
+  taken get a new one, and presets whose base preset is missing are reported and skipped.
+- **Show folder** opens the user presets folder in the file manager.
 
 ## Importing from OrcaSlicer and PrusaSlicer
 
