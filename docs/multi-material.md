@@ -20,7 +20,7 @@ filament list when the printer has **Single nozzle for multiple filaments (AMS, 
 4. Slice. The **Filament** colour mode of the [preview](preview.md) shows what each filament prints,
    and the summary lists the usage of each filament and the number of changes.
 
-Edits made in the filament editor (✎) apply to filament 1; the other filaments use their presets
+Edits made in the filament editor (pencil button) apply to filament 1; the other filaments use their presets
 and the colour from the list. Extra filaments are saved in the 3MF project.
 
 ## Filament per feature

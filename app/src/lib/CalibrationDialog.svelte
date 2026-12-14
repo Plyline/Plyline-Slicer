@@ -2,6 +2,7 @@
 <!-- Kalibracje: wybór testu i zakresu wartości; model trafia na płytę z gotowymi zakresami wysokości. -->
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
+  import Icon from "./Icon.svelte";
   import { api, WIZARD_KINDS } from "./api";
   import type { CalibKind, CalibModel } from "./api";
   import { t, tn } from "./i18n.svelte";
@@ -153,32 +154,36 @@
   <div class="content">
     <div class="tests">
       {#each TESTS as x (x.kind)}
-        <button class="test" class:active={kind === x.kind} onclick={() => pick(x.kind)}>
+        <button class="test" class:active={kind === x.kind} aria-pressed={kind === x.kind} onclick={() => pick(x.kind)}>
+          <span class="mark" aria-hidden="true"><Icon name="check" size={11} stroke={2.6} /></span>
           <b>{x.title}</b>
-          <span>{x.desc}{x.kind === "pressure_advance" ? " " + t("Command: {cmd}.", { cmd: klipper ? "SET_PRESSURE_ADVANCE" : "M900 K / M572" }) : ""}</span>
+          <span class="desc">{x.desc}{x.kind === "pressure_advance" ? " " + t("Command: {cmd}.", { cmd: klipper ? "SET_PRESSURE_ADVANCE" : "M900 K / M572" }) : ""}</span>
         </button>
       {/each}
     </div>
-    <div class="group">{t("Wizards with caliper measurement")}</div>
+    <div class="section-label">{t("Wizards with caliper measurement")}</div>
     <div class="tests">
       {#each WIZARDS as x (x.kind)}
-        <button class="test" class:active={kind === x.kind} onclick={() => pick(x.kind)}>
+        <button class="test" class:active={kind === x.kind} aria-pressed={kind === x.kind} onclick={() => pick(x.kind)}>
+          <span class="mark" aria-hidden="true"><Icon name="check" size={11} stroke={2.6} /></span>
           <b>{x.title}</b>
-          <span>{x.desc}</span>
+          <span class="desc">{x.desc}</span>
         </button>
       {/each}
     </div>
     {#if wizard}
-      <div class="sub">
-        {t("The model will be placed on the plate. Print it with your usual settings, measure it with calipers and click “Enter measurements” in the calibration bar – the wizard will calculate new values and show them before applying.")}
+      <div class="callout info">
+        <Icon name="info" size={15} />
+        <span>{t("The model will be placed on the plate. Print it with your usual settings, measure it with calipers and click “Enter measurements” in the calibration bar – the wizard will calculate new values and show them before applying.")}</span>
       </div>
     {:else}
+    <div class="range-card">
     <div class="range">
       <label>{t("From")} <input type="number" bind:value={start} step={step} /> {test.unit}</label>
       <label>{t("to")} <input type="number" bind:value={end} step={step} /> {test.unit}</label>
       <label>{t("every")} <input type="number" bind:value={step} min="0" step="any" /> {test.unit}</label>
     </div>
-    <div class="sub">
+    <div class="sub count">
       {#if count >= 2}
         {tn(count, "{n} value: {a} … {b}|{n} values: {a} … {b}", { a: fmt(start), b: fmt(end) })} ·
         {test.perStep ? t("height approx. {h} mm", { h: fmt(count * test.perStep) }) : tn(count, "{n} plate|{n} plates")}
@@ -186,16 +191,17 @@
         {t("Enter a range with at least two values.")}
       {/if}
     </div>
+    </div>
     <div class="sub">
       {t("The model will be placed on the plate with ready height ranges (visible in the object settings). Slice, print, then enter the best value in the calibration bar – it will go to the filament settings.")}
     </div>
     {/if}
-    {#if error}<div class="err">{error}</div>{/if}
+    {#if error}<div class="callout err"><Icon name="warning" size={15} /><span>{error}</span></div>{/if}
   </div>
   {#snippet footer()}
     <span class="grow"></span>
     <button class="small" onclick={onclose}>{t("Cancel")}</button>
-    <button class="primary small" onclick={create} disabled={busy || (!wizard && count < 2)}>{t("Add to plate")}</button>
+    <button class="primary small with-icon" onclick={create} disabled={busy || (!wizard && count < 2)}><Icon name="plus" size={14} />{t("Add to plate")}</button>
   {/snippet}
 </PresetDialog>
 
@@ -203,8 +209,8 @@
   .content {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
+    gap: 12px;
+    padding: 18px 20px;
     box-sizing: border-box;
     min-width: 0;
   }
@@ -214,52 +220,113 @@
     gap: 8px;
   }
   .test {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
     text-align: left;
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: none;
+    padding: 10px 30px 10px 12px;
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
+    background: var(--card);
     cursor: pointer;
+    transition:
+      border-color 0.16s ease,
+      background-color 0.16s ease,
+      box-shadow 0.2s ease,
+      transform 0.12s ease;
   }
-  .test span {
+  .test:hover {
+    border-color: #313744;
+    background: var(--hover);
+  }
+  .test b {
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .test .desc {
     color: var(--muted);
     font-size: 12px;
+    line-height: 1.4;
   }
   .test.active {
-    border-color: var(--accent, #6aa9ff);
-    background: rgba(106, 169, 255, 0.08);
+    border-color: rgba(245, 165, 36, 0.7);
+    background: var(--accent-bg);
+    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.1);
   }
-  .group {
-    font-size: 12px;
-    font-weight: 600;
-    margin-top: 4px;
+  .test.active b {
+    color: var(--accent-hi);
+  }
+  .mark {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid #3a404c;
+    color: transparent;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      color 0.16s ease,
+      transform 0.25s var(--ease-spring);
+  }
+  .test.active .mark {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    transform: scale(1.08);
+  }
+  .range-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius);
   }
   .range {
     display: flex;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 14px;
     align-items: center;
   }
-  .range {
-    flex-wrap: wrap;
+  .range label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--muted);
   }
   .range input {
-    width: 70px;
+    width: 76px;
+    height: 30px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--text);
   }
   .test b,
-  .test span {
+  .test .desc {
     overflow-wrap: anywhere;
   }
   .sub {
     color: var(--muted);
     font-size: 12px;
+    line-height: 1.45;
   }
-  .err {
-    color: #ff8a8a;
-    font-size: 12px;
+  .count {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .grow {
     flex: 1;

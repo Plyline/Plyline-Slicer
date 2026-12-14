@@ -2,6 +2,7 @@
 <!-- Dodawanie i edycja fizycznej drukarki: protokół, adres, uwierzytelnianie, test połączenia. -->
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
+  import Icon from "./Icon.svelte";
   import { api, PRINTER_KINDS } from "./api";
   import { t } from "./i18n.svelte";
   import type { FoundPrinter, PresetSummary, PrinterEntry, PrinterKind, PrinterView } from "./api";
@@ -107,18 +108,21 @@
   <div class="form">
     {#if !init}
       <div class="discover">
-        <button class="ghost" onclick={search} disabled={searching}>
-          {searching ? t("Searching the network…") : "🔍 " + t("Find printers on the network")}
+        <button class="ghost find" class:busy={searching} onclick={search} disabled={searching}>
+          <span class="find-icon"><Icon name={searching ? "wifi" : "search"} size={15} /></span>
+          {searching ? t("Searching the network…") : t("Find printers on the network")}
         </button>
         {#if found}
           {#if found.length === 0}
-            <p class="hint none">{t("Nothing found. Enter the address manually (printer IP from its screen or router).")}</p>
+            <p class="callout info none"><Icon name="info" size={15} /><span>{t("Nothing found. Enter the address manually (printer IP from its screen or router).")}</span></p>
           {:else}
             <div class="found">
               {#each found as f (f.host + f.kind)}
                 <button onclick={() => pick(f)}>
+                  <span class="found-icon"><Icon name={f.kind === "marlin" ? "usb" : "printer"} size={16} /></span>
                   <b>{f.name}</b>
-                  <span>{PRINTER_KINDS[f.kind].label} · {f.host}</span>
+                  <span class="found-meta">{PRINTER_KINDS[f.kind].label} · {f.host}</span>
+                  <span class="found-go"><Icon name="right" size={14} /></span>
                 </button>
               {/each}
             </div>
@@ -199,13 +203,15 @@
     <p class="hint">{t("Sending G-code sliced with a different preset will show a warning.")}</p>
 
     {#if result}
-      <div class="result" class:ok={result.ok}>{result.text}</div>
+      <div class="callout" class:ok={result.ok} class:err={!result.ok}>
+        <Icon name={result.ok ? "check" : "warning"} size={15} /><span>{result.text}</span>
+      </div>
     {/if}
   </div>
 
   {#snippet footer()}
-    <button class="ghost" onclick={test} disabled={!host.trim() || testing}>
-      {testing ? t("Connecting…") : t("Test connection")}
+    <button class="ghost with-icon" onclick={test} disabled={!host.trim() || testing}>
+      <Icon name="wifi" size={14} />{testing ? t("Connecting…") : t("Test connection")}
     </button>
     <div class="spacer"></div>
     <button class="ghost" onclick={onclose}>{t("Cancel")}</button>
@@ -217,26 +223,29 @@
   .form {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 14px;
+    gap: 10px;
+    padding: 18px 20px;
   }
   label {
     display: grid;
-    grid-template-columns: 130px minmax(0, 1fr);
+    grid-template-columns: 136px minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     font-size: 13px;
   }
   label > select,
   label > input:not([type="checkbox"]) {
     width: 100%;
     min-width: 0;
+    height: 32px;
     box-sizing: border-box;
     text-overflow: ellipsis;
   }
   label.check {
     grid-template-columns: auto 1fr;
-    margin-left: 140px;
+    gap: 8px;
+    margin-left: 148px;
+    cursor: pointer;
   }
   label > span {
     color: var(--muted);
@@ -245,59 +254,114 @@
     color: var(--text);
   }
   .hint {
-    margin: -2px 0 4px 140px;
+    margin: -4px 0 4px 148px;
     font-size: 12px;
     color: var(--muted);
-    line-height: 1.4;
+    line-height: 1.45;
   }
-  .result {
-    margin-top: 6px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    font-size: 12.5px;
-    background: #2a1a1c;
-    color: var(--danger);
-    word-break: break-word;
-  }
-  .result.ok {
-    background: #1e3326;
-    color: #9ad9a4;
+  .callout {
+    margin-top: 4px;
   }
   .spacer {
     flex: 1;
   }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
   .discover {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding-bottom: 10px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--line);
+    gap: 8px;
+    padding: 12px;
+    margin-bottom: 6px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius);
+  }
+  .find {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 14px;
+  }
+  .find-icon {
+    display: grid;
+    color: var(--accent);
+  }
+  .find.busy .find-icon {
+    animation: blink 1s ease-in-out infinite alternate;
+  }
+  @keyframes blink {
+    to {
+      opacity: 0.35;
+    }
   }
   .discover .none {
-    margin-left: 0;
+    margin: 0;
   }
   .found {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
   }
   .found button {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 7px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    align-items: center;
+    padding: 8px 10px;
     text-align: left;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
     cursor: pointer;
+    animation: rise 0.3s var(--ease-out) both;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
   }
   .found button:hover {
-    border-color: var(--accent);
+    border-color: rgba(245, 165, 36, 0.55);
+    background: var(--accent-bg);
   }
-  .found span {
+  .found-icon {
+    grid-row: 1 / 3;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--chip);
+    color: var(--muted);
+  }
+  .found button:hover .found-icon {
+    color: var(--accent);
+  }
+  .found b {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .found-meta {
+    grid-column: 2;
     color: var(--muted);
     font-size: 12px;
+  }
+  .found-go {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    display: grid;
+    color: var(--muted);
+    transition: transform 0.2s var(--ease-out);
+  }
+  .found button:hover .found-go {
+    transform: translateX(2px);
+    color: var(--accent);
   }
 </style>

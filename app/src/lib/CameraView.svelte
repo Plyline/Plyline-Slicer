@@ -4,6 +4,7 @@
      z niedokończonych klatek MJPEG. Gdy kamera nie daje zdjęć – zwykły strumień MJPEG. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import Icon from "./Icon.svelte";
   import { t } from "./i18n.svelte";
   import type { Webcam } from "./api";
 
@@ -104,11 +105,22 @@
     {/key}
   {:else}
     <div class="err">
+      <span class="err-icon"><Icon name="camera" size={22} stroke={1.5} /></span>
       {t("Cannot display the camera image.")}
-      <button class="small" onclick={retry}>{t("Try again")}</button>
+      <button class="small" onclick={retry}><Icon name="refresh" size={13} /> {t("Try again")}</button>
     </div>
   {/if}
-  <button class="zoom" title={big ? t("Shrink (Esc)") : t("Enlarge")} onclick={() => (big = !big)}>{big ? "✕" : "⛶"}</button>
+  {#if mode !== "error"}
+    <span class="live"><span class="rec"></span>{t("Live")}</span>
+  {/if}
+  <button
+    class="zoom"
+    title={big ? t("Shrink (Esc)") : t("Enlarge")}
+    aria-label={big ? t("Shrink (Esc)") : t("Enlarge")}
+    onclick={() => (big = !big)}
+  >
+    <Icon name={big ? "close" : "scale"} size={15} />
+  </button>
 </div>
 <svelte:window onkeydown={(e) => big && e.key === "Escape" && (big = false)} />
 
@@ -119,7 +131,11 @@
     justify-content: center;
     align-items: center;
     width: 100%;
+    min-height: 120px;
     line-height: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0a0b0e;
   }
   canvas,
   img {
@@ -128,14 +144,16 @@
     max-height: 420px;
     width: auto;
     height: auto;
-    border-radius: 6px;
   }
   .big {
     position: fixed;
     inset: 0;
     z-index: 50;
-    background: rgba(0, 0, 0, 0.88);
+    border-radius: 0;
+    background: rgba(5, 6, 8, 0.9);
+    backdrop-filter: blur(6px);
     padding: 24px;
+    animation: fade 0.2s ease both;
   }
   .big canvas,
   .big img {
@@ -143,9 +161,11 @@
     width: auto;
     height: 100%;
     object-fit: contain;
+    border-radius: 16px;
+    animation: pop 0.32s var(--ease-spring) both;
   }
   .frame {
-    position: relative;
+    position: static;
     display: inline-block;
     max-width: 100%;
   }
@@ -154,49 +174,117 @@
     display: flex;
     justify-content: center;
   }
-  .fps {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.55);
-    color: #ddd;
-    font-size: 11px;
-    line-height: 1.4;
-    font-family: var(--mono);
-  }
+  .fps,
+  .live,
   .zoom {
     position: absolute;
-    right: 8px;
-    top: 8px;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.55);
-    color: #eee;
-    cursor: pointer;
+    background: rgba(22, 25, 32, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    backdrop-filter: blur(10px);
     line-height: 1;
+  }
+  .fps {
+    left: 10px;
+    bottom: 10px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    color: #c8ced8;
+    font-size: 11px;
+    font-family: var(--mono);
+  }
+  .live {
+    left: 10px;
+    top: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px 5px 8px;
+    border-radius: 999px;
+    color: #f3f4f6;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .rec {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ef4444;
+    animation: rec 1.8s ease-out infinite;
+  }
+  @keyframes rec {
+    0% {
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6);
+    }
+    100% {
+      box-shadow: 0 0 0 7px rgba(239, 68, 68, 0);
+    }
+  }
+  .zoom {
+    right: 10px;
+    top: 10px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 9px;
+    color: #e8eaed;
+    cursor: pointer;
     opacity: 0;
-    transition: opacity 0.15s;
+    transform: scale(0.9);
+    transition:
+      opacity 0.18s ease,
+      transform 0.2s var(--ease-out),
+      background-color 0.16s ease;
+  }
+  .zoom:hover {
+    background: rgba(40, 44, 54, 0.92);
   }
   .view:hover .zoom,
-  .big .zoom {
+  .big .zoom,
+  .zoom:focus-visible {
     opacity: 1;
+    transform: none;
   }
   .big .zoom {
     right: 32px;
     top: 32px;
   }
+  .big .live,
+  .big .fps {
+    left: 32px;
+  }
+  .big .live {
+    top: 32px;
+  }
+  .big .fps {
+    bottom: 32px;
+  }
   .err {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
-    padding: 40px 0;
+    padding: 40px 16px;
     line-height: 1.4;
     color: var(--muted);
     font-size: 12.5px;
+    text-align: center;
+  }
+  .err-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--muted);
+  }
+  .err .small {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
 </style>

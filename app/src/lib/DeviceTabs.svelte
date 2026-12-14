@@ -2,6 +2,8 @@
 <!-- Dolne zakładki urządzenia: konsola (z odpowiedziami drukarki), pliki na drukarce, historia, makra. -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import Icon from "./Icon.svelte";
+  import type { IconName } from "./Icon.svelte";
   import { i18n, t } from "./i18n.svelte";
   import { api, formatTime } from "./api";
   import type { HistoryJob, LocalLine, PrinterFile, PrinterView } from "./api";
@@ -29,6 +31,7 @@
       ] as [Tab, string, boolean][]
     ).filter((t) => t[2]),
   );
+  const TAB_ICONS: Record<Tab, IconName> = { console: "terminal", files: "folder", history: "history", macros: "zap" };
   let tab = $state<Tab>("console");
   let remote = $state<LocalLine[]>([]);
   let input = $state("");
@@ -174,107 +177,117 @@
     })[s];
 </script>
 
-<section class="card">
+<section class="card rise" style:animation-delay="160ms">
   <nav>
-    {#each tabs as [id, label] (id)}
-      <button class:active={tab === id} onclick={() => (tab = id)}>{label}</button>
-    {/each}
-    <div class="spacer"></div>
-    {#if tab === "files"}<button class="small" onclick={loadFiles}>{t("Refresh")}</button>{/if}
-    {#if tab === "history"}<button class="small" onclick={loadHistory}>{t("Refresh")}</button>{/if}
-    {#if tab === "macros"}<button class="small" onclick={loadMacros}>{t("Refresh")}</button>{/if}
-  </nav>
-  {#if error}<div class="err">{error}</div>{/if}
-
-  {#if tab === "console"}
-    <div class="log" bind:this={logEl}>
-      {#each lines as l, i (i)}
-        <div class:cmd={l.command} class:error={l.error}>{l.command ? "› " : ""}{l.text}</div>
-      {:else}
-        <div class="muted">
-          {caps.console_log ? t("Commands and printer responses will appear here.") : t("Sent commands will appear here.")}
-        </div>
+    <div class="seg" role="tablist">
+      {#each tabs as [id, label] (id)}
+        <button role="tab" aria-selected={tab === id} class:active={tab === id} onclick={() => (tab = id)}>
+          <Icon name={TAB_ICONS[id]} size={14} />
+          {label}
+        </button>
       {/each}
     </div>
-    <form onsubmit={submit}>
-      <input type="text" bind:value={input} placeholder={t("G-code or macro, e.g. M106 S128, BED_MESH_CALIBRATE")} />
-      <button class="small" type="submit" disabled={!input.trim()}>{t("Send")}</button>
-    </form>
-  {:else if tab === "files"}
-    <div class="table">
-      {#if files === null}
-        <div class="muted">{t("Loading…")}</div>
-      {:else if files.length === 0}
-        <div class="muted">{t("No G-code files on the printer.")}</div>
-      {:else}
-        <table>
-          <thead><tr><th></th><th>{t("File")}</th><th>{t("Time")}</th><th>{t("Filament")}</th><th>{t("Added")}</th><th>{t("Size")}</th><th></th></tr></thead>
-          <tbody>
-            {#each files as f (f.path)}
-              <tr>
-                <td class="thumb">
-                  {#if f.thumbnail}
-                    <img
-                      src={f.thumbnail}
-                      alt=""
-                      loading="lazy"
-                      onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")}
-                      onmouseenter={(e) => showPreview(e, f)}
-                      onmouseleave={() => (preview = null)}
-                    />
-                  {:else}
-                    <span class="nothumb">G</span>
-                  {/if}
-                </td>
-                <td class="name" title={f.path}>{f.path}</td>
-                <td>{f.estimated_s != null ? formatTime(f.estimated_s) : "—"}</td>
-                <td>{meters(f.filament_mm)}</td>
-                <td>{date(f.modified)}</td>
-                <td>{size(f.size)}</td>
-                <td class="actions">
-                  <button class="small" onclick={() => startFile(f)} disabled={active}>{t("Print")}</button>
-                  <button class="small danger" onclick={() => deleteFile(f)} aria-label={t("Delete")}>✕</button>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+    <div class="spacer"></div>
+    {#if tab === "files"}<button class="icon" onclick={loadFiles} title={t("Refresh")} aria-label={t("Refresh")}><Icon name="refresh" size={15} /></button>{/if}
+    {#if tab === "history"}<button class="icon" onclick={loadHistory} title={t("Refresh")} aria-label={t("Refresh")}><Icon name="refresh" size={15} /></button>{/if}
+    {#if tab === "macros"}<button class="icon" onclick={loadMacros} title={t("Refresh")} aria-label={t("Refresh")}><Icon name="refresh" size={15} /></button>{/if}
+  </nav>
+  {#if error}<div class="err"><Icon name="warning" size={14} /> {error}</div>{/if}
+
+  {#key tab}
+    <div class="pane">
+      {#if tab === "console"}
+        <div class="log" bind:this={logEl}>
+          {#each lines as l, i (i)}
+            <div class:cmd={l.command} class:error={l.error}>{l.command ? "› " : ""}{l.text}</div>
+          {:else}
+            <div class="muted">
+              {caps.console_log ? t("Commands and printer responses will appear here.") : t("Sent commands will appear here.")}
+            </div>
+          {/each}
+        </div>
+        <form onsubmit={submit}>
+          <span class="prompt"><Icon name="right" size={14} stroke={2.2} /></span>
+          <input type="text" bind:value={input} placeholder={t("G-code or macro, e.g. M106 S128, BED_MESH_CALIBRATE")} />
+          <button class="primary" type="submit" disabled={!input.trim()}><Icon name="send" size={14} stroke={2} /> {t("Send")}</button>
+        </form>
+      {:else if tab === "files"}
+        <div class="table">
+          {#if files === null}
+            <div class="muted">{t("Loading…")}</div>
+          {:else if files.length === 0}
+            <div class="muted">{t("No G-code files on the printer.")}</div>
+          {:else}
+            <table>
+              <thead><tr><th></th><th>{t("File")}</th><th>{t("Time")}</th><th>{t("Filament")}</th><th>{t("Added")}</th><th>{t("Size")}</th><th></th></tr></thead>
+              <tbody>
+                {#each files as f (f.path)}
+                  <tr>
+                    <td class="thumb">
+                      {#if f.thumbnail}
+                        <img
+                          src={f.thumbnail}
+                          alt=""
+                          loading="lazy"
+                          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")}
+                          onmouseenter={(e) => showPreview(e, f)}
+                          onmouseleave={() => (preview = null)}
+                        />
+                      {:else}
+                        <span class="nothumb"><Icon name="file" size={18} stroke={1.5} /></span>
+                      {/if}
+                    </td>
+                    <td class="name" title={f.path}>{f.path}</td>
+                    <td>{f.estimated_s != null ? formatTime(f.estimated_s) : "—"}</td>
+                    <td>{meters(f.filament_mm)}</td>
+                    <td>{date(f.modified)}</td>
+                    <td>{size(f.size)}</td>
+                    <td class="actions">
+                      <button class="small" onclick={() => startFile(f)} disabled={active}><Icon name="play" size={12} stroke={2} /> {t("Print")}</button>
+                      <button class="icon del" onclick={() => deleteFile(f)} title={t("Delete")} aria-label={t("Delete")}><Icon name="trash" size={14} /></button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </div>
+      {:else if tab === "history"}
+        <div class="table">
+          {#if history === null}
+            <div class="muted">{t("Loading…")}</div>
+          {:else if history.length === 0}
+            <div class="muted">{t("History is empty.")}</div>
+          {:else}
+            <table>
+              <thead><tr><th>{t("File")}</th><th>{t("Result")}</th><th>{t("Start")}</th><th>{t("Print time")}</th><th>{t("Filament")}</th></tr></thead>
+              <tbody>
+                {#each history as j, i (i)}
+                  <tr>
+                    <td class="name" title={j.file}>{j.file}</td>
+                    <td><span class="status s-{j.status}">{jobStatus(j.status) ?? j.status}</span></td>
+                    <td>{date(j.start)}</td>
+                    <td>{formatTime(j.duration_s)}</td>
+                    <td>{meters(j.filament_mm)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </div>
+      {:else if tab === "macros"}
+        {#if macros === null}
+          <div class="muted">{t("Loading…")}</div>
+        {:else if macros.length === 0}
+          <div class="muted">{t("No macros.")}</div>
+        {:else}
+          <div class="macros">
+            {#each macros as m (m)}<button class="macro" onclick={() => runMacro(m)} disabled={active}><Icon name="play" size={12} stroke={2} />{m}</button>{/each}
+          </div>
+        {/if}
       {/if}
     </div>
-  {:else if tab === "history"}
-    <div class="table">
-      {#if history === null}
-        <div class="muted">{t("Loading…")}</div>
-      {:else if history.length === 0}
-        <div class="muted">{t("History is empty.")}</div>
-      {:else}
-        <table>
-          <thead><tr><th>{t("File")}</th><th>{t("Result")}</th><th>{t("Start")}</th><th>{t("Print time")}</th><th>{t("Filament")}</th></tr></thead>
-          <tbody>
-            {#each history as j, i (i)}
-              <tr>
-                <td class="name" title={j.file}>{j.file}</td>
-                <td><span class="status s-{j.status}">{jobStatus(j.status) ?? j.status}</span></td>
-                <td>{date(j.start)}</td>
-                <td>{formatTime(j.duration_s)}</td>
-                <td>{meters(j.filament_mm)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-    </div>
-  {:else if tab === "macros"}
-    {#if macros === null}
-      <div class="muted">{t("Loading…")}</div>
-    {:else if macros.length === 0}
-      <div class="muted">{t("No macros.")}</div>
-    {:else}
-      <div class="macros">
-        {#each macros as m (m)}<button class="small" onclick={() => runMacro(m)} disabled={active}>{m}</button>{/each}
-      </div>
-    {/if}
-  {/if}
+  {/key}
 </section>
 {#if preview}
   <img class="preview" src={preview.url} alt={t("Preview")} style:left="{preview.x}px" style:top="{preview.y}px" />
@@ -282,39 +295,95 @@
 
 <style>
   .card {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 0 14px 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius);
+    padding: 12px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
   }
   nav {
     display: flex;
     align-items: center;
+    gap: 8px;
+  }
+  .seg {
+    display: inline-flex;
+    flex-wrap: wrap;
     gap: 2px;
-    border-bottom: 1px solid var(--line);
-    margin: 0 -14px;
-    padding: 0 10px;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
   }
-  nav > button:not(.small) {
-    background: none;
+  .seg button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
     border: none;
-    border-bottom: 2px solid transparent;
-    padding: 9px 12px 7px;
-    cursor: pointer;
+    border-radius: 8px;
+    background: none;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color 0.22s var(--ease-out),
+      color 0.16s ease,
+      box-shadow 0.22s ease;
   }
-  nav > button.active {
+  .seg button:hover {
     color: var(--text);
-    border-bottom-color: var(--accent);
+  }
+  .seg button.active {
+    background: var(--chip);
+    color: var(--text);
+    box-shadow:
+      inset 0 0 0 1px #2c313b,
+      0 2px 8px -3px rgba(0, 0, 0, 0.6);
+  }
+  .seg button.active :global(svg) {
+    color: var(--accent);
   }
   .spacer {
     flex: 1;
   }
+  button.icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      transform 0.12s ease;
+  }
+  button.icon:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  button.icon.del:hover {
+    background: #2a1a1c;
+    color: var(--danger);
+  }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    animation: rise 0.3s var(--ease-out) both;
+  }
   .err {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--danger);
     font-size: 12.5px;
   }
@@ -326,11 +395,13 @@
   .log {
     height: 220px;
     overflow-y: auto;
-    padding: 6px 8px;
-    background: var(--bg);
-    border-radius: 6px;
+    padding: 10px 12px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
     font-family: var(--mono);
     font-size: 12px;
+    line-height: 1.55;
     white-space: pre-wrap;
     word-break: break-word;
   }
@@ -341,12 +412,29 @@
     color: var(--danger);
   }
   form {
+    position: relative;
     display: flex;
-    gap: 6px;
+    gap: 8px;
+  }
+  .prompt {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    color: var(--accent);
+    pointer-events: none;
   }
   form input {
     flex: 1;
+    padding-left: 28px;
     font-family: var(--mono);
+  }
+  form button,
+  .actions .small {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .table {
     max-height: 320px;
@@ -359,17 +447,27 @@
   }
   th {
     text-align: left;
-    font-weight: 500;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
     color: var(--muted);
-    padding: 4px 8px;
+    padding: 4px 8px 8px;
     position: sticky;
     top: 0;
-    background: var(--panel);
+    background: var(--card);
+    z-index: 1;
   }
   td {
-    padding: 5px 8px;
-    border-top: 1px solid var(--line);
+    padding: 6px 8px;
+    border-top: 1px solid var(--card-line);
     white-space: nowrap;
+  }
+  tbody tr {
+    transition: background-color 0.14s ease;
+  }
+  tbody tr:hover {
+    background: var(--hover);
   }
   td.name {
     max-width: 340px;
@@ -378,16 +476,20 @@
     font-family: var(--mono);
   }
   td.thumb {
-    width: 52px;
-    padding: 3px 8px 3px 0;
+    width: 56px;
+    padding: 4px 8px 4px 4px;
   }
   td.thumb img {
     display: block;
     width: 44px;
     height: 44px;
     object-fit: contain;
-    border-radius: 4px;
-    background: var(--bg);
+    border-radius: 8px;
+    background: var(--field);
+    transition: transform 0.2s var(--ease-out);
+  }
+  td.thumb img:hover {
+    transform: scale(1.06);
   }
   .preview {
     position: fixed;
@@ -395,34 +497,36 @@
     height: 240px;
     object-fit: contain;
     z-index: 40;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    background: var(--panel);
+    border: 1px solid #262b34;
+    border-radius: 14px;
+    box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+    background: rgba(22, 25, 32, 0.92);
+    backdrop-filter: blur(10px);
     pointer-events: none;
+    animation: pop 0.22s var(--ease-spring) both;
   }
   .nothumb {
     display: grid;
     place-items: center;
     width: 44px;
     height: 44px;
-    border-radius: 4px;
-    background: var(--bg);
+    border-radius: 8px;
+    background: var(--field);
     color: var(--muted);
-    font-family: var(--mono);
-    font-size: 11px;
   }
   td.actions {
     text-align: right;
     display: flex;
     gap: 4px;
+    align-items: center;
     justify-content: flex-end;
   }
   .status {
-    padding: 1px 8px;
-    border-radius: 8px;
+    padding: 2px 9px;
+    border-radius: 999px;
     background: var(--chip);
     font-size: 11.5px;
+    font-weight: 500;
   }
   .s-completed {
     background: #1e3326;
@@ -436,9 +540,42 @@
     background: #2a1a1c;
     color: var(--danger);
   }
+  .s-in_progress {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
   .macros {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     gap: 6px;
+  }
+  .macro {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--card-line);
+    background: var(--field);
+    font-family: var(--mono);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      transform 0.16s var(--ease-out);
+  }
+  .macro :global(svg) {
+    flex: none;
+    color: var(--accent);
+  }
+  .macro:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: #3a3120;
+    transform: translateY(-1px);
   }
 </style>

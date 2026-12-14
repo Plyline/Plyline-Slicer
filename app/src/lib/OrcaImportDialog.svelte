@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import PresetDialog from "./PresetDialog.svelte";
+  import Icon from "./Icon.svelte";
   import { api } from "./api";
   import { t, tn } from "./i18n.svelte";
   import type { ImportApp, OrcaImported, OrcaScan } from "./api";
@@ -114,18 +115,21 @@
     {#if result}
       {@const r = result.report}
       <div class="summary">
-        <h3>{t("Imported")}</h3>
-        <p>
-          {t("printers:")} <b>{r.printers}</b> · {t("filaments:")} <b>{r.filaments}</b> · {t("processes:")} <b>{r.processes}</b>
+        <div class="done-head">
+          <span class="done-icon"><Icon name="check" size={20} stroke={2.4} /></span>
+          <h3>{t("Imported")}</h3>
+        </div>
+        <p class="stats">
+          <span>{t("printers:")} <b>{r.printers}</b></span><span>{t("filaments:")} <b>{r.filaments}</b></span><span>{t("processes:")} <b>{r.processes}</b></span>
         </p>
         <p class="sub">
           {t("The presets are in the lists in the “Imported” group and inherit missing settings from the generic presets.")}
           {t("Settings without an equivalent in this slicer: {n}.", { n: Object.keys(r.unmapped).length })}
         </p>
-        {#each r.errors as e, i (i)}<div class="err">{e}</div>{/each}
+        {#each r.errors as e, i (i)}<div class="callout err"><Icon name="warning" size={15} /><span>{e}</span></div>{/each}
         {#if r.warnings.length}
-          <button class="small" onclick={() => (showWarnings = !showWarnings)}>
-            {showWarnings ? t("Hide notes ({n})", { n: r.warnings.length }) : t("Show notes ({n})", { n: r.warnings.length })}
+          <button class="small with-icon toggle" class:open={showWarnings} onclick={() => (showWarnings = !showWarnings)}>
+            <Icon name="chevron" size={14} />{showWarnings ? t("Hide notes ({n})", { n: r.warnings.length }) : t("Show notes ({n})", { n: r.warnings.length })}
           </button>
           {#if showWarnings}
             <ul class="warnings">{#each r.warnings as w, i (i)}<li>{w}</li>{/each}</ul>
@@ -144,32 +148,32 @@
             {:else}
               {t("No OrcaSlicer or PrusaSlicer profiles found – choose a folder or file.")}
             {/if}
-            <span title={[...scan.system_dirs, scan.user_dir ?? "", scan.prusa_data ?? ""].filter(Boolean).join("\n")}>ⓘ</span>
+            <span class="info" title={[...scan.system_dirs, scan.user_dir ?? "", scan.prusa_data ?? ""].filter(Boolean).join("\n")}><Icon name="info" size={14} /></span>
           </span>
         {/if}
         <button
-          class="small"
+          class="small with-icon"
           onclick={pickFiles}
           title={t(".json, .orca_printer, .orca_filament files from Orca or .ini from PrusaSlicer (preset, config bundle)")}
-        >{t("From file…")}</button>
-        <button class="small" onclick={pickDir}>{t("Choose folder…")}</button>
+        ><Icon name="file" size={14} />{t("From file…")}</button>
+        <button class="small with-icon" onclick={pickDir}><Icon name="folder" size={14} />{t("Choose folder…")}</button>
         {#if dir}<button class="small" onclick={() => { dir = null; load(); }}>{t("Default")}</button>{/if}
       </div>
       {#if scan?.errors.length}
-        <div class="err">{t("Could not read: {list}", { list: scan.errors.join("; ") })}</div>
+        <div class="callout err"><Icon name="warning" size={15} /><span>{t("Could not read: {list}", { list: scan.errors.join("; ") })}</span></div>
       {/if}
       {#if files.length}
-        <div class="sub">{t("Files: {list}", { list: files.map((f) => f.split(/[\\/]/).pop()).join(", ") })}
+        <div class="sub files"><Icon name="file" size={13} />{t("Files: {list}", { list: files.map((f) => f.split(/[\\/]/).pop()).join(", ") })}
           <button class="link" onclick={() => { files = []; load(); }}>{t("remove")}</button>
         </div>
       {/if}
       {#if scan?.user_presets.length}
         <details class="own" open>
-          <summary>{t("Your filaments and processes ({n}/{total})", { n: own.length, total: scan.user_presets.length })}</summary>
+          <summary><span class="chev"><Icon name="chevron" size={14} /></span>{t("Your filaments and processes ({n}/{total})", { n: own.length, total: scan.user_presets.length })}</summary>
           <div class="own-list">
             {#each scan.user_presets as u (u.kind + u.name)}
               {@const key = `${u.kind}|${u.name}`}
-              <label class="row">
+              <label class="row" class:on={own.includes(key)}>
                 <input type="checkbox" checked={own.includes(key)} onchange={() => toggleOwn(key)} />
                 <span class="name">{u.name}</span>
                 <span class="meta">{kindLabel(u.kind)} · {APP_LABEL[u.app]} · {u.source}{u.inherits ? " · " + t("based on “{name}”", { name: u.inherits }) : ""}</span>
@@ -179,12 +183,16 @@
         </details>
       {/if}
       <div class="sub">{t("Printers (matching vendor filaments and processes come with them):")}</div>
-      <input class="search" type="search" placeholder={t("Search printers (e.g. K1 Max 0.4)")} bind:value={query} />
+      <div class="search">
+        <Icon name="search" size={15} />
+        <input type="search" placeholder={t("Search printers (e.g. K1 Max 0.4)")} bind:value={query} />
+      </div>
       <div class="list">
         {#each filtered.slice(0, LIMIT) as p (p.name)}
-          <label class="row" class:user={p.user}>
+          <label class="row" class:user={p.user} class:on={picked.includes(p.name)}>
             <input type="checkbox" checked={picked.includes(p.name)} onchange={() => toggle(p.name)} />
             <span class="name">{p.name}</span>
+            {#if p.user}<span class="star" title={t("Your preset")}><Icon name="star" size={12} /></span>{/if}
             <span class="meta">{p.user ? t("Your preset") + " · " : ""}{APP_LABEL[p.app]} · {p.vendor} · {p.nozzle} mm</span>
           </label>
         {/each}
@@ -202,7 +210,7 @@
         </span>
       </label>
     {/if}
-    {#if error}<div class="err">{error}</div>{/if}
+    {#if error}<div class="callout err"><Icon name="warning" size={15} /><span>{error}</span></div>{/if}
   </div>
   {#snippet footer()}
     {#if result}
@@ -215,8 +223,8 @@
           : t("Select printers or your own presets.")}
       </span>
       <button class="small" onclick={onclose}>{t("Cancel")}</button>
-      <button class="primary small" onclick={run} disabled={!(picked.length || own.length) || importing}>
-        {importing ? t("Importing…") : t("Import")}
+      <button class="primary small with-icon" onclick={run} disabled={!(picked.length || own.length) || importing}>
+        <Icon name="import" size={14} />{importing ? t("Importing…") : t("Import")}
       </button>
     {/if}
   {/snippet}
@@ -228,88 +236,235 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 12px 14px;
+    gap: 10px;
+    padding: 16px 20px;
   }
   .source {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
   }
   .source .sub {
     flex: 1;
   }
+  .info {
+    display: inline-grid;
+    vertical-align: -2px;
+    margin-left: 4px;
+    color: var(--muted);
+    cursor: help;
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .files {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
   .search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    color: var(--muted);
+  }
+  .search :global(svg) {
+    position: absolute;
+    left: 10px;
+    pointer-events: none;
+  }
+  .search input {
     width: 100%;
+    height: 34px;
+    padding-left: 32px;
   }
   .list {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    padding: 4px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
+    gap: 10px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: 8px;
     cursor: pointer;
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .row + .row {
+    margin-top: 1px;
   }
   .row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--hover);
+  }
+  .row.on {
+    background: var(--accent-bg);
+    border-color: rgba(245, 165, 36, 0.28);
   }
   .row.user .name {
     font-weight: 600;
   }
   .name {
     flex: 1;
+    min-width: 0;
+  }
+  .star {
+    display: grid;
+    color: var(--accent);
   }
   .meta,
   .sub {
     color: var(--muted);
     font-size: 12px;
   }
+  .meta {
+    text-align: right;
+  }
   .more {
-    padding: 6px 8px;
+    padding: 8px 10px;
+  }
+  .own {
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
+    padding: 8px 10px;
   }
   .own summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     cursor: pointer;
+    list-style: none;
+    font-size: 11px;
     font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .own summary::-webkit-details-marker {
+    display: none;
+  }
+  .chev {
+    display: grid;
+    transform: rotate(-90deg);
+    transition: transform 0.2s var(--ease-out);
+  }
+  .own[open] .chev {
+    transform: none;
   }
   .own-list {
     max-height: 26vh;
     overflow: auto;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    margin-top: 4px;
+    margin-top: 6px;
   }
   .link {
     background: none;
     border: none;
-    color: var(--accent, #6aa9ff);
+    color: var(--accent);
     cursor: pointer;
     padding: 0 4px;
+    text-decoration: underline;
+    text-decoration-color: rgba(245, 165, 36, 0.4);
+    text-underline-offset: 2px;
+  }
+  .link:hover {
+    color: var(--accent-hi);
   }
   .opt {
     display: flex;
     align-items: center;
-    gap: 6px;
-  }
-  .err {
-    color: #ff8a8a;
-    font-size: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+    cursor: pointer;
   }
   .grow {
     flex: 1;
   }
+  .summary {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    animation: rise 0.4s var(--ease-out) both;
+  }
+  .done-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .done-icon {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    color: var(--ok);
+    background: rgba(74, 222, 128, 0.14);
+    animation: pop 0.45s var(--ease-spring) both;
+  }
   .summary h3 {
-    margin: 0 0 6px;
+    margin: 0;
+    font-family: var(--display);
+    font-size: 18px;
+    font-weight: 600;
+  }
+  .summary p {
+    margin: 0;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .stats span {
+    padding: 6px 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
+    color: var(--muted);
+  }
+  .stats b {
+    color: var(--text);
+    font-family: var(--display);
+    font-size: 15px;
+    margin-left: 2px;
+  }
+  .sub {
+    line-height: 1.45;
+  }
+  .toggle :global(svg) {
+    transform: rotate(-90deg);
+    transition: transform 0.2s var(--ease-out);
+  }
+  .toggle.open :global(svg) {
+    transform: none;
   }
   .warnings {
+    align-self: stretch;
     max-height: 50vh;
     overflow: auto;
+    margin: 0;
+    padding: 10px 12px 10px 28px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
     font-size: 12px;
+    line-height: 1.5;
     color: var(--muted);
   }
 </style>

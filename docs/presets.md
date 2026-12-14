@@ -110,7 +110,7 @@ The lists group presets into **Custom** (your own), **Imported** and **System**.
 
 ## Importing from OrcaSlicer and PrusaSlicer
 
-The **⇩** button on the *Printer* card opens the import dialog. It finds installed copies of
+The import (arrow) button on the *Printer* card opens the import dialog. It finds installed copies of
 OrcaSlicer and PrusaSlicer automatically: their vendor profiles (well over a thousand printers each)
 and your own presets.
 

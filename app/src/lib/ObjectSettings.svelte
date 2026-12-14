@@ -6,6 +6,7 @@
   import type { PlateObject } from "./scene";
   import { placement } from "./scene";
   import { CATEGORY } from "./help";
+  import Icon from "./Icon.svelte";
 
   interface Props {
     object: PlateObject;
@@ -90,8 +91,8 @@
           <input class="num" value={fmt(v)} onchange={(e) => set(setIn(ch, key, parse(d, e.currentTarget.value)))} />
         {/if}
         <span class="unit">{d.unit ?? ""}</span>
-        <button class="mini" title={t("Description (F1)")} onclick={() => onhelp(key)}>?</button>
-        <button class="mini" title={t("Remove – use the plate setting")} onclick={() => set(without(ch, key))}>×</button>
+        <button class="mini" title={t("Description (F1)")} aria-label={t("Description (F1)")} onclick={() => onhelp(key)}><Icon name="help" size={13} /></button>
+        <button class="mini del" title={t("Remove – use the plate setting")} aria-label={t("Remove – use the plate setting")} onclick={() => set(without(ch, key))}><Icon name="close" size={12} stroke={2} /></button>
       </div>
     {/if}
   {/each}
@@ -116,13 +117,13 @@
 {/snippet}
 
 <div class="panel">
-  <button class="head" onclick={() => (open = !open)}>
-    <span>{open ? "▾" : "▸"} {t("Object modifiers")}</span>
+  <button class="head" onclick={() => (open = !open)} aria-expanded={open}>
+    <span class="head-title"><span class="chev" class:open><Icon name="chevron" size={14} stroke={2} /></span>{t("Object modifiers")}</span>
     {#if Object.keys(changes).length || ranges.length}
       <span class="badge">{Object.keys(changes).length + ranges.length}</span>
     {/if}
   </button>
-  {#if open}
+  <div class="collapse" class:open inert={!open}>
     <div class="body">
       <div class="sec">{t("Object settings")} <span class="muted">{t("(instead of plate settings)")}</span></div>
       {@render rows(changes, (c) => onchange({ changes: c }), false)}
@@ -139,9 +140,9 @@
             <span>{t("to")}</span>
             <input class="num" value={fmt(r.to_z)} onchange={(e) => updateRange(i, { to_z: Number(e.currentTarget.value.replace(",", ".")) || 0 })} />
             <span class="unit">mm</span>
-            <button class="mini" title={t("Remove range")} onclick={() => onchange({ ranges: ranges.filter((_, k) => k !== i) })}>×</button>
+            <button class="mini del" title={t("Remove range")} aria-label={t("Remove range")} onclick={() => onchange({ ranges: ranges.filter((_, k) => k !== i) })}><Icon name="trash" size={12} /></button>
           </div>
-          {#if r.to_z <= r.from_z}<div class="warn">{t("“to” must be greater than “from”")}</div>{/if}
+          {#if r.to_z <= r.from_z}<div class="warn"><Icon name="warning" size={13} />{t("“to” must be greater than “from”")}</div>{/if}
           {@render rows(r.changes, (c) => updateRange(i, { changes: c }), true)}
         </div>
       {/each}
@@ -149,7 +150,7 @@
         <div class="muted hint">{t("E.g. denser infill or thinner layers in only part of the model. A layer height set in a range applies to the whole plate at that height.")}</div>
       {/if}
     </div>
-  {/if}
+  </div>
 </div>
 
 <style>
@@ -160,36 +161,87 @@
     width: 360px;
     max-height: calc(100% - 90px);
     overflow-y: auto;
-    padding: 8px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    padding: 6px 12px;
+    background: rgba(22, 25, 32, 0.86);
+    border: 1px solid #262b34;
+    border-radius: 12px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
     font-size: 12.5px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    animation: rise 0.35s var(--ease-out) both;
+    animation-delay: 0.05s;
   }
   .head {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    width: 100%;
+    width: calc(100% + 12px);
+    margin: 0 -6px;
     background: none;
     border: none;
+    border-radius: 8px;
     color: inherit;
+    font-family: var(--display);
     font-weight: 600;
     cursor: pointer;
-    padding: 2px 0;
-    font-size: 12.5px;
+    padding: 5px 6px;
+    font-size: 13px;
+    transition: background-color 0.15s ease;
+  }
+  .head:hover {
+    background: #20242d;
+  }
+  .head-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .chev {
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    transform: rotate(-90deg);
+    transition: transform 0.3s var(--ease-spring);
+  }
+  .chev.open {
+    transform: none;
   }
   .badge {
+    min-width: 20px;
     background: var(--accent);
-    color: #1b1b1b;
-    border-radius: 9px;
-    padding: 0 7px;
+    color: var(--accent-ink);
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-family: var(--mono);
     font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    animation: pop 0.3s var(--ease-spring) both;
+  }
+  .collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.3s var(--ease-out),
+      opacity 0.2s ease;
+  }
+  .collapse.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .body {
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 6px;
   }
   .sec {
-    margin: 10px 0 4px;
+    margin: 12px 0 5px;
+    font-size: 11px;
     font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -198,15 +250,43 @@
     color: var(--muted);
     font-weight: 400;
   }
+  .sec .muted {
+    letter-spacing: 0;
+    text-transform: none;
+    font-size: 11.5px;
+    opacity: 0.8;
+  }
   .hint {
     font-size: 11.5px;
+    line-height: 1.45;
+    padding: 8px 10px;
+    border: 1px dashed #2a2f39;
+    border-radius: 9px;
   }
   .row {
+    position: relative;
     display: grid;
-    grid-template-columns: 1fr 96px 34px 20px 20px;
+    grid-template-columns: 1fr 96px 34px 22px 22px;
     gap: 4px;
     align-items: center;
-    margin: 3px 0;
+    margin: 2px -6px;
+    padding: 3px 6px 3px 9px;
+    border-radius: 8px;
+    transition: background-color 0.15s ease;
+    animation: rise 0.3s var(--ease-out) both;
+  }
+  .row::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .row:hover {
+    background: #1c2028;
   }
   .lbl {
     white-space: nowrap;
@@ -215,58 +295,98 @@
   }
   .unit {
     color: var(--muted);
+    font-family: var(--mono);
     font-size: 11px;
   }
   .num {
     width: 100%;
     min-width: 0;
+    padding: 4px 7px;
+    border-radius: 7px;
     text-align: right;
     font-family: var(--mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   select {
     min-width: 0;
     font-size: 12px;
+    border-radius: 7px;
   }
   .add {
     width: 100%;
-    margin-top: 3px;
+    margin-top: 4px;
     color: var(--muted);
+    border-style: dashed;
+    background: transparent;
+    cursor: pointer;
+  }
+  .add:hover {
+    color: var(--text);
   }
   .mini {
-    width: 20px;
-    height: 20px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
     padding: 0;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--chip);
+    border-radius: 6px;
+    border: none;
+    background: none;
     cursor: pointer;
-    font-size: 11px;
-    color: inherit;
+    color: var(--muted);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .mini:hover {
+    background: #262b35;
+    color: var(--text);
+  }
+  .mini.del:hover {
+    color: var(--danger);
   }
   .link {
     margin-left: auto;
-    background: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-bg);
     border: none;
     color: var(--accent);
     cursor: pointer;
-    font-size: 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .link:hover {
+    background: #3a301c;
+    color: var(--accent-hi);
   }
   .range {
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 6px 8px;
+    border: 1px solid #262b34;
+    background: rgba(255, 255, 255, 0.025);
+    border-radius: 10px;
+    padding: 7px 9px;
     margin: 6px 0;
+    animation: rise 0.3s var(--ease-out) both;
   }
   .range-head {
     display: grid;
-    grid-template-columns: auto 64px auto 64px 1fr 20px;
+    grid-template-columns: auto 64px auto 64px 1fr 22px;
     gap: 6px;
     align-items: center;
+    color: var(--muted);
   }
   .warn {
-    color: #e5605a;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--danger);
     font-size: 11.5px;
-    margin-top: 2px;
+    margin-top: 4px;
   }
 </style>

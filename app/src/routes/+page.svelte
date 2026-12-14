@@ -870,7 +870,7 @@
         </label>
         <button class="small" onclick={applyCalibration} disabled={!calibValue}>{t("Apply")}</button>
         {/if}
-        <button class="link" onclick={() => (calib = null)} title={t("Close the calibration bar")} aria-label={t("Close")}>✕</button>
+        <button class="link" onclick={() => (calib = null)} title={t("Close the calibration bar")} aria-label={t("Close")}><Icon name="close" size={14} /></button>
       </div>
       {#if calibHelp}<div class="calib-help">{calib.instructions}</div>{/if}
     </div>

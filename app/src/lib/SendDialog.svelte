@@ -2,6 +2,7 @@
 <!-- Wysyłanie pociętego G-code do drukarki w sieci (z opcjonalnym startem druku). -->
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
+  import Icon from "./Icon.svelte";
   import { api, PRINTER_KINDS } from "./api";
   import { listen } from "@tauri-apps/api/event";
   import type { PrinterView } from "./api";
@@ -94,12 +95,20 @@
 <PresetDialog title={t("Send to printer")} size="small" {onclose}>
   <div class="form">
     {#if printers.length === 0}
-      <p>{t("No printer has been added yet.")}</p>
-      <button class="primary" onclick={onadd}>{t("Add printer…")}</button>
+      <div class="empty">
+        <span class="empty-icon"><Icon name="printer" size={22} /></span>
+        <p>{t("No printer has been added yet.")}</p>
+        <button class="primary" onclick={onadd}>{t("Add printer…")}</button>
+      </div>
     {:else}
-      <div class="modes">
-        <button class:active={mode === "now"} onclick={() => (mode = "now")}>{t("Send now")}</button>
-        <button class:active={mode === "queue"} onclick={() => (mode = "queue")}>{t("To queue")}</button>
+      <div class="modes" class:right={mode === "queue"} role="tablist">
+        <span class="thumb" aria-hidden="true"></span>
+        <button role="tab" aria-selected={mode === "now"} class:active={mode === "now"} onclick={() => (mode = "now")}>
+          <Icon name="send" size={15} />{t("Send now")}
+        </button>
+        <button role="tab" aria-selected={mode === "queue"} class:active={mode === "queue"} onclick={() => (mode = "queue")}>
+          <Icon name="queue" size={15} />{t("To queue")}
+        </button>
       </div>
       {#if mode === "queue"}
         <label>
@@ -121,7 +130,7 @@
           {t("The queue sends a job when the printer is idle and you confirm the plate is empty (dashboard in the “Device” tab). Automatic sending is enabled on the dashboard.")}
         </p>
         {#if queueTarget === "" && compatible.length === 0}
-          <div class="warn">{t("No printer has the preset “{preset}” assigned – assign it in the printer settings or choose a specific printer.", { preset: presetNames[slicedPreset] ?? slicedPreset })}</div>
+          <div class="callout warn"><Icon name="warning" size={15} /><span>{t("No printer has the preset “{preset}” assigned – assign it in the printer settings or choose a specific printer.", { preset: presetNames[slicedPreset] ?? slicedPreset })}</span></div>
         {/if}
       {:else}
       <label>
@@ -139,15 +148,16 @@
         <span>{t("Start printing after sending")}</span>
       </label>
       {#if mismatch && printer?.preset}
-        <div class="warn">
-          {t("The G-code was sliced with preset “{sliced}”, but this printer is assigned to “{assigned}”. Check that this is really the right printer.", { sliced: presetNames[slicedPreset] ?? slicedPreset, assigned: presetNames[printer.preset] ?? printer.preset })}
+        <div class="callout warn">
+          <Icon name="warning" size={15} />
+          <span>{t("The G-code was sliced with preset “{sliced}”, but this printer is assigned to “{assigned}”. Check that this is really the right printer.", { sliced: presetNames[slicedPreset] ?? slicedPreset, assigned: presetNames[printer.preset] ?? printer.preset })}</span>
         </div>
       {/if}
       {/if}
       {#if sending && mode === "now"}
         {@const pct = progress && progress.total ? (progress.sent / progress.total) * 100 : 0}
         <div class="progress">
-          <div class="bar"><i style:width={`${pct}%`} class:wait={!progress}></i></div>
+          <div class="progress-bar"><i style:width={`${pct}%`} class:wait={!progress}></i></div>
           <div class="ptext">
             {#if !progress}
               {t("Connecting to printer…")}
@@ -161,7 +171,7 @@
           </div>
         </div>
       {/if}
-      {#if error}<div class="err">{error}</div>{/if}
+      {#if error}<div class="callout err"><Icon name="warning" size={15} /><span>{error}</span></div>{/if}
     {/if}
   </div>
   {#snippet footer()}
@@ -183,15 +193,37 @@
   .form {
     display: flex;
     flex-direction: column;
+    gap: 12px;
+    padding: 18px 20px;
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 10px;
-    padding: 14px;
+    padding: 18px 0 8px;
+    text-align: center;
+  }
+  .empty p {
+    margin: 0;
+    color: var(--muted);
+  }
+  .empty-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    color: var(--muted);
   }
   label {
     display: grid;
     /* minmax(0, …): długa nazwa presetu w liście nie rozpycha okna. */
-    grid-template-columns: 110px minmax(0, 1fr);
+    grid-template-columns: 120px minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     font-size: 13px;
   }
   label > span {
@@ -201,68 +233,85 @@
   label > input:not([type="checkbox"]) {
     width: 100%;
     min-width: 0;
+    height: 32px;
     box-sizing: border-box;
     text-overflow: ellipsis;
   }
   label.check {
     grid-template-columns: auto 1fr;
-    margin-left: 120px;
+    gap: 8px;
+    margin-left: 132px;
+    cursor: pointer;
   }
   label.check > span {
     color: var(--text);
   }
-  .warn,
-  .err {
-    padding: 8px 10px;
-    border-radius: 6px;
-    font-size: 12.5px;
-    line-height: 1.4;
-  }
-  .warn {
-    background: #33301c;
-    color: var(--warn);
-  }
-  .err {
-    background: #2a1a1c;
-    color: var(--danger);
-    word-break: break-word;
-  }
   .spacer {
     flex: 1;
   }
+  /* Przełącznik segmentowy z przesuwanym wskaźnikiem. */
   .modes {
-    display: flex;
-    gap: 4px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px;
+    margin-bottom: 2px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
+    border-radius: 11px;
+  }
+  .thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 3px);
+    border-radius: 8px;
+    background: var(--chip);
+    border: 1px solid #2e3440;
+    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.6);
+    transition: transform 0.32s var(--ease-spring);
+  }
+  .modes.right .thumb {
+    transform: translateX(100%);
   }
   .modes button {
-    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 7px 10px;
     background: none;
-    border: 1px solid var(--line);
+    border: none;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.18s ease;
+  }
+  .modes button:hover {
+    color: var(--text);
   }
   .modes button.active {
-    border-color: var(--accent, #6aa9ff);
-    background: rgba(106, 169, 255, 0.1);
+    color: var(--accent);
   }
   .progress {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 7px;
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
+    animation: rise 0.3s var(--ease-out) both;
   }
-  .bar {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--line);
-    overflow: hidden;
-  }
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--accent, #6aa9ff);
-    transition: width 0.15s linear;
-  }
-  .bar i.wait {
+  .progress :global(.progress-bar > i.wait) {
     width: 30% !important;
-    animation: slide 1.1s ease-in-out infinite alternate;
+    animation:
+      shimmer 1.3s linear infinite,
+      slide 1.1s ease-in-out infinite alternate;
   }
   @keyframes slide {
     from {
@@ -278,8 +327,9 @@
     font-variant-numeric: tabular-nums;
   }
   .hint {
-    margin: 0;
+    margin: 0 0 0 132px;
     color: var(--muted);
     font-size: 12px;
+    line-height: 1.45;
   }
 </style>

@@ -388,6 +388,7 @@
   "Line width of the outer wall. A narrower one gives a more accurate surface.": "Szerokość linii zewnętrznego obwodu. Węższa daje dokładniejszą powierzchnię.",
   "Line width of the top surface.": "Szerokość linii górnej powierzchni.",
   "lines every 0.1 mm – smooth": "linie co 0,1 mm – gładko",
+  "Live": "Na żywo",
   "Loading…": "Wczytywanie…",
   "Log in with username and password (instead of API key)": "Logowanie użytkownikiem i hasłem (zamiast klucza API)",
   "Looking for OrcaSlicer and PrusaSlicer profiles…": "Szukam profili OrcaSlicera i PrusaSlicera…",
@@ -1125,5 +1126,9 @@
   "sequential printing (object by object)": "druk obiekt po obiekcie",
   "base preset": "bazowy",
   "{n} preset, errors: {errors}, warnings: {warnings}|{n} presets, errors: {errors}, warnings: {warnings}": "{n} preset, błędy: {errors}, ostrzeżenia: {warnings}|{n} presety, błędy: {errors}, ostrzeżenia: {warnings}|{n} presetów, błędy: {errors}, ostrzeżenia: {warnings}|{n} presetu, błędy: {errors}, ostrzeżenia: {warnings}",
-  "saved {n} preset to {dir}|saved {n} presets to {dir}": "zapisano {n} preset w {dir}|zapisano {n} presety w {dir}|zapisano {n} presetów w {dir}|zapisano {n} presetu w {dir}"
+  "saved {n} preset to {dir}|saved {n} presets to {dir}": "zapisano {n} preset w {dir}|zapisano {n} presety w {dir}|zapisano {n} presetów w {dir}|zapisano {n} presetu w {dir}",
+  "Color mode": "Tryb kolorowania",
+  "Untitled project": "Projekt bez nazwy",
+  "Plate sliced in {secs} s": "Płyta pocięta w {secs} s",
+  "{n} layer|{n} layers": "{n} warstwa|{n} warstwy|{n} warstw|{n} warstwy"
 }

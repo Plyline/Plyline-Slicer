@@ -10,14 +10,23 @@ Plyline Slicer has three tabs at the top of the window:
 | **Preview** | Inspect the sliced toolpaths layer by layer, see print time and filament usage. See [Preview](preview.md). |
 | **Device** | Printers on your network or USB: status, camera, control, files, dashboard and job queue. See [Printers](printers.md) and [Print farm](farm.md). |
 
-The header also holds **Open… / Save** (3MF projects), **Add model…**, **Calibration…**,
-**Slice plate**, **Export G-code…**, **Send to printer…**, **Help** and the language selector.
+The header shows the project name (an amber dot marks unsaved changes) and holds icon buttons for
+**Add model**, **Open / Save** (3MF projects), **Calibration**, the language selector and **Help**,
+followed by the amber **Slice plate** button, **Export G-code** and **Send** (to a printer). Hover
+over an icon to see its name and shortcut.
+
+The window has three columns: the **setup panel** on the left (printer, filaments, objects), the
+**3D view** in the middle with a floating vertical toolbar, and the **process panel** on the right
+(process preset, setting tabs and the settings list). The interface animates its transitions
+(tabs, panels, dialogs, the slicing progress); with *reduce motion* enabled in the operating system,
+animations are switched off.
 
 ## Basic workflow
 
-1. **Choose presets** in the left panel: the *Printer* card, the *Filament* card and the *Process*
-   (see [Presets](presets.md)). The ✎ button on a card edits that preset in a dialog; the ⇩ button on
-   the *Printer* card imports printers from OrcaSlicer or PrusaSlicer.
+1. **Choose presets**: the *Printer* and *Filament* cards in the left panel and the *Process* card
+   in the right panel (see [Presets](presets.md)). The pencil button on a card edits that preset in
+   a dialog; the import (arrow) button on the *Printer* card imports printers from OrcaSlicer or
+   PrusaSlicer.
 2. **Add models** – *Add model…* (Ctrl+O) or drag STL, OBJ or 3MF files onto the window. A 3MF with
    several objects (including Bambu Studio / OrcaSlicer projects whose parts live in separate
    `.model` files) is loaded as several objects.
@@ -26,15 +35,16 @@ The header also holds **Open… / Save** (3MF projects), **Add model…**, **Cal
    on the bed; objects outside the printable area are reported before slicing.
 4. **Adjust the process** – the process settings are grouped in tabs: *Quality*, *Strength*,
    *Speed*, *Support*, *Filaments* and *Others*.
-5. **Slice plate** (Ctrl+R) – slicing runs in the background; afterwards the app switches to the
-   preview and shows the print time and weight.
+5. **Slice plate** (Ctrl+R) – slicing runs in the background (the button shimmers meanwhile);
+   afterwards the app switches to the preview and a short notice shows the slicing time, print
+   time, weight and layer count.
 6. **Export G-code…** saves the file; **Send to printer…** uploads it to a connected printer
    (optionally starting the print) or adds it to the [job queue](farm.md).
 
 ## Settings panel
 
 Each setting shows where its value comes from – *default*, *printer*, *filament*,
-*filament ⟶ override*, *process* or *unsaved* (changed by you) – and a ↺ button that restores the
+*filament ⟶ override*, *process* or *unsaved* (changed by you) – and a reset button (circular arrow) that restores the
 value from the preset. Values starting with `=` are formulas (marked ƒ), e.g. `=nozzle_diameter * 1.125`;
 typing a plain number replaces the formula.
 

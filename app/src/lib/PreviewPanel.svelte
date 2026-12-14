@@ -7,6 +7,7 @@
   import { ROLE_INFO, formatTime } from "./api";
   import type { ColorMode, PathMeta } from "./preview";
   import { COLOR_MODES, GRADIENT } from "./preview";
+  import Icon from "./Icon.svelte";
 
   interface Props {
     sliced: SliceSummary;
@@ -69,10 +70,13 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="legend">
-  <select bind:value={colorMode}>
-    {#each COLOR_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
-  </select>
+<div class="legend glass">
+  <div class="mode">
+    <Icon name="layers" size={15} />
+    <select bind:value={colorMode} aria-label={t("Color mode")}>
+      {#each COLOR_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+    </select>
+  </div>
 
   {#if colorMode === "filament"}
     <table>
@@ -80,9 +84,9 @@
       <tbody>
         {#each filamentNames as name, i (i)}
           {@const s = sliced.stats.extruders[i]}
-          <tr>
+          <tr style:--i={i}>
             <td></td>
-            <td><i style:background={filamentColors[i]}></i>{i + 1}. {name}</td>
+            <td><i class="chip" style:background={filamentColors[i]}></i>{i + 1}. {name}</td>
             <td>{s ? (s.filament_mm / 1000).toFixed(2) : i === 0 && !sliced.stats.extruders.length ? (sliced.stats.filament_mm / 1000).toFixed(2) : "—"}</td>
             <td>{s ? s.filament_g.toFixed(1) : i === 0 && !sliced.stats.extruders.length ? sliced.stats.filament_g.toFixed(1) : "—"}</td>
           </tr>
@@ -94,19 +98,25 @@
     <table>
       <thead><tr><th></th><th>{t("Line type")}</th><th>{t("Time")}</th><th>%</th><th>{t("Filament")}</th></tr></thead>
       <tbody>
-        {#each Object.entries(ROLE_INFO) as [r, info] (r)}
+        {#each Object.entries(ROLE_INFO) as [r, info], idx (r)}
           {@const s = statFor.get(r as Role)}
-          <tr class:off={!roles[r as Role]}>
+          <tr class:off={!roles[r as Role]} style:--i={idx}>
             <td><input type="checkbox" bind:checked={roles[r as Role]} /></td>
-            <td><i style:background={info.color}></i>{info.label}</td>
+            <td class="name">
+              <i class="chip" style:background={info.color}></i>{info.label}
+              {#if s}<span class="pbar" style:--c={info.color} style:--w={`${Math.min(100, (s.time_s / total) * 100)}%`}></span>{/if}
+            </td>
             <td>{s ? formatTime(s.time_s) : "—"}</td>
             <td>{s ? ((s.time_s / total) * 100).toFixed(1) : "—"}</td>
             <td>{s ? `${(s.filament_mm * gramsPerMm).toFixed(1)} g` : "—"}</td>
           </tr>
         {/each}
-        <tr>
+        <tr class:off={!showTravel} style:--i={Object.keys(ROLE_INFO).length}>
           <td><input type="checkbox" bind:checked={showTravel} /></td>
-          <td><i style:background="#59c2ff"></i>{t("Travel, retractions")}</td>
+          <td class="name">
+            <i class="chip" style:background="#59c2ff"></i>{t("Travel, retractions")}
+            <span class="pbar" style:--c="#59c2ff" style:--w={`${Math.min(100, (sliced.stats.travel_s / total) * 100)}%`}></span>
+          </td>
           <td>{formatTime(sliced.stats.travel_s)}</td>
           <td>{((sliced.stats.travel_s / total) * 100).toFixed(1)}</td>
           <td></td>
@@ -118,7 +128,7 @@
       <div class="bar" style:background={`linear-gradient(to top, ${GRADIENT.join(", ")})`}></div>
       <div class="ticks">
         {#each [1, 0.75, 0.5, 0.25, 0] as f (f)}
-          <span>{fmtValue(range[0] + (range[1] - range[0]) * f)} {unit}</span>
+          <span><b>{fmtValue(range[0] + (range[1] - range[0]) * f)}</b> {unit}</span>
         {/each}
       </div>
     </div>
@@ -126,8 +136,8 @@
   {/if}
 
   <div class="summary">
-    <div><span>{t("Print time")}</span><b>{formatTime(sliced.stats.time_s)}</b></div>
-    <div><span>{t("Filament")}</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
+    <div class="wide"><span>{t("Print time")}</span><b class="big">{formatTime(sliced.stats.time_s)}</b></div>
+    <div class="wide"><span>{t("Filament")}</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
     {#if sliced.stats.tool_changes > 0}<div><span>{t("Filament changes")}</span><b>{sliced.stats.tool_changes}</b></div>{/if}
     {#if sliced.stats.cost > 0}<div><span>{t("Cost")}</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
     <div><span>{t("Layers")}</span><b>{n}</b></div>
@@ -136,23 +146,23 @@
 </div>
 
 <div class="vslider">
-  <div class="vlabel top">
+  <div class="vlabel glass top">
     <b>{sliced.layers[layerHi]?.z.toFixed(2)}</b>
     <span>{layerHi + 1}</span>
   </div>
-  <div class="vtrack">
+  <div class="vtrack glass">
     <input class="v" type="range" min="0" max={n - 1} step="1" bind:value={layerHi}
       oninput={() => { if (layerHi < layerLo) layerLo = layerHi; }} />
     <input class="v lo" type="range" min="0" max={n - 1} step="1" bind:value={layerLo}
       oninput={() => { if (layerLo > layerHi) layerHi = layerLo; }} />
   </div>
-  <div class="vlabel">
+  <div class="vlabel glass">
     <b>{sliced.layers[layerLo]?.z.toFixed(2)}</b>
     <span>{layerLo + 1}</span>
   </div>
 </div>
 
-<div class="hslider">
+<div class="hslider glass">
   <input type="range" min="0" max={pathsInTop} step="1"
     value={move < 0 ? pathsInTop : move}
     oninput={(e) => { const v = Number(e.currentTarget.value); move = v >= pathsInTop ? -1 : v; }} />
@@ -160,19 +170,27 @@
 </div>
 
 {#if nozzle}
-  <div class="nozzle">
+  <div class="nozzle glass">
     <span class="lbl">{t("Nozzle")}</span>
     <span>X <b>{nozzle.x.toFixed(2)}</b></span>
     <span>Y <b>{nozzle.y.toFixed(2)}</b></span>
     <span>Z <b>{nozzle.z.toFixed(2)}</b></span>
     <span class="sep"></span>
-    <span><i style:background={ROLE_INFO[nozzle.role].color}></i>{ROLE_INFO[nozzle.role].label}</span>
-    <span>{nozzle.speed.toFixed(0)} mm/s</span>
-    <span>{nozzle.width.toFixed(2)} mm</span>
+    <span><i class="chip" style:background={ROLE_INFO[nozzle.role].color}></i>{ROLE_INFO[nozzle.role].label}</span>
+    <span><b>{nozzle.speed.toFixed(0)}</b> mm/s</span>
+    <span><b>{nozzle.width.toFixed(2)}</b> mm</span>
   </div>
 {/if}
 
 <style>
+  .glass {
+    background: rgba(22, 25, 32, 0.86);
+    border: 1px solid #262b34;
+    border-radius: 12px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
+    animation: rise 0.35s var(--ease-out) both;
+  }
   .legend {
     position: absolute;
     right: 64px;
@@ -181,16 +199,26 @@
     max-height: calc(100% - 90px);
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 10px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    padding: 10px 12px 12px;
     font-size: 12px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
   }
-  .legend > select {
-    width: 100%;
+  .mode {
+    position: relative;
+    display: flex;
+    align-items: center;
     margin-bottom: 8px;
+    color: var(--muted);
+  }
+  .mode :global(svg) {
+    position: absolute;
+    left: 10px;
+    pointer-events: none;
+  }
+  .mode select {
+    width: 100%;
+    padding-left: 32px;
+    font-weight: 500;
+    cursor: pointer;
   }
   table {
     width: 100%;
@@ -198,13 +226,33 @@
   }
   th {
     text-align: left;
-    font-weight: 500;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--muted);
-    padding: 2px 4px;
+    padding: 2px 4px 5px;
+  }
+  th:nth-child(n + 3) {
+    text-align: right;
+  }
+  tbody tr {
+    animation: rise 0.35s var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 25ms + 60ms);
   }
   td {
-    padding: 2px 3px;
+    padding: 3px 3px;
     white-space: nowrap;
+    transition: opacity 0.2s ease;
+  }
+  tbody tr td:first-child {
+    border-radius: 7px 0 0 7px;
+  }
+  tbody tr td:last-child {
+    border-radius: 0 7px 7px 0;
+  }
+  tbody tr:hover td {
+    background: rgba(255, 255, 255, 0.035);
   }
   td:first-child {
     width: 18px;
@@ -213,54 +261,138 @@
     text-align: right;
     font-family: var(--mono);
     font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  td.name {
+    position: relative;
+  }
+  .pbar {
+    position: absolute;
+    left: 19px;
+    right: 6px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.05);
+    overflow: hidden;
+  }
+  .pbar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: var(--w);
+    border-radius: inherit;
+    background: var(--c);
+    opacity: 0.75;
+    transform-origin: left;
+    animation: grow 0.7s var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 35ms + 120ms);
+    transition: width 0.45s var(--ease-out);
+  }
+  @keyframes grow {
+    from {
+      transform: scaleX(0);
+    }
   }
   tr.off td:nth-child(n + 2) {
-    opacity: 0.45;
+    opacity: 0.4;
   }
-  i {
+  i.chip {
     display: inline-block;
     width: 10px;
     height: 10px;
-    border-radius: 2px;
-    margin-right: 6px;
+    border-radius: 3px;
+    margin-right: 7px;
     vertical-align: -1px;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+      0 0 0 1px rgba(0, 0, 0, 0.35);
   }
   .gradient {
     display: flex;
-    gap: 10px;
+    gap: 12px;
     height: 150px;
-    margin: 4px 0 8px;
+    margin: 6px 0 10px;
   }
   .bar {
-    width: 14px;
-    border-radius: 3px;
+    width: 12px;
+    border-radius: 6px;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+      0 4px 14px -4px rgba(0, 0, 0, 0.6);
+    animation: grow-y 0.6s var(--ease-out) both;
+    transform-origin: bottom;
+  }
+  @keyframes grow-y {
+    from {
+      transform: scaleY(0);
+    }
   }
   .ticks {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .ticks b {
     font-family: var(--mono);
+    font-weight: 500;
     font-size: 11.5px;
+    color: var(--text);
   }
   .check {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
+    margin-top: 6px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+  .check:hover {
+    color: var(--text);
   }
   .summary {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
   }
   .summary div {
     display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 9px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid #242932;
+    border-radius: 9px;
+    min-width: 0;
+  }
+  .summary .wide {
+    grid-column: 1 / -1;
+    flex-direction: row;
     justify-content: space-between;
+    align-items: baseline;
   }
   .summary span {
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
     color: var(--muted);
+  }
+  .summary b {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .summary b.big {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--accent);
   }
   .vslider {
     position: absolute;
@@ -278,86 +410,106 @@
     flex-direction: column;
     align-items: center;
     font-size: 11px;
-    padding: 3px 4px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    padding: 4px 4px;
+    border-radius: 9px;
     min-width: 44px;
+    animation-delay: 0.05s;
+  }
+  .vlabel b {
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 11px;
+    color: var(--accent);
+  }
+  .vlabel:not(.top) b {
+    color: var(--select);
   }
   .vlabel span {
+    font-family: var(--mono);
+    font-size: 10.5px;
     color: var(--muted);
   }
   .vtrack {
     position: relative;
     flex: 1;
-    width: 24px;
+    width: 30px;
+    border-radius: 999px;
+    animation-delay: 0.08s;
   }
   input.v {
     position: absolute;
-    inset: 0;
+    inset: 6px 3px;
     width: 24px;
-    height: 100%;
+    height: calc(100% - 12px);
     margin: 0;
     writing-mode: vertical-lr;
     direction: rtl;
     background: transparent;
     pointer-events: none;
     accent-color: var(--accent);
+    cursor: pointer;
   }
   input.v::-webkit-slider-thumb {
     pointer-events: auto;
   }
   input.v.lo {
-    accent-color: #7da8d8;
+    accent-color: var(--select);
   }
   .nozzle {
     position: absolute;
     left: 50%;
-    bottom: 56px;
-    transform: translateX(-50%);
+    bottom: 60px;
+    translate: -50% 0;
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 5px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    padding: 6px 14px;
+    border-radius: 10px;
     font-size: 12px;
     white-space: nowrap;
+    color: var(--muted);
+    animation-duration: 0.25s;
   }
   .nozzle b {
     font-family: var(--mono);
     font-weight: 500;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
   }
   .nozzle .lbl {
-    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
   .nozzle .sep {
     width: 1px;
     height: 14px;
-    background: var(--line);
+    background: #2c313b;
   }
   .hslider {
     position: absolute;
     left: 50%;
     bottom: 12px;
-    transform: translateX(-50%);
+    translate: -50% 0;
     width: min(720px, calc(100% - 420px));
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 6px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    gap: 12px;
+    padding: 7px 14px;
     font-size: 12px;
+    animation-delay: 0.1s;
   }
   .hslider input {
     flex: 1;
     accent-color: var(--accent);
+    cursor: pointer;
   }
   .hslider span {
     white-space: nowrap;
     color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
   }
 </style>

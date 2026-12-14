@@ -5,6 +5,7 @@
   import type { PlateObject } from "./scene";
   import { placement } from "./scene";
   import type { ObjectChange } from "./Viewport.svelte";
+  import Icon from "./Icon.svelte";
 
   interface Props {
     object: PlateObject;
@@ -60,7 +61,10 @@
 </script>
 
 <div class="panel">
-  <div class="title" title={object.name}>{object.name}</div>
+  <div class="title" title={object.name}>
+    <span class="ico"><Icon name="cube" size={14} /></span>
+    <span class="name">{object.name}</span>
+  </div>
   <div class="grid">
     <span></span>
     {#each AX as a (a)}<span class="ax">{a}</span>{/each}
@@ -95,13 +99,13 @@
     <span class="unit">mm</span>
   </div>
   <div class="foot">
-    <label><input type="checkbox" bind:checked={uniform} /> {t("scale uniformly")}</label>
+    <label class="switch"><input type="checkbox" role="switch" bind:checked={uniform} /><span class="track"></span> {t("scale uniformly")}</label>
     <span class="muted">{t("on the bed: {size} mm", { size: world.map((v) => fmt(v, 1)).join(" × ") })}</span>
   </div>
   <div class="buttons">
-    <button onclick={oncenter}>{t("Center")}</button>
-    <button onclick={() => onchange({ rot: [0, 0, 0] })}>{t("Reset rotation")}</button>
-    <button onclick={() => onchange({ scale: [1, 1, 1] })}>{t("Scale 100%")}</button>
+    <button onclick={oncenter}><Icon name="home" size={14} />{t("Center")}</button>
+    <button onclick={() => onchange({ rot: [0, 0, 0] })}><Icon name="rotate" size={14} />{t("Reset rotation")}</button>
+    <button onclick={() => onchange({ scale: [1, 1, 1] })}><Icon name="scale" size={14} />{t("Scale 100%")}</button>
   </div>
 </div>
 
@@ -110,80 +114,192 @@
     position: absolute;
     left: 12px;
     bottom: 12px;
-    width: 330px;
-    padding: 10px 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    width: 340px;
+    padding: 12px;
+    background: rgba(22, 25, 32, 0.86);
+    border: 1px solid #262b34;
+    border-radius: 12px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
     font-size: 12.5px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    animation: rise 0.35s var(--ease-out) both;
   }
   .title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-family: var(--display);
     font-weight: 600;
-    margin-bottom: 8px;
+    font-size: 13.5px;
+    min-width: 0;
+  }
+  .ico {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--select-bg);
+    color: var(--select);
+  }
+  .name {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .grid {
     display: grid;
-    grid-template-columns: 62px 1fr 1fr 1fr 24px;
-    gap: 4px 6px;
+    grid-template-columns: 66px 1fr 1fr 1fr 24px;
+    gap: 5px 6px;
     align-items: center;
   }
   .ax {
+    justify-self: center;
+    min-width: 20px;
+    padding: 1px 6px;
+    border-radius: 999px;
     text-align: center;
-    font-size: 11px;
+    font-family: var(--mono);
+    font-size: 10.5px;
     font-weight: 700;
   }
   .ax:nth-child(2) {
-    color: #e5605a;
+    color: #ef7a74;
+    background: rgba(229, 96, 90, 0.14);
   }
   .ax:nth-child(3) {
-    color: #6ccf6c;
+    color: #7bd87b;
+    background: rgba(108, 207, 108, 0.13);
   }
   .ax:nth-child(4) {
-    color: #5a9be5;
+    color: #74abec;
+    background: rgba(90, 155, 229, 0.15);
+  }
+  .lbl {
+    font-size: 12px;
   }
   .lbl,
   .unit,
   .muted {
     color: var(--muted);
   }
-  input {
+  .unit {
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .grid input {
     width: 100%;
     min-width: 0;
+    padding: 4px 7px;
+    border-radius: 7px;
     text-align: right;
     font-family: var(--mono);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .grid input:disabled {
+    opacity: 0.45;
   }
   .foot {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-top: 8px;
+    margin-top: 10px;
     gap: 8px;
+    font-size: 12px;
   }
-  .foot label {
+  .foot .muted {
+    font-family: var(--mono);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .switch {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .switch input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+  }
+  .track {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 16px;
+    border-radius: 999px;
+    background: #2a2f39;
+    transition: background-color 0.2s ease;
+  }
+  .track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #c9ced6;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition:
+      transform 0.3s var(--ease-spring),
+      background-color 0.2s ease;
+  }
+  .switch input:checked + .track {
+    background: var(--accent);
+  }
+  .switch input:checked + .track::after {
+    transform: translateX(12px);
+    background: var(--accent-ink);
+  }
+  .switch input:focus-visible + .track {
+    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.22);
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    margin-top: 8px;
+    margin-top: 10px;
   }
   .buttons button {
-    flex: 1;
-    padding: 4px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--chip);
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    padding: 5px 6px;
+    border-radius: 8px;
+    border: 1px solid #2a2f39;
+    background: rgba(255, 255, 255, 0.035);
+    color: #c3c9d2;
     cursor: pointer;
     font-size: 12px;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      transform 0.12s ease;
+  }
+  .buttons button :global(svg) {
+    flex: none;
+    color: var(--muted);
+    transition: color 0.15s ease;
   }
   .buttons button:hover {
-    background: var(--hover);
+    background: #20242d;
+    border-color: #343a46;
+    color: var(--text);
+  }
+  .buttons button:hover :global(svg) {
+    color: var(--accent);
   }
 </style>
