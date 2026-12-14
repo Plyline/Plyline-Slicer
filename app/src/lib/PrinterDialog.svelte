@@ -221,10 +221,17 @@
   }
   label {
     display: grid;
-    grid-template-columns: 130px 1fr;
+    grid-template-columns: 130px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     font-size: 13px;
+  }
+  label > select,
+  label > input:not([type="checkbox"]) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    text-overflow: ellipsis;
   }
   label.check {
     grid-template-columns: auto 1fr;

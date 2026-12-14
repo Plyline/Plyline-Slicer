@@ -156,13 +156,21 @@
   }
   label {
     display: grid;
-    grid-template-columns: 110px 1fr;
+    /* minmax(0, …): długa nazwa presetu w liście nie rozpycha okna. */
+    grid-template-columns: 110px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     font-size: 13px;
   }
   label > span {
     color: var(--muted);
+  }
+  label > select,
+  label > input:not([type="checkbox"]) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    text-overflow: ellipsis;
   }
   label.check {
     grid-template-columns: auto 1fr;
