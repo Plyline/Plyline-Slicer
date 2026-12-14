@@ -630,6 +630,15 @@ struct Languages {
     errors: Vec<String>,
 }
 
+/// Słownik języka dla komunikatów backendu (silnik, drukarki); `None` – angielski.
+#[tauri::command]
+fn set_language(dict: Option<std::collections::HashMap<String, serde_json::Value>>) {
+    let map = dict.map(|d| {
+        d.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect()
+    });
+    i18n::set_dictionary(map);
+}
+
 #[tauri::command]
 fn list_languages(state: State<AppState>) -> Languages {
     let mut dirs = vec![state.lang_dir.clone()];
@@ -703,6 +712,7 @@ pub fn run() {
             orca_import::orca_import,
             create_calibration,
             list_languages,
+            set_language,
             remove_objects,
             slice_model,
             save_gcode,

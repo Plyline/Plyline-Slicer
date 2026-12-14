@@ -2,7 +2,7 @@
 // Synchronizacja plików języków z kodem interfejsu.
 //  node scripts/lang-sync.mjs          – uzupełnia lang/en.json i lang/example.json, raportuje braki
 //  node scripts/lang-sync.mjs --check  – tylko sprawdza (kod wyjścia 1 przy brakach)
-// Klucze: pierwszy argument wywołań t("…") w app/src (tekst angielski).
+// Klucze: pierwszy argument wywołań t("…") w app/src oraz tr!("…") w Ruście (tekst angielski).
 // example.json zawiera dodatkowo etykiety ustawień ze schematu (dla innych języków niż en/pl).
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -28,6 +28,27 @@ const re = /(?<![\w.$])tn?\((?:[^,()"']*,\s*)?\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[
 for (const f of walk(src)) {
   const text = readFileSync(f, "utf8");
   for (const m of text.matchAll(re)) keys.add(unescape(m[1] ?? m[2]));
+}
+// Komunikaty backendu: tr!("…") / trn!(n, "…") w Ruście (bez modułów testów).
+function walkRs(dir, out = []) {
+  for (const n of readdirSync(dir)) {
+    const p = join(dir, n);
+    if (n === "target" || n === "node_modules") continue;
+    if (statSync(p).isDirectory()) walkRs(p, out);
+    else if (n.endsWith(".rs")) out.push(p);
+  }
+  return out;
+}
+const reRs = /(?<![\w.$])trn?!\(\s*(?:[^,()"]*,\s*)?"((?:[^"\\]|\\[\s\S])*)"/g;
+const unescapeRs = (s) => JSON.parse(`"${s.replace(/\\\r?\n\s*/g, "").replace(/\r?\n/g, "\\n").replace(/\\'/g, "'")}"`);
+for (const dir of [join(root, "crates"), join(root, "app", "src-tauri", "src")]) {
+  for (const f of walkRs(dir)) {
+    if (f.includes(join("crates", "i18n"))) continue;
+    let text = readFileSync(f, "utf8");
+    const test = text.indexOf("#[cfg(test)]");
+    if (test >= 0) text = text.slice(0, test);
+    for (const m of text.matchAll(reRs)) keys.add(unescapeRs(m[1]));
+  }
 }
 keys.delete("en");
 keys.delete("name");

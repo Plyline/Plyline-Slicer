@@ -4,6 +4,7 @@
 // w folderze `lang` danych aplikacji albo obok programu (wczytywane przy starcie).
 // Nagłówek pliku: "en": "<kod języka>", "name": "<nazwa języka>"; wzór – `lang/example.json`.
 
+import { invoke } from "@tauri-apps/api/core";
 import en from "../../../lang/en.json";
 import pl from "../../../lang/pl.json";
 
@@ -67,6 +68,9 @@ function apply() {
   const known = i18n.languages.some((l) => l.code === i18n.choice);
   i18n.code = i18n.choice !== AUTO && known ? i18n.choice : systemLanguage(i18n.languages);
   if (typeof document !== "undefined") document.documentElement.lang = i18n.code;
+  // Komunikaty backendu (błędy cięcia, ostrzeżenia, drukarki) w tym samym języku.
+  const dict = i18n.code === "en" ? null : current().dict;
+  invoke("set_language", { dict }).catch(() => {});
 }
 
 /** Nazwa języka systemu (do pozycji „Automatycznie” na liście). */
@@ -146,3 +150,6 @@ export function tn(n: number, key: string, params?: Record<string, string | numb
   const i = cats.indexOf(cat);
   return forms[Math.min(i < 0 ? forms.length - 1 : i, forms.length - 1)];
 }
+
+// Język startowy (także słownik dla backendu).
+apply();
