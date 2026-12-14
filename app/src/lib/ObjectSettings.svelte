@@ -158,7 +158,7 @@
     position: absolute;
     right: 12px;
     bottom: 12px;
-    width: 360px;
+    width: min(360px, calc(50% - 20px));
     max-height: calc(100% - 90px);
     overflow-y: auto;
     padding: 6px 12px;

@@ -2000,10 +2000,11 @@
     color: #a3abb8;
     font-size: 12px;
   }
+  /* Prawy górny róg: na dole po prawej jest panel modyfikatorów obiektu. */
   .slice-info {
     position: absolute;
     right: 14px;
-    bottom: 14px;
+    top: 14px;
     display: flex;
     align-items: center;
     gap: 10px;

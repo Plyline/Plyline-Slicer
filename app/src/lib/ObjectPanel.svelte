@@ -112,9 +112,10 @@
 <style>
   .panel {
     position: absolute;
-    left: 12px;
+    /* Obok pionowego paska narzędzi; dwa panele nie zachodzą na siebie w wąskim oknie. */
+    left: 66px;
     bottom: 12px;
-    width: 340px;
+    width: min(340px, calc(50% - 82px));
     padding: 12px;
     background: rgba(22, 25, 32, 0.86);
     border: 1px solid #262b34;
