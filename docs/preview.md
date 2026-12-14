@@ -15,9 +15,9 @@ the **travel moves** checkbox (light blue lines).
 
 Under the legend, **Show** adds markers for the visible layer range:
 
-- **seams** (white dots) – where every outer wall loop starts, i.e. the seam position chosen by
+- **seams** (white dots, drawn slightly in front of the bead so they are not hidden by it) – where every outer wall loop starts, i.e. the seam position chosen by
   `seam_position`, seam painting or the scarf joint seam;
-- **retractions** (pink dots) – every place the G-code retracts the filament before a travel.
+- **retractions** (bright pink dots) – every place the G-code retracts the filament before a travel.
 
 ## Layer and toolpath sliders
 

@@ -275,10 +275,10 @@
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
   }
   .dot.seam {
-    background: #f4f1ea;
+    background: #ffffff;
   }
   .dot.retract {
-    background: #e0559b;
+    background: #ff3d9a;
   }
   .legend.collapsed {
     width: 300px;

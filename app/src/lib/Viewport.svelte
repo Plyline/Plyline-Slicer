@@ -84,14 +84,23 @@
     cv.width = cv.height = 64;
     const g = cv.getContext("2d")!;
     g.beginPath();
-    g.arc(32, 32, 26, 0, Math.PI * 2);
+    g.arc(32, 32, 25, 0, Math.PI * 2);
     g.fillStyle = color;
     g.fill();
-    g.lineWidth = 6;
+    g.lineWidth = 8;
     g.strokeStyle = "#111318";
     g.stroke();
     const tex = new THREE.CanvasTexture(cv);
-    return new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: tex, transparent: true, alphaTest: 0.3, depthTest: true });
+    const m = new THREE.PointsMaterial({ size: 12, sizeAttenuation: false, map: tex, transparent: true, alphaTest: 0.3 });
+    // Znacznik leży na osi linii, więc sama ścieżka go zasłaniała: przesuwamy go o 1.5 mm w stronę
+    // kamery (w przestrzeni widoku) – wystaje z linii, ale nadal chowa się za dalszą częścią modelu.
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\n mvPosition.xyz += normalize(-mvPosition.xyz) * 1.5;\n gl_Position = projectionMatrix * mvPosition;",
+      );
+    };
+    return m;
   }
   let nozzle: THREE.Group | undefined;
 
@@ -411,8 +420,8 @@
         previewMesh.frustumCulled = false;
         travelLines = new THREE.LineSegments(preview.travel, new THREE.LineBasicMaterial({ color: "#59c2ff", transparent: true, opacity: 0.6 }));
         travelLines.frustumCulled = false;
-        seamDots = new THREE.Points(preview.seams.points, dotMaterial("#f4f1ea"));
-        retractDots = new THREE.Points(preview.retracts.points, dotMaterial("#e0559b"));
+        seamDots = new THREE.Points(preview.seams.points, dotMaterial("#ffffff"));
+        retractDots = new THREE.Points(preview.retracts.points, dotMaterial("#ff3d9a"));
         for (const d of [seamDots, retractDots]) {
           d.frustumCulled = false;
           d.renderOrder = 2;
