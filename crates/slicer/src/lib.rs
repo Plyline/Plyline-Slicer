@@ -940,10 +940,6 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         if seam.current.is_some() {
             seam.previous = seam.current.take();
         }
-        // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu.
-        if li > 0 && li < spiral_from {
-            paths = overhang::post_process_walls(paths, &slices[li - 1], li, spec.height, &p);
-        }
         // Temperatura, PA i retrakcja z zakresu / obiektu (pierwsza różna od ustawień płyty).
         let mut ov = LayerOverrides::default();
         for gi in 0..groups.len() {
@@ -968,6 +964,11 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             overrides: ov,
         });
     }
+    // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu (warstwy niezależne).
+    layers.par_iter_mut().filter(|l| l.index > 0 && l.index < spiral_from).for_each(|l| {
+        let paths = std::mem::take(&mut l.paths);
+        l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &p);
+    });
     timer.lap(Stage::Ordering);
     Ok(SliceResult { layers, warnings, timings: timer.stages })
 }
