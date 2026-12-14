@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-![Normal and tree supports under a mushroom-shaped model](images/supports.png)
+![Normal and tree supports under a mushroom-shaped model, building up layer by layer](images/supports.gif)
 
 Enable **Generate support** (`enable_support`) on the process *Support* tab and choose the
 **Support type** (`support_type`):

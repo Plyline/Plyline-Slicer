@@ -162,4 +162,16 @@ python docs/tools/make_images.py --cli target/release/plyline-cli
 
 The script (Python 3 + Pillow) generates test models (`docs/tools/models.py`), slices them with the
 CLI and renders the G-code (`docs/tools/render_gcode.py`) and meshes (`docs/tools/render_mesh.py`).
+The animated GIFs (layer-by-layer build-up: `hero`, `feature-types`, `infill-patterns`,
+`brick-layers`, `supports`, `adaptive-layers`, `calibration-tests`) are made by a second script
+with the same models and renderers:
+
+```sh
+python docs/tools/make_gifs.py --cli target/release/plyline-cli
+python docs/tools/make_gifs.py --cli target/release/plyline-cli --only infill-patterns supports
+```
+
+Each GIF has one shared 256-colour palette, loops forever and holds its last frame; keep them
+under ~2–3 MB (fewer frames or a smaller panel size if a new one grows larger). The still PNGs
+stay in `docs/images/` as well.
 UI screenshots, when added, go to `docs/images/ui-*.png`.

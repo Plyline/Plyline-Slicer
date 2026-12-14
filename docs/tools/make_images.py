@@ -158,40 +158,49 @@ def thin_walls(job):
     save(pad(rg.stack([a, b, roles_legend([[off[n], on[n]]], 1300, cols=5), c, bar], gap=8)), "thin-walls.png")
 
 
+def brick_section(layers, upto=15):
+    """Vertical cross-section through the wall of wall.stl, layers 2..upto+1 (outside on the left)."""
+    bx = rg.bounds(layers, {"External perimeter"})
+    cx = (bx[0] + bx[2]) / 2
+    sec = rg.section(layers[1:upto + 1], "x", cx)
+    y0 = bx[1] - 0.3
+    u0, u1, z0, z1 = y0, y0 + 4.4, layers[1].z - layers[1].h - 0.1, layers[15].z + 0.1
+    W, H, ss = 620, 520, 3
+    k = min(W / (u1 - u0), H / (z1 - z0)) * ss
+    im = Image.new("RGB", (W * ss, H * ss), rg.BG)
+    d = ImageDraw.Draw(im)
+    for u, z, h, w, role in sec:
+        if u < u0 or u > u1:
+            continue
+        x_a, x_b = (u - w / 2 - u0) * k, (u + w / 2 - u0) * k
+        y_a, y_b = (z1 - z) * k, (z1 - z + h) * k
+        c = rg.hex_rgb(rg.ROLE_COLOURS.get(role, "#888888"))
+        d.rounded_rectangle([x_a + 1.5 * ss, y_a + 1.5 * ss, x_b - 1.5 * ss, y_b - 1.5 * ss],
+                            radius=(y_b - y_a) / 2.2, fill=c)
+    return im.resize((W, H), Image.LANCZOS)
+
+
+BRICK = (("brick_off", ["brick_layers=false"], "Regular walls", "3 walls on every layer"),
+         ("brick_on", ["brick_layers=true"], "Brick layers", "3 walls alternate with 2 wider ones"))
+
+
+def brick_legend(width=1000):
+    return rg.legend([("Outer wall", rg.hex_rgb(rg.ROLE_COLOURS["External perimeter"])),
+                      ("Inner wall", rg.hex_rgb(rg.ROLE_COLOURS["Perimeter"])),
+                      ("Sparse infill", rg.hex_rgb(rg.ROLE_COLOURS["Internal infill"])),
+                      ("Solid infill", rg.hex_rgb(rg.ROLE_COLOURS["Solid infill"]))], width, cols=4)
+
+
 def brick(job):
     imgs = []
-    for name, sets, title in (("brick_off", ["brick_layers=false"], "Regular walls"),
-                              ("brick_on", ["brick_layers=true"], "Brick layers")):
+    for name, sets, title, sub in BRICK:
         layers = job.slice(name, "wall", "wall_loops=3", *sets)
-        bx = rg.bounds(layers, {"External perimeter"})
-        cx = (bx[0] + bx[2]) / 2
-        sec = rg.section(layers[1:16], "x", cx)
-        y0 = bx[1] - 0.3
-        u0, u1, z0, z1 = y0, y0 + 4.4, layers[1].z - layers[1].h - 0.1, layers[15].z + 0.1
-        W, H, ss = 620, 520, 3
-        k = min(W / (u1 - u0), H / (z1 - z0)) * ss
-        im = Image.new("RGB", (W * ss, H * ss), rg.BG)
-        d = ImageDraw.Draw(im)
-        for u, z, h, w, role in sec:
-            if u < u0 or u > u1:
-                continue
-            x_a, x_b = (u - w / 2 - u0) * k, (u + w / 2 - u0) * k
-            y_a, y_b = (z1 - z) * k, (z1 - z + h) * k
-            c = rg.hex_rgb(rg.ROLE_COLOURS.get(role, "#888888"))
-            d.rounded_rectangle([x_a + 1.5 * ss, y_a + 1.5 * ss, x_b - 1.5 * ss, y_b - 1.5 * ss],
-                                radius=(y_b - y_a) / 2.2, fill=c)
-        im = im.resize((W, H), Image.LANCZOS)
-        sub = "3 walls on every layer" if name == "brick_off" else "3 walls alternate with 2 wider ones"
-        imgs.append(panel(im, title, sub))
+        imgs.append(panel(brick_section(layers), title, sub))
     row = rg.stack(imgs, "h", gap=40)
     note = Image.new("RGB", (row.width, 36), rg.BG)
     ImageDraw.Draw(note).text((row.width / 2, 18), "Vertical cross-section through a wall (outside on the left), "
                               "layers 2–16", fill=rg.DIM, font=rg.font(19), anchor="mm")
-    leg = rg.legend([("Outer wall", rg.hex_rgb(rg.ROLE_COLOURS["External perimeter"])),
-                     ("Inner wall", rg.hex_rgb(rg.ROLE_COLOURS["Perimeter"])),
-                     ("Sparse infill", rg.hex_rgb(rg.ROLE_COLOURS["Internal infill"])),
-                     ("Solid infill", rg.hex_rgb(rg.ROLE_COLOURS["Solid infill"]))], 1000, cols=4)
-    save(pad(rg.stack([row, note, leg], gap=4)), "brick-layers.png")
+    save(pad(rg.stack([row, note, brick_legend()], gap=4)), "brick-layers.png")
 
 
 def supports(job):
@@ -208,30 +217,40 @@ def supports(job):
                                          cols=4)], gap=4)), "supports.png")
 
 
-def adaptive(job):
+def adaptive_side(layers, lo, hi, z_max=None):
+    """Side view of the dome's layers (up to z_max), coloured by layer height."""
+    W, H, ss = 640, 360, 3
+    bx = rg.bounds(layers, {"External perimeter"})
+    u0, u1 = bx[0] - 1, bx[2] + 1
+    z1 = layers[-1].z + 0.5
+    k = min(W / (u1 - u0), H / (z1 + 0.5)) * ss
+    im = Image.new("RGB", (W * ss, H * ss), rg.BG)
+    d = ImageDraw.Draw(im)
+    for l in layers:
+        if z_max is not None and l.z > z_max + 1e-6:
+            break
+        xs = [p for s in l.segs if s[4] == "External perimeter" for p in (s[0], s[2])]
+        if not xs:
+            continue
+        xa, xb = (min(xs) - u0) * k, (max(xs) - u0) * k
+        ya, yb = (z1 - l.z) * k, (z1 - l.z + l.h) * k
+        d.rectangle([xa, ya, xb, yb], fill=rg.gradient((l.h - lo) / (hi - lo)))
+        d.line([(xa, yb), (xb, yb)], fill=rg.BG, width=max(1, ss))
+    return im.resize((W, H), Image.LANCZOS)
+
+
+def adaptive_slices(job):
     fixed = job.slice("dome_fixed", "dome")
     adap = job.slice("dome_adaptive", "dome", "adaptive_layer_height=true")
     hs = [l.h for l in fixed[1:] + adap[1:]]
-    lo, hi = min(hs), max(hs)
+    return fixed, adap, min(hs), max(hs)
+
+
+def adaptive(job):
+    fixed, adap, lo, hi = adaptive_slices(job)
     imgs = []
     for layers, title in ((fixed, "Fixed 0.2 mm layers"), (adap, "Adaptive layer height")):
-        W, H, ss = 640, 360, 3
-        bx = rg.bounds(layers, {"External perimeter"})
-        u0, u1 = bx[0] - 1, bx[2] + 1
-        z1 = layers[-1].z + 0.5
-        k = min(W / (u1 - u0), H / (z1 + 0.5)) * ss
-        im = Image.new("RGB", (W * ss, H * ss), rg.BG)
-        d = ImageDraw.Draw(im)
-        for l in layers:
-            xs = [p for s in l.segs if s[4] == "External perimeter" for p in (s[0], s[2])]
-            if not xs:
-                continue
-            xa, xb = (min(xs) - u0) * k, (max(xs) - u0) * k
-            ya, yb = (z1 - l.z) * k, (z1 - l.z + l.h) * k
-            d.rectangle([xa, ya, xb, yb], fill=rg.gradient((l.h - lo) / (hi - lo)))
-            d.line([(xa, yb), (xb, yb)], fill=rg.BG, width=max(1, ss))
-        im = im.resize((W, H), Image.LANCZOS)
-        imgs.append(panel(im, title, f"{len(layers)} layers"))
+        imgs.append(panel(adaptive_side(layers, lo, hi), title, f"{len(layers)} layers"))
     row = rg.stack(imgs, "h", gap=20)
     bar = rg.gradient_bar(row.width, lo, hi, "mm", "Layer height (side view of a 40 mm dome)", fmt="{:.2f}")
     save(pad(rg.stack([row, bar], gap=6)), "adaptive-layers.png")

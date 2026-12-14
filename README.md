@@ -12,10 +12,10 @@ layout follows the familiar Prepare / Preview / Device workflow of OrcaSlicer an
 > (`verified: false`) – import your printer from OrcaSlicer or PrusaSlicer for real profiles. The
 > project has no binary releases yet; build it from source.
 
-![Sliced part with gyroid infill, cut at mid-height](docs/images/hero.png)
+![Sliced part with gyroid infill, built up layer by layer to mid-height](docs/images/hero.gif)
 
 <sub>A sliced part rendered from the slicer's own G-code by [`docs/tools`](docs/tools): walls,
-gyroid infill and skirt, cut at mid-height.</sub>
+gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 
 ## Features
 
@@ -67,12 +67,12 @@ gyroid infill and skirt, cut at mid-height.</sub>
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/infill-patterns.png" alt="Infill patterns"></td>
-<td width="50%"><img src="docs/images/supports.png" alt="Normal and tree supports"></td>
+<td width="50%"><img src="docs/images/infill-patterns.gif" alt="Infill patterns, layer by layer"></td>
+<td width="50%"><img src="docs/images/supports.gif" alt="Normal and tree supports building up"></td>
 </tr>
 <tr>
-<td><img src="docs/images/brick-layers.png" alt="Brick layers cross-section"></td>
-<td><img src="docs/images/adaptive-layers.png" alt="Adaptive layer height"></td>
+<td><img src="docs/images/brick-layers.gif" alt="Brick layers cross-section, layer by layer"></td>
+<td><img src="docs/images/adaptive-layers.gif" alt="Adaptive layer height"></td>
 </tr>
 </table>
 

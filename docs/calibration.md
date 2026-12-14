@@ -14,7 +14,9 @@ The app offers to remove the current objects first – a calibration model is be
 
 ## Calibration tests
 
-![Calibration test models](images/calibration-tests.png)
+![Calibration test models, printed layer by layer](images/calibration-tests.gif)
+
+<sub>The sliced test models building up; [still image of the models](images/calibration-tests.png).</sub>
 
 | Test | Model | Tested setting | Values | Default range |
 |---|---|---|---|---|

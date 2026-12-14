@@ -6,7 +6,10 @@ This page describes what the slicing engine (`crates/slicer`) does with a model 
 control it. Settings are referred to by their **English label** and their **key** (the name used in
 presets, formulas, `--set` on the command line and the G-code footer).
 
-![Feature types on the first layer, a middle layer and the top layer](images/feature-types.png)
+![Feature types on the first layer, a middle layer and the top layer, drawn in print order](images/feature-types.gif)
+
+<sub>The toolpath of three layers drawn in print order (the circle is the nozzle): walls first, then
+the infill.</sub>
 
 The engine works in these stages: the mesh is cut into layers → each layer's contours become
 islands with holes → walls (perimeters) → the interior is split into sparse infill, solid infill,
@@ -24,7 +27,7 @@ placement and travel planning. Supports are added between these steps (see [Supp
 
 ### Adaptive layer height
 
-![Fixed vs adaptive layer height on a dome](images/adaptive-layers.png)
+![Fixed vs adaptive layer height on a dome](images/adaptive-layers.gif)
 
 With **Adaptive layer height** (`adaptive_layer_height`) the thickness of each layer follows the
 slope of the model's surface: steep walls get thick layers (faster), gentle slopes, domes and
@@ -78,7 +81,7 @@ Colour the preview by *Line width* to see the widths change smoothly.
 
 ### Brick layers
 
-![Cross-section of regular walls and brick layers](images/brick-layers.png)
+![Cross-section of regular walls and brick layers](images/brick-layers.gif)
 
 With regular slicing all perimeters have the same width on every layer, so the seams between
 neighbouring perimeters lie exactly above one another and form a vertical plane of weakness.
@@ -174,7 +177,12 @@ the same model always gives the same G-code.
 
 ## Infill
 
-![Sparse infill patterns](images/infill-patterns.png)
+![Sparse infill patterns, layer by layer](images/infill-patterns.gif)
+
+<sub>Each panel steps through the sparse infill of the same block one layer at a time, with the layer
+below dimmed: lines alternate direction, grid crosses on every layer, gyroid and cubic shift with
+height, honeycomb stacks into vertical cells, lightning grows branches only towards the top surface.
+[Still image](images/infill-patterns.png).</sub>
 
 | Setting | Key | Notes |
 |---|---|---|
