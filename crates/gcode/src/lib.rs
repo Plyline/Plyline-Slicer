@@ -77,6 +77,9 @@ pub struct GcodeOutput {
     pub warnings: Vec<String>,
     /// Rzeczywista prędkość ekstruzji każdej ścieżki [mm/s] (po spowolnieniach), warstwa po warstwie.
     pub path_speeds: Vec<Vec<f64>>,
+    /// Zadana temperatura dyszy [°C] w chwili drukowania każdej ścieżki (pierwsza warstwa,
+    /// filament, zakresy wysokości / wieża temperatur), warstwa po warstwie.
+    pub path_temps: Vec<Vec<u16>>,
 }
 
 pub fn format_time(s: f64) -> String {
@@ -313,6 +316,8 @@ struct Emitter<'a> {
     block_roles: Vec<Option<Role>>,
     /// Prędkości ścieżek bieżącej warstwy.
     path_speeds: Vec<f64>,
+    /// Temperatury dyszy ścieżek bieżącej warstwy.
+    path_temps: Vec<u16>,
     /// Bez retrakcji i z-hopu przy przejazdach (tryb wazy).
     no_retract: bool,
     /// Pressure advance ustawiany jawnie od pierwszej warstwy (wydruk zmienia go w zakresach).
@@ -391,6 +396,11 @@ impl Emitter<'_> {
             let zz = self.st.z;
             self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
         }
+    }
+
+    /// Bieżąca zadana temperatura dyszy dla podglądu.
+    fn nozzle_u16(&self) -> u16 {
+        self.st.nozzle.clamp(0, u16::MAX as i64) as u16
     }
 
     fn line(&mut self, l: &str) {
@@ -657,6 +667,7 @@ impl Emitter<'_> {
         for path in &layer.paths {
             if path.points.len() < 2 {
                 self.path_speeds.push(0.0);
+                self.path_temps.push(self.nozzle_u16());
                 continue;
             }
             let p0 = path.first();
@@ -720,6 +731,7 @@ impl Emitter<'_> {
                 };
             let mm_per_mm = area / fil_area * flow;
             self.path_speeds.push(speed);
+            self.path_temps.push(self.nozzle_u16());
 
             let pts: Box<dyn Iterator<Item = &Point>> = if path.closed {
                 Box::new(path.points.iter().skip(1).chain(std::iter::once(&path.points[0])))
@@ -901,6 +913,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         extruding: Vec::new(),
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
+        path_temps: Vec::new(),
         no_retract: false,
         force_pa,
     };
@@ -972,6 +985,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     em.extruding.clear();
     em.block_roles.clear();
     let mut path_speeds = Vec::with_capacity(total_layers);
+    let mut path_temps = Vec::with_capacity(total_layers);
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
     let mut layer_extra: Vec<f64> = Vec::with_capacity(total_layers);
@@ -986,6 +1000,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             extruding: Vec::new(),
             block_roles: Vec::new(),
             path_speeds: Vec::new(),
+            path_temps: Vec::new(),
             no_retract: false,
             force_pa,
         };
@@ -1005,6 +1020,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
+        path_temps.push(std::mem::take(&mut em.path_temps));
     }
 
     em.retract();
@@ -1194,7 +1210,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
-    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds }
+    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds, path_temps }
 }
 
 #[cfg(test)]

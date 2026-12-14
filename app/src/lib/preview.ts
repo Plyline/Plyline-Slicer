@@ -6,7 +6,7 @@ import type { PreviewLayer, PreviewPath, Role } from "./api";
 import { ROLE_INFO } from "./api";
 import { t } from "./i18n.svelte";
 
-export type ColorMode = "role" | "filament" | "speed" | "width" | "height" | "flow" | "layer_time";
+export type ColorMode = "role" | "filament" | "speed" | "width" | "height" | "flow" | "layer_time" | "temperature";
 
 export const COLOR_MODES: { id: ColorMode; label: string; unit: string }[] = [
   { id: "role", get label() { return t("Line type"); }, unit: "" },
@@ -16,6 +16,7 @@ export const COLOR_MODES: { id: ColorMode; label: string; unit: string }[] = [
   { id: "width", get label() { return t("Line width"); }, unit: "mm" },
   { id: "height", get label() { return t("Layer height"); }, unit: "mm" },
   { id: "layer_time", get label() { return t("Layer time"); }, unit: "s" },
+  { id: "temperature", get label() { return t("Temperature"); }, unit: "°C" },
 ];
 
 /** Gradient jak w OrcaSlicer: niebieski → zielony → żółty → czerwony. */
@@ -45,6 +46,8 @@ function metric(mode: ColorMode, p: PreviewPath, l: PreviewLayer): number {
       return p.speed * area(p.width, l.height);
     case "layer_time":
       return l.time_s;
+    case "temperature":
+      return p.temp;
     default:
       return 0;
   }
@@ -57,6 +60,7 @@ export interface PathMeta {
   role: Role;
   speed: number;
   width: number;
+  temp: number;
 }
 
 export interface PreviewGeometry {
@@ -218,7 +222,7 @@ export function buildPreview(
       }
       if (pts.length >= 2) last = [pts[pts.length - 2], pts[pts.length - 1]];
       ends.push(v);
-      meta.push({ x: last?.[0] ?? 0, y: last?.[1] ?? 0, z: zt, role: p.role, speed: p.speed, width: p.width });
+      meta.push({ x: last?.[0] ?? 0, y: last?.[1] ?? 0, z: zt, role: p.role, speed: p.speed, width: p.width, temp: p.temp });
     }
     layerEnd.push(v);
     travelEnd.push(tv);

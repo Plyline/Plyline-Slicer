@@ -32,7 +32,7 @@ gyroid infill and skirt, cut at mid-height.</sub>
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
   per object and per feature. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
-  line width, layer height, layer time or filament, time and filament per feature.
+  line width, layer height, layer time, nozzle temperature or filament, time and filament per feature.
   → [Preview](docs/preview.md)
 - **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)

@@ -678,6 +678,7 @@
   "System **notifications**: print finished, error, pause (e.g. filament change), queued job started and upload error. You can turn them off on the dashboard.": "**Powiadomienia** systemowe: koniec wydruku, błąd, pauza (np. zmiana filamentu), start zadania z kolejki i błąd wysyłki. Wyłączysz je na pulpicie.",
   "System notifications about print end, error and pause": "Powiadomienia systemowe o końcu wydruku, błędzie i pauzie",
   "Target chamber temperature (printers with active heating). 0 = no control.": "Docelowa temperatura komory (drukarki z aktywnym grzaniem). 0 = bez kontroli.",
+  "Temperature": "Temperatura",
   "Temperature tower": "Wieża temperatur",
   "Temperatures": "Temperatury",
   "Test connection": "Testuj połączenie",
