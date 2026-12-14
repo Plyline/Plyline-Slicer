@@ -16,7 +16,7 @@
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
-  import { i18n, t, setLanguage, addLanguages } from "$lib/i18n.svelte";
+  import { AUTO, systemLanguageName, i18n, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
@@ -44,14 +44,14 @@
   import { buildPreview, nozzleAt } from "$lib/preview";
 
   const MODEL_EXT = ["stl", "obj", "3mf"];
-  const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = [
-    { id: "quality", label: "Jakość", categories: ["process.quality"] },
-    { id: "strength", label: "Wytrzymałość", categories: ["process.walls", "process.infill"] },
-    { id: "speed", label: "Prędkość", categories: ["process.speed", "process.acceleration"] },
-    { id: "support", label: "Podpory", categories: ["process.support"] },
-    { id: "multi", label: "Filamenty", categories: ["process.multimaterial"] },
-    { id: "other", label: "Inne", categories: ["process.adhesion", "process.advanced"] },
-  ];
+  const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = $derived([
+    { id: "quality", label: t("Quality"), categories: ["process.quality"] },
+    { id: "strength", label: t("Strength"), categories: ["process.walls", "process.infill"] },
+    { id: "speed", label: t("Speed"), categories: ["process.speed", "process.acceleration"] },
+    { id: "support", label: t("Support"), categories: ["process.support"] },
+    { id: "multi", label: t("Filaments"), categories: ["process.multimaterial"] },
+    { id: "other", label: t("Others"), categories: ["process.adhesion", "process.advanced"] },
+  ]);
 
   // ---------- presety ----------
   let schema = $state<SettingDef[]>([]);
@@ -131,7 +131,6 @@
       langDir = l.dir;
       const errs = [...l.errors, ...addLanguages(l.files)];
       if (errs.length) error = errs.join("\n");
-      setLanguage(i18n.code);
     } catch {
       /* bez dodatkowych języków */
     }
@@ -141,12 +140,12 @@
     try {
       physical = await api.listPrinters();
     } catch (e) {
-      notice = `Nie można wczytać listy drukarek: ${e}`;
+      notice = t("Cannot load the printer list: {error}", { error: String(e) });
     }
   }
 
   function plateName() {
-    const base = objects.length === 1 ? objects[0].name : objects.length ? `${objects[0].name}_i_inne` : "plyta";
+    const base = objects.length === 1 ? objects[0].name : objects.length ? t("{name}_and_others", { name: objects[0].name }) : t("plate");
     return base.replace(/\.(stl|obj|3mf)$/i, "");
   }
   let lastDir = "";
@@ -266,11 +265,11 @@
   async function addCalibration(model: CalibModel, title: string) {
     calibOpen = false;
     if (objects.length) {
-      const clear = await ask("Usunąć obecne obiekty z płyty? Model kalibracyjny najlepiej drukować osobno.", {
-        title: "Kalibracja",
+      const clear = await ask(t("Remove the current objects from the plate? A calibration model is best printed alone."), {
+        title: t("Calibration"),
         kind: "warning",
-        okLabel: "Usuń i dodaj",
-        cancelLabel: "Zostaw je",
+        okLabel: t("Remove and add"),
+        cancelLabel: t("Keep them"),
       });
       if (clear) {
         api.removeObjects(objects.map((o) => o.id)).catch(() => {});
@@ -307,7 +306,7 @@
     const v = parseFloat(calibValue.replace(",", "."));
     if (!Number.isFinite(v)) return;
     setValue(calib.key, v);
-    notice = `Ustawiono ${calib.key} = ${v} – zapisz preset filamentu (lub drukarki), żeby zachować wartość.`;
+    notice = t("Set {key} = {value} – save the filament (or printer) preset to keep the value.", { key: calib.key, value: v });
   }
 
   // ---------- presety: edycja ----------
@@ -334,19 +333,19 @@
       if (owner === "process") process = id;
       if (owner !== "printer") compatible = await api.compatible(printer);
       discard(owner);
-      saveMessage = `Zapisano „${saveName.trim()}”`;
+      saveMessage = t("Saved “{name}”", { name: saveName.trim() });
       saveName = "";
     } catch (e) {
-      saveMessage = `Błąd zapisu: ${e}`;
+      saveMessage = t("Save error: {error}", { error: String(e) });
     }
   }
   function grouped(ids: string[]): [string, PresetSummary[]][] {
     const list = ids.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p);
     const orca = (p: PresetSummary) => p.tags.includes("source:orca") || p.tags.includes("source:prusaslicer");
     return [
-      ["Własne", list.filter((p) => p.origin === "user" && !orca(p))],
-      ["Importowane", list.filter((p) => p.origin === "user" && orca(p))],
-      ["Systemowe", list.filter((p) => p.origin === "system")],
+      [t("Custom"), list.filter((p) => p.origin === "user" && !orca(p))],
+      [t("Imported presets"), list.filter((p) => p.origin === "user" && orca(p))],
+      [t("System"), list.filter((p) => p.origin === "system")],
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
   }
 
@@ -376,11 +375,11 @@
   onMount(() => {
     const un = getCurrentWindow().onCloseRequested(async (ev) => {
       if (!dirty) return;
-      const ok = await ask("Projekt ma niezapisane zmiany. Zamknąć program bez zapisywania?", {
-        title: "Niezapisane zmiany",
+      const ok = await ask(t("The project has unsaved changes. Close the program without saving?"), {
+        title: t("Unsaved changes"),
         kind: "warning",
-        okLabel: "Zamknij bez zapisu",
-        cancelLabel: "Anuluj",
+        okLabel: t("Close without saving"),
+        cancelLabel: t("Cancel"),
       });
       if (!ok) ev.preventDefault();
     });
@@ -395,12 +394,12 @@
     if (!path || as) {
       const picked = await saveDialog({
         defaultPath: `${lastDir ? lastDir + "\\" : ""}${projectName || plateName() + ".3mf"}`,
-        filters: [{ name: "Projekt 3MF", extensions: ["3mf"] }],
+        filters: [{ name: t("3MF project"), extensions: ["3mf"] }],
       });
       if (!picked) return;
       path = picked.toLowerCase().endsWith(".3mf") ? picked : `${picked}.3mf`;
     }
-    busy = "Zapisywanie projektu…";
+    busy = t("Saving project…");
     try {
       const settings: ProjectSettings = {
         printer,
@@ -424,9 +423,9 @@
       await api.saveProject(path, settings, objs);
       projectPath = path;
       savedState = projectState;
-      notice = `Zapisano projekt ${path}`;
+      notice = t("Project saved: {path}", { path });
     } catch (e) {
-      notice = `Błąd zapisu projektu: ${e}`;
+      notice = t("Project save error: {error}", { error: String(e) });
     } finally {
       busy = "";
     }
@@ -436,7 +435,7 @@
     const res = await open({
       multiple: false,
       defaultPath: lastDir || undefined,
-      filters: [{ name: "Projekt 3MF", extensions: ["3mf", "3MF"] }],
+      filters: [{ name: t("3MF project"), extensions: ["3mf", "3MF"] }],
     });
     if (typeof res === "string") await addFiles([res]);
   }
@@ -452,14 +451,14 @@
       } catch {
         /* zostaje bieżąca lista */
       }
-    } else if (s.printer) missing.push(`drukarka „${label(s.printer)}”`);
+    } else if (s.printer) missing.push(t("printer “{name}”", { name: label(s.printer) }));
     if (s.filament && compatible.filaments.includes(s.filament)) filament = s.filament;
-    else if (s.filament) missing.push(`filament „${label(s.filament)}”`);
+    else if (s.filament) missing.push(t("filament “{name}”", { name: label(s.filament) }));
     if (s.process && compatible.processes.includes(s.process)) process = s.process;
-    else if (s.process) missing.push(`proces „${label(s.process)}”`);
+    else if (s.process) missing.push(t("process “{name}”", { name: label(s.process) }));
     extra = (s.extra_filaments ?? []).map((e) => {
       if (compatible.filaments.includes(e.preset)) return e;
-      missing.push(`filament „${label(e.preset)}”`);
+      missing.push(t("filament “{name}”", { name: label(e.preset) }));
       return { ...e, preset: filament };
     });
     // Zmiany tylko dla znanych ustawień.
@@ -472,10 +471,10 @@
   async function addFiles(paths: string[]) {
     const models = paths.filter((p) => MODEL_EXT.includes(p.split(".").pop()?.toLowerCase() ?? ""));
     if (models.length === 0) {
-      notice = "Obsługiwane pliki: STL, OBJ, 3MF";
+      notice = t("Supported files: STL, OBJ, 3MF");
       return;
     }
-    busy = "Wczytywanie…";
+    busy = t("Loading…");
     notice = "";
     const warnings: string[] = [];
     const added: PlateObject[] = [];
@@ -488,11 +487,11 @@
           // Projekt zastępuje płytę i ustawienia.
           const replace =
             !objects.length && !added.length ||
-            (await ask(`Otworzyć projekt ${path.split(/[\\/]/).pop()}? Bieżąca płyta i niezapisane zmiany ustawień zostaną zastąpione.`, {
-              title: "Otwórz projekt",
+            (await ask(t("Open project {name}? The current plate and unsaved setting changes will be replaced.", { name: path.split(/[\\/]/).pop() ?? path }), {
+              title: t("Open project"),
               kind: "warning",
-              okLabel: "Otwórz",
-              cancelLabel: "Anuluj",
+              okLabel: t("Open"),
+              cancelLabel: t("Cancel"),
             }));
           if (!replace) {
             api.removeObjects(res.objects.map((l) => l.id)).catch(() => {});
@@ -504,7 +503,7 @@
           selected = [];
           sliced = null;
           const missing = await applyProjectSettings(res.project);
-          if (missing.length) warnings.push(`brak presetów z projektu: ${missing.join(", ")} – użyto bieżących`);
+          if (missing.length) warnings.push(t("presets from the project are missing: {list} – using the current ones", { list: missing.join(", ") }));
           for (const l of res.objects) {
             warnings.push(...l.warnings);
             added.push({
@@ -560,7 +559,7 @@
       // Stan po otwarciu = zapisany (po przeliczeniu efektów ustawień).
       await new Promise((r) => setTimeout(r, 0));
       savedState = projectState;
-      if (!warnings.length) warnings.push(`Otwarto projekt ${projectName}`);
+      if (!warnings.length) warnings.push(t("Opened project {name}", { name: projectName }));
     }
     notice = warnings.join("; ");
     busy = "";
@@ -570,7 +569,7 @@
     const res = await open({
       multiple: true,
       defaultPath: lastDir || undefined,
-      filters: [{ name: "Modele 3D (STL, OBJ, 3MF)", extensions: [...MODEL_EXT, ...MODEL_EXT.map((e) => e.toUpperCase())] }],
+      filters: [{ name: t("3D models (STL, OBJ, 3MF)"), extensions: [...MODEL_EXT, ...MODEL_EXT.map((e) => e.toUpperCase())] }],
     });
     const paths = Array.isArray(res) ? res : res ? [res] : [];
     if (paths.length) await addFiles(paths);
@@ -628,7 +627,7 @@
     const copies: PlateObject[] = [];
     for (const o of src) {
       const id = await api.duplicateObject(o.id);
-      const c = { ...o, id, name: `${o.name} (kopia)` };
+      const c = { ...o, id, name: t("{name} (copy)", { name: o.name }) };
       Object.assign(c, freeSpot([...objects, ...copies], c, bed));
       copies.push(c);
     }
@@ -664,7 +663,7 @@
 
   async function slice() {
     if (!canSlice || !printer) return;
-    busy = "Cięcie…";
+    busy = t("Slicing…");
     notice = "";
     try {
       const placed = objects.map((o) => ({
@@ -683,7 +682,7 @@
       tab = "preview";
       notice = s.warnings.join("; ");
     } catch (e) {
-      notice = `Cięcie nie powiodło się: ${e}`;
+      notice = t("Slicing failed: {error}", { error: String(e) });
     } finally {
       busy = "";
     }
@@ -699,9 +698,9 @@
     if (!path) return;
     try {
       await api.saveGcode(path);
-      notice = `Zapisano ${path}`;
+      notice = t("Saved {path}", { path });
     } catch (e) {
-      notice = `Błąd zapisu G-code: ${e}`;
+      notice = t("G-code save error: {error}", { error: String(e) });
     }
   }
 
@@ -767,12 +766,12 @@
     return () => unlisten?.();
   });
 
-  const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
-    { id: "move", label: "Przesuń", key: "W", icon: "✥" },
-    { id: "rotate", label: "Obróć", key: "E", icon: "⟳" },
-    { id: "scale", label: "Skaluj", key: "S", icon: "⤢" },
-    { id: "layflat", label: "Połóż na ścianie (kliknij ścianę modelu)", key: "F", icon: "▁" },
-  ];
+  const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = $derived([
+    { id: "move", label: t("Move"), key: "W", icon: "✥" },
+    { id: "rotate", label: t("Rotate"), key: "E", icon: "⟳" },
+    { id: "scale", label: t("Resize"), key: "S", icon: "⤢" },
+    { id: "layflat", label: t("Lay on face (click a model face)"), key: "F", icon: "▁" },
+  ]);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -781,24 +780,25 @@
   <header>
     <div class="brand">Slicer</div>
     <nav class="tabs">
-      <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>Przygotuj</button>
-      <button class:active={tab === "preview"} onclick={showPreview}>Podgląd</button>
-      <button class:active={tab === "device"} onclick={() => (tab = "device")}>Urządzenie</button>
+      <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>{t("Prepare")}</button>
+      <button class:active={tab === "preview"} onclick={showPreview}>{t("Preview")}</button>
+      <button class:active={tab === "device"} onclick={() => (tab = "device")}>{t("Device")}</button>
     </nav>
     <div class="spacer"></div>
-    <select class="lang" value={i18n.code} onchange={(e) => setLanguage(e.currentTarget.value)} title={t("Language")} aria-label={t("Language")}>
+    <select class="lang" value={i18n.choice} onchange={(e) => setLanguage(e.currentTarget.value)} title={t("Language")} aria-label={t("Language")}>
+      <option value={AUTO}>{t("Automatic ({name})", { name: systemLanguageName() })}</option>
       {#each i18n.languages as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
     </select>
-    <button class="ghost" onclick={openProject} disabled={!!busy} title="Otwórz projekt 3MF (Ctrl+Shift+O)">Otwórz…</button>
-    <button class="ghost" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title="Zapisz projekt 3MF (Ctrl+S, „zapisz jako”: Ctrl+Shift+S)">
-      Zapisz{dirty ? " •" : ""}
+    <button class="ghost" onclick={openProject} disabled={!!busy} title={t("Open 3MF project (Ctrl+Shift+O)")}>{t("Open…")}</button>
+    <button class="ghost" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title={t("Save 3MF project (Ctrl+S, “save as”: Ctrl+Shift+S)")}>
+      {t("Save")}{dirty ? " •" : ""}
     </button>
-    <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">Dodaj model…</button>
-    <button class="ghost" onclick={() => (calibOpen = true)} disabled={!!busy} title="Modele testowe: temperatura, przepływ, pressure advance, retrakcja">Kalibracja…</button>
-    <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">Tnij płytę</button>
-    <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>Eksportuj G-code…</button>
-    <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>Wyślij do drukarki…</button>
-    <button class="ghost help-btn" onclick={() => openHelp()} title="Pomoc (F1)" aria-label="Pomoc">?</button>
+    <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">{t("Add model…")}</button>
+    <button class="ghost" onclick={() => (calibOpen = true)} disabled={!!busy} title={t("Test models: temperature, flow, pressure advance, retraction")}>{t("Calibration…")}</button>
+    <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">{t("Slice plate")}</button>
+    <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>{t("Export G-code…")}</button>
+    <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>{t("Send to printer…")}</button>
+    <button class="ghost help-btn" onclick={() => openHelp()} title={t("Help (F1)")} aria-label={t("Help")}>?</button>
   </header>
 
   {#if error || library?.diagnostics.length || errors.length}
@@ -812,22 +812,22 @@
   {#if calib && tab !== "device"}
     <div class="calib-bar">
       <div class="calib-head">
-        <b>Kalibracja: {calib.title}</b>
-        <button class="link" onclick={() => (calibHelp = !calibHelp)}>{calibHelp ? "ukryj opis" : "jak ocenić?"}</button>
+        <b>{t("Calibration: {title}", { title: calib.title })}</b>
+        <button class="link" onclick={() => (calibHelp = !calibHelp)}>{calibHelp ? t("hide description") : t("how to evaluate?")}</button>
         <span class="grow"></span>
         {#if WIZARD_KINDS.includes(calib.kind)}
-          <button class="small" onclick={() => (measureOpen = true)}>Wprowadź pomiary…</button>
+          <button class="small" onclick={() => (measureOpen = true)}>{t("Enter measurements…")}</button>
         {:else}
         <label>
-          Najlepsza wartość
+          {t("Best value")}
           <select bind:value={calibValue}>
             <option value="">–</option>
             {#each calib.steps as s (s.place)}<option value={String(s.value)}>{s.value} · {s.place}</option>{/each}
           </select>
         </label>
-        <button class="small" onclick={applyCalibration} disabled={!calibValue}>Zastosuj</button>
+        <button class="small" onclick={applyCalibration} disabled={!calibValue}>{t("Apply")}</button>
         {/if}
-        <button class="link" onclick={() => (calib = null)} title="Zamknij pasek kalibracji" aria-label="Zamknij">✕</button>
+        <button class="link" onclick={() => (calib = null)} title={t("Close the calibration bar")} aria-label={t("Close")}>✕</button>
       </div>
       {#if calibHelp}<div class="calib-help">{calib.instructions}</div>{/if}
     </div>
@@ -851,7 +851,10 @@
             const c = s.color;
             setTimeout(() => setValue("filament_colour", c), 0);
           }
-          notice = `Filament: ${names[id] ?? id} (${s.unit}${s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}${s.name ? ` – ${s.name}` : ""})`;
+          notice = t("Filament: {name} ({slot})", {
+            name: names[id] ?? id,
+            slot: `${s.unit === "external" ? t("External spool") : s.unit}${s.unit === "external" ? "" : ` · ${s.slot}`}${s.name ? ` – ${s.name}` : ""}`,
+          });
         }}
         onuseall={(list) => {
           const [head, ...rest] = list;
@@ -859,7 +862,7 @@
           extra = rest.map((l) => ({ preset: l.preset, colour: (l.slot.color ?? "").toUpperCase() }));
           const c = head.slot.color;
           if (c) setTimeout(() => setValue("filament_colour", c.toUpperCase()), 0);
-          notice = `Filamenty 1–${list.length} według slotów drukarki. Filament każdego obiektu wybierz na liście obiektów.`;
+          notice = t("Filaments 1–{count} follow the printer slots. Choose each object's filament in the object list.", { count: list.length });
         }}
       />
     </div>
@@ -869,10 +872,10 @@
     <aside>
       <section class="card">
         <div class="card-head">
-          <h3>Drukarka{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
+          <h3>{t("Printer")}{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
           <span class="head-btns">
-            <button class="icon" title="Importuj drukarkę z filamentami i procesami z OrcaSlicera lub PrusaSlicera" onclick={() => (orcaOpen = true)}>⇩</button>
-            <button class="icon" title="Edytuj ustawienia drukarki" onclick={() => (dialog = "printer")}>✎</button>
+            <button class="icon" title={t("Import a printer with filaments and processes from OrcaSlicer or PrusaSlicer")} onclick={() => (orcaOpen = true)}>⇩</button>
+            <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")}>✎</button>
           </span>
         </div>
         <select bind:value={printer}>
@@ -881,17 +884,17 @@
           {/each}
         </select>
         <div class="sub">
-          {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · dysza {String(value("nozzle_diameter") ?? "")} mm
+          {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · {t("nozzle {size} mm", { size: String(value("nozzle_diameter") ?? "") })}
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <h3>Filament{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
-          <button class="icon" title="Edytuj ustawienia filamentu" onclick={() => (dialog = "filament")}>✎</button>
+          <h3>{t("Filament")}{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
+          <button class="icon" title={t("Edit filament settings")} onclick={() => (dialog = "filament")}>✎</button>
         </div>
         <div class="filament-row">
-          <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title="Kolor filamentu 1">
+          <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title={t("Filament {n} colour", { n: 1 })}>
             1<input type="color" value={filamentColors[0] ?? "#f2efe9"} onchange={(e) => setValue("filament_colour", e.currentTarget.value.toUpperCase())} />
           </label>
           <select bind:value={filament}>
@@ -902,7 +905,7 @@
         </div>
         {#each extra as e, i (i)}
           <div class="filament-row">
-            <label class="swatch" style:background={filamentColors[i + 1]} style:color={ink(filamentColors[i + 1])} title={`Kolor filamentu ${i + 2}`}>
+            <label class="swatch" style:background={filamentColors[i + 1]} style:color={ink(filamentColors[i + 1])} title={t("Filament {n} colour", { n: i + 2 })}>
               {i + 2}<input type="color" value={filamentColors[i + 1] ?? "#f2efe9"} onchange={(ev) => setExtra(i, { colour: ev.currentTarget.value.toUpperCase() })} />
             </label>
             <select value={e.preset} onchange={(ev) => setExtra(i, { preset: ev.currentTarget.value, colour: "" })}>
@@ -910,21 +913,21 @@
                 <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
               {/each}
             </select>
-            <button class="icon" title={`Usuń filament ${i + 2}`} onclick={() => removeExtra(i)}>×</button>
+            <button class="icon" title={t("Remove filament {n}", { n: i + 2 })} onclick={() => removeExtra(i)}>×</button>
           </div>
         {/each}
         <div class="sub fil-sub">
-          <span>dysza {String(value("nozzle_temperature") ?? "")} °C · stół {String(value("bed_temperature") ?? "")} °C · {String(value("filament_type") ?? "")}</span>
-          <button class="link" title="Druk wielokolorowy: kolejny filament (AMS, CFS, MMU). Filament obiektu wybierasz na liście obiektów." onclick={addExtra}>+ filament</button>
+          <span>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(value("bed_temperature") ?? "") })} · {String(value("filament_type") ?? "")}</span>
+          <button class="link" title={t("Multicolour printing: another filament (AMS, CFS, MMU). Choose an object's filament in the object list.")} onclick={addExtra}>{t("+ filament")}</button>
         </div>
       </section>
 
       <section class="card objects">
         <div class="card-head">
-          <h3>Obiekty <span class="count-muted">{objects.length}</span></h3>
+          <h3>{t("Objects")} <span class="count-muted">{objects.length}</span></h3>
         </div>
         {#if objects.length === 0}
-          <div class="sub">Brak obiektów. Dodaj model albo przeciągnij plik na okno.</div>
+          <div class="sub">{t("No objects. Add a model or drag a file onto the window.")}</div>
         {:else}
           <ul>
             {#each objects as o (o.id)}
@@ -932,14 +935,14 @@
               {@const ok = fitsBed(pl, bed)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
-                  <span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title="Obiekt ma własne ustawienia lub zakresy wysokości"> ⚙</b>{/if}</span>
+                  <span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title={t("The object has its own settings or height ranges")}> ⚙</b>{/if}</span>
                   <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
                 </button>
                 {#if filaments.length > 1}
                   {@const k = Math.round(Number(o.changes?.extruder ?? 1))}
                   <select
                     class="obj-fil"
-                    title="Filament obiektu"
+                    title={t("Object filament")}
                     style:border-left-color={filamentColors[k - 1] ?? filamentColors[0]}
                     value={k}
                     onchange={(e) => setObjectFilament(o.id, Number(e.currentTarget.value))}
@@ -947,7 +950,7 @@
                     {#each filaments as _, n (n)}<option value={n + 1}>{n + 1}</option>{/each}
                   </select>
                 {/if}
-                <button class="icon" title="Usuń" onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
+                <button class="icon" title={t("Remove")} onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
               </li>
             {/each}
           </ul>
@@ -956,9 +959,9 @@
 
       <section class="card process">
         <div class="card-head">
-          <h3>Proces{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
+          <h3>{t("Process")}{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
           {#if byId.get(process)?.origin === "system" && !byId.get(process)?.verified}
-            <span class="unverified" title="Wartości orientacyjne, jeszcze niezweryfikowane na drukarce">niezweryfikowany</span>
+            <span class="unverified" title={t("Approximate values, not yet verified on a printer")}>{t("unverified")}</span>
           {/if}
         </div>
         <select bind:value={process}>
@@ -967,8 +970,8 @@
           {/each}
         </select>
         <nav class="ptabs">
-          {#each PROCESS_TABS as t (t.id)}
-            <button class:active={processTab === t.id} onclick={() => (processTab = t.id)}>{t.label}</button>
+          {#each PROCESS_TABS as pt (pt.id)}
+            <button class:active={processTab === pt.id} onclick={() => (processTab = pt.id)}>{pt.label}</button>
           {/each}
         </nav>
       </section>
@@ -984,19 +987,19 @@
             onchange={setValue}
             onreset={resetValue}
             onhelp={(k) => (help = k)}
-            categories={PROCESS_TABS.find((t) => t.id === processTab)?.categories}
+            categories={PROCESS_TABS.find((pt) => pt.id === processTab)?.categories}
           />
         </div>
       {/if}
       <footer class="save">
         {#if changedIn("process").length}
           <form onsubmit={(e) => { e.preventDefault(); save("process"); }}>
-            <input type="text" placeholder="Nazwa nowego procesu" bind:value={saveName} />
-            <button type="submit" class="primary small" disabled={!saveName.trim()}>Zapisz</button>
-            <button type="button" class="small" onclick={() => discard("process")}>Odrzuć</button>
+            <input type="text" placeholder={t("New process name")} bind:value={saveName} />
+            <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save")}</button>
+            <button type="button" class="small" onclick={() => discard("process")}>{t("Discard")}</button>
           </form>
         {:else}
-          <span class="sub">{saveMessage || "Zmień wartość, żeby zapisać własny proces."}</span>
+          <span class="sub">{saveMessage || t("Change a value to save your own process.")}</span>
         {/if}
       </footer>
     </aside>
@@ -1021,18 +1024,18 @@
 
       {#if tab === "prepare"}
         <div class="toolbar">
-          <button onclick={pickFiles} title="Dodaj model (Ctrl+O)">＋</button>
-          <button onclick={removeSelected} disabled={!selected.length} title="Usuń (Delete)">🗑</button>
-          <button onclick={duplicateSelected} disabled={!selected.length} title="Kopiuj (Ctrl+D)">⧉</button>
-          <button onclick={arrangeAll} disabled={!objects.length} title="Rozmieść (A)">▦</button>
+          <button onclick={pickFiles} title={t("Add model (Ctrl+O)")}>＋</button>
+          <button onclick={removeSelected} disabled={!selected.length} title={t("Remove (Delete)")}>🗑</button>
+          <button onclick={duplicateSelected} disabled={!selected.length} title={t("Copy (Ctrl+D)")}>⧉</button>
+          <button onclick={arrangeAll} disabled={!objects.length} title={t("Arrange (A)")}>▦</button>
           <span class="sep"></span>
-          {#each TOOLS as t (t.id)}
-            <button class:active={tool === t.id} onclick={() => (tool = t.id)} title={`${t.label} (${t.key})`}>{t.icon}</button>
+          {#each TOOLS as tl (tl.id)}
+            <button class:active={tool === tl.id} onclick={() => (tool = tl.id)} title={`${tl.label} (${tl.key})`}>{tl.icon}</button>
           {/each}
           <span class="sep"></span>
-          <button onclick={() => viewport?.setView("iso")} title="Widok izometryczny">◰</button>
-          <button onclick={() => viewport?.setView("top")} title="Widok z góry">⊤</button>
-          <button onclick={() => viewport?.setView("front")} title="Widok z przodu">⊡</button>
+          <button onclick={() => viewport?.setView("iso")} title={t("Isometric view")}>◰</button>
+          <button onclick={() => viewport?.setView("top")} title={t("Top view")}>⊤</button>
+          <button onclick={() => viewport?.setView("front")} title={t("Front view")}>⊡</button>
         </div>
 
         {#if selectedObject}
@@ -1048,13 +1051,13 @@
 
         {#if objects.length === 0 && !busy}
           <div class="empty">
-            <p>Przeciągnij plik STL, OBJ lub 3MF na okno</p>
-            <button class="primary" onclick={pickFiles}>Dodaj model…</button>
+            <p>{t("Drag an STL, OBJ or 3MF file onto the window")}</p>
+            <button class="primary" onclick={pickFiles}>{t("Add model…")}</button>
           </div>
         {/if}
 
         {#if outside.length}
-          <div class="warn-strip">Poza obszarem roboczym: {outside.join(", ")}. Przesuń, przeskaluj albo kliknij „Rozmieść”.</div>
+          <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outside.join(", ") })}</div>
         {/if}
       {:else if sliced && previewGeom}
         <PreviewPanel
@@ -1074,28 +1077,28 @@
       {:else if !busy}
         <div class="empty">
           {#if objects.length === 0}
-            <p>Płyta jest pusta.</p>
+            <p>{t("The plate is empty.")}</p>
           {:else if outside.length}
-            <p>Najpierw umieść wszystkie obiekty na stole.</p>
+            <p>{t("First place all objects on the bed.")}</p>
           {:else}
-            <p>Ustawienia się zmieniły.</p>
-            <button class="primary" onclick={slice} disabled={!canSlice}>Tnij płytę</button>
+            <p>{t("Settings have changed.")}</p>
+            <button class="primary" onclick={slice} disabled={!canSlice}>{t("Slice plate")}</button>
           {/if}
         </div>
       {/if}
 
-      {#if dragging}<div class="drop">Upuść pliki STL / OBJ / 3MF</div>{/if}
+      {#if dragging}<div class="drop">{t("Drop STL / OBJ / 3MF files")}</div>{/if}
       {#if busy}<div class="busy">{busy}</div>{/if}
       {#if notice}
         <div class="notice">
           <span>{notice}</span>
-          <button onclick={() => (notice = "")} aria-label="Zamknij">✕</button>
+          <button onclick={() => (notice = "")} aria-label={t("Close")}>✕</button>
         </div>
       {/if}
       {#if sliced && tab === "prepare"}
         <div class="slice-info">
-          Pocięte: {formatTime(sliced.stats.time_s)} · {sliced.stats.filament_g.toFixed(1)} g
-          <button onclick={() => (tab = "preview")}>Podgląd →</button>
+          {t("Sliced: {time} · {weight} g", { time: formatTime(sliced.stats.time_s), weight: sliced.stats.filament_g.toFixed(1) })}
+          <button onclick={() => (tab = "preview")}>{t("Preview →")}</button>
         </div>
       {/if}
     </section>
@@ -1125,7 +1128,9 @@
     onapply={(vals) => {
       changes = { ...changes, ...Object.fromEntries(vals) };
       measureOpen = false;
-      notice = `Zastosowano: ${vals.map(([k, v]) => `${k} = ${v}`).join(", ")} – zapisz preset filamentu lub procesu, żeby zachować wartości.`;
+      notice = t("Applied: {list} – save the filament or process preset to keep the values.", {
+        list: vals.map(([k, v]) => `${k} = ${v}`).join(", "),
+      });
     }}
   />
 {/if}
@@ -1174,7 +1179,7 @@
     onclose={() => (sendOpen = false)}
     onqueued={(n) => {
       sendOpen = false;
-      notice = n > 1 ? `Dodano ${n} zadania do kolejki` : "Dodano zadanie do kolejki";
+      notice = tn(n, "Added {n} job to the queue|Added {n} jobs to the queue");
     }}
     onadd={() => {
       sendOpen = false;
@@ -1183,7 +1188,7 @@
     onsent={(p, started) => {
       sendOpen = false;
       devicePrinter = p.id;
-      notice = started ? `Wysłano do „${p.name}” – druk rozpoczęty` : `Wysłano do „${p.name}”`;
+      notice = started ? t("Sent to “{name}” – print started", { name: p.name }) : t("Sent to “{name}”", { name: p.name });
       if (started) tab = "device";
     }}
   />
@@ -1191,7 +1196,7 @@
 
 {#if dialog && config}
   {@const owner = dialog}
-  <PresetDialog title={owner === "printer" ? `Drukarka: ${names[printer] ?? ""}` : `Filament: ${names[filament] ?? ""}`} onclose={() => (dialog = null)}>
+  <PresetDialog title={owner === "printer" ? t("Printer: {name}", { name: names[printer] ?? "" }) : t("Filament: {name}", { name: names[filament] ?? "" })} onclose={() => (dialog = null)}>
     <SettingsPanel
       {owner}
       {schema}
@@ -1206,12 +1211,12 @@
     {#snippet footer()}
       {#if changedIn(owner).length}
         <form class="dialog-save" onsubmit={(e) => { e.preventDefault(); save(owner); }}>
-          <input type="text" placeholder="Nazwa nowego presetu" bind:value={saveName} />
-          <button type="submit" class="primary small" disabled={!saveName.trim()}>Zapisz jako nowy</button>
-          <button type="button" class="small" onclick={() => discard(owner)}>Odrzuć zmiany</button>
+          <input type="text" placeholder={t("New preset name")} bind:value={saveName} />
+          <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save as new")}</button>
+          <button type="button" class="small" onclick={() => discard(owner)}>{t("Discard changes")}</button>
         </form>
       {:else}
-        <span class="sub">{saveMessage || "Zmiany działają od razu; zapisz je jako nowy preset, żeby zachować na stałe."}</span>
+        <span class="sub">{saveMessage || t("Changes take effect immediately; save them as a new preset to keep them.")}</span>
       {/if}
     {/snippet}
   </PresetDialog>

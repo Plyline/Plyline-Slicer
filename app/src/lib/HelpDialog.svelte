@@ -16,11 +16,11 @@
   let { schema, target, onclose }: Props = $props();
 
   type View = { kind: "topic"; id: string } | { kind: "category"; id: string; key?: string };
-  const OWNERS: [string, string][] = [
-    ["printer", "Drukarka"],
-    ["filament", "Filament"],
-    ["process", "Proces"],
-  ];
+  const OWNERS = $derived<[string, string][]>([
+    ["printer", t("Printer")],
+    ["filament", t("Filament")],
+    ["process", t("Process")],
+  ]);
 
   let view = $state<View>({ kind: "topic", id: "start" });
   let query = $state("");
@@ -38,32 +38,32 @@
     return m;
   });
   const label = (k: string) => (byKey.get(k) ? tLabel(byKey.get(k)!.label) : k);
-  const topicTitle = (id: string) => TOPICS.find((t) => t.id === id)?.title ?? id;
+  const topicTitle = (id: string) => TOPICS.find((tp) => tp.id === id)?.title ?? id;
   const html = (text: string) => renderHelp(text, label, topicTitle);
 
   const results = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
-    const topics = TOPICS.filter((t) => `${t.title} ${t.body}`.toLowerCase().includes(q));
+    const topics = TOPICS.filter((tp) => `${tp.title} ${tp.body}`.toLowerCase().includes(q));
     const settings = schema.filter((d) =>
       `${tLabel(d.label)} ${tLabel(d.label)} ${d.label.en} ${d.key} ${SETTING_HELP[d.key] ?? ""}`.toLowerCase().includes(q),
     );
     return { topics, settings };
   });
 
-  async function go(t: string) {
+  async function go(to: string) {
     query = "";
-    if (t.startsWith("#")) {
-      view = { kind: "topic", id: t.slice(1) };
+    if (to.startsWith("#")) {
+      view = { kind: "topic", id: to.slice(1) };
       await tick();
       content?.scrollTo({ top: 0 });
       return;
     }
-    const def = byKey.get(t);
+    const def = byKey.get(to);
     if (!def) return;
-    view = { kind: "category", id: def.category, key: t };
+    view = { kind: "category", id: def.category, key: to };
     await tick();
-    const el = content?.querySelector(`[data-setting="${t}"]`);
+    const el = content?.querySelector(`[data-setting="${to}"]`);
     el?.scrollIntoView({ block: "center" });
   }
 
@@ -91,14 +91,14 @@
 
   function meta(d: SettingDef): string {
     const parts: string[] = [];
-    if (d.type === "enum") parts.push(`wartości: ${d.values?.join(", ")}`);
-    else if (d.type === "bool") parts.push("tak / nie");
+    if (d.type === "enum") parts.push(t("values: {list}", { list: d.values?.join(", ") ?? "" }));
+    else if (d.type === "bool") parts.push(t("yes / no"));
     else if (d.type === "int" || d.type === "float") {
       const range = d.min != null || d.max != null ? ` (${d.min ?? "…"} – ${d.max ?? "…"})` : "";
-      parts.push(`${d.type === "int" ? "liczba całkowita" : "liczba"}${d.unit ? ` [${d.unit}]` : ""}${range}`);
+      parts.push(`${d.type === "int" ? t("integer") : t("number")}${d.unit ? ` [${d.unit}]` : ""}${range}`);
     }
     const def = typeof d.default === "string" && d.default.length > 40 ? "…" : String(d.default);
-    if (def !== "") parts.push(`domyślnie: ${def}`);
+    if (def !== "") parts.push(t("default: {value}", { value: def }));
     return parts.join(" · ");
   }
 </script>
@@ -114,18 +114,18 @@
 />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Pomoc">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={t("Help")}>
     <header>
-      <h2>Pomoc</h2>
-      <input bind:this={searchEl} type="search" placeholder="Szukaj w pomocy i ustawieniach…" bind:value={query} />
-      <button class="close" onclick={onclose} aria-label="Zamknij">✕</button>
+      <h2>{t("Help")}</h2>
+      <input bind:this={searchEl} type="search" placeholder={t("Search help and settings…")} bind:value={query} />
+      <button class="close" onclick={onclose} aria-label={t("Close")}>✕</button>
     </header>
     <div class="body">
       <nav>
-        <h4>Tematy</h4>
-        {#each TOPICS as t (t.id)}
-          <button class:active={!results && view.kind === "topic" && view.id === t.id} onclick={() => go(`#${t.id}`)}>
-            {t.title}
+        <h4>{t("Topics")}</h4>
+        {#each TOPICS as tp (tp.id)}
+          <button class:active={!results && view.kind === "topic" && view.id === tp.id} onclick={() => go(`#${tp.id}`)}>
+            {tp.title}
           </button>
         {/each}
         {#each OWNERS as [owner, title] (owner)}
@@ -148,9 +148,9 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="content" bind:this={content} onclick={onContentClick}>
         {#if results}
-          <h3>Wyniki dla „{query.trim()}”</h3>
-          {#each results.topics as t (t.id)}
-            <button class="result" onclick={() => go(`#${t.id}`)}><b>{t.title}</b><span>temat</span></button>
+          <h3>{t("Results for “{query}”", { query: query.trim() })}</h3>
+          {#each results.topics as tp (tp.id)}
+            <button class="result" onclick={() => go(`#${tp.id}`)}><b>{tp.title}</b><span>{t("topic")}</span></button>
           {/each}
           {#each results.settings as d (d.key)}
             <button class="result" onclick={() => go(d.key)}>
@@ -158,12 +158,12 @@
               <span>{OWNERS.find((o) => o[0] === d.owner)?.[1]} › {CATEGORY[d.category] ?? d.category}</span>
             </button>
           {:else}
-            {#if !results.topics.length}<p class="muted">Nic nie znaleziono.</p>{/if}
+            {#if !results.topics.length}<p class="muted">{t("Nothing found.")}</p>{/if}
           {/each}
         {:else if view.kind === "topic"}
-          {@const t = TOPICS.find((x) => x.id === view.id) ?? TOPICS[0]}
-          <h3>{t.title}</h3>
-          <div class="text">{@html html(t.body)}</div>
+          {@const tp = TOPICS.find((x) => x.id === view.id) ?? TOPICS[0]}
+          <h3>{tp.title}</h3>
+          <div class="text">{@html html(tp.body)}</div>
         {:else}
           {@const cat = view.id}
           {@const focus = view.key}
@@ -180,7 +180,7 @@
                 </div>
                 <div class="meta">{meta(d)}</div>
                 <div class="text">
-                  {#if SETTING_HELP[k]}{@html html(SETTING_HELP[k])}{:else}<p class="muted">Brak opisu.</p>{/if}
+                  {#if SETTING_HELP[k]}{@html html(SETTING_HELP[k])}{:else}<p class="muted">{t("No description.")}</p>{/if}
                 </div>
                 {#if showImage(cat, k, focus)}{@html figure(SETTING_IMAGE[k])}{/if}
               </section>

@@ -5,6 +5,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import PresetDialog from "./PresetDialog.svelte";
   import { api } from "./api";
+  import { t, tn } from "./i18n.svelte";
   import type { ImportApp, OrcaImported, OrcaScan } from "./api";
 
   interface Props {
@@ -50,7 +51,7 @@
   async function pickDir() {
     const d = await open({
       directory: true,
-      title: "Folder OrcaSlicera lub PrusaSlicera (dane użytkownika, instalacja albo profile)",
+      title: t("OrcaSlicer or PrusaSlicer folder (user data, installation or profiles)"),
     });
     if (typeof d === "string") {
       dir = d;
@@ -61,9 +62,9 @@
   async function pickFiles() {
     const f = await open({
       multiple: true,
-      title: "Presety wyeksportowane z OrcaSlicera lub PrusaSlicera",
+      title: t("Presets exported from OrcaSlicer or PrusaSlicer"),
       filters: [
-        { name: "Presety Orca i PrusaSlicer", extensions: ["json", "orca_printer", "orca_filament", "zip", "ini"] },
+        { name: t("Orca and PrusaSlicer presets"), extensions: ["json", "orca_printer", "orca_filament", "zip", "ini"] },
       ],
     });
     if (Array.isArray(f) && f.length) {
@@ -76,7 +77,7 @@
     own = own.includes(key) ? own.filter((k) => k !== key) : [...own, key];
   }
 
-  const KIND_LABEL: Record<string, string> = { filament: "Filament", process: "Proces" };
+  const kindLabel = (k: string) => (k === "filament" ? t("Filament") : k === "process" ? t("Process") : k);
   const APP_LABEL: Record<ImportApp, string> = { orca: "OrcaSlicer", prusa: "PrusaSlicer" };
 
   const filtered = $derived.by(() => {
@@ -108,23 +109,23 @@
   }
 </script>
 
-<PresetDialog title="Import z OrcaSlicera / PrusaSlicera" {onclose}>
+<PresetDialog title={t("Import from OrcaSlicer / PrusaSlicer")} {onclose}>
   <div class="content">
     {#if result}
       {@const r = result.report}
       <div class="summary">
-        <h3>Zaimportowano</h3>
+        <h3>{t("Imported")}</h3>
         <p>
-          drukarki: <b>{r.printers}</b> · filamenty: <b>{r.filaments}</b> · procesy: <b>{r.processes}</b>
+          {t("printers:")} <b>{r.printers}</b> · {t("filaments:")} <b>{r.filaments}</b> · {t("processes:")} <b>{r.processes}</b>
         </p>
         <p class="sub">
-          Presety są na listach w grupie „Importowane” i dziedziczą brakujące ustawienia po presetach ogólnych.
-          Ustawień bez odpowiednika w tym slicerze: {Object.keys(r.unmapped).length}.
+          {t("The presets are in the lists in the “Imported” group and inherit missing settings from the generic presets.")}
+          {t("Settings without an equivalent in this slicer: {n}.", { n: Object.keys(r.unmapped).length })}
         </p>
         {#each r.errors as e, i (i)}<div class="err">{e}</div>{/each}
         {#if r.warnings.length}
           <button class="small" onclick={() => (showWarnings = !showWarnings)}>
-            {showWarnings ? "Ukryj" : "Pokaż"} uwagi ({r.warnings.length})
+            {showWarnings ? t("Hide notes ({n})", { n: r.warnings.length }) : t("Show notes ({n})", { n: r.warnings.length })}
           </button>
           {#if showWarnings}
             <ul class="warnings">{#each r.warnings as w, i (i)}<li>{w}</li>{/each}</ul>
@@ -134,13 +135,14 @@
     {:else}
       <div class="source">
         {#if loading}
-          <span class="sub">Szukam profili OrcaSlicera i PrusaSlicera…</span>
+          <span class="sub">{t("Looking for OrcaSlicer and PrusaSlicer profiles…")}</span>
         {:else if scan}
           <span class="sub">
             {#if scan.printers.length}
-              {scan.printers.length} drukarek od {scan.vendors.length} producentów{scan.user_dir || scan.prusa_data ? " + Twoje presety" : ""}
+              {tn(scan.printers.length, "{n} printer|{n} printers")}
+              {tn(scan.vendors.length, "from {n} vendor|from {n} vendors")}{scan.user_dir || scan.prusa_data ? " + " + t("your presets") : ""}
             {:else}
-              Nie znaleziono profili OrcaSlicera ani PrusaSlicera – wskaż folder albo plik.
+              {t("No OrcaSlicer or PrusaSlicer profiles found – choose a folder or file.")}
             {/if}
             <span title={[...scan.system_dirs, scan.user_dir ?? "", scan.prusa_data ?? ""].filter(Boolean).join("\n")}>ⓘ</span>
           </span>
@@ -148,53 +150,55 @@
         <button
           class="small"
           onclick={pickFiles}
-          title="Pliki .json, .orca_printer, .orca_filament z Orca albo .ini z PrusaSlicera (preset, paczka konfiguracji)"
-        >Z pliku…</button>
-        <button class="small" onclick={pickDir}>Wskaż folder…</button>
-        {#if dir}<button class="small" onclick={() => { dir = null; load(); }}>Domyślny</button>{/if}
+          title={t(".json, .orca_printer, .orca_filament files from Orca or .ini from PrusaSlicer (preset, config bundle)")}
+        >{t("From file…")}</button>
+        <button class="small" onclick={pickDir}>{t("Choose folder…")}</button>
+        {#if dir}<button class="small" onclick={() => { dir = null; load(); }}>{t("Default")}</button>{/if}
       </div>
       {#if scan?.errors.length}
-        <div class="err">Nie odczytano: {scan.errors.join("; ")}</div>
+        <div class="err">{t("Could not read: {list}", { list: scan.errors.join("; ") })}</div>
       {/if}
       {#if files.length}
-        <div class="sub">Pliki: {files.map((f) => f.split(/[\\/]/).pop()).join(", ")}
-          <button class="link" onclick={() => { files = []; load(); }}>usuń</button>
+        <div class="sub">{t("Files: {list}", { list: files.map((f) => f.split(/[\\/]/).pop()).join(", ") })}
+          <button class="link" onclick={() => { files = []; load(); }}>{t("remove")}</button>
         </div>
       {/if}
       {#if scan?.user_presets.length}
         <details class="own" open>
-          <summary>Twoje filamenty i procesy ({own.length}/{scan.user_presets.length})</summary>
+          <summary>{t("Your filaments and processes ({n}/{total})", { n: own.length, total: scan.user_presets.length })}</summary>
           <div class="own-list">
             {#each scan.user_presets as u (u.kind + u.name)}
               {@const key = `${u.kind}|${u.name}`}
               <label class="row">
                 <input type="checkbox" checked={own.includes(key)} onchange={() => toggleOwn(key)} />
                 <span class="name">{u.name}</span>
-                <span class="meta">{KIND_LABEL[u.kind]} · {APP_LABEL[u.app]} · {u.source}{u.inherits ? ` · na bazie „${u.inherits}”` : ""}</span>
+                <span class="meta">{kindLabel(u.kind)} · {APP_LABEL[u.app]} · {u.source}{u.inherits ? " · " + t("based on “{name}”", { name: u.inherits }) : ""}</span>
               </label>
             {/each}
           </div>
         </details>
       {/if}
-      <div class="sub">Drukarki (z nimi przyjdą pasujące filamenty i procesy producenta):</div>
-      <input class="search" type="search" placeholder="Szukaj drukarki (np. K1 Max 0.4)" bind:value={query} />
+      <div class="sub">{t("Printers (matching vendor filaments and processes come with them):")}</div>
+      <input class="search" type="search" placeholder={t("Search printers (e.g. K1 Max 0.4)")} bind:value={query} />
       <div class="list">
         {#each filtered.slice(0, LIMIT) as p (p.name)}
           <label class="row" class:user={p.user}>
             <input type="checkbox" checked={picked.includes(p.name)} onchange={() => toggle(p.name)} />
             <span class="name">{p.name}</span>
-            <span class="meta">{p.user ? "Twój preset · " : ""}{APP_LABEL[p.app]} · {p.vendor} · {p.nozzle} mm</span>
+            <span class="meta">{p.user ? t("Your preset") + " · " : ""}{APP_LABEL[p.app]} · {p.vendor} · {p.nozzle} mm</span>
           </label>
         {/each}
         {#if filtered.length > LIMIT}
-          <div class="sub more">…i {filtered.length - LIMIT} więcej – zawęź wyszukiwanie.</div>
+          <div class="sub more">{t("…and {n} more – narrow the search.", { n: filtered.length - LIMIT })}</div>
         {/if}
       </div>
       <label class="opt">
         <input type="checkbox" bind:checked={wholeLibrary} />
-        Cała biblioteka filamentów Orca
+        {t("Entire Orca filament library")}
         <span class="sub">
-          (domyślnie: filamenty producenta drukarki{scan?.selected_filaments ? ` i ${scan.selected_filaments} włączonych w Orca` : ""})
+          ({scan?.selected_filaments
+            ? t("default: printer vendor filaments and {n} enabled in Orca", { n: scan.selected_filaments })
+            : t("default: printer vendor filaments")})
         </span>
       </label>
     {/if}
@@ -202,17 +206,17 @@
   </div>
   {#snippet footer()}
     {#if result}
-      <span class="sub grow">Gotowe.</span>
-      <button class="primary small" onclick={() => onimported(result?.printers ?? [])}>Zamknij</button>
+      <span class="sub grow">{t("Done.")}</span>
+      <button class="primary small" onclick={() => onimported(result?.printers ?? [])}>{t("Close")}</button>
     {:else}
       <span class="sub grow">
         {picked.length || own.length
-          ? `Wybrano: drukarki ${picked.length}, własne presety ${own.length}`
-          : "Zaznacz drukarki albo własne presety."}
+          ? t("Selected: printers {p}, own presets {o}", { p: picked.length, o: own.length })
+          : t("Select printers or your own presets.")}
       </span>
-      <button class="small" onclick={onclose}>Anuluj</button>
+      <button class="small" onclick={onclose}>{t("Cancel")}</button>
       <button class="primary small" onclick={run} disabled={!(picked.length || own.length) || importing}>
-        {importing ? "Importuję…" : "Importuj"}
+        {importing ? t("Importing…") : t("Import")}
       </button>
     {/if}
   {/snippet}

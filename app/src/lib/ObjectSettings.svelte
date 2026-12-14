@@ -90,8 +90,8 @@
           <input class="num" value={fmt(v)} onchange={(e) => set(setIn(ch, key, parse(d, e.currentTarget.value)))} />
         {/if}
         <span class="unit">{d.unit ?? ""}</span>
-        <button class="mini" title="Opis (F1)" onclick={() => onhelp(key)}>?</button>
-        <button class="mini" title="Usuń – wróć do ustawienia płyty" onclick={() => set(without(ch, key))}>×</button>
+        <button class="mini" title={t("Description (F1)")} onclick={() => onhelp(key)}>?</button>
+        <button class="mini" title={t("Remove – use the plate setting")} onclick={() => set(without(ch, key))}>×</button>
       </div>
     {/if}
   {/each}
@@ -104,7 +104,7 @@
       if (key) set({ ...ch, [key]: plateValue(key) ?? defs.get(key)?.default });
     }}
   >
-    <option value="">+ dodaj ustawienie…</option>
+    <option value="">{t("+ add setting…")}</option>
     {#each CATEGORIES as c (c)}
       <optgroup label={CATEGORY[c] ?? c}>
         {#each allowed(inRange).filter((d) => d.category === c && !(d.key in ch)) as d (d.key)}
@@ -117,36 +117,36 @@
 
 <div class="panel">
   <button class="head" onclick={() => (open = !open)}>
-    <span>{open ? "▾" : "▸"} Modyfikatory obiektu</span>
+    <span>{open ? "▾" : "▸"} {t("Object modifiers")}</span>
     {#if Object.keys(changes).length || ranges.length}
       <span class="badge">{Object.keys(changes).length + ranges.length}</span>
     {/if}
   </button>
   {#if open}
     <div class="body">
-      <div class="sec">Ustawienia obiektu <span class="muted">(zamiast ustawień płyty)</span></div>
+      <div class="sec">{t("Object settings")} <span class="muted">{t("(instead of plate settings)")}</span></div>
       {@render rows(changes, (c) => onchange({ changes: c }), false)}
 
       <div class="sec">
-        Zakresy wysokości <span class="muted">(obiekt ma {height} mm)</span>
-        <button class="link" onclick={addRange}>+ zakres</button>
+        {t("Height ranges")} <span class="muted">{t("(object is {height} mm tall)", { height })}</span>
+        <button class="link" onclick={addRange}>{t("+ range")}</button>
       </div>
       {#each ranges as r, i (i)}
         <div class="range">
           <div class="range-head">
-            <span>od</span>
+            <span>{t("from")}</span>
             <input class="num" value={fmt(r.from_z)} onchange={(e) => updateRange(i, { from_z: Number(e.currentTarget.value.replace(",", ".")) || 0 })} />
-            <span>do</span>
+            <span>{t("to")}</span>
             <input class="num" value={fmt(r.to_z)} onchange={(e) => updateRange(i, { to_z: Number(e.currentTarget.value.replace(",", ".")) || 0 })} />
             <span class="unit">mm</span>
-            <button class="mini" title="Usuń zakres" onclick={() => onchange({ ranges: ranges.filter((_, k) => k !== i) })}>×</button>
+            <button class="mini" title={t("Remove range")} onclick={() => onchange({ ranges: ranges.filter((_, k) => k !== i) })}>×</button>
           </div>
-          {#if r.to_z <= r.from_z}<div class="warn">„do” musi być większe niż „od”</div>{/if}
+          {#if r.to_z <= r.from_z}<div class="warn">{t("“to” must be greater than “from”")}</div>{/if}
           {@render rows(r.changes, (c) => updateRange(i, { changes: c }), true)}
         </div>
       {/each}
       {#if !ranges.length}
-        <div class="muted hint">Np. gęstsze wypełnienie albo cieńsze warstwy tylko w części modelu. Wysokość warstwy w zakresie dotyczy całej płyty na tej wysokości.</div>
+        <div class="muted hint">{t("E.g. denser infill or thinner layers in only part of the model. A layer height set in a range applies to the whole plate at that height.")}</div>
       {/if}
     </div>
   {/if}

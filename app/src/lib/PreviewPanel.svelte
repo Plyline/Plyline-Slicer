@@ -2,6 +2,7 @@
 <!-- Podgląd po cięciu: legenda (typy linii z czasem i filamentem albo gradient),
      pionowy suwak zakresu warstw i poziomy suwak ścieżek w najwyższej warstwie. -->
 <script lang="ts">
+  import { t, tn } from "./i18n.svelte";
   import type { Role, SliceSummary } from "./api";
   import { ROLE_INFO, formatTime } from "./api";
   import type { ColorMode, PathMeta } from "./preview";
@@ -75,7 +76,7 @@
 
   {#if colorMode === "filament"}
     <table>
-      <thead><tr><th></th><th>Filament</th><th>m</th><th>g</th></tr></thead>
+      <thead><tr><th></th><th>{t("Filament")}</th><th>m</th><th>g</th></tr></thead>
       <tbody>
         {#each filamentNames as name, i (i)}
           {@const s = sliced.stats.extruders[i]}
@@ -88,10 +89,10 @@
         {/each}
       </tbody>
     </table>
-    <label class="check"><input type="checkbox" bind:checked={showTravel} /> przejazdy jałowe</label>
+    <label class="check"><input type="checkbox" bind:checked={showTravel} /> {t("travel moves")}</label>
   {:else if colorMode === "role"}
     <table>
-      <thead><tr><th></th><th>Typ linii</th><th>Czas</th><th>%</th><th>Filament</th></tr></thead>
+      <thead><tr><th></th><th>{t("Line type")}</th><th>{t("Time")}</th><th>%</th><th>{t("Filament")}</th></tr></thead>
       <tbody>
         {#each Object.entries(ROLE_INFO) as [r, info] (r)}
           {@const s = statFor.get(r as Role)}
@@ -105,7 +106,7 @@
         {/each}
         <tr>
           <td><input type="checkbox" bind:checked={showTravel} /></td>
-          <td><i style:background="#59c2ff"></i>Przejazdy, retrakcje</td>
+          <td><i style:background="#59c2ff"></i>{t("Travel, retractions")}</td>
           <td>{formatTime(sliced.stats.travel_s)}</td>
           <td>{((sliced.stats.travel_s / total) * 100).toFixed(1)}</td>
           <td></td>
@@ -116,21 +117,21 @@
     <div class="gradient">
       <div class="bar" style:background={`linear-gradient(to top, ${GRADIENT.join(", ")})`}></div>
       <div class="ticks">
-        {#each [1, 0.75, 0.5, 0.25, 0] as t (t)}
-          <span>{fmtValue(range[0] + (range[1] - range[0]) * t)} {unit}</span>
+        {#each [1, 0.75, 0.5, 0.25, 0] as f (f)}
+          <span>{fmtValue(range[0] + (range[1] - range[0]) * f)} {unit}</span>
         {/each}
       </div>
     </div>
-    <label class="check"><input type="checkbox" bind:checked={showTravel} /> przejazdy jałowe</label>
+    <label class="check"><input type="checkbox" bind:checked={showTravel} /> {t("travel moves")}</label>
   {/if}
 
   <div class="summary">
-    <div><span>Czas druku</span><b>{formatTime(sliced.stats.time_s)}</b></div>
-    <div><span>Filament</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
-    {#if sliced.stats.tool_changes > 0}<div><span>Zmiany filamentu</span><b>{sliced.stats.tool_changes}</b></div>{/if}
-    {#if sliced.stats.cost > 0}<div><span>Koszt</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
-    <div><span>Warstwy</span><b>{n}</b></div>
-    {#if filamentDensity > 0}<div><span>Gęstość</span><b>{filamentDensity} g/cm³</b></div>{/if}
+    <div><span>{t("Print time")}</span><b>{formatTime(sliced.stats.time_s)}</b></div>
+    <div><span>{t("Filament")}</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
+    {#if sliced.stats.tool_changes > 0}<div><span>{t("Filament changes")}</span><b>{sliced.stats.tool_changes}</b></div>{/if}
+    {#if sliced.stats.cost > 0}<div><span>{t("Cost")}</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
+    <div><span>{t("Layers")}</span><b>{n}</b></div>
+    {#if filamentDensity > 0}<div><span>{t("Density")}</span><b>{filamentDensity} g/cm³</b></div>{/if}
   </div>
 </div>
 
@@ -155,12 +156,12 @@
   <input type="range" min="0" max={pathsInTop} step="1"
     value={move < 0 ? pathsInTop : move}
     oninput={(e) => { const v = Number(e.currentTarget.value); move = v >= pathsInTop ? -1 : v; }} />
-  <span>{move < 0 ? pathsInTop : move} / {pathsInTop} ścieżek · warstwa {formatTime(sliced.layers[layerHi]?.time_s ?? 0)}</span>
+  <span>{tn(pathsInTop, "{cur} / {n} path|{cur} / {n} paths", { cur: move < 0 ? pathsInTop : move })} · {t("layer {time}", { time: formatTime(sliced.layers[layerHi]?.time_s ?? 0) })}</span>
 </div>
 
 {#if nozzle}
   <div class="nozzle">
-    <span class="lbl">Dysza</span>
+    <span class="lbl">{t("Nozzle")}</span>
     <span>X <b>{nozzle.x.toFixed(2)}</b></span>
     <span>Y <b>{nozzle.y.toFixed(2)}</b></span>
     <span>Z <b>{nozzle.z.toFixed(2)}</b></span>

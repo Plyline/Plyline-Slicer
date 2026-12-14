@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Ilustracje pomocy (F1): schematy SVG generowane w kodzie, w kolorach ról z podglądu.
-// W tekście pomocy wstawiane znacznikiem [[img:nazwa]].
+// W tekście pomocy wstawiane znacznikiem [[img:nazwa]]. Napisy tłumaczone przez t() przy rysowaniu.
+
+import { t } from "./i18n.svelte";
 
 const C = {
   outer: "#f0a04b",
@@ -25,12 +27,14 @@ const C = {
 };
 
 const f = (n: number) => +n.toFixed(2);
+/** Napisy (także z plików tłumaczeń) wstawiane do SVG/HTML. */
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function svg(w: number, h: number, body: string): string {
   return `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif" font-size="12">${body}</svg>`;
 }
 function text(x: number, y: number, s: string, opts: { size?: number; color?: string; anchor?: string; weight?: number } = {}) {
-  return `<text x="${f(x)}" y="${f(y)}" fill="${opts.color ?? C.text}" font-size="${opts.size ?? 12}" text-anchor="${opts.anchor ?? "middle"}"${opts.weight ? ` font-weight="${opts.weight}"` : ""}>${s}</text>`;
+  return `<text x="${f(x)}" y="${f(y)}" fill="${opts.color ?? C.text}" font-size="${opts.size ?? 12}" text-anchor="${opts.anchor ?? "middle"}"${opts.weight ? ` font-weight="${opts.weight}"` : ""}>${esc(s)}</text>`;
 }
 function rect(x: number, y: number, w: number, h: number, fill: string, extra = "") {
   return `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="${fill}" ${extra}/>`;
@@ -76,15 +80,15 @@ function brick(): string {
   return svg(
     420,
     250,
-    text(105, 22, "Zwykłe cięcie", { weight: 600, size: 14 }) +
-      text(105, 38, "styki obwodów w jednej linii", { color: C.muted, size: 11 }) +
-      text(315, 22, "Warstwy cegiełkowe", { weight: 600, size: 14 }) +
-      text(315, 38, "styki naprzemiennie", { color: C.muted, size: 11 }) +
+    text(105, 22, t("Regular slicing"), { weight: 600, size: 14 }) +
+      text(105, 38, t("perimeter seams in one line"), { color: C.muted, size: 11 }) +
+      text(315, 22, t("Brick layers"), { weight: 600, size: 14 }) +
+      text(315, 38, t("alternating seams"), { color: C.muted, size: 11 }) +
       col(30, false) +
       col(240, true) +
-      text(105, 238, "3 × 0,45 mm na każdej warstwie", { color: C.muted, size: 11 }) +
-      text(315, 238, "co druga warstwa 2 × ~0,65 mm", { color: C.muted, size: 11 }) +
-      text(14, 140, "zewn.", { color: C.muted, size: 10, anchor: "middle" }),
+      text(105, 238, t("3 × 0.45 mm on every layer"), { color: C.muted, size: 11 }) +
+      text(315, 238, t("every other layer 2 × ~0.65 mm"), { color: C.muted, size: 11 }) +
+      text(14, 140, t("outer"), { color: C.muted, size: 10, anchor: "middle" }),
   );
 }
 
@@ -105,7 +109,7 @@ function layerHeight(): string {
   return svg(
     400,
     230,
-    rect(0, 190, 400, 4, C.bed) + stair(20, 28, "warstwa 0,28 mm – szybciej") + stair(220, 10, "warstwa 0,1 mm – gładziej"),
+    rect(0, 190, 400, 4, C.bed) + stair(20, 28, t("0.28 mm layers – faster")) + stair(220, 10, t("0.1 mm layers – smoother")),
   );
 }
 
@@ -115,10 +119,10 @@ function lineWidth(): string {
   let s = defs;
   for (let r = 0; r < 3; r++) for (let i = 0; i < 4; i++) s += bead(60 + i * 64, 70 + r * 34, 66, 32, i === 0 ? C.outer : C.inner);
   s += path("M60 52 H126", C.text, 1.5, 'marker-start="url(#a1)" marker-end="url(#a1)"');
-  s += text(93, 44, "szerokość linii");
+  s += text(93, 44, t("line width"));
   s += path("M330 70 V102", C.text, 1.5, 'marker-start="url(#a1)" marker-end="url(#a1)"');
-  s += text(338, 90, "wysokość warstwy", { anchor: "start" });
-  s += rect(40, 172, 320, 6, C.bed) + text(200, 196, "stół", { color: C.muted });
+  s += text(338, 90, t("layer height"), { anchor: "start" });
+  s += rect(40, 172, 320, 6, C.bed) + text(200, 196, t("bed"), { color: C.muted });
   return svg(460, 205, s);
 }
 
@@ -137,7 +141,7 @@ function walls(): string {
     s += line(x + k, y + S, x + k + S, y, C.sparse, 'stroke-width="3"');
   }
   s += "</g>";
-  s += text(x + S / 2, y + S + 22, "widok z góry: 3 obwody + wypełnienie");
+  s += text(x + S / 2, y + S + 22, t("top view: 3 walls + infill"));
   // przekrój
   const X = 250,
     Y = 30,
@@ -149,10 +153,10 @@ function walls(): string {
     if (shell) s += rect(X + 16, yy + 1, W - 32, 12, r < 3 ? C.top : C.solid, 'rx="5"');
     else for (let i = 0; i < 5; i++) s += rect(X + 30 + i * 32, yy + 1, 10, 12, C.sparse, 'rx="4"');
   }
-  s += text(X + W + 8, Y + 26, "górne", { anchor: "start", color: C.top });
-  s += text(X + W + 8, Y + 92, "rzadkie", { anchor: "start", color: C.sparse });
-  s += text(X + W + 8, Y + 150, "dolne", { anchor: "start", color: C.solid });
-  s += text(X + W / 2, Y + 192, "przekrój: powłoki górne i dolne");
+  s += text(X + W + 8, Y + 26, t("top"), { anchor: "start", color: C.top });
+  s += text(X + W + 8, Y + 92, t("sparse"), { anchor: "start", color: C.sparse });
+  s += text(X + W + 8, Y + 150, t("bottom"), { anchor: "start", color: C.solid });
+  s += text(X + W / 2, Y + 192, t("cross-section: top and bottom shells"));
   return svg(500, 235, s);
 }
 
@@ -178,7 +182,7 @@ function seam(): string {
     }
     s += text(cx, 148, name, { weight: 600 });
   });
-  s += text(230, 172, "czerwone kropki – szew kolejnych warstw; tył modelu u góry", { color: C.muted, size: 11 });
+  s += text(230, 172, t("red dots – seam of successive layers; back of the model at the top"), { color: C.muted, size: 11 });
   return svg(460, 182, s);
 }
 
@@ -192,10 +196,10 @@ function overhang(): string {
   s += `<path d="M150 72 H262 V200 H150Z" fill="${C.support}" opacity="0.35"/>`;
   s += line(140, 60, 140, 150, C.text, 'stroke-dasharray="3 3"');
   s += path("M140 105 A45 45 0 0 0 172 92", C.text, 1.5);
-  s += text(170, 120, "kąt od pionu", { anchor: "start", size: 11 });
-  s += text(300, 40, "nawis bardziej poziomy niż próg", { color: C.support, size: 11 });
-  s += text(300, 54, "→ podpora (niebieska)", { color: C.support, size: 11 });
-  s += text(400, 140, "stromo: bez podpory", { color: C.muted, size: 11 });
+  s += text(170, 120, t("angle from vertical"), { anchor: "start", size: 11 });
+  s += text(300, 40, t("overhang more horizontal than the threshold"), { color: C.support, size: 11 });
+  s += text(300, 54, t("→ support (blue)"), { color: C.support, size: 11 });
+  s += text(400, 140, t("steep: no support"), { color: C.muted, size: 11 });
   return svg(460, 215, s);
 }
 
@@ -206,13 +210,13 @@ function supportTypes(): string {
   s += `<path d="M20 200 V40 H200 V70 H50 V200Z" fill="${C.model}"/>`;
   s += rect(56, 72, 140, 10, C.iface);
   for (let i = 0; i < 7; i++) s += rect(60 + i * 20, 82, 6, 118, C.support);
-  s += text(110, 222, "normal – pionowe kolumny", { size: 11 });
+  s += text(110, 222, t("normal – vertical columns"), { size: 11 });
   // drzewo
   s += `<path d="M260 200 V40 H460 V70 H290 V200Z" fill="${C.model}"/>`;
   const tips = [310, 345, 380, 415, 448];
   for (const t of tips) s += path(`M${t} 72 C ${t} 110, 380 130, 380 160`, C.support, 5);
   s += path("M380 160 V200", C.support, 12);
-  s += text(370, 222, "tree – gałęzie zbiegające się w pień", { size: 11 });
+  s += text(370, 222, t("tree – branches merging into a trunk"), { size: 11 });
   return svg(480, 232, s);
 }
 
@@ -222,12 +226,12 @@ function supportGap(): string {
   s += `<path d="M30 200 V40 H330 V80 H120 V200Z" fill="${C.model}"/>`;
   s += rect(140, 92, 170, 12, C.iface) + rect(140, 104, 170, 96, C.support, 'opacity="0.55"');
   s += path("M320 80 V92", C.text, 1.5, 'marker-start="url(#a3)" marker-end="url(#a3)"');
-  s += text(328, 90, "odstęp Z od góry", { anchor: "start", size: 11 });
+  s += text(328, 90, t("top Z distance"), { anchor: "start", size: 11 });
   s += path("M120 150 H140", C.text, 1.5, 'marker-start="url(#a3)" marker-end="url(#a3)"');
   s += path("M130 156 V178", C.text, 1, 'stroke-dasharray="2 2"');
-  s += text(130, 192, "odstęp XY", { size: 11 });
-  s += text(225, 126, "interfejs", { size: 11, color: "#fff" });
-  s += text(225, 165, "podstawa", { size: 11, color: "#fff" });
+  s += text(130, 192, t("XY distance"), { size: 11 });
+  s += text(225, 126, t("interface"), { size: 11, color: "#fff" });
+  s += text(225, 165, t("base"), { size: 11, color: "#fff" });
   return svg(420, 215, s);
 }
 
@@ -237,12 +241,12 @@ function retraction(): string {
   s += rect(40, 150, 120, 20, C.outer, 'rx="9"') + rect(300, 150, 120, 20, C.outer, 'rx="9"');
   s += nozzle(160, 148);
   s += path("M160 100 V80", C.red, 2.5, 'marker-end="url(#a4)"');
-  s += text(172, 90, "1. retrakcja", { anchor: "start", color: C.red, size: 11 });
+  s += text(172, 90, t("1. retraction"), { anchor: "start", color: C.red, size: 11 });
   s += path("M168 140 L182 118 H278 L292 140", C.bridge, 2, 'stroke-dasharray="6 4" marker-end="url(#a4)"');
-  s += text(230, 72, "2. z-hop + ruch jałowy", { color: C.bridge, size: 11 });
+  s += text(230, 72, t("2. z-hop + travel move"), { color: C.bridge, size: 11 });
   s += path("M230 78 V112", C.bridge, 1, 'stroke-dasharray="2 2"');
   s += nozzle(300, 148);
-  s += text(300, 200, "3. powrót filamentu i druk", { size: 11 });
+  s += text(300, 200, t("3. deretraction and printing"), { size: 11 });
   return svg(460, 210, s);
 }
 
@@ -261,8 +265,8 @@ function elephant(): string {
   };
   s += stack(40, false) + stack(260, true);
   s += line(40, 30, 40, 182, C.text, 'stroke-dasharray="3 3"') + line(260, 30, 260, 182, C.text, 'stroke-dasharray="3 3"');
-  s += text(110, 205, "bez kompensacji – rozlana 1. warstwa", { size: 11 });
-  s += text(330, 205, "z kompensacją – równa ściana", { size: 11 });
+  s += text(110, 205, t("no compensation – spread 1st layer"), { size: 11 });
+  s += text(330, 205, t("with compensation – straight wall"), { size: 11 });
   return svg(440, 215, s);
 }
 
@@ -271,10 +275,10 @@ function adhesion(): string {
   let s = "";
   const obj = (cx: number) => rect(cx - 45, 50, 90, 90, C.model, 'rx="6"');
   s += obj(110) + rect(110 - 75, 20, 150, 150, "none", `stroke="${C.skirt}" stroke-width="3" rx="16"`);
-  s += text(110, 195, "skirt – obrys w odstępie", { size: 11 });
+  s += text(110, 195, t("skirt – outline at a distance"), { size: 11 });
   for (let k = 1; k <= 5; k++) s += rect(330 - 45 - k * 5, 50 - k * 5, 90 + k * 10, 90 + k * 10, "none", `stroke="${C.brim}" stroke-width="3" rx="${6 + k * 4}"`);
   s += obj(330);
-  s += text(330, 195, "brim – rondo przyklejone do modelu", { size: 11 });
+  s += text(330, 195, t("brim – rim attached to the model"), { size: 11 });
   return svg(440, 205, s);
 }
 
@@ -336,13 +340,13 @@ function infill(): string {
   // lightning: przekrój z boku – gałęzie od górnej powierzchni do ścian
   let lt = rect(254, row2, S, 12, C.top);
   for (const x0 of [270, 290, 304, 318, 338]) lt += path(`M${x0} ${row2 + 12} Q ${x0 < 304 ? 262 : 346} ${row2 + 50} ${x0 < 304 ? 258 : 350} ${row2 + 90}`, C.sparse, 2.4);
-  lt += text(304, row2 + 64, "pusto", { color: C.muted, size: 10 });
-  s += box(254, row2, "lightning (z boku)", lt);
+  lt += text(304, row2 + 64, t("(nothing)"), { color: C.muted, size: 10 });
+  s += box(254, row2, t("lightning (side view)"), lt);
   // prasowanie w miniaturze
   let ir = rect(374, row2 + 60, S, 14, C.top);
   for (let i = 0; i < 25; i++) ir += line(378 + i * 3.8, row2 + 56, 378 + i * 3.8, row2 + 60, "#ff9a9a", 'stroke-width="1"');
   ir += nozzle(430, row2 + 55, 0.9);
-  s += box(374, row2, "prasowanie", ir);
+  s += box(374, row2, t("ironing"), ir);
   return svg(490, 290, s);
 }
 
@@ -357,9 +361,9 @@ function ironing(): string {
   s += rect(232, 99, 188, 4, "#ff9a9a", 'rx="2"');
   s += nozzle(232, 98);
   s += path("M262 70 H330", C.text, 1.5, 'marker-end="url(#a6)"');
-  s += text(140, 60, "po druku: grzbiety linii", { size: 11, color: C.top });
-  s += text(340, 60, "prasowanie: 10–20% przepływu,", { size: 11, color: "#ff9a9a" });
-  s += text(340, 74, "linie co 0,1 mm – gładko", { size: 11, color: "#ff9a9a" });
+  s += text(140, 60, t("after printing: line ridges"), { size: 11, color: C.top });
+  s += text(340, 60, t("ironing: 10–20% flow,"), { size: 11, color: "#ff9a9a" });
+  s += text(340, 74, t("lines every 0.1 mm – smooth"), { size: 11, color: "#ff9a9a" });
   return svg(460, 190, s);
 }
 
@@ -376,7 +380,7 @@ function vase(): string {
     d += `${i ? "L" : "M"}${f(150 + r * Math.cos(ang))} ${f(y + 8 * Math.sin(ang))}`;
   }
   s += path(d, C.outer, 2);
-  s += text(150, 22, "jedna ciągła spirala, Z rośnie w trakcie okrążenia", { size: 11 });
+  s += text(150, 22, t("one continuous spiral, Z rises during each revolution"), { size: 11 });
   return svg(300, 210, s);
 }
 
@@ -411,8 +415,8 @@ function adaptive(): string {
     z += h;
   }
   s += dome(115, fixed) + dome(345, ada);
-  s += text(115, 22, "stała wysokość: schodki na kopule", { size: 11 });
-  s += text(345, 22, "zmienna: cienko na skosie, grubo na ścianie", { size: 11 });
+  s += text(115, 22, t("constant height: steps on the dome"), { size: 11 });
+  s += text(345, 22, t("adaptive: thin on slopes, thick on walls"), { size: 11 });
   return svg(460, 210, s);
 }
 
@@ -434,10 +438,10 @@ function thin(): string {
     const w = Math.max(bot(x - 20) - top(x - 20) - 28, 0) * 0.9;
     s += line(x, 100, x + 10, 100, "#ffffff", `stroke-width="${f(w)}"`);
   }
-  s += text(120, 40, "cienka ściana: linia środkowa,", { size: 11, color: C.outer });
-  s += text(120, 54, "szerokość = grubość fragmentu", { size: 11, color: C.outer });
-  s += text(370, 170, "szczelina między obwodami", { size: 11 });
-  s += text(370, 184, "wypełniona linią o jej szerokości", { size: 11 });
+  s += text(120, 40, t("thin wall: center line,"), { size: 11, color: C.outer });
+  s += text(120, 54, t("width = fragment thickness"), { size: 11, color: C.outer });
+  s += text(370, 170, t("gap between walls"), { size: 11 });
+  s += text(370, 184, t("filled with a line of its width"), { size: 11 });
   return svg(460, 200, s);
 }
 
@@ -453,12 +457,12 @@ function kamp(): string {
   s += `<circle cx="205" cy="125" r="32" fill="${C.model}" stroke="${C.outer}" stroke-width="2"/>`;
   s += text(126, 120, "A", { weight: 700 }) + text(205, 129, "B", { weight: 700 });
   s += nozzle(258, 62, 0.7);
-  s += text(330, 40, "obrysy obiektów", { anchor: "start", color: C.outer, size: 11 });
+  s += text(330, 40, t("object outlines"), { anchor: "start", color: C.outer, size: 11 });
   s += text(330, 54, "EXCLUDE_OBJECT_DEFINE", { anchor: "start", color: C.muted, size: 10 });
-  s += text(330, 96, "siatka stołu tylko", { anchor: "start", color: C.bridge, size: 11 });
-  s += text(330, 110, "pod obiektami (KAMP)", { anchor: "start", color: C.bridge, size: 11 });
-  s += text(330, 152, "Smart Park: dysza czeka", { anchor: "start", color: C.nozzle, size: 11 });
-  s += text(330, 166, "przy wydruku", { anchor: "start", color: C.nozzle, size: 11 });
+  s += text(330, 96, t("bed mesh only"), { anchor: "start", color: C.bridge, size: 11 });
+  s += text(330, 110, t("under the objects (KAMP)"), { anchor: "start", color: C.bridge, size: 11 });
+  s += text(330, 152, t("Smart Park: the nozzle waits"), { anchor: "start", color: C.nozzle, size: 11 });
+  s += text(330, 166, t("next to the print"), { anchor: "start", color: C.nozzle, size: 11 });
   return svg(480, 235, s);
 }
 
@@ -475,8 +479,8 @@ function wallOrder(): string {
     r += text(x + 68, 104, label, { size: 11 });
     return r;
   };
-  s += text(60, 36, "zewnątrz", { color: C.muted, size: 10 }) + text(300, 36, "zewnątrz", { color: C.muted, size: 10 });
-  s += block(40, [3, 2, 1], "inner_outer – od środka") + block(280, [1, 2, 3], "outer_inner – od zewnątrz");
+  s += text(60, 36, t("outside"), { color: C.muted, size: 10 }) + text(300, 36, t("outside"), { color: C.muted, size: 10 });
+  s += block(40, [3, 2, 1], t("inner_outer – from the inside")) + block(280, [1, 2, 3], t("outer_inner – from the outside"));
   return svg(460, 115, s);
 }
 
@@ -486,31 +490,31 @@ function bridge(): string {
   s += `<path d="M40 190 V60 H120 V190Z M320 190 V60 H400 V190Z" fill="${C.model}"/>`;
   for (let i = 0; i < 6; i++) s += line(110, 62 + i * 3.2, 330, 62 + i * 3.2, C.bridge, 'stroke-width="2.6"');
   s += path("M120 80 Q 220 104 320 80", C.red, 1.5, 'stroke-dasharray="4 3"');
-  s += text(220, 50, "linie mostu napięte nad szczeliną", { color: C.bridge, size: 11 });
-  s += text(220, 125, "za szybko / za gorąco → opadanie", { color: C.red, size: 11 });
+  s += text(220, 50, t("bridge lines stretched over the gap"), { color: C.bridge, size: 11 });
+  s += text(220, 125, t("too fast / too hot → sagging"), { color: C.red, size: 11 });
   return svg(440, 205, s);
 }
 
 export const IMAGES: Record<string, { svg: () => string; caption: string }> = {
-  brick: { svg: brick, caption: "Przekrój ściany: zwykłe cięcie i warstwy cegiełkowe" },
-  layer_height: { svg: layerHeight, caption: "Wysokość warstwy a schodkowanie na zaokrągleniach" },
-  line_width: { svg: lineWidth, caption: "Szerokość linii i wysokość warstwy w przekroju" },
-  walls: { svg: walls, caption: "Obwody, wypełnienie i powłoki" },
-  seam: { svg: seam, caption: "Pozycja szwu" },
-  overhang: { svg: overhang, caption: "Próg nawisu" },
-  support_types: { svg: supportTypes, caption: "Podpory zwykłe i drzewiaste" },
-  support_gap: { svg: supportGap, caption: "Odstępy podpory od modelu" },
-  retraction: { svg: retraction, caption: "Retrakcja, z-hop i ruch jałowy" },
-  elephant: { svg: elephant, caption: "Kompensacja stopy słonia" },
-  adhesion: { svg: adhesion, caption: "Skirt i brim" },
-  infill: { svg: infill, caption: "Wzory wypełnienia" },
-  kamp: { svg: kamp, caption: "Etykiety obiektów, adaptacyjna siatka (KAMP) i Smart Park" },
-  wall_order: { svg: wallOrder, caption: "Kolejność drukowania obwodów" },
-  bridge: { svg: bridge, caption: "Most" },
-  ironing: { svg: ironing, caption: "Prasowanie górnej powierzchni" },
-  vase: { svg: vase, caption: "Tryb wazy (spirala)" },
-  adaptive: { svg: adaptive, caption: "Zmienna wysokość warstw" },
-  thin: { svg: thin, caption: "Cienkie ściany i wypełnianie szczelin" },
+  brick: { svg: brick, get caption() { return t("Wall cross-section: regular slicing and brick layers"); } },
+  layer_height: { svg: layerHeight, get caption() { return t("Layer height and stair-stepping on curves"); } },
+  line_width: { svg: lineWidth, get caption() { return t("Line width and layer height in cross-section"); } },
+  walls: { svg: walls, get caption() { return t("Walls, infill and shells"); } },
+  seam: { svg: seam, get caption() { return t("Seam position"); } },
+  overhang: { svg: overhang, get caption() { return t("Overhang threshold"); } },
+  support_types: { svg: supportTypes, get caption() { return t("Normal and tree supports"); } },
+  support_gap: { svg: supportGap, get caption() { return t("Support distances from the model"); } },
+  retraction: { svg: retraction, get caption() { return t("Retraction, z-hop and travel move"); } },
+  elephant: { svg: elephant, get caption() { return t("Elephant foot compensation"); } },
+  adhesion: { svg: adhesion, get caption() { return t("Skirt and brim"); } },
+  infill: { svg: infill, get caption() { return t("Infill patterns"); } },
+  kamp: { svg: kamp, get caption() { return t("Object labels, adaptive mesh (KAMP) and Smart Park"); } },
+  wall_order: { svg: wallOrder, get caption() { return t("Wall printing order"); } },
+  bridge: { svg: bridge, get caption() { return t("Bridge"); } },
+  ironing: { svg: ironing, get caption() { return t("Top surface ironing"); } },
+  vase: { svg: vase, get caption() { return t("Vase mode (spiral)"); } },
+  adaptive: { svg: adaptive, get caption() { return t("Adaptive layer height"); } },
+  thin: { svg: thin, get caption() { return t("Thin walls and gap fill"); } },
 };
 
 /** Ilustracja wyświetlana przy opisie ustawienia. */
@@ -560,5 +564,5 @@ export const SETTING_IMAGE: Record<string, string> = {
 export function figure(name: string): string {
   const img = IMAGES[name];
   if (!img) return "";
-  return `<figure class="help-fig">${img.svg()}<figcaption>${img.caption}</figcaption></figure>`;
+  return `<figure class="help-fig">${img.svg()}<figcaption>${esc(img.caption)}</figcaption></figure>`;
 }

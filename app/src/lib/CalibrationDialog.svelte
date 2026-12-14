@@ -4,6 +4,7 @@
   import PresetDialog from "./PresetDialog.svelte";
   import { api, WIZARD_KINDS } from "./api";
   import type { CalibKind, CalibModel } from "./api";
+  import { t, tn } from "./i18n.svelte";
 
   interface Props {
     onclose: () => void;
@@ -30,47 +31,48 @@
     defaults: () => { start: number; end: number; step: number };
   }
 
-  const WIZARDS: Test[] = [
+  // $derived – tytuły i opisy w bieżącym języku.
+  const WIZARDS: Test[] = $derived([
     {
       kind: "dimensions",
-      title: "Wymiary i otwory",
+      title: t("Dimensions and holes"),
       unit: "",
-      desc: "Dwa pręty 60 × 12 × 20 mm i płytki z otworami Ø6/10/15. Z pomiarów: skurcz XY i Z, kompensacja konturów i otworów.",
+      desc: t("Two 60 × 12 × 20 mm bars and plates with Ø6/10/15 holes. From measurements: XY and Z shrinkage, contour and hole compensation."),
       perStep: 0,
       defaults: () => ({ start: 0, end: 0, step: 0 }),
     },
     {
       kind: "horizontal_holes",
-      title: "Otwory poziome",
+      title: t("Horizontal holes"),
       unit: "",
-      desc: "Bloki z otworami Ø6/10/14 równoległymi do stołu. Z szerokości i wysokości otworu: kompensacja opadania stropu.",
+      desc: t("Blocks with Ø6/10/14 holes parallel to the bed. From hole width and height: ceiling sag compensation."),
       perStep: 0,
       defaults: () => ({ start: 0, end: 0, step: 0 }),
     },
     {
       kind: "elephant_foot",
-      title: "Stopa słonia",
+      title: t("Elephant foot"),
       unit: "",
-      desc: "Kostka 20 × 20 × 10 mm. Z szerokości przy dole i w połowie wysokości: kompensacja pierwszej warstwy.",
+      desc: t("A 20 × 20 × 10 mm cube. From width at the bottom and at mid-height: first layer compensation."),
       perStep: 0,
       defaults: () => ({ start: 0, end: 0, step: 0 }),
     },
     {
       kind: "wall_flow",
-      title: "Przepływ ze ściany",
+      title: t("Flow from wall"),
       unit: "",
-      desc: "Otwarte pudełko ze ścianą z dwóch obwodów. Z grubości ściany: współczynnik przepływu.",
+      desc: t("An open box with a two-perimeter wall. From wall thickness: flow ratio."),
       perStep: 0,
       defaults: () => ({ start: 0, end: 0, step: 0 }),
     },
-  ];
+  ]);
 
-  const TESTS: Test[] = [
+  const TESTS: Test[] = $derived([
     {
       kind: "temperature",
-      title: "Wieża temperatur",
+      title: t("Temperature tower"),
       unit: "°C",
-      desc: "Sekcje po 10 mm, od najgorętszej na dole. Ocenisz nitkowanie, nawisy, połysk i łączenie warstw.",
+      desc: t("10 mm sections, hottest at the bottom. Judge stringing, overhangs, gloss and layer bonding."),
       perStep: 10,
       defaults: () => {
         const t = round(num("nozzle_temperature", 210), 5);
@@ -79,9 +81,9 @@
     },
     {
       kind: "flow",
-      title: "Przepływ",
+      title: t("Flow"),
       unit: "",
-      desc: "Osobne płytki 20 × 20 mm z różnym współczynnikiem przepływu. Wybierzesz najgładszą górną powierzchnię.",
+      desc: t("Separate 20 × 20 mm plates with different flow ratios. Pick the smoothest top surface."),
       perStep: 0,
       defaults: () => {
         const f = num("filament_flow_ratio", 1);
@@ -93,26 +95,26 @@
       kind: "pressure_advance",
       title: "Pressure advance",
       unit: "",
-      desc: "Pusta wieża 40 × 40 mm, PA rośnie co 2 mm. Typowo 0,02–0,1 dla direct drive, 0,3–1 dla bowdena.",
+      desc: t("Hollow 40 × 40 mm tower, PA increases every 2 mm. Typically 0.02–0.1 for direct drive, 0.3–1 for Bowden."),
       perStep: 2,
       defaults: () => ({ start: 0, end: 0.1, step: 0.005 }),
     },
     {
       kind: "retraction",
-      title: "Retrakcja",
+      title: t("Retraction"),
       unit: "mm",
-      desc: "Dwa słupki na wspólnej podstawie, długość retrakcji rośnie co 5 mm. Ocenisz nitki między słupkami.",
+      desc: t("Two pillars on a common base, retraction length increases every 5 mm. Judge the strings between the pillars."),
       perStep: 5,
       defaults: () => {
         const r = num("retraction_length", 0.8);
         return r > 2.5 ? { start: 1, end: 6, step: 0.5 } : { start: 0.2, end: 2, step: 0.2 };
       },
     },
-  ];
+  ]);
 
   let kind = $state<CalibKind>("temperature");
-  const ALL = [...TESTS, ...WIZARDS];
-  const test = $derived(ALL.find((t) => t.kind === kind)!);
+  const ALL = $derived([...TESTS, ...WIZARDS]);
+  const test = $derived(ALL.find((x) => x.kind === kind)!);
   const wizard = $derived(WIZARD_KINDS.includes(kind));
   let start = $state(0);
   let end = $state(0);
@@ -122,7 +124,7 @@
 
   function pick(k: CalibKind) {
     kind = k;
-    const d = ALL.find((t) => t.kind === k)!.defaults();
+    const d = ALL.find((x) => x.kind === k)!.defaults();
     start = d.start;
     end = d.end;
     step = d.step;
@@ -147,54 +149,53 @@
   }
 </script>
 
-<PresetDialog title="Kalibracja" size="small" {onclose}>
+<PresetDialog title={t("Calibration")} size="small" {onclose}>
   <div class="content">
     <div class="tests">
-      {#each TESTS as t (t.kind)}
-        <button class="test" class:active={kind === t.kind} onclick={() => pick(t.kind)}>
-          <b>{t.title}</b>
-          <span>{t.desc}{t.kind === "pressure_advance" ? (klipper ? " Polecenie: SET_PRESSURE_ADVANCE." : " Polecenie: M900 K / M572.") : ""}</span>
+      {#each TESTS as x (x.kind)}
+        <button class="test" class:active={kind === x.kind} onclick={() => pick(x.kind)}>
+          <b>{x.title}</b>
+          <span>{x.desc}{x.kind === "pressure_advance" ? " " + t("Command: {cmd}.", { cmd: klipper ? "SET_PRESSURE_ADVANCE" : "M900 K / M572" }) : ""}</span>
         </button>
       {/each}
     </div>
-    <div class="group">Kreatory z pomiarem suwmiarką</div>
+    <div class="group">{t("Wizards with caliper measurement")}</div>
     <div class="tests">
-      {#each WIZARDS as t (t.kind)}
-        <button class="test" class:active={kind === t.kind} onclick={() => pick(t.kind)}>
-          <b>{t.title}</b>
-          <span>{t.desc}</span>
+      {#each WIZARDS as x (x.kind)}
+        <button class="test" class:active={kind === x.kind} onclick={() => pick(x.kind)}>
+          <b>{x.title}</b>
+          <span>{x.desc}</span>
         </button>
       {/each}
     </div>
     {#if wizard}
       <div class="sub">
-        Model trafi na płytę. Wydrukuj go przy zwykłych ustawieniach, zmierz suwmiarką i kliknij „Wprowadź pomiary”
-        w pasku kalibracji – kreator policzy nowe wartości i pokaże je przed zastosowaniem.
+        {t("The model will be placed on the plate. Print it with your usual settings, measure it with calipers and click “Enter measurements” in the calibration bar – the wizard will calculate new values and show them before applying.")}
       </div>
     {:else}
     <div class="range">
-      <label>Od <input type="number" bind:value={start} step={step} /> {test.unit}</label>
-      <label>do <input type="number" bind:value={end} step={step} /> {test.unit}</label>
-      <label>co <input type="number" bind:value={step} min="0" step="any" /> {test.unit}</label>
+      <label>{t("From")} <input type="number" bind:value={start} step={step} /> {test.unit}</label>
+      <label>{t("to")} <input type="number" bind:value={end} step={step} /> {test.unit}</label>
+      <label>{t("every")} <input type="number" bind:value={step} min="0" step="any" /> {test.unit}</label>
     </div>
     <div class="sub">
       {#if count >= 2}
-        {count} wartości: {fmt(start)} … {fmt(end)}{test.perStep ? ` · wysokość ok. ${fmt(count * test.perStep)} mm` : ` · ${count} płytek`}
+        {tn(count, "{n} value: {a} … {b}|{n} values: {a} … {b}", { a: fmt(start), b: fmt(end) })} ·
+        {test.perStep ? t("height approx. {h} mm", { h: fmt(count * test.perStep) }) : tn(count, "{n} plate|{n} plates")}
       {:else}
-        Podaj zakres z co najmniej dwiema wartościami.
+        {t("Enter a range with at least two values.")}
       {/if}
     </div>
     <div class="sub">
-      Model trafi na płytę z gotowymi zakresami wysokości (widać je w ustawieniach obiektu). Potnij, wydrukuj,
-      a potem wpisz najlepszą wartość w pasku kalibracji – trafi do ustawień filamentu.
+      {t("The model will be placed on the plate with ready height ranges (visible in the object settings). Slice, print, then enter the best value in the calibration bar – it will go to the filament settings.")}
     </div>
     {/if}
     {#if error}<div class="err">{error}</div>{/if}
   </div>
   {#snippet footer()}
     <span class="grow"></span>
-    <button class="small" onclick={onclose}>Anuluj</button>
-    <button class="primary small" onclick={create} disabled={busy || (!wizard && count < 2)}>Dodaj na płytę</button>
+    <button class="small" onclick={onclose}>{t("Cancel")}</button>
+    <button class="primary small" onclick={create} disabled={busy || (!wizard && count < 2)}>{t("Add to plate")}</button>
   {/snippet}
 </PresetDialog>
 

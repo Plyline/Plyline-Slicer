@@ -30,7 +30,7 @@
     if (!h) return key;
     const plain = h.replace(/\[\[#?([\w-]+)\]\]/g, "$1").replace(/[*`]/g, "");
     const first = plain.match(/^.*?[.!?](\s|$)/)?.[0] ?? plain;
-    return `${first.trim()}\n\n${key} · F1 – pełny opis`;
+    return `${first.trim()}\n\n${key} · ${t("F1 – full description")}`;
   }
 
   const LEVELS: Level[] = ["simple", "advanced", "expert"];
@@ -63,18 +63,18 @@
 
   function layerName(l: Layer): string {
     switch (l.kind) {
-      case "default": return "domyślne";
-      case "printer": return "drukarka";
-      case "filament": return "filament";
-      case "filament_override": return "filament ⟶ nadpisanie";
-      case "process": return "proces";
-      case "user": return "niezapisane";
+      case "default": return t("default");
+      case "printer": return t("printer");
+      case "filament": return t("filament");
+      case "filament_override": return t("filament ⟶ override");
+      case "process": return t("process");
+      case "user": return t("unsaved");
     }
   }
 
   function sourceTitle(r: Resolved): string {
     const preset = r.source.preset ? `: ${presetNames[r.source.preset] ?? r.source.preset}` : "";
-    const formula = r.formula ? `\nformuła: =${r.formula}` : "";
+    const formula = r.formula ? `\n${t("formula")}: =${r.formula}` : "";
     return `${layerName(r.source.layer)}${preset}${formula}`;
   }
 
@@ -84,20 +84,20 @@
   }
 
   function commitNumber(def: SettingDef, raw: string) {
-    const t = raw.trim();
-    if (t.startsWith("=")) return onchange(def.key, t);
-    const n = Number(t.replace(",", "."));
-    if (t === "" || Number.isNaN(n)) return;
+    const s = raw.trim();
+    if (s.startsWith("=")) return onchange(def.key, s);
+    const n = Number(s.replace(",", "."));
+    if (s === "" || Number.isNaN(n)) return;
     onchange(def.key, def.type === "int" ? Math.round(n) : n);
   }
 </script>
 
 <div class="toolbar">
-  <input class="search" type="search" placeholder="Szukaj ustawienia…" bind:value={query} />
-  <select bind:value={level} title="Poziom szczegółowości" disabled={query.trim() !== ""}>
-    <option value="simple">Proste</option>
-    <option value="advanced">Zaawansowane</option>
-    <option value="expert">Eksperckie</option>
+  <input class="search" type="search" placeholder={t("Search settings…")} bind:value={query} />
+  <select bind:value={level} title={t("Detail level")} disabled={query.trim() !== ""}>
+    <option value="simple">{t("Simple")}</option>
+    <option value="advanced">{t("Advanced")}</option>
+    <option value="expert">{t("Expert")}</option>
   </select>
 </div>
 
@@ -114,7 +114,7 @@
             <label for={`s-${def.key}`} title={tip(def.key)}>
               {label(def.label)}
               {#if onhelp}
-                <button class="help" tabindex="-1" title="Opis ustawienia (F1)" onclick={(e) => { e.preventDefault(); onhelp(def.key); }}>?</button>
+                <button class="help" tabindex="-1" title={t("Setting description (F1)")} onclick={(e) => { e.preventDefault(); onhelp(def.key); }}>?</button>
               {/if}
             </label>
             <div class="control">
@@ -144,7 +144,7 @@
                   <input
                     class="swatch"
                     type="color"
-                    aria-label="Wybierz kolor"
+                    aria-label={t("Pick colour")}
                     value={/^#[0-9a-fA-F]{6}/.test(String(r.value)) ? String(r.value).slice(0, 7) : "#ffffff"}
                     onchange={(e) => onchange(def.key, e.currentTarget.value.toUpperCase())}
                   />
@@ -171,7 +171,7 @@
               {#if r.formula}<span class="formula" title={`=${r.formula}`}>ƒ</span>{/if}
               <span class={`src src-${r.source.layer.kind}`} title={sourceTitle(r)}>{layerName(r.source.layer)}</span>
               {#if changed}
-                <button class="reset" title="Przywróć wartość z presetu" onclick={() => onreset(def.key)}>↺</button>
+                <button class="reset" title={t("Restore value from preset")} onclick={() => onreset(def.key)}>↺</button>
               {/if}
             </div>
             {#if issue}
@@ -182,7 +182,7 @@
       {/each}
     </section>
   {:else}
-    <p class="empty">{query.trim() ? `Brak ustawień pasujących do „${query.trim()}”.` : "Brak ustawień."}</p>
+    <p class="empty">{query.trim() ? t("No settings matching “{query}”.", { query: query.trim() }) : t("No settings.")}</p>
   {/each}
 </div>
 

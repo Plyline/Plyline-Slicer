@@ -3,6 +3,7 @@
 // Wymiary nominalne muszą zgadzać się z modelami z `crates/slicer/src/calib.rs`.
 
 import type { CalibKind } from "./api";
+import { t } from "./i18n.svelte";
 
 export interface Field {
   id: string;
@@ -34,25 +35,39 @@ const HEIGHT = 20;
 const HOLES = [6, 10, 15];
 const H_HOLES = [6, 10, 14];
 
-export const WIZARD_FIELDS: Partial<Record<CalibKind, Field[]>> = {
-  dimensions: [
-    { id: "xl", label: "Pręt „Wymiar X” – długość (X)", nominal: LONG },
-    { id: "xw", label: "Pręt „Wymiar X” – szerokość (Y)", nominal: SHORT },
-    { id: "yl", label: "Pręt „Wymiar Y” – długość (Y)", nominal: LONG },
-    { id: "yw", label: "Pręt „Wymiar Y” – szerokość (X)", nominal: SHORT },
-    { id: "z", label: "Wysokość prętów (Z)", nominal: HEIGHT, hint: "Średnia z obu prętów; mierz powyżej pierwszej warstwy." },
-    ...HOLES.map((d) => ({ id: `h${d}`, label: `Otwór Ø${d} – średnica`, nominal: d, optional: true })),
-  ],
-  horizontal_holes: H_HOLES.flatMap((d) => [
-    { id: `w${d}`, label: `Otwór Ø${d} – szerokość (poziomo)`, nominal: d },
-    { id: `v${d}`, label: `Otwór Ø${d} – wysokość (pionowo)`, nominal: d },
-  ]),
-  elephant_foot: [
-    { id: "bottom", label: "Szerokość przy samym dole", nominal: 20 },
-    { id: "mid", label: "Szerokość w połowie wysokości", nominal: 20 },
-  ],
-  wall_flow: [{ id: "t", label: "Grubość ściany (średnia z 4 boków)" }],
-};
+/** Pola pomiarów kreatora (funkcja – etykiety w bieżącym języku). */
+export function wizardFields(kind: CalibKind): Field[] {
+  switch (kind) {
+    case "dimensions":
+      return [
+        { id: "xl", label: t("“X size” bar – length (X)"), nominal: LONG },
+        { id: "xw", label: t("“X size” bar – width (Y)"), nominal: SHORT },
+        { id: "yl", label: t("“Y size” bar – length (Y)"), nominal: LONG },
+        { id: "yw", label: t("“Y size” bar – width (X)"), nominal: SHORT },
+        {
+          id: "z",
+          label: t("Bar height (Z)"),
+          nominal: HEIGHT,
+          hint: t("Average of both bars; measure above the first layer."),
+        },
+        ...HOLES.map((d) => ({ id: `h${d}`, label: t("Hole Ø{d} – diameter", { d }), nominal: d, optional: true })),
+      ];
+    case "horizontal_holes":
+      return H_HOLES.flatMap((d) => [
+        { id: `w${d}`, label: t("Hole Ø{d} – width (horizontal)", { d }), nominal: d },
+        { id: `v${d}`, label: t("Hole Ø{d} – height (vertical)", { d }), nominal: d },
+      ]);
+    case "elephant_foot":
+      return [
+        { id: "bottom", label: t("Width at the very bottom"), nominal: 20 },
+        { id: "mid", label: t("Width at mid-height"), nominal: 20 },
+      ];
+    case "wall_flow":
+      return [{ id: "t", label: t("Wall thickness (average of 4 sides)") }];
+    default:
+      return [];
+  }
+}
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -65,13 +80,13 @@ export function computeWizard(
   input: Record<string, number | null | undefined>,
   current: (key: string) => unknown,
 ): WizardResult {
-  const fields = WIZARD_FIELDS[kind] ?? [];
+  const fields = wizardFields(kind);
   const val = (id: string) => {
     const v = input[id];
     return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
   };
   const missing = fields.filter((f) => !f.optional && val(f.id) == null);
-  if (missing.length) return { changes: [], details: [], warnings: [], error: "Uzupełnij pomiary, żeby zobaczyć wynik." };
+  if (missing.length) return { changes: [], details: [], warnings: [], error: t("Enter the measurements to see the result.") };
   const cur = (key: string, fallback: number) => {
     const v = current(key);
     return typeof v === "number" && Number.isFinite(v) ? v : fallback;
@@ -92,45 +107,62 @@ export function computeWizard(
       const s = (x.s + y.s) / 2;
       const c = (x.c + y.c) / 2;
       const sz = val("z")! / HEIGHT;
-      out.details.push(`Skala X ${pct(x.s)}, Y ${pct(y.s)}, Z ${pct(sz)}; kontur ${mm(c)} na stronę (X ${mm(x.c)}, Y ${mm(y.c)}).`);
+      out.details.push(
+        t("Scale X {sx}, Y {sy}, Z {sz}; contour {c} per side (X {cx}, Y {cy}).", {
+          sx: pct(x.s),
+          sy: pct(y.s),
+          sz: pct(sz),
+          c: mm(c),
+          cx: mm(x.c),
+          cy: mm(y.c),
+        }),
+      );
       if (Math.abs(x.s - y.s) > 0.003)
         out.warnings.push(
-          "Skala X i Y różni się o więcej niż 0,3% – to raczej mechanika (pasek, kroki/mm) niż skurcz filamentu. Skurcz XY ustawiono ze średniej.",
+          t("X and Y scale differ by more than 0.3% – this is more likely mechanics (belt, steps/mm) than filament shrinkage. XY shrinkage was set from the average."),
         );
       const shrink = cur("filament_shrink", 100);
-      change("filament_shrink", "Skurcz (XY)", "%", shrink, r2(shrink * s));
+      change("filament_shrink", t("Shrinkage (XY)"), "%", shrink, r2(shrink * s));
       const shrinkZ = cur("filament_shrinkage_compensation_z", 100);
-      change("filament_shrinkage_compensation_z", "Skurcz (Z)", "%", shrinkZ, r2(shrinkZ * sz));
+      change("filament_shrinkage_compensation_z", t("Shrinkage (Z)"), "%", shrinkZ, r2(shrinkZ * sz));
       const contour = cur("xy_contour_compensation", 0);
-      change("xy_contour_compensation", "Kompensacja konturów XY", "mm", contour, r3(contour - c));
+      change("xy_contour_compensation", t("XY contour compensation"), "mm", contour, r3(contour - c));
       const holes = HOLES.filter((d) => val(`h${d}`) != null);
       if (holes.length) {
         // Otwór za mały o e na stronę (po uwzględnieniu skali) → powiększamy go o e.
         const errs = holes.map((d) => (s * d - val(`h${d}`)!) / 2);
         const e = errs.reduce((a, b) => a + b, 0) / errs.length;
-        out.details.push(`Otwory mniejsze o ${holes.map((d, i) => `Ø${d}: ${mm(errs[i] * 2)}`).join(", ")} (średnica).`);
+        out.details.push(
+          t("Holes smaller by {list} (diameter).", { list: holes.map((d, i) => `Ø${d}: ${mm(errs[i] * 2)}`).join(", ") }),
+        );
         const hole = cur("xy_hole_compensation", 0);
-        change("xy_hole_compensation", "Kompensacja otworów XY", "mm", hole, r3(hole + e));
+        change("xy_hole_compensation", t("XY hole compensation"), "mm", hole, r3(hole + e));
       }
       break;
     }
     case "horizontal_holes": {
       const sag = H_HOLES.map((d) => val(`w${d}`)! - val(`v${d}`)!);
       const avg = sag.reduce((a, b) => a + b, 0) / sag.length;
-      out.details.push(`Wysokość mniejsza od szerokości o ${H_HOLES.map((d, i) => `Ø${d}: ${mm(sag[i])}`).join(", ")}.`);
+      out.details.push(
+        t("Height smaller than width by {list}.", { list: H_HOLES.map((d, i) => `Ø${d}: ${mm(sag[i])}`).join(", ") }),
+      );
       if (Math.max(...sag) - Math.min(...sag) > 0.3)
-        out.warnings.push("Opadanie mocno różni się między otworami – sprawdź chłodzenie mostów i prędkość mostów.");
+        out.warnings.push(t("Sagging differs a lot between holes – check bridge cooling and bridge speed."));
       const now = cur("horizontal_hole_compensation", 0);
-      change("horizontal_hole_compensation", "Kompensacja opadania otworów poziomych", "mm", now, Math.max(0, r3(now + avg)));
+      change("horizontal_hole_compensation", t("Horizontal hole sag compensation"), "mm", now, Math.max(0, r3(now + avg)));
       const lh = cur("layer_height", 0.2);
-      out.details.push(`Strop podnoszony w krokach warstwy (${String(lh).replace(".", ",")} mm) – wynik zaokrągla się do pełnych warstw.`);
+      out.details.push(
+        t("The ceiling is raised in layer steps ({lh} mm) – the result is rounded to whole layers.", {
+          lh: String(lh).replace(".", ","),
+        }),
+      );
       break;
     }
     case "elephant_foot": {
       const d = (val("bottom")! - val("mid")!) / 2;
-      out.details.push(`Pierwsza warstwa szersza o ${mm(d)} na stronę.`);
+      out.details.push(t("First layer wider by {d} per side.", { d: mm(d) }));
       const now = cur("elephant_foot_compensation", 0);
-      change("elephant_foot_compensation", "Kompensacja stopy słonia", "mm", now, Math.max(0, r3(now + d)));
+      change("elephant_foot_compensation", t("Elephant foot compensation"), "mm", now, Math.max(0, r3(now + d)));
       break;
     }
     case "wall_flow": {
@@ -140,13 +172,21 @@ export function computeWizard(
       const wo = cur("outer_wall_line_width", nozzle * 1.05);
       const wi = cur("inner_wall_line_width", nozzle * 1.125);
       const expected = wo + wi - lh * (1 - Math.PI / 4);
-      const t = val("t")!;
-      const ratio = expected / t;
-      out.details.push(`Oczekiwana grubość ${expected.toFixed(3).replace(".", ",")} mm, zmierzona ${t.toFixed(2).replace(".", ",")} mm (${pct(t / expected)}).`);
+      const th = val("t")!;
+      const ratio = expected / th;
+      out.details.push(
+        t("Expected thickness {e} mm, measured {m} mm ({p}).", {
+          e: expected.toFixed(3).replace(".", ","),
+          m: th.toFixed(2).replace(".", ","),
+          p: pct(th / expected),
+        }),
+      );
       if (Math.abs(ratio - 1) > 0.15)
-        out.warnings.push("Różnica ponad 15% – sprawdź pomiar (czy to na pewno ściana z dwóch obwodów) i średnicę filamentu.");
+        out.warnings.push(
+          t("Difference over 15% – check the measurement (is it really a two-perimeter wall) and the filament diameter."),
+        );
       const now = cur("filament_flow_ratio", 1);
-      change("filament_flow_ratio", "Współczynnik przepływu", "", now, r4(now * ratio));
+      change("filament_flow_ratio", t("Flow ratio"), "", now, r4(now * ratio));
       break;
     }
   }

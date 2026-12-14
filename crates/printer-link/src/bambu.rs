@@ -505,7 +505,7 @@ pub(crate) fn parse_filaments(report: &Value) -> Vec<crate::FilamentSlot> {
         }
     }
     if p["vt_tray"].is_object() {
-        out.push(slot("zewnętrzna".into(), 1, &p["vt_tray"], now == Some(254)));
+        out.push(slot("external".into(), 1, &p["vt_tray"], now == Some(254)));
     }
     out
 }
@@ -874,7 +874,7 @@ mod tests {
         assert_eq!(s[1].color.as_deref(), Some("#0A2989"));
         assert!(s[1].active && !s[0].active);
         assert_eq!((s[1].remaining, s[2].material.clone()), (None, None));
-        assert_eq!((s[3].unit.as_str(), s[3].material.as_deref()), ("zewnętrzna", Some("TPU")));
+        assert_eq!((s[3].unit.as_str(), s[3].material.as_deref()), ("external", Some("TPU")));
     }
 
     #[test]

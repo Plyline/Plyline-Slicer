@@ -28,18 +28,52 @@ function fromDict(d: Dict, path?: string): Language | null {
 
 const builtin = [fromDict(en as Dict), fromDict(pl as Dict)].filter((l): l is Language => !!l);
 
-function initial(): string {
+/** Wartość ustawienia: „auto” – język systemu, inaczej kod języka. */
+export const AUTO = "auto";
+
+function saved(): string {
   try {
-    const saved = localStorage.getItem(STORAGE);
-    if (saved) return saved;
+    return localStorage.getItem(STORAGE) || AUTO;
   } catch {
-    /* brak localStorage */
+    return AUTO;
   }
-  const nav = typeof navigator !== "undefined" ? navigator.language.toLowerCase() : "en";
-  return nav.startsWith("pl") ? "pl" : "en";
 }
 
-export const i18n = $state({ code: initial(), languages: builtin as Language[] });
+/** Język systemu dopasowany do dostępnych (pełny kod, potem sam język, np. „de-AT” → „de”); inaczej angielski. */
+function systemLanguage(languages: Language[]): string {
+  const prefs = typeof navigator !== "undefined" ? [...(navigator.languages ?? []), navigator.language] : [];
+  const codes = languages.map((l) => l.code.toLowerCase());
+  for (const p of prefs.filter(Boolean).map((p) => p.toLowerCase())) {
+    const exact = codes.indexOf(p);
+    if (exact >= 0) return languages[exact].code;
+    const base = p.split("-")[0];
+    const i = codes.findIndex((c) => c === base || c.split("-")[0] === base);
+    if (i >= 0) return languages[i].code;
+  }
+  return "en";
+}
+
+const choice = saved();
+export const i18n = $state({
+  /** Wybór użytkownika: AUTO albo kod języka. */
+  choice,
+  /** Język w użyciu. */
+  code: choice === AUTO ? systemLanguage(builtin) : choice,
+  languages: builtin as Language[],
+});
+
+/** Ustala język w użyciu z wyboru (po wczytaniu dodatkowych języków też). */
+function apply() {
+  const known = i18n.languages.some((l) => l.code === i18n.choice);
+  i18n.code = i18n.choice !== AUTO && known ? i18n.choice : systemLanguage(i18n.languages);
+  if (typeof document !== "undefined") document.documentElement.lang = i18n.code;
+}
+
+/** Nazwa języka systemu (do pozycji „Automatycznie” na liście). */
+export function systemLanguageName(): string {
+  const code = systemLanguage(i18n.languages);
+  return i18n.languages.find((l) => l.code === code)?.name ?? code;
+}
 
 const current = () => i18n.languages.find((l) => l.code === i18n.code) ?? builtin[0];
 
@@ -52,14 +86,15 @@ export function t(key: string, params?: Record<string, string | number>): string
   return s;
 }
 
-export function setLanguage(code: string) {
-  i18n.code = code;
+/** Wybór języka: kod albo AUTO (język systemu, a gdy go nie ma – angielski). */
+export function setLanguage(choice: string) {
+  i18n.choice = choice;
   try {
-    localStorage.setItem(STORAGE, code);
+    localStorage.setItem(STORAGE, choice);
   } catch {
     /* brak localStorage */
   }
-  if (typeof document !== "undefined") document.documentElement.lang = code;
+  apply();
 }
 
 /** Dodatkowe języki z plików (kod już wbudowany – plik zastępuje słownik wbudowany). */
@@ -78,6 +113,8 @@ export function addLanguages(dicts: { path: string; content: Dict }[]): string[]
     else list.push(l);
   }
   i18n.languages = list;
+  // Język z pliku mógł pasować do systemu albo do zapamiętanego wyboru.
+  apply();
   return errors;
 }
 

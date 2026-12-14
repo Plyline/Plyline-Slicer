@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Typowane wywołania komend backendu (app/src-tauri/src/lib.rs).
+import { t } from "./i18n.svelte";
 import { invoke } from "@tauri-apps/api/core";
 
 export type PresetType = "printer_model" | "printer" | "filament" | "process";
@@ -226,26 +227,26 @@ export interface PlacedObject {
 }
 
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
-  outer_wall: { label: "Obwód zewnętrzny", color: "#f0a04b" },
-  inner_wall: { label: "Obwód wewnętrzny", color: "#e6dc5a" },
-  gap_fill: { label: "Wypełnienie szczelin", color: "#ffffff" },
-  sparse_infill: { label: "Wypełnienie", color: "#c85050" },
-  solid_infill: { label: "Wypełnienie pełne", color: "#a05adc" },
-  top_solid_infill: { label: "Powierzchnia górna", color: "#f050a0" },
-  bridge_infill: { label: "Most", color: "#50a0f0" },
-  support: { label: "Podpory", color: "#4fc3c8" },
-  support_interface: { label: "Interfejs podpór", color: "#2878aa" },
-  ironing: { label: "Prasowanie", color: "#ff9a9a" },
-  skirt: { label: "Skirt", color: "#5ac878" },
-  brim: { label: "Brim", color: "#3ca064" },
-  wipe_tower: { label: "Wieża czyszcząca", color: "#9aa4b0" },
+  outer_wall: { get label() { return t("Outer wall"); }, color: "#f0a04b" },
+  inner_wall: { get label() { return t("Inner wall"); }, color: "#e6dc5a" },
+  gap_fill: { get label() { return t("Gap fill"); }, color: "#ffffff" },
+  sparse_infill: { get label() { return t("Sparse infill"); }, color: "#c85050" },
+  solid_infill: { get label() { return t("Solid infill"); }, color: "#a05adc" },
+  top_solid_infill: { get label() { return t("Top surface"); }, color: "#f050a0" },
+  bridge_infill: { get label() { return t("Bridge"); }, color: "#50a0f0" },
+  support: { get label() { return t("Support"); }, color: "#4fc3c8" },
+  support_interface: { get label() { return t("Support interface"); }, color: "#2878aa" },
+  ironing: { get label() { return t("Ironing"); }, color: "#ff9a9a" },
+  skirt: { get label() { return t("Skirt"); }, color: "#5ac878" },
+  brim: { get label() { return t("Brim"); }, color: "#3ca064" },
+  wipe_tower: { get label() { return t("Wipe tower"); }, color: "#9aa4b0" },
 };
 
 export function formatTime(s: number): string {
-  const t = Math.round(s);
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const sec = t % 60;
+  const r = Math.round(s);
+  const h = Math.floor(r / 3600);
+  const m = Math.floor((r % 3600) / 60);
+  const sec = r % 60;
   return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
 }
 
@@ -377,27 +378,27 @@ export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "c
 export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
   moonraker: {
     label: "Klipper (Moonraker)",
-    hint: "Mainsail/Fluidd, Voron, Sovol, Creality K1/K2 z Moonrakerem. Adres zwykle z portem 7125, np. 192.168.1.50:7125. Klucz API tylko, jeśli Moonraker go wymaga.",
+    get hint() { return t("Mainsail/Fluidd, Voron, Sovol, Creality K1/K2 with Moonraker. The address usually includes port 7125, e.g. 192.168.1.50:7125. API key only if Moonraker requires one."); },
   },
   octoprint: {
     label: "OctoPrint",
-    hint: "Klucz API: OctoPrint → Ustawienia → Application Keys albo API.",
+    get hint() { return t("API key: OctoPrint → Settings → Application Keys or API."); },
   },
   prusalink: {
     label: "PrusaLink",
-    hint: "MK4/MK4S, MK3.9, MINI+, XL, CORE One. Użytkownik i hasło z ekranu drukarki (Ustawienia → Sieć → PrusaLink), zwykle użytkownik „maker”.",
+    get hint() { return t("MK4/MK4S, MK3.9, MINI+, XL, CORE One. User and password from the printer screen (Settings → Network → PrusaLink), usually user “maker”."); },
   },
   bambu: {
     label: "Bambu Lab (LAN)",
-    hint: "X1, P1, A1, H2D w sieci lokalnej. Numer seryjny i kod dostępu z ekranu drukarki (Ustawienia → WLAN / Urządzenie). Nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim.",
+    get hint() { return t("X1, P1, A1, H2D on the local network. Serial number and access code from the printer screen (Settings → WLAN / Device). Newer firmware requires LAN mode with developer mode enabled."); },
   },
   creality: {
-    label: "Creality (fabryczne oprogramowanie)",
-    hint: "K1, K1C, K1 Max, K2 Plus, Ender-3 V3, Hi bez roota – jak Creality Print w sieci lokalnej (WebSocket 9999). Drukarka z rootem i Moonrakerem: wybierz „Klipper (Moonraker)”.",
+    get label() { return t("Creality (stock firmware)"); },
+    get hint() { return t("K1, K1C, K1 Max, K2 Plus, Ender-3 V3, Hi without root – like Creality Print on the local network (WebSocket 9999). Rooted printer with Moonraker: choose “Klipper (Moonraker)”."); },
   },
   marlin: {
-    label: "Marlin przez USB",
-    hint: "Drukarka podłączona kablem USB (Ender, Prusa MK3, Anycubic…). Adres to port, np. COM3, z prędkością po dwukropku, gdy inna niż 115200 (COM3:250000). G-code jest wysyłany na bieżąco – program musi być otwarty do końca wydruku.",
+    get label() { return t("Marlin over USB"); },
+    get hint() { return t("Printer connected with a USB cable (Ender, Prusa MK3, Anycubic…). The address is the port, e.g. COM3, followed by a colon and baud rate if other than 115200 (COM3:250000). G-code is streamed live – the program must stay open until the print finishes."); },
   },
 };
 
@@ -570,13 +571,13 @@ export interface PrinterInfo {
 export type PrinterState = "idle" | "printing" | "paused" | "finished" | "cancelled" | "busy" | "error";
 
 export const PRINTER_STATES: Record<PrinterState, { label: string; color: string }> = {
-  idle: { label: "Gotowa", color: "#7fcf8a" },
-  printing: { label: "Drukuje", color: "#f0a04b" },
-  paused: { label: "Wstrzymana", color: "#e3c35a" },
-  finished: { label: "Zakończono", color: "#6fb7ff" },
-  cancelled: { label: "Anulowano", color: "#9097a3" },
-  busy: { label: "Zajęta", color: "#c9a7f2" },
-  error: { label: "Błąd", color: "#ef6b6b" },
+  idle: { get label() { return t("Ready"); }, color: "#7fcf8a" },
+  printing: { get label() { return t("Printing"); }, color: "#f0a04b" },
+  paused: { get label() { return t("Paused"); }, color: "#e3c35a" },
+  finished: { get label() { return t("Finished"); }, color: "#6fb7ff" },
+  cancelled: { get label() { return t("Cancelled"); }, color: "#9097a3" },
+  busy: { get label() { return t("Busy"); }, color: "#c9a7f2" },
+  error: { get label() { return t("Error"); }, color: "#ef6b6b" },
 };
 
 export interface Temp {

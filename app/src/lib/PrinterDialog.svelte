@@ -3,6 +3,7 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import { api, PRINTER_KINDS } from "./api";
+  import { t } from "./i18n.svelte";
   import type { FoundPrinter, PresetSummary, PrinterEntry, PrinterKind, PrinterView } from "./api";
 
   interface Props {
@@ -55,7 +56,7 @@
   }
 
   const digest = $derived(kind === "prusalink" && useDigest);
-  const secretLabel = $derived(digest ? "Hasło" : kind === "bambu" ? "Kod dostępu" : "Klucz API");
+  const secretLabel = $derived(digest ? t("Password") : kind === "bambu" ? t("Access code") : t("API key"));
   const hasStored = $derived(!!init?.has_secret && !clearSecret);
 
   function entry(): PrinterEntry {
@@ -82,7 +83,7 @@
     result = null;
     try {
       const info = await api.testPrinter(entry(), secret || (clearSecret ? "" : null));
-      result = { ok: true, text: `Połączono: ${info.description}` };
+      result = { ok: true, text: t("Connected: {info}", { info: info.description }) };
     } catch (e) {
       result = { ok: false, text: String(e) };
     } finally {
@@ -102,16 +103,16 @@
   }
 </script>
 
-<PresetDialog title={init ? `Drukarka: ${init.name}` : "Dodaj drukarkę"} size="small" {onclose}>
+<PresetDialog title={init ? t("Printer: {name}", { name: init.name }) : t("Add printer")} size="small" {onclose}>
   <div class="form">
     {#if !init}
       <div class="discover">
         <button class="ghost" onclick={search} disabled={searching}>
-          {searching ? "Szukanie w sieci…" : "🔍 Wyszukaj drukarki w sieci"}
+          {searching ? t("Searching the network…") : "🔍 " + t("Find printers on the network")}
         </button>
         {#if found}
           {#if found.length === 0}
-            <p class="hint none">Nic nie znaleziono. Wpisz adres ręcznie (IP drukarki z jej ekranu albo routera).</p>
+            <p class="hint none">{t("Nothing found. Enter the address manually (printer IP from its screen or router).")}</p>
           {:else}
             <div class="found">
               {#each found as f (f.host + f.kind)}
@@ -126,7 +127,7 @@
       </div>
     {/if}
     <label>
-      <span>Typ połączenia</span>
+      <span>{t("Connection type")}</span>
       <select bind:value={kind}>
         {#each Object.entries(PRINTER_KINDS) as [k, info] (k)}<option value={k}>{info.label}</option>{/each}
       </select>
@@ -134,28 +135,28 @@
     <p class="hint">{PRINTER_KINDS[kind].hint}</p>
 
     <label>
-      <span>Adres</span>
+      <span>{t("Address")}</span>
       <input type="text" bind:value={host} placeholder={kind === "moonraker" ? "192.168.1.50:7125" : kind === "marlin" ? "COM3" : "192.168.1.50"} />
     </label>
     <label>
-      <span>Nazwa</span>
-      <input type="text" bind:value={name} placeholder="np. K1 Max w warsztacie" />
+      <span>{t("Name")}</span>
+      <input type="text" bind:value={name} placeholder={t("e.g. K1 Max in the workshop")} />
     </label>
 
     {#if kind === "bambu"}
       <label>
-        <span>Numer seryjny</span>
-        <input type="text" bind:value={serial} placeholder="np. 01P00A123456789" />
+        <span>{t("Serial number")}</span>
+        <input type="text" bind:value={serial} placeholder={t("e.g. {example}", { example: "01P00A123456789" })} />
       </label>
     {/if}
     {#if kind === "prusalink"}
       <label class="check">
         <input type="checkbox" bind:checked={useDigest} />
-        <span>Logowanie użytkownikiem i hasłem (zamiast klucza API)</span>
+        <span>{t("Log in with username and password (instead of API key)")}</span>
       </label>
       {#if useDigest}
         <label>
-          <span>Użytkownik</span>
+          <span>{t("User")}</span>
           <input type="text" bind:value={user} />
         </label>
       {/if}
@@ -166,36 +167,36 @@
         <input
           type="password"
           bind:value={secret}
-          placeholder={hasStored ? "zapisany – wpisz, aby zmienić" : kind === "moonraker" ? "opcjonalnie" : ""}
+          placeholder={hasStored ? t("saved – type to change") : kind === "moonraker" ? t("optional") : ""}
           autocomplete="off"
         />
       </label>
       {#if init?.has_secret}
         <label class="check">
           <input type="checkbox" bind:checked={clearSecret} />
-          <span>Usuń zapisany {secretLabel.toLowerCase()}</span>
+          <span>{digest ? t("Delete saved password") : kind === "bambu" ? t("Delete saved access code") : t("Delete saved API key")}</span>
         </label>
       {/if}
-      <p class="hint">{secretLabel} trafia do systemowego magazynu poświadczeń, nie do pliku ustawień.</p>
+      <p class="hint">{t("{label} is stored in the system credential store, not in the settings file.", { label: secretLabel })}</p>
 
     {/if}
 
     {#if kind !== "prusalink" && kind !== "bambu"}
       <label>
-        <span>Kamera (opcjonalnie)</span>
-        <input type="text" bind:value={cameraUrl} placeholder="puste = z ustawień drukarki" />
+        <span>{t("Camera (optional)")}</span>
+        <input type="text" bind:value={cameraUrl} placeholder={t("empty = from printer settings")} />
       </label>
-      <p class="hint">Adres strumienia MJPEG, np. http://192.168.1.50:8080/?action=stream – tylko gdy drukarka go nie zgłasza.</p>
+      <p class="hint">{t("MJPEG stream address, e.g. {example} – only when the printer does not report it.", { example: "http://192.168.1.50:8080/?action=stream" })}</p>
     {/if}
 
     <label>
-      <span>Preset drukarki</span>
+      <span>{t("Printer preset")}</span>
       <select bind:value={preset}>
-        <option value="">— dowolny —</option>
+        <option value="">— {t("any")} —</option>
         {#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
     </label>
-    <p class="hint">Przy wysyłce G-code pociętego innym presetem pojawi się ostrzeżenie.</p>
+    <p class="hint">{t("Sending G-code sliced with a different preset will show a warning.")}</p>
 
     {#if result}
       <div class="result" class:ok={result.ok}>{result.text}</div>
@@ -204,11 +205,11 @@
 
   {#snippet footer()}
     <button class="ghost" onclick={test} disabled={!host.trim() || testing}>
-      {testing ? "Łączenie…" : "Testuj połączenie"}
+      {testing ? t("Connecting…") : t("Test connection")}
     </button>
     <div class="spacer"></div>
-    <button class="ghost" onclick={onclose}>Anuluj</button>
-    <button class="primary" onclick={save} disabled={!host.trim() || saving}>Zapisz</button>
+    <button class="ghost" onclick={onclose}>{t("Cancel")}</button>
+    <button class="primary" onclick={save} disabled={!host.trim() || saving}>{t("Save")}</button>
   {/snippet}
 </PresetDialog>
 

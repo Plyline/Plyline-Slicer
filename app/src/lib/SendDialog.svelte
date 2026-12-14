@@ -5,6 +5,7 @@
   import { api, PRINTER_KINDS } from "./api";
   import { listen } from "@tauri-apps/api/event";
   import type { PrinterView } from "./api";
+  import { t, tn } from "./i18n.svelte";
 
   interface Props {
     printers: PrinterView[];
@@ -90,58 +91,56 @@
   }
 </script>
 
-<PresetDialog title="Wyślij do drukarki" size="small" {onclose}>
+<PresetDialog title={t("Send to printer")} size="small" {onclose}>
   <div class="form">
     {#if printers.length === 0}
-      <p>Nie dodano jeszcze żadnej drukarki.</p>
-      <button class="primary" onclick={onadd}>Dodaj drukarkę…</button>
+      <p>{t("No printer has been added yet.")}</p>
+      <button class="primary" onclick={onadd}>{t("Add printer…")}</button>
     {:else}
       <div class="modes">
-        <button class:active={mode === "now"} onclick={() => (mode = "now")}>Wyślij teraz</button>
-        <button class:active={mode === "queue"} onclick={() => (mode = "queue")}>Do kolejki</button>
+        <button class:active={mode === "now"} onclick={() => (mode = "now")}>{t("Send now")}</button>
+        <button class:active={mode === "queue"} onclick={() => (mode = "queue")}>{t("To queue")}</button>
       </div>
       {#if mode === "queue"}
         <label>
-          <span>Drukarka</span>
+          <span>{t("Printer")}</span>
           <select bind:value={queueTarget}>
-            <option value="">dowolna z presetem „{presetNames[slicedPreset] ?? slicedPreset}” ({compatible.length})</option>
+            <option value="">{t("any with preset “{preset}” ({n})", { preset: presetNames[slicedPreset] ?? slicedPreset, n: compatible.length })}</option>
             {#each printers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
           </select>
         </label>
         <label>
-          <span>Nazwa pliku</span>
+          <span>{t("File name")}</span>
           <input type="text" bind:value={name} />
         </label>
         <label>
-          <span>Liczba kopii</span>
+          <span>{t("Number of copies")}</span>
           <input type="number" min="1" max="50" bind:value={copies} />
         </label>
         <p class="hint">
-          Kolejka wysyła zadanie, gdy drukarka jest bezczynna i potwierdzisz pustą płytę (pulpit w zakładce
-          „Urządzenie”). Automatyczne wysyłanie włącza się na pulpicie.
+          {t("The queue sends a job when the printer is idle and you confirm the plate is empty (dashboard in the “Device” tab). Automatic sending is enabled on the dashboard.")}
         </p>
         {#if queueTarget === "" && compatible.length === 0}
-          <div class="warn">Żadna drukarka nie ma przypisanego presetu „{presetNames[slicedPreset] ?? slicedPreset}” – przypisz go w ustawieniach drukarki albo wybierz konkretną drukarkę.</div>
+          <div class="warn">{t("No printer has the preset “{preset}” assigned – assign it in the printer settings or choose a specific printer.", { preset: presetNames[slicedPreset] ?? slicedPreset })}</div>
         {/if}
       {:else}
       <label>
-        <span>Drukarka</span>
+        <span>{t("Printer")}</span>
         <select bind:value={target}>
           {#each printers as p (p.id)}<option value={p.id}>{p.name} ({PRINTER_KINDS[p.kind].label})</option>{/each}
         </select>
       </label>
       <label>
-        <span>Nazwa pliku</span>
+        <span>{t("File name")}</span>
         <input type="text" bind:value={name} />
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={start} />
-        <span>Rozpocznij drukowanie po wysłaniu</span>
+        <span>{t("Start printing after sending")}</span>
       </label>
       {#if mismatch && printer?.preset}
         <div class="warn">
-          G-code pocięto presetem „{presetNames[slicedPreset] ?? slicedPreset}”, a ta drukarka jest przypisana do
-          „{presetNames[printer.preset] ?? printer.preset}”. Sprawdź, czy to na pewno właściwa drukarka.
+          {t("The G-code was sliced with preset “{sliced}”, but this printer is assigned to “{assigned}”. Check that this is really the right printer.", { sliced: presetNames[slicedPreset] ?? slicedPreset, assigned: presetNames[printer.preset] ?? printer.preset })}
         </div>
       {/if}
       {/if}
@@ -151,11 +150,13 @@
           <div class="bar"><i style:width={`${pct}%`} class:wait={!progress}></i></div>
           <div class="ptext">
             {#if !progress}
-              Łączenie z drukarką…
+              {t("Connecting to printer…")}
             {:else if progress.sent >= progress.total}
-              Wysłano {fmtSize(progress.total)} – drukarka zapisuje plik{start ? " i rozpoczyna druk" : ""}…
+              {start
+                ? t("Sent {size} – the printer is saving the file and starting the print…", { size: fmtSize(progress.total) })
+                : t("Sent {size} – the printer is saving the file…", { size: fmtSize(progress.total) })}
             {:else}
-              {pct.toFixed(0)}% · {fmtSize(progress.sent)} z {fmtSize(progress.total)}{#if progress.rate > 0} · {fmtSize(progress.rate)}/s · zostało ok. {Math.max(1, Math.round((progress.total - progress.sent) / progress.rate))} s{/if}
+              {pct.toFixed(0)}% · {t("{sent} of {total}", { sent: fmtSize(progress.sent), total: fmtSize(progress.total) })}{#if progress.rate > 0} · {fmtSize(progress.rate)}/s · {t("about {s} s left", { s: Math.max(1, Math.round((progress.total - progress.sent) / progress.rate)) })}{/if}
             {/if}
           </div>
         </div>
@@ -165,14 +166,14 @@
   </div>
   {#snippet footer()}
     <div class="spacer"></div>
-    <button class="ghost" onclick={onclose}>Anuluj</button>
+    <button class="ghost" onclick={onclose}>{t("Cancel")}</button>
     {#if mode === "queue"}
       <button class="primary" onclick={enqueue} disabled={!printers.length || !name.trim() || sending}>
-        {copies > 1 ? `Dodaj ${copies} zadania do kolejki` : "Dodaj do kolejki"}
+        {copies > 1 ? tn(copies, "Add {n} job to queue|Add {n} jobs to queue") : t("Add to queue")}
       </button>
     {:else}
       <button class="primary" onclick={send} disabled={!printer || !name.trim() || sending}>
-        {sending ? "Wysyłanie…" : start ? "Wyślij i drukuj" : "Wyślij"}
+        {sending ? t("Sending…") : start ? t("Send and print") : t("Send")}
       </button>
     {/if}
   {/snippet}

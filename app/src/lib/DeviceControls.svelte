@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Sterowanie drukarką: temperatury (z presetami), czujniki, ruch osi, ekstruder, wentylator, prędkość, przepływ. -->
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import type { Capabilities, PrinterStatus } from "./api";
 
   interface Props {
@@ -49,23 +50,23 @@
   }
 
   function extrude(dir: 1 | -1) {
-    send(`M83\nG1 E${dir * extrudeLen} F${dir > 0 ? 300 : 1800}`, dir > 0 ? `ekstruzja ${extrudeLen} mm` : `retrakcja ${extrudeLen} mm`);
+    send(`M83\nG1 E${dir * extrudeLen} F${dir > 0 ? 300 : 1800}`, dir > 0 ? t("extrusion {len} mm", { len: extrudeLen }) : t("retraction {len} mm", { len: extrudeLen }));
   }
 
   async function applyFan() {
     if (fanDrag == null) return;
     const v = fanDrag;
-    await send(v <= 0 ? "M107" : `M106 S${Math.round((v / 100) * 255)}`, `wentylator ${v}%`);
+    await send(v <= 0 ? "M107" : `M106 S${Math.round((v / 100) * 255)}`, t("fan {pct}%", { pct: v }));
     fanDrag = null;
   }
   async function applySpeed() {
     if (speedDrag == null) return;
-    await send(`M220 S${speedDrag}`, `prędkość ${speedDrag}%`);
+    await send(`M220 S${speedDrag}`, t("speed {pct}%", { pct: speedDrag }));
     speedDrag = null;
   }
   async function applyFlow() {
     if (flowDrag == null) return;
-    await send(`M221 S${flowDrag}`, `przepływ ${flowDrag}%`);
+    await send(`M221 S${flowDrag}`, t("flow {pct}%", { pct: flowDrag }));
     flowDrag = null;
   }
 
@@ -74,11 +75,11 @@
 
 <div class="grid">
   <section class="card temps">
-    <h4>Temperatury</h4>
-    {#each [["nozzle", "Dysza", status.nozzle], ["bed", "Stół", status.bed]] as const as [key, label, t] (key)}
+    <h4>{t("Temperatures")}</h4>
+    {#each [["nozzle", t("Nozzle"), status.nozzle], ["bed", t("Bed"), status.bed]] as const as [key, label, temp] (key)}
       <div class="trow">
         <span class="label">{label}</span>
-        <span class="value"><b>{fmt(t?.actual)}</b> / {fmt(t?.target, 0)} °C</span>
+        <span class="value"><b>{fmt(temp?.actual)}</b> / {fmt(temp?.target, 0)} °C</span>
         {#if caps.console}
           <form onsubmit={(e) => { e.preventDefault(); setTemp(key); }}>
             {#if key === "nozzle"}
@@ -86,7 +87,7 @@
             {:else}
               <input type="text" inputmode="numeric" placeholder="°C" bind:value={bedTarget} />
             {/if}
-            <button class="small" type="submit">Ustaw</button>
+            <button class="small" type="submit">{t("Set")}</button>
           </form>
         {/if}
       </div>
@@ -94,11 +95,11 @@
     {#if caps.console}
       <div class="presets">
         {#each PRESETS as p (p.name)}
-          <button class="small" title="Dysza {p.nozzle} °C, stół {p.bed} °C" onclick={() => send(`M104 S${p.nozzle}\nM140 S${p.bed}`, `rozgrzewanie ${p.name}`)}>
+          <button class="small" title={t("Nozzle {nozzle} °C, bed {bed} °C", { nozzle: p.nozzle, bed: p.bed })} onclick={() => send(`M104 S${p.nozzle}\nM140 S${p.bed}`, t("preheat {name}", { name: p.name }))}>
             {p.name}
           </button>
         {/each}
-        <button class="small" onclick={() => send("M104 S0\nM140 S0", "grzanie wyłączone")}>Wyłącz</button>
+        <button class="small" onclick={() => send("M104 S0\nM140 S0", t("heating off"))}>{t("Turn off")}</button>
       </div>
     {/if}
     {#if status.sensors.length}
@@ -113,10 +114,10 @@
   {#if caps.motion}
     <section class="card motion">
       <h4>
-        Ruch
+        {t("Motion")}
         <span class="pos">
           {#if status.position}X {fmt(status.position[0], 2)} · Y {fmt(status.position[1], 2)} · Z {fmt(status.position[2], 2)}{/if}
-          {#if status.homed != null}<em class:warn={homed.length < 3}>{homed ? `zbazowane: ${homed.toUpperCase()}` : "niezbazowana"}</em>{/if}
+          {#if status.homed != null}<em class:warn={homed.length < 3}>{homed ? t("homed: {axes}", { axes: homed.toUpperCase() }) : t("not homed")}</em>{/if}
         </span>
       </h4>
       <div class="jog">
@@ -125,15 +126,15 @@
           <button onclick={() => jog("Y", 1)} disabled={busyMotion} title="Y+">Y+</button>
           <span></span>
           <button onclick={() => jog("X", -1)} disabled={busyMotion} title="X−">X−</button>
-          <button class="home" onclick={() => send("G28 X Y", "bazowanie XY")} disabled={busyMotion} title="Bazuj XY">⌂ XY</button>
+          <button class="home" onclick={() => send("G28 X Y", t("homing XY"))} disabled={busyMotion} title={t("Home XY")}>⌂ XY</button>
           <button onclick={() => jog("X", 1)} disabled={busyMotion} title="X+">X+</button>
           <span></span>
           <button onclick={() => jog("Y", -1)} disabled={busyMotion} title="Y−">Y−</button>
           <span></span>
         </div>
         <div class="z">
-          <button onclick={() => jog("Z", 1)} disabled={busyMotion} title="Z+ (stół w dół / głowica w górę)">Z+</button>
-          <button class="home" onclick={() => send("G28 Z", "bazowanie Z")} disabled={busyMotion}>⌂ Z</button>
+          <button onclick={() => jog("Z", 1)} disabled={busyMotion} title={t("Z+ (bed down / head up)")}>Z+</button>
+          <button class="home" onclick={() => send("G28 Z", t("homing Z"))} disabled={busyMotion}>⌂ Z</button>
           <button onclick={() => jog("Z", -1)} disabled={busyMotion} title="Z−">Z−</button>
         </div>
         <div class="side">
@@ -143,37 +144,37 @@
             {/each}
             <span>mm</span>
           </div>
-          <button class="small" onclick={() => send("G28", "bazowanie")} disabled={busyMotion}>⌂ Bazuj wszystko</button>
-          <button class="small" onclick={() => send("M84", "silniki wyłączone")} disabled={busyMotion}>Wyłącz silniki</button>
+          <button class="small" onclick={() => send("G28", t("homing"))} disabled={busyMotion}>⌂ {t("Home all")}</button>
+          <button class="small" onclick={() => send("M84", t("motors off"))} disabled={busyMotion}>{t("Disable motors")}</button>
           <div class="extrude">
             <input type="number" min="1" max="200" bind:value={extrudeLen} />
             <span>mm</span>
-            <button class="small" onclick={() => extrude(-1)} disabled={printing} title="Wymaga rozgrzanej dyszy">Retrakcja</button>
-            <button class="small" onclick={() => extrude(1)} disabled={printing} title="Wymaga rozgrzanej dyszy">Ekstruzja</button>
+            <button class="small" onclick={() => extrude(-1)} disabled={printing} title={t("Requires a heated nozzle")}>{t("Retract")}</button>
+            <button class="small" onclick={() => extrude(1)} disabled={printing} title={t("Requires a heated nozzle")}>{t("Extrude")}</button>
           </div>
         </div>
       </div>
     </section>
 
     <section class="card sliders">
-      <h4>Wentylator i mnożniki</h4>
+      <h4>{t("Fan and multipliers")}</h4>
       <label>
-        <span>Wentylator</span>
+        <span>{t("Fan")}</span>
         <input type="range" min="0" max="100" value={fan} oninput={(e) => (fanDrag = +e.currentTarget.value)} onchange={applyFan} />
         <b>{fan}%</b>
       </label>
       <label>
-        <span>Prędkość</span>
+        <span>{t("Speed")}</span>
         <input type="range" min="10" max="300" step="5" value={speed} oninput={(e) => (speedDrag = +e.currentTarget.value)} onchange={applySpeed} />
         <b>{speed}%</b>
       </label>
       <label>
-        <span>Przepływ</span>
+        <span>{t("Flow")}</span>
         <input type="range" min="50" max="150" value={flow} oninput={(e) => (flowDrag = +e.currentTarget.value)} onchange={applyFlow} />
         <b>{flow}%</b>
       </label>
       <div class="resets">
-        <button class="small" onclick={() => send("M220 S100\nM221 S100", "mnożniki 100%")}>Mnożniki 100%</button>
+        <button class="small" onclick={() => send("M220 S100\nM221 S100", t("multipliers 100%"))}>{t("Multipliers 100%")}</button>
       </div>
     </section>
   {/if}

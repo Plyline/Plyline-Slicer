@@ -4,6 +4,7 @@
      z niedokończonych klatek MJPEG. Gdy kamera nie daje zdjęć – zwykły strumień MJPEG. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { t } from "./i18n.svelte";
   import type { Webcam } from "./api";
 
   interface Props {
@@ -62,7 +63,7 @@
         }
         canvas.getContext("2d")?.drawImage(img, 0, 0);
         const now = performance.now();
-        frames = [...frames.filter((t) => now - t < 2000), now];
+        frames = [...frames.filter((f) => now - f < 2000), now];
         fps = frames.length / 2;
         const wait = Math.max(0, 1000 / maxFps - (now - started));
         timer = setTimeout(next, wait);
@@ -94,20 +95,20 @@
 <div class="view" class:big role="presentation" ondblclick={() => (big = !big)}>
   {#if mode === "adaptive"}
     <span class="frame">
-      <canvas bind:this={canvas} style:transform={transform} aria-label="Obraz z kamery"></canvas>
-      <span class="fps">{fps.toFixed(0)} kl/s</span>
+      <canvas bind:this={canvas} style:transform={transform} aria-label={t("Camera image")}></canvas>
+      <span class="fps">{t("{fps} fps", { fps: fps.toFixed(0) })}</span>
     </span>
   {:else if mode === "stream"}
     {#key `${camera.stream_url}-${retryKey}`}
-      <img src={camera.stream_url} alt="Kamera drukarki" style:transform={transform} onerror={() => (mode = "error")} />
+      <img src={camera.stream_url} alt={t("Printer camera")} style:transform={transform} onerror={() => (mode = "error")} />
     {/key}
   {:else}
     <div class="err">
-      Nie można wyświetlić obrazu z kamery.
-      <button class="small" onclick={retry}>Spróbuj ponownie</button>
+      {t("Cannot display the camera image.")}
+      <button class="small" onclick={retry}>{t("Try again")}</button>
     </div>
   {/if}
-  <button class="zoom" title={big ? "Zmniejsz (Esc)" : "Powiększ"} onclick={() => (big = !big)}>{big ? "✕" : "⛶"}</button>
+  <button class="zoom" title={big ? t("Shrink (Esc)") : t("Enlarge")} onclick={() => (big = !big)}>{big ? "✕" : "⛶"}</button>
 </div>
 <svelte:window onkeydown={(e) => big && e.key === "Escape" && (big = false)} />
 

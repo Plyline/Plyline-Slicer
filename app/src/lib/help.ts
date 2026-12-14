@@ -2,27 +2,33 @@
 // Pomoc (F1): tematy i opisy ustawień. Składnia tekstu: akapity rozdzielone pustą linią,
 // linie „- ” to lista, **pogrubienie**, `kod`, [[klucz_ustawienia]] i [[#temat]] to odnośniki,
 // akapit [[img:nazwa]] to ilustracja z help-images.ts.
+// Teksty są po angielsku i tłumaczone przez t() przy każdym odczycie (gettery), więc zmiana
+// języka działa bez przeładowania. Tłumaczenia: lang/<kod>.json (klucz = tekst angielski).
 
 import { figure } from "./help-images";
+import { t } from "./i18n.svelte";
+
+/** Akapity tematu (każdy tłumaczony osobno) → jeden tekst. */
+const md = (...blocks: string[]) => blocks.join("\n\n");
 
 export const CATEGORY: Record<string, string> = {
-  "printer.general": "Ogólne",
-  "printer.extruder": "Ekstruder",
-  "printer.limits": "Limity maszyny",
-  "printer.gcode": "G-code",
-  "filament.basic": "Podstawowe",
-  "filament.temperature": "Temperatury",
-  "filament.cooling": "Chłodzenie",
-  "filament.gcode": "G-code",
-  "process.quality": "Jakość",
-  "process.walls": "Ściany i powłoki",
-  "process.infill": "Wypełnienie",
-  "process.speed": "Prędkości",
-  "process.acceleration": "Przyspieszenia",
-  "process.support": "Podpory",
-  "process.adhesion": "Przyczepność",
-  "process.advanced": "Zaawansowane",
-  "process.multimaterial": "Wiele filamentów",
+  get "printer.general"() { return t("General"); },
+  get "printer.extruder"() { return t("Extruder"); },
+  get "printer.limits"() { return t("Machine limits"); },
+  get "printer.gcode"() { return t("G-code"); },
+  get "filament.basic"() { return t("Basic"); },
+  get "filament.temperature"() { return t("Temperatures"); },
+  get "filament.cooling"() { return t("Cooling"); },
+  get "filament.gcode"() { return t("G-code"); },
+  get "process.quality"() { return t("Quality"); },
+  get "process.walls"() { return t("Walls and shells"); },
+  get "process.infill"() { return t("Infill"); },
+  get "process.speed"() { return t("Speeds"); },
+  get "process.acceleration"() { return t("Accelerations"); },
+  get "process.support"() { return t("Supports"); },
+  get "process.adhesion"() { return t("Adhesion"); },
+  get "process.advanced"() { return t("Advanced"); },
+  get "process.multimaterial"() { return t("Multi-material"); },
 };
 
 export interface HelpTopic {
@@ -34,430 +40,372 @@ export interface HelpTopic {
 export const TOPICS: HelpTopic[] = [
   {
     id: "start",
-    title: "Pierwsze kroki",
-    body: `Praca z programem przebiega w trzech zakładkach u góry okna: **Przygotuj**, **Podgląd** i **Urządzenie**.
-
-- **Przygotuj** – dodaj modele (przycisk „Dodaj model…”, Ctrl+O albo przeciągnij pliki STL/OBJ/3MF na okno), ustaw je na stole, wybierz drukarkę, filament i proces po lewej stronie.
-- **Tnij płytę** (Ctrl+R) – program dzieli modele na warstwy i generuje G-code. Po cięciu przechodzi do podglądu.
-- **Podgląd** – warstwy i ścieżki z kolorami według typu, prędkości albo szerokości linii; suwak warstw i ruchu dyszy, czas i filament.
-- **Zapisz** (Ctrl+S) zapisuje projekt 3MF: modele z położeniem, wybrane presety i niezapisane zmiany ustawień. Plik otwierają też PrusaSlicer, Orca i Bambu Studio (sama geometria). Kropka przy „Zapisz” i w tytule okna oznacza niezapisane zmiany.
-- **Eksportuj G-code…** zapisuje plik, a **Wyślij do drukarki…** wysyła go przez sieć (patrz [[#device]]).
-
-Ustawienia są warstwowe: wartości domyślne → preset drukarki → filament → proces → Twoje niezapisane zmiany. Przy każdej wartości widać, skąd pochodzi (patrz [[#settings]]).`,
+    get title() { return t("Getting started"); },
+    get body() {
+      return md(
+        t("The program is organized into three tabs at the top of the window: **Prepare**, **Preview** and **Device**."),
+        t("- **Prepare** – add models (the “Add model…” button, Ctrl+O, or drag STL/OBJ/3MF files onto the window), arrange them on the bed, and choose the printer, filament and process on the left.\n- **Slice plate** (Ctrl+R) – the program splits the models into layers and generates G-code. After slicing it switches to the preview.\n- **Preview** – layers and toolpaths colored by feature type, speed or line width; layer and nozzle-movement sliders, print time and filament usage.\n- **Save** (Ctrl+S) saves a 3MF project: models with their positions, the selected presets and unsaved setting changes. The file can also be opened in PrusaSlicer, Orca and Bambu Studio (geometry only). A dot next to “Save” and in the window title means there are unsaved changes.\n- **Export G-code…** saves the file, and **Send to printer…** sends it over the network (see [[#device]])."),
+        t("Settings are layered: defaults → printer preset → filament → process → your unsaved changes. Every value shows where it comes from (see [[#settings]])."),
+      );
+    },
   },
   {
     id: "keys",
-    title: "Skróty klawiszowe",
-    body: `- **F1** – pomoc; gdy kursor stoi w polu ustawienia, otwiera jego opis.
-- **Ctrl+O** – dodaj model.
-- **Ctrl+S** – zapisz projekt (3MF), **Ctrl+Shift+S** – zapisz jako, **Ctrl+Shift+O** – otwórz projekt.
-- **Ctrl+R** – tnij płytę.
-- **W / E / S / F** – przesuwanie, obrót, skala, „połóż płasko” (zakładka Przygotuj).
-- **A** – rozmieść obiekty na stole.
-- **Ctrl+A** – zaznacz wszystko, **Esc** – odznacz.
-- **Ctrl+D** – powiel zaznaczone, **Delete** – usuń zaznaczone.
-- W podglądzie: **↑ / ↓** zmieniają warstwę, **← / →** przesuwają dyszę wzdłuż ścieżek.
-- Kamera drukarki: dwuklik lub ⛶ – powiększenie, **Esc** – zamknięcie.`,
+    get title() { return t("Keyboard shortcuts"); },
+    get body() {
+      return md(
+        t("- **F1** – help; when the cursor is in a setting field, opens that setting's description.\n- **Ctrl+O** – add model.\n- **Ctrl+S** – save project (3MF), **Ctrl+Shift+S** – save as, **Ctrl+Shift+O** – open project.\n- **Ctrl+R** – slice plate.\n- **W / E / S / F** – move, rotate, scale, “lay flat” (Prepare tab).\n- **A** – arrange objects on the bed.\n- **Ctrl+A** – select all, **Esc** – deselect.\n- **Ctrl+D** – duplicate selection, **Delete** – delete selection.\n- In the preview: **↑ / ↓** change the layer, **← / →** move the nozzle along the toolpaths.\n- Printer camera: double-click or ⛶ – enlarge, **Esc** – close."),
+      );
+    },
   },
   {
     id: "settings",
-    title: "Ustawienia, presety i formuły",
-    body: `Każde ustawienie należy do jednego typu presetu: **drukarka** (maszyna i G-code), **filament** (materiał, temperatury, chłodzenie) albo **proces** (jakość, ściany, wypełnienie, prędkości, podpory).
-
-Etykieta po prawej stronie wartości mówi, skąd ona pochodzi: *domyślne*, *drukarka*, *filament*, *proces* albo *niezapisane* (zmienione przez Ciebie). Przycisk ↺ przywraca wartość z presetu.
-
-**Formuły.** Wartość zaczynająca się od \`=\` jest wyliczana z innych ustawień, np. \`=line_width\` albo \`=nozzle_diameter * 1.125\`. Takie pola mają znak ƒ. Wpisanie zwykłej liczby zastępuje formułę.
-
-**Poziomy.** Lista „Proste / Zaawansowane / Eksperckie” ukrywa rzadziej używane opcje. Wyszukiwarka zawsze przeszukuje wszystkie.
-
-Znak **?** przy nazwie ustawienia otwiera jego opis w tym oknie.`,
+    get title() { return t("Settings, presets and formulas"); },
+    get body() {
+      return md(
+        t("Every setting belongs to one preset type: **printer** (machine and G-code), **filament** (material, temperatures, cooling) or **process** (quality, walls, infill, speeds, supports)."),
+        t("The tag to the right of a value tells where it comes from: *default*, *printer*, *filament*, *process* or *unsaved* (changed by you). The ↺ button restores the value from the preset."),
+        t("**Formulas.** A value starting with `=` is calculated from other settings, e.g. `=line_width` or `=nozzle_diameter * 1.125`. Such fields are marked with ƒ. Typing a plain number replaces the formula."),
+        t("**Levels.** The “Simple / Advanced / Expert” list hides less frequently used options. Search always looks through all of them."),
+        t("The **?** sign next to a setting name opens its description in this window."),
+      );
+    },
   },
   {
     id: "supports",
-    title: "Podpory",
-    body: `Włącz [[enable_support]] i wybierz [[support_type]]:
-
-- **normal** – klasyczne podpory pionowe pod nawisami: gęsty interfejs bezpośrednio pod modelem i rzadsza podstawa.
-- **tree** – podpory drzewiaste: gałęzie zbiegają się w pnie, omijają model i zużywają mniej materiału. Interfejs powstaje tylko pod szerokimi nawisami; łagodne zbocza dostają same czubki gałęzi.
-
-[[img:support_types]]
-
-[[img:overhang]]
-
-[[img:support_gap]]
-
-Najważniejsze parametry: [[support_threshold_angle]] (od jakiego kąta nawis wymaga podpory), [[support_top_z_distance]] (szczelina, dzięki której podporę da się oderwać), [[support_object_xy_distance]] i [[support_on_build_plate_only]].`,
+    get title() { return t("Supports"); },
+    get body() {
+      return md(
+        t("Enable [[enable_support]] and choose [[support_type]]:"),
+        t("- **normal** – classic vertical supports under overhangs: a dense interface directly under the model and a sparser base.\n- **tree** – tree supports: branches merge into trunks, avoid the model and use less material. An interface is generated only under wide overhangs; gentle slopes get just the branch tips."),
+        "[[img:support_types]]",
+        "[[img:overhang]]",
+        "[[img:support_gap]]",
+        t("Key parameters: [[support_threshold_angle]] (from which angle an overhang needs support), [[support_top_z_distance]] (the gap that lets the support be broken off), [[support_object_xy_distance]] and [[support_on_build_plate_only]]."),
+      );
+    },
   },
   {
     id: "modifiers",
-    title: "Modyfikatory i zakresy wysokości",
-    body: `Każdy obiekt może mieć **własne ustawienia**, inne niż reszta płyty. Zaznacz obiekt – w prawym dolnym rogu widoku pojawi się panel **Modyfikatory obiektu**.
-
-- **Ustawienia obiektu** – np. 4 obwody i 40% wypełnienia tylko dla tej części, a reszta płyty zostaje bez zmian. Dostępne są ustawienia jakości, ścian i wypełnienia ([[wall_loops]], [[sparse_infill_density]], [[sparse_infill_pattern]], [[top_shell_layers]], szerokości linii, [[ironing_type]]…).
-- **Zakresy wysokości** – ustawienia tylko od jednej do drugiej wysokości obiektu (w mm od stołu), np. gęstsze wypełnienie pod gwintem albo cieńsze warstwy ([[layer_height]]) na zaokrąglonej górze. Warstwy są wspólne dla całej płyty, więc wysokość warstwy z zakresu obowiązuje na tej wysokości dla wszystkich obiektów.
-
-Obiekt z modyfikatorami ma na liście znak ⚙. Modyfikatory zapisują się w projekcie (Ctrl+S). Ustawienia dotyczące całego wydruku – pierwsza warstwa, podpory, skirt, szew, prędkości, temperatury – są zawsze wspólne.
-
-Jeśli obiekty z różnymi ustawieniami nachodzą na siebie, wspólna część zostanie wydrukowana dwa razy – program o tym ostrzeże.`,
+    get title() { return t("Modifiers and height ranges"); },
+    get body() {
+      return md(
+        t("Each object can have **its own settings**, different from the rest of the plate. Select an object – the **Object modifiers** panel appears in the bottom-right corner of the view."),
+        t("- **Object settings** – e.g. 4 walls and 40% infill only for this part, while the rest of the plate stays unchanged. Quality, wall and infill settings are available ([[wall_loops]], [[sparse_infill_density]], [[sparse_infill_pattern]], [[top_shell_layers]], line widths, [[ironing_type]]…).\n- **Height ranges** – settings applied only between two heights of the object (in mm from the bed), e.g. denser infill under a thread or thinner layers ([[layer_height]]) on a rounded top. Layers are shared by the whole plate, so a layer height from a range applies at that height to all objects."),
+        t("An object with modifiers is marked with ⚙ in the list. Modifiers are saved in the project (Ctrl+S). Settings that concern the whole print – first layer, supports, skirt, seam, speeds, temperatures – are always shared."),
+        t("If objects with different settings overlap, the common part will be printed twice – the program will warn you about it."),
+      );
+    },
   },
   {
     id: "import",
-    title: "Import profili z OrcaSlicera i PrusaSlicera",
-    body: `Przycisk **⇩** w karcie *Drukarka* otwiera import presetów z OrcaSlicera i PrusaSlicera. Program sam znajduje zainstalowane programy: profile producentów (ponad tysiąc drukarek w każdym) i Twoje własne presety. Przy każdej drukarce widać, z którego programu pochodzi.
-
-- **Drukarki** – zaznacz swoją drukarkę (Twoje własne drukarki są zaznaczone na start i pogrubione). Razem z nią przychodzą pasujące do niej filamenty i procesy producenta, a z Orca także filamenty, które masz w niej włączone.
-- **Twoje filamenty i procesy** – presety utworzone przez Ciebie, np. „PLA Hyper”. Domyślnie importowane są wszystkie; odznacz te, których nie chcesz.
-- **Z pliku…** – presety wyeksportowane z Orca (\`.json\`, \`.orca_printer\`, \`.orca_filament\`) albo z PrusaSlicera (\`.ini\`: pojedynczy preset, paczka konfiguracji z *Eksportuj paczkę konfiguracji* albo pełna konfiguracja z *Eksportuj konfigurację*). Zawarte w nich drukarki pojawiają się na liście, a filamenty i procesy wśród Twoich presetów.
-- **Wskaż folder…** – inna kopia programu, np. wersja przenośna, katalog danych albo katalog z profilami producentów.
-
-Zaimportowane presety są na listach w osobnej grupie **Importowane** (Twoje presety zapisane w tym programie są w grupie **Własne**). Ustawienia bez odpowiednika w tym programie są pomijane, a brakujące biorą się z presetów ogólnych. G-code startowy i końcowy jest przenoszony razem z blokami \`{if}…{endif}\`, wyrażeniami \`warunek ? a : b\`, wzorcami \`=~ /…/\` i zmiennymi PrusaSlicera i Orca. Ponowny import tej samej drukarki aktualizuje jej presety.`,
+    get title() { return t("Importing profiles from OrcaSlicer and PrusaSlicer"); },
+    get body() {
+      return md(
+        t("The **⇩** button on the *Printer* card opens the preset import from OrcaSlicer and PrusaSlicer. The program finds the installed programs by itself: vendor profiles (over a thousand printers in each) and your own presets. Each printer shows which program it comes from."),
+        t("- **Printers** – select your printer (your own printers are selected initially and shown in bold). It comes with the vendor's matching filaments and processes, and from Orca also the filaments you have enabled there.\n- **Your filaments and processes** – presets you created, e.g. “PLA Hyper”. All of them are imported by default; uncheck the ones you don't want.\n- **From file…** – presets exported from Orca (`.json`, `.orca_printer`, `.orca_filament`) or from PrusaSlicer (`.ini`: a single preset, a config bundle from *Export Config Bundle* or a full config from *Export Config*). Printers they contain appear in the list, and filaments and processes among your presets.\n- **Choose folder…** – another copy of the program, e.g. a portable version, a data directory or a directory with vendor profiles."),
+        t("Imported presets are listed in a separate **Imported** group (your presets saved in this program are in the **User** group). Settings with no equivalent in this program are skipped, and missing ones are taken from the generic presets. Start and end G-code is carried over together with `{if}…{endif}` blocks, `condition ? a : b` expressions, `=~ /…/` patterns and PrusaSlicer and Orca variables. Importing the same printer again updates its presets."),
+      );
+    },
   },
   {
     id: "calibration",
-    title: "Kalibracje",
-    body: `Przycisk **Kalibracja…** na górnym pasku dodaje na płytę gotowy model testowy. Zmieniana wartość jest ustawiona w zakresach wysokości obiektu (albo w ustawieniach poszczególnych obiektów), więc widać ją i można ją poprawić w ustawieniach obiektu. Domyślny zakres bierze się z bieżących ustawień filamentu.
-
-- **Wieża temperatur** – sekcje po 10 mm, najgoręcej na dole, każda z nawisem 45°; rowki oznaczają granice sekcji ([[nozzle_temperature]]).
-- **Przepływ** – osobne płytki 20 × 20 mm, każda z innym współczynnikiem przepływu; ocenia się górną powierzchnię ([[filament_flow_ratio]]).
-- **Pressure advance** – pusta wieża 40 × 40 mm, PA rośnie co 2 mm; ocenia się narożniki ([[pressure_advance]]). Polecenie zależy od oprogramowania drukarki: \`SET_PRESSURE_ADVANCE\` (Klipper), \`M900 K\` (Marlin), \`M572\` (RepRapFirmware, Prusa).
-- **Retrakcja** – dwa słupki na wspólnej podstawie, długość retrakcji rośnie co 5 mm; ocenia się nitki między słupkami ([[retraction_length]]).
-
-Po wydruku wybierz najlepszą sekcję w pasku kalibracji (pod górnym paskiem) i kliknij **Zastosuj** – wartość trafi do bieżących ustawień; zapisz preset filamentu (albo drukarki – retrakcja), żeby ją zachować. Kolejność: najpierw temperatura, potem przepływ, pressure advance i retrakcja.
-
-Te same zakresy działają też we własnych modelach: temperatura, pressure advance, długość i prędkość retrakcji oraz przepływ ustawione w zakresie wysokości albo w ustawieniach obiektu zmieniają G-code od tej wysokości.`,
+    get title() { return t("Calibration tests"); },
+    get body() {
+      return md(
+        t("The **Calibration…** button on the top bar adds a ready-made test model to the plate. The value being tested is set in the object's height ranges (or in the settings of the individual objects), so you can see it and adjust it in the object settings. The default range is based on the current filament settings."),
+        t("- **Temperature tower** – 10 mm sections, hottest at the bottom, each with a 45° overhang; grooves mark the section boundaries ([[nozzle_temperature]]).\n- **Flow** – separate 20 × 20 mm tiles, each with a different flow ratio; judge the top surface ([[filament_flow_ratio]]).\n- **Pressure advance** – a hollow 40 × 40 mm tower, PA increases every 2 mm; judge the corners ([[pressure_advance]]). The command depends on the printer firmware: `SET_PRESSURE_ADVANCE` (Klipper), `M900 K` (Marlin), `M572` (RepRapFirmware, Prusa).\n- **Retraction** – two pillars on a common base, the retraction length increases every 5 mm; judge the strings between the pillars ([[retraction_length]])."),
+        t("After printing, choose the best section in the calibration bar (below the top bar) and click **Apply** – the value goes into the current settings; save the filament preset (or the printer preset – for retraction) to keep it. Order: temperature first, then flow, pressure advance and retraction."),
+        t("The same ranges also work in your own models: temperature, pressure advance, retraction length and speed, and flow set in a height range or in the object settings change the G-code from that height on."),
+      );
+    },
   },
   {
     id: "travel",
-    title: "Przejazdy",
-    body: `Przejazd to ruch dyszy bez wytłaczania. Przy każdym przejeździe nad pustym miejscem filament jest cofany (retrakcja, [[retraction_length]]) i dysza podnosi się ([[z_hop]]), żeby nie ciągnąć nitek i nie zahaczać o wydruk – to kosztuje czas.
-
-- [[reduce_infill_retraction]] – przejazdy, które nie wychodzą poza model, są bez retrakcji. Na typowym wydruku znika większość retrakcji (np. z prawie 2000 do ok. 150 na kopule, z ponad 19 tys. do ok. 130 przy wypełnieniu lightning).
-- [[reduce_crossing_wall]] – przejazd, który przeciąłby ścianę zewnętrzną, objeżdża ją wewnątrz modelu.
-
-Obszar dozwolony dla przejazdów kończy się na osi obwodu zewnętrznego, więc dysza nigdy nie przesuwa się nad zewnętrzną powierzchnią modelu. Przejazdy do innych obiektów i do podpór zawsze mają retrakcję.`,
+    get title() { return t("Travel moves"); },
+    get body() {
+      return md(
+        t("A travel move is a nozzle movement without extrusion. On every travel over empty space the filament is retracted (retraction, [[retraction_length]]) and the nozzle lifts ([[z_hop]]) so it doesn't pull strings or catch on the print – this costs time."),
+        t("- [[reduce_infill_retraction]] – travel moves that don't leave the model are done without retraction. On a typical print most retractions disappear (e.g. from almost 2000 to about 150 on a dome, from over 19 thousand to about 130 with lightning infill).\n- [[reduce_crossing_wall]] – a travel move that would cross an outer wall goes around it inside the model."),
+        t("The area allowed for travel ends at the centerline of the outer wall, so the nozzle never moves over the model's outer surface. Travel moves to other objects and to supports always retract."),
+      );
+    },
   },
   {
     id: "thin",
-    title: "Cienkie ściany i szczeliny (linie o zmiennej szerokości)",
-    body: `Zwykłe obwody mają stałą szerokość, więc w miejscach, gdzie model nie jest wielokrotnością szerokości linii, coś musi zostać: za wąski fragment znika, a między obwodami zostaje szczelina.
-
-[[img:thin]]
-
-- **Cienkie ściany** ([[detect_thin_wall]]) – fragment węższy niż linia obwodu (czubek gwiazdy, cienkie żebro, kreska litery) jest drukowany linią prowadzoną jego środkiem; szerokość linii zmienia się wraz z grubością fragmentu.
-- **Wypełnianie szczelin** ([[gap_fill]]) – szczelina między obwodami albo w ostrym narożniku dostaje linię o szerokości tej szczeliny (w podglądzie biała, typ „Wypełnienie szczelin”).
-
-Środek i szerokość wąskich obszarów program wyznacza z ich osi środkowej (triangulacja brzegu). Linia o zmiennej szerokości jest dzielona na krótkie odcinki o stałej szerokości, drukowane jeden za drugim bez przejazdów. W podglądzie pokolorowanym wg szerokości linii widać, jak szerokość płynnie się zmienia.`,
+    get title() { return t("Thin walls and gaps (variable-width lines)"); },
+    get body() {
+      return md(
+        t("Regular walls have a constant width, so where the model is not a multiple of the line width something is left over: a fragment that is too narrow disappears, and a gap remains between the walls."),
+        "[[img:thin]]",
+        t("- **Thin walls** ([[detect_thin_wall]]) – a fragment narrower than a wall line (the tip of a star, a thin rib, a stroke of a letter) is printed with a line running along its middle; the line width changes with the thickness of the fragment.\n- **Gap fill** ([[gap_fill]]) – a gap between walls or in a sharp corner gets a line as wide as the gap (white in the preview, type “Gap fill”)."),
+        t("The program determines the middle and width of narrow areas from their medial axis (a triangulation of the outline). A variable-width line is split into short constant-width segments printed one after another without travel moves. In the preview colored by line width you can see the width change smoothly."),
+      );
+    },
   },
   {
     id: "brick",
-    title: "Warstwy cegiełkowe",
-    body: `Przy zwykłym cięciu wszystkie obwody (ściany) mają tę samą szerokość na każdej warstwie, więc styki między sąsiednimi obwodami leżą dokładnie jeden nad drugim. Tworzą one w ścianie pionową płaszczyznę osłabienia: wydruk łatwiej rozwarstwia się wzdłuż niej.
-
-[[img:brick]]
-
-Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstwie drukowany jest **o jeden obwód mniej**, za to szerszy. Np. 3 × 0,45 mm przechodzi na przemian w 2 × ~0,65 mm. Szerokość jest dobrana tak, żeby zewnętrzna powierzchnia i granica wypełnienia zostały na swoim miejscu. Styki obwodów wypadają wtedy naprzemiennie, jak spoiny w murze.
-
-- Działa od 2 obwodów ([[wall_loops]]); najlepsze efekty daje przy 3 i więcej.
-- Pierwsza warstwa pozostaje zwykła.
-- W bardzo wąskich miejscach, gdzie szersze obwody się nie mieszczą, używane są zwykłe.
-- Szersza linia wymaga większego przepływu: sprawdź [[filament_max_volumetric_speed]].`,
+    get title() { return t("Brick layers"); },
+    get body() {
+      return md(
+        t("With regular slicing all perimeters (walls) have the same width on every layer, so the seams between neighboring perimeters lie exactly one above another. They form a vertical plane of weakness in the wall: the print delaminates more easily along it."),
+        "[[img:brick]]",
+        t("The [[brick_layers]] option turns the perimeters into a “brick wall”: on every other layer **one perimeter fewer** is printed, but wider. E.g. 3 × 0.45 mm alternates with 2 × ~0.65 mm. The width is chosen so that the outer surface and the infill boundary stay in place. The seams between perimeters then alternate, like the joints in a brick wall."),
+        t("- Works from 2 walls ([[wall_loops]]); gives the best results with 3 or more.\n- The first layer stays regular.\n- In very narrow places where the wider perimeters don't fit, regular ones are used.\n- A wider line needs more flow: check [[filament_max_volumetric_speed]]."),
+      );
+    },
   },
   {
     id: "metadata",
-    title: "Miniatury i metadane G-code",
-    body: `Na początku pliku G-code program zapisuje metadane w formacie zgodnym z PrusaSlicerem. Dzięki temu Klipper (Moonraker, Mainsail, Fluidd, KlipperScreen), OctoPrint i drukarki Prusa pokazują:
-
-- miniaturę modelu – rozmiary i formaty z [[thumbnails]], np. \`96x96/PNG, 300x300/PNG\` (Creality/Klipper) albo \`16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 300x300/PNG\` (Prusa MK4/Core One); obsługiwane są PNG i QOI;
-- szacowany czas, zużycie filamentu (mm i g), typ i nazwę filamentu, wysokość warstwy i pierwszej warstwy, temperatury pierwszej warstwy, średnicę dyszy i wysokość obiektu;
-- liczbę warstw: w odmianie **klipper** dodawane są polecenia \`SET_PRINT_STATS_INFO TOTAL_LAYER\` / \`CURRENT_LAYER\`, więc Mainsail i Fluidd pokazują „warstwa X z Y”.
-
-[[img:kamp]]
-
-**Etykiety obiektów** ([[label_objects]]) – każdy obiekt płyty dostaje nazwę i obrys:
-
-- **Klipper**: \`EXCLUDE_OBJECT_DEFINE\` (przed G-code startowym) oraz \`EXCLUDE_OBJECT_START/END\` wokół ścieżek obiektu. Pozwala anulować pojedynczy obiekt w trakcie druku, a **KAMP** korzysta z obrysów do adaptacyjnej siatki stołu (\`BED_MESH_CALIBRATE ADAPTIVE=1\`), Smart Park (parkowanie przy wydruku podczas nagrzewania) i adaptacyjnego przedmuchu (purge). Wymaga \`[exclude_object]\` w printer.cfg.
-- **Marlin / Prusa / RepRapFirmware**: \`M486\` (anulowanie obiektów).`,
+    get title() { return t("Thumbnails and G-code metadata"); },
+    get body() {
+      return md(
+        t("At the beginning of the G-code file the program writes metadata in a PrusaSlicer-compatible format. Thanks to this Klipper (Moonraker, Mainsail, Fluidd, KlipperScreen), OctoPrint and Prusa printers show:"),
+        t("- a model thumbnail – sizes and formats from [[thumbnails]], e.g. `96x96/PNG, 300x300/PNG` (Creality/Klipper) or `16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 300x300/PNG` (Prusa MK4/Core One); PNG and QOI are supported;\n- estimated time, filament usage (mm and g), filament type and name, layer and first layer height, first layer temperatures, nozzle diameter and object height;\n- the layer count: with the **klipper** flavor the `SET_PRINT_STATS_INFO TOTAL_LAYER` / `CURRENT_LAYER` commands are added, so Mainsail and Fluidd show “layer X of Y”."),
+        "[[img:kamp]]",
+        t("**Object labels** ([[label_objects]]) – each object on the plate gets a name and an outline:"),
+        t("- **Klipper**: `EXCLUDE_OBJECT_DEFINE` (before the start G-code) and `EXCLUDE_OBJECT_START/END` around the object's toolpaths. Lets you cancel a single object during the print, and **KAMP** uses the outlines for adaptive bed meshing (`BED_MESH_CALIBRATE ADAPTIVE=1`), Smart Park (parking next to the print while heating) and adaptive purge. Requires `[exclude_object]` in printer.cfg.\n- **Marlin / Prusa / RepRapFirmware**: `M486` (object cancelling)."),
+      );
+    },
   },
   {
     id: "device",
-    title: "Urządzenie: drukarki w sieci",
-    body: `Zakładka **Urządzenie** łączy się z drukarkami w sieci lokalnej:
-
-- **Klipper (Moonraker)** – pełna obsługa: status, kamera, sterowanie ruchem i temperaturami, konsola z odpowiedziami drukarki, pliki z miniaturami, historia, makra, awaryjny STOP.
-- **OctoPrint** – status, kamera, sterowanie, konsola (bez odpowiedzi), pliki.
-- **PrusaLink** – status, wysyłka, pauza, wznowienie, anulowanie.
-- **Bambu Lab (LAN)** – status (z warstwami, temperaturą komory i komunikatami HMS), kamera P1/A1 (X1 i H2D nadają RTSPS – program podaje adres do otwarcia np. w VLC), wysyłka ze startem druku, pauza, wznowienie, anulowanie, konsola G-code i sterowanie. Potrzebny numer seryjny i kod dostępu z ekranu drukarki; nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim. G-code jest wysyłany jako \`.gcode.3mf\` przez FTPS i uruchamiany bez AMS (z zewnętrznej szpuli), a przy wydruku z kilkoma filamentami z AMS (filament 1 → slot 1, 2 → slot 2…), więc profil drukarki musi mieć start G-code przeznaczony dla Bambu.
-- **Creality (fabryczne oprogramowanie)** – K1/K2/Ender-3 V3/Hi bez roota: status, wysyłka ze startem, pauza, wznowienie, anulowanie, konsola G-code, kamera (MJPEG, port 8080). Bez hasła – jak Creality Print w sieci lokalnej. Drukarkę z rootem i Moonrakerem dodaj jako Klipper.
-- **Marlin przez USB** – drukarka na kablu: G-code jest wysyłany linia po linii z numerami i sumami kontrolnymi (powtórzenia przy błędach transmisji), status z temperaturami, warstwą i postępem, konsola z odpowiedziami, pauza (wstrzymanie wysyłania), anulowanie (wyłącza grzanie), awaryjny STOP. Program musi być otwarty do końca wydruku; nie zmieniaj ustawień tej drukarki w trakcie druku.
-
-**Dodawanie:** „+ Dodaj” → „Wyszukaj drukarki w sieci” (mDNS, skan podsieci z portem Creality 9999, ogłoszenia Bambu Lab i porty USB) albo wpisz adres IP. Klucz API i hasło są zapisywane w systemowym magazynie haseł, nie w pliku.
-
-**Filamenty w drukarce:** dla Bambu Lab (sloty AMS i uchwyt zewnętrzny), Creality (CFS w K2 i uchwyt zewnętrzny) i Klippera ze Spoolmanem (aktywna szpula) karta pokazuje materiał, kolor, nazwę i ilość. **Użyj** ustawia w slicerze preset filamentu, który najlepiej pasuje do szpuli (ten sam materiał, zgodność z wybraną drukarką, słowa z nazwy jak producent czy „Matte”).
-
-**Wysyłka:** po pocięciu użyj „Wyślij do drukarki…”. Jeśli drukarka ma przypisany preset inny niż użyty do cięcia, program ostrzeże przed wysłaniem.
-
-**Bezpieczeństwo:** polecenia ruchu są zablokowane podczas druku. Przycisk **STOP** wysyła natychmiastowe zatrzymanie awaryjne (M112) bez pytania; potem trzeba zrestartować firmware.`,
+    get title() { return t("Device: network printers"); },
+    get body() {
+      return md(
+        t("The **Device** tab connects to printers on the local network:"),
+        t("- **Klipper (Moonraker)** – full support: status, camera, motion and temperature control, console with printer responses, files with thumbnails, history, macros, emergency STOP.\n- **OctoPrint** – status, camera, control, console (without responses), files.\n- **PrusaLink** – status, upload, pause, resume, cancel.\n- **Bambu Lab (LAN)** – status (with layers, chamber temperature and HMS messages), P1/A1 camera (X1 and H2D stream RTSPS – the program gives the address to open e.g. in VLC), upload with print start, pause, resume, cancel, G-code console and control. Requires the serial number and access code from the printer screen; newer firmware requires LAN mode with developer mode enabled. G-code is sent as `.gcode.3mf` over FTPS and started without AMS (from the external spool), or with AMS for multi-filament prints (filament 1 → slot 1, 2 → slot 2…), so the printer profile must have a start G-code intended for Bambu.\n- **Creality (stock firmware)** – K1/K2/Ender-3 V3/Hi without root: status, upload with start, pause, resume, cancel, G-code console, camera (MJPEG, port 8080). No password – like Creality Print on the local network. Add a rooted printer with Moonraker as Klipper.\n- **Marlin over USB** – a printer on a cable: G-code is sent line by line with line numbers and checksums (resent on transmission errors), status with temperatures, layer and progress, console with responses, pause (stops sending), cancel (turns off heating), emergency STOP. The program must stay open until the print finishes; don't change this printer's settings during the print."),
+        t("**Adding:** “+ Add” → “Search for printers on the network” (mDNS, subnet scan for the Creality port 9999, Bambu Lab announcements and USB ports) or enter the IP address. The API key and password are stored in the system credential store, not in a file."),
+        t("**Filaments in the printer:** for Bambu Lab (AMS slots and external spool holder), Creality (CFS in the K2 and external spool holder) and Klipper with Spoolman (active spool) the card shows the material, color, name and remaining amount. **Use** selects the filament preset in the slicer that best matches the spool (same material, compatibility with the selected printer, words from the name such as the vendor or “Matte”)."),
+        t("**Sending:** after slicing use “Send to printer…”. If the printer has an assigned preset different from the one used for slicing, the program warns you before sending."),
+        t("**Safety:** motion commands are blocked during a print. The **STOP** button sends an immediate emergency stop (M112) without asking; the firmware must be restarted afterwards."),
+      );
+    },
   },
   {
     id: "multimaterial",
-    title: "Druk wielokolorowy",
-    body: `Kilka filamentów w jednym wydruku (AMS w Bambu, CFS w Creality, MMU w Prusie, drukarki z kilkoma głowicami):
-
-- W karcie **Filament** kliknij **+ filament** – każdy filament ma numer, kolor (kliknij kwadrat) i preset.
-- Na liście **Obiekty** obok nazwy wybierz numer filamentu obiektu. Widok 3D pokazuje obiekty w kolorach filamentów.
-- W zakładce **Urządzenie** przycisk **Użyj wszystkich** ustawia filamenty 1, 2, 3… według slotów AMS/CFS (z kolorami).
-- Przy zmianie filamentu program wstawia G-code zmiany narzędzia z ustawień drukarki (albo samo \`T1\`, \`T2\`…) i drukuje **wieżę czyszczącą** ([[enable_prime_tower]], [[prime_volume]]).
-- Podgląd: tryb kolorów **Filament** pokazuje, co drukuje który filament, a podsumowanie – zużycie każdego i liczbę zmian.
-- Filament ścian, wypełnienia i podpór można ustawić osobno ([[wall_filament]], [[support_interface_filament]]).
-
-Zmiany ustawień filamentu w edytorze (✎) dotyczą filamentu 1; pozostałe mają ustawienia swoich presetów i kolor z listy.
-
-Drukarka musi obsługiwać polecenia \`T\`: Bambu z AMS i Creality z CFS robią to same; Klipper bez podajnika zgłosi nieznane polecenie – wtedy wpisz własny [[toolchange_gcode]].`,
+    get title() { return t("Multi-color printing"); },
+    get body() {
+      return md(
+        t("Several filaments in one print (AMS in Bambu, CFS in Creality, MMU in Prusa, printers with multiple toolheads):"),
+        t("- On the **Filament** card click **+ filament** – each filament has a number, a color (click the square) and a preset.\n- In the **Objects** list choose the object's filament number next to its name. The 3D view shows objects in their filament colors.\n- In the **Device** tab the **Use all** button sets filaments 1, 2, 3… according to the AMS/CFS slots (with colors).\n- On a filament change the program inserts the tool change G-code from the printer settings (or just `T1`, `T2`…) and prints a **prime tower** ([[enable_prime_tower]], [[prime_volume]]).\n- Preview: the **Filament** color mode shows what each filament prints, and the summary shows the usage of each and the number of changes.\n- The filament for walls, infill and supports can be set separately ([[wall_filament]], [[support_interface_filament]])."),
+        t("Filament setting changes in the editor (✎) apply to filament 1; the others use the settings of their presets and the color from the list."),
+        t("The printer must support `T` commands: Bambu with AMS and Creality with CFS handle them by themselves; Klipper without a filament changer will report an unknown command – in that case enter your own [[toolchange_gcode]]."),
+      );
+    },
   },
   {
     id: "farm",
-    title: "Pulpit, kolejka zadań i historia",
-    body: `**Pulpit** (pierwsza pozycja na liście drukarek w zakładce **Urządzenie**) pokazuje wszystkie drukarki naraz: stan, postęp, warstwę, czas do końca i temperatury. Kliknięcie nazwy otwiera szczegóły i sterowanie. Stan odświeża monitor w tle co kilka sekund, także gdy pracujesz w innej zakładce. Drukarki Marlin przez USB są odpytywane dopiero po otwarciu połączenia, bo otwarcie portu restartuje płytę.
-
-**Kolejka:** po pocięciu wybierz „Wyślij do drukarki…” → **Do kolejki**. Zadanie może iść na konkretną drukarkę albo na **dowolną z presetem** użytym do cięcia (przypisz preset w ustawieniach drukarki), także w kilku kopiach. Po włączeniu **Wysyłaj automatycznie** program wysyła i uruchamia zadanie, gdy drukarka jest bezczynna.
-
-**Pusta płyta:** po zakończeniu albo anulowaniu wydruku drukarka czeka na potwierdzenie **✓ Płyta pusta**. Kolejka nigdy nie uruchomi druku na płycie z poprzednim wydrukiem.
-
-**Historia** zapisuje wydruki wszystkich drukarek (także uruchomione z ekranu drukarki), gdy program jest otwarty: start, czas, czas szacowany przez slicer, zużycie filamentu i wynik.
-
-**Powiadomienia** systemowe: koniec wydruku, błąd, pauza (np. zmiana filamentu), start zadania z kolejki i błąd wysyłki. Wyłączysz je na pulpicie.`,
+    get title() { return t("Dashboard, job queue and history"); },
+    get body() {
+      return md(
+        t("The **Dashboard** (the first item in the printer list in the **Device** tab) shows all printers at once: state, progress, layer, time remaining and temperatures. Clicking a name opens the details and controls. A background monitor refreshes the state every few seconds, also while you work in another tab. Marlin printers over USB are polled only after the connection is opened, because opening the port resets the board."),
+        t("**Queue:** after slicing choose “Send to printer…” → **To queue**. A job can go to a specific printer or to **any printer with the preset** used for slicing (assign the preset in the printer settings), also in several copies. With **Send automatically** enabled, the program uploads and starts the job when a printer is idle."),
+        t("**Empty plate:** after a print finishes or is cancelled, the printer waits for the **✓ Plate empty** confirmation. The queue will never start a print on a plate with the previous print still on it."),
+        t("**History** records the prints of all printers (including those started from the printer screen) while the program is open: start, duration, time estimated by the slicer, filament usage and result."),
+        t("System **notifications**: print finished, error, pause (e.g. filament change), queued job started and upload error. You can turn them off on the dashboard."),
+      );
+    },
   },
   {
     id: "camera",
-    title: "Kamera",
-    body: `Adres kamery jest pobierany z ustawień drukarki (Moonraker: lista kamer, OctoPrint: ustawienia kamery). Można go też podać ręcznie w oknie edycji drukarki, np. \`http://192.168.1.50:8080/?action=stream\`.
-
-Podgląd działa w **trybie adaptacyjnym**: program pobiera kolejne zdjęcia (\`?action=snapshot\`) i pokazuje każde dopiero po pobraniu w całości. Nie ma więc szarpania ani szarych lub czarnych pasów z niedokończonych klatek strumienia MJPEG. Licznik w rogu pokazuje rzeczywistą liczbę klatek na sekundę. Gdy kamera nie udostępnia zdjęć, używany jest zwykły strumień.`,
+    get title() { return t("Camera"); },
+    get body() {
+      return md(
+        t("The camera address is taken from the printer settings (Moonraker: camera list, OctoPrint: camera settings). It can also be entered manually in the printer edit window, e.g. `http://192.168.1.50:8080/?action=stream`."),
+        t("The preview works in **adaptive mode**: the program downloads successive snapshots (`?action=snapshot`) and shows each one only after it is fully downloaded. So there is no stuttering and no gray or black bands from incomplete frames of the MJPEG stream. The counter in the corner shows the actual frame rate. When the camera doesn't provide snapshots, the regular stream is used."),
+      );
+    },
   },
 ];
 
 /** Opisy ustawień (klucz → tekst w tej samej składni co tematy). */
 export const SETTING_HELP: Record<string, string> = {
   // Wiele filamentów
-  extruder: "Którym filamentem z listy po lewej drukowany jest obiekt. Najwygodniej ustawić to na liście obiektów (pole z numerem obok nazwy). Patrz [[#multimaterial]].",
-  wall_filament: "Filament ścian (obwodów); 0 = filament obiektu. Pozwala np. drukować ściany jednym kolorem, a wnętrze tańszym filamentem.",
-  sparse_infill_filament: "Filament wypełnienia rzadkiego; 0 = filament obiektu.",
-  solid_infill_filament: "Filament wypełnienia pełnego, powierzchni górnych i dolnych; 0 = filament obiektu.",
-  support_filament: "Filament podpór; 0 = bieżący (podpory drukuje filament, który akurat jest w dyszy – bez dodatkowych zmian).",
-  support_interface_filament: "Filament warstwy styku podpór z modelem; 0 = bieżący. Filament rozpuszczalny lub „odklejający się” (np. PETG pod PLA) ułatwia usuwanie podpór.",
-  enable_prime_tower: "Wieża czyszcząca: po każdej zmianie filamentu nowy filament wypłukuje resztki poprzedniego w wieży obok modeli, zamiast w modelu. Bez niej pierwsze milimetry nowego koloru mogą mieć domieszkę starego.",
-  prime_volume: "Ile filamentu (mm³) wytłoczyć w wieży po każdej zmianie. Przy przejściu z ciemnego na jasny kolor potrzeba więcej (100–300 mm³). Drukarki Bambu same płuczą dyszę przy zmianie – wystarczy mniej.",
-  prime_tower_width: "Szerokość wieży (X). Głębokość wynika z objętości czyszczenia.",
-  prime_tower_brim_width: "Brim wokół wieży na pierwszej warstwie – wysoka, wąska wieża łatwo się odkleja.",
-  wipe_tower_x: "Położenie wieży (lewy dolny róg). -1 = automatycznie, najbliżej modeli w wolnym miejscu; wieżę nachodzącą na model program przesuwa.",
-  wipe_tower_y: "Położenie wieży (lewy dolny róg). -1 = automatycznie.",
-  single_extruder_multi_material: "Jedna dysza, do której podajnik (AMS, CFS, MMU) podaje kolejne filamenty. Liczba filamentów wynika wtedy z listy filamentów, a temperatura dyszy zmienia się razem z filamentem. Wyłącz dla drukarek z kilkoma głowicami (IDEX, zmieniacz narzędzi).",
-  machine_load_filament_time: "Czas ładowania filamentu przy zmianie – do szacowania czasu druku.",
-  machine_unload_filament_time: "Czas wyładowania filamentu przy zmianie – do szacowania czasu druku.",
+  get extruder() { return t("Which filament from the list on the left the object is printed with. It's most convenient to set it in the object list (the number field next to the name). See [[#multimaterial]]."); },
+  get wall_filament() { return t("Filament for walls (perimeters); 0 = the object's filament. Lets you e.g. print the walls in one color and the inside with a cheaper filament."); },
+  get sparse_infill_filament() { return t("Filament for sparse infill; 0 = the object's filament."); },
+  get solid_infill_filament() { return t("Filament for solid infill and top and bottom surfaces; 0 = the object's filament."); },
+  get support_filament() { return t("Filament for supports; 0 = current (supports are printed with whatever filament is in the nozzle at the moment – no extra changes)."); },
+  get support_interface_filament() { return t("Filament for the support interface touching the model; 0 = current. A soluble or “releasing” filament (e.g. PETG under PLA) makes supports easier to remove."); },
+  get enable_prime_tower() { return t("Prime tower: after each filament change the new filament flushes the remains of the previous one in a tower next to the models instead of in the model. Without it the first millimeters of the new color may be mixed with the old one."); },
+  get prime_volume() { return t("How much filament (mm³) to extrude in the tower after each change. Going from a dark to a light color needs more (100–300 mm³). Bambu printers flush the nozzle themselves on a change – less is enough."); },
+  get prime_tower_width() { return t("Tower width (X). The depth follows from the purge volume."); },
+  get prime_tower_brim_width() { return t("Brim around the tower on the first layer – a tall, narrow tower detaches easily."); },
+  get wipe_tower_x() { return t("Tower position (bottom-left corner). -1 = automatic, as close to the models as possible in free space; the program moves a tower that overlaps a model."); },
+  get wipe_tower_y() { return t("Tower position (bottom-left corner). -1 = automatic."); },
+  get single_extruder_multi_material() { return t("A single nozzle fed with successive filaments by a feeder (AMS, CFS, MMU). The number of filaments then follows from the filament list, and the nozzle temperature changes together with the filament. Turn off for printers with multiple toolheads (IDEX, tool changer)."); },
+  get machine_load_filament_time() { return t("Time to load filament on a change – for print time estimation."); },
+  get machine_unload_filament_time() { return t("Time to unload filament on a change – for print time estimation."); },
   // Drukarka – ogólne
-  bed_shape: "Kształt powierzchni roboczej: prostokątny albo okrągły (drukarki delta).",
-  bed_size_x: "Szerokość stołu w osi X. Dla stołu okrągłego – jego średnica. Używana do sprawdzania, czy model mieści się na stole.",
-  bed_size_y: "Głębokość stołu w osi Y.",
-  bed_origin:
-    "Gdzie leży punkt X0 Y0: w rogu stołu (większość drukarek kartezjańskich i CoreXY) albo na środku (delta, niektóre maszyny z RepRapFirmware).",
-  max_print_height: "Maksymalna wysokość wydruku. Model wyższy niż ta wartość zostanie odrzucony przy cięciu.",
-  kinematics: "Budowa mechaniki drukarki. Informacyjnie – wpływa na szacowanie czasu i limity osi.",
-  gcode_flavor:
-    "Dialekt G-code firmware'u. **klipper** dodaje `SET_PRINT_STATS_INFO` i etykiety `EXCLUDE_OBJECT` (KAMP, anulowanie obiektów); **marlin2**, **prusa** i **reprapfirmware** używają `M486`. Wpływa też na składnię przyspieszeń. Patrz [[#metadata]].",
-  extruder_count: "Liczba ekstruderów (głowic). Obecnie drukowane jest tylko pierwszym.",
-  use_relative_e:
-    "Ekstruzja we współrzędnych względnych (`M83`). Zalecane dla Klippera i nowszego Marlina – mniejsze ryzyko błędów zaokrągleń w długich wydrukach.",
-  binary_gcode: "Binarny G-code (.bgcode) dla drukarek Prusa – mniejsze pliki i szybsze przetwarzanie. Jeszcze nieobsługiwany.",
-  thumbnails:
-    "Miniatury zapisywane w G-code, w składni PrusaSlicera: `SZERxWYS/FORMAT`, rozdzielone przecinkami, np. `96x96/PNG, 300x300/PNG`. Formaty: PNG i QOI (drukarki Prusa). Pusta wartość wyłącza miniatury. Patrz [[#metadata]].",
-  printer_notes: "Dowolne notatki o drukarce. Nie trafiają do G-code.",
+  get bed_shape() { return t("Shape of the build surface: rectangular or circular (delta printers)."); },
+  get bed_size_x() { return t("Bed width along X. For a circular bed – its diameter. Used to check whether the model fits on the bed."); },
+  get bed_size_y() { return t("Bed depth along Y."); },
+  get bed_origin() { return t("Where the X0 Y0 point is: in a corner of the bed (most Cartesian and CoreXY printers) or in the center (delta, some RepRapFirmware machines)."); },
+  get max_print_height() { return t("Maximum print height. A model taller than this value will be rejected when slicing."); },
+  get kinematics() { return t("The printer's motion system. Informational – affects time estimation and axis limits."); },
+  get gcode_flavor() { return t("The firmware's G-code dialect. **klipper** adds `SET_PRINT_STATS_INFO` and `EXCLUDE_OBJECT` labels (KAMP, object cancelling); **marlin2**, **prusa** and **reprapfirmware** use `M486`. Also affects the acceleration syntax. See [[#metadata]]."); },
+  get extruder_count() { return t("Number of extruders (toolheads). Currently only the first one is used for printing."); },
+  get use_relative_e() { return t("Extrusion in relative coordinates (`M83`). Recommended for Klipper and newer Marlin – lower risk of rounding errors in long prints."); },
+  get binary_gcode() { return t("Binary G-code (.bgcode) for Prusa printers – smaller files and faster processing. Not supported yet."); },
+  get thumbnails() { return t("Thumbnails stored in the G-code, in PrusaSlicer syntax: `WIDTHxHEIGHT/FORMAT`, separated by commas, e.g. `96x96/PNG, 300x300/PNG`. Formats: PNG and QOI (Prusa printers). An empty value disables thumbnails. See [[#metadata]]."); },
+  get printer_notes() { return t("Any notes about the printer. They don't go into the G-code."); },
 
   // Ekstruder
-  nozzle_diameter: "Średnica dyszy. Od niej zależą domyślne szerokości linii i limity wysokości warstwy.",
-  min_layer_height: "Najmniejsza sensowna wysokość warstwy dla tej dyszy (ostrzeżenie przy niższej).",
-  max_layer_height: "Największa wysokość warstwy dla tej dyszy – zwykle ok. 75% jej średnicy.",
-  retraction_length:
-    "Ile milimetrów filamentu cofnąć przed ruchem jałowym, żeby nie ciekło z dyszy. Direct drive: 0,4–1 mm, bowden: 3–6 mm.",
-  retraction_speed: "Prędkość cofania filamentu przy retrakcji.",
-  deretraction_speed: "Prędkość ponownego wysuwania filamentu po retrakcji. 0 = taka sama jak [[retraction_speed]].",
-  z_hop:
-    "Podniesienie dyszy na czas ruchu jałowego po retrakcji – dysza nie zahacza o wydruk. 0 = wyłączone. Zbyt duże może powodować nitkowanie.",
-  retract_before_travel: "Retrakcja tylko przed ruchem jałowym dłuższym niż ta wartość. Krótsze przejazdy odbywają się bez niej.",
-  retract_on_layer_change: "Retrakcja przy każdej zmianie warstwy – zmniejsza ryzyko kropli w miejscu przejścia na wyższą warstwę.",
-  wipe: "Wycieranie dyszy o ostatnią ścieżkę podczas retrakcji. Jeszcze nieobsługiwane.",
+  get nozzle_diameter() { return t("Nozzle diameter. The default line widths and layer height limits depend on it."); },
+  get min_layer_height() { return t("The smallest reasonable layer height for this nozzle (warning below it)."); },
+  get max_layer_height() { return t("The largest layer height for this nozzle – usually about 75% of its diameter."); },
+  get retraction_length() { return t("How many millimeters of filament to pull back before a travel move so the nozzle doesn't ooze. Direct drive: 0.4–1 mm, Bowden: 3–6 mm."); },
+  get retraction_speed() { return t("Speed of pulling the filament back during retraction."); },
+  get deretraction_speed() { return t("Speed of pushing the filament back out after a retraction. 0 = same as [[retraction_speed]]."); },
+  get z_hop() { return t("Lifting the nozzle during a travel move after a retraction – the nozzle doesn't catch on the print. 0 = disabled. Too much can cause stringing."); },
+  get retract_before_travel() { return t("Retract only before travel moves longer than this value. Shorter travels are done without it."); },
+  get retract_on_layer_change() { return t("Retract on every layer change – reduces the risk of a blob where the nozzle moves up to the next layer."); },
+  get wipe() { return t("Wiping the nozzle along the last path during retraction. Not supported yet."); },
 
   // Limity
-  machine_max_speed_x: "Maksymalna prędkość osi X, jaką dopuszcza firmware. Używana w szacowaniu czasu.",
-  machine_max_speed_y: "Maksymalna prędkość osi Y.",
-  machine_max_speed_z: "Maksymalna prędkość osi Z – używana także do ruchów zmiany warstwy i z-hopu.",
-  machine_max_speed_e: "Maksymalna prędkość ekstrudera.",
-  machine_max_acceleration_x: "Maksymalne przyspieszenie osi X w firmware.",
-  machine_max_acceleration_y: "Maksymalne przyspieszenie osi Y.",
-  machine_max_acceleration_z: "Maksymalne przyspieszenie osi Z.",
-  machine_max_acceleration_e: "Maksymalne przyspieszenie ekstrudera.",
-  machine_max_acceleration_extruding:
-    "Limit przyspieszenia podczas drukowania. Używany do szacowania czasu, gdy [[default_acceleration]] = 0.",
-  machine_max_acceleration_travel: "Limit przyspieszenia ruchów jałowych.",
-  machine_max_jerk_x: "Jerk (nagła zmiana prędkości bez hamowania) osi X. W Klipperze odpowiada mu square_corner_velocity.",
-  machine_max_jerk_y: "Jerk osi Y.",
-  machine_max_jerk_z: "Jerk osi Z.",
-  machine_max_jerk_e: "Jerk ekstrudera.",
-  filament_shrink:
-    "Skurcz filamentu w XY po ostygnięciu: 99,5% oznacza, że wydruk wychodzi o 0,5% mniejszy. Model jest powiększany o 100/skurcz. Policzy go kreator „Wymiary i otwory” (Kalibracja…).",
-  filament_shrinkage_compensation_z:
-    "Skurcz filamentu w osi Z – jak skurcz XY, dla wysokości modelu.",
-  xy_contour_compensation:
-    "Przesunięcie obrysów zewnętrznych w XY [mm na stronę]. Ujemne zmniejsza obiekt, gdy filament się rozlewa i wymiary zewnętrzne wychodzą za duże. Nie zmienia otworów.",
-  xy_hole_compensation:
-    "Powiększenie otworów pionowych w XY [mm na stronę]. Dodatnie powiększa otwory, które zwykle wychodzą za małe.",
-  horizontal_hole_compensation:
-    "Podnosi stropy nad pustką (górna połowa otworów równoległych do stołu, mosty) o podaną wysokość – kompensuje ich opadanie, przez które otwór poziomy wychodzi owalny. Zaokrąglane do pełnych warstw. Policzy ją kreator „Otwory poziome”.",
-  machine_square_corner_velocity:
-    "Klipper: prędkość, z jaką drukarka przejeżdża narożnik 90° (square_corner_velocity z printer.cfg). Używana do szacowania czasu zamiast jerku, gdy wybrany jest G-code Klippera.",
-  machine_min_cruise_ratio:
-    "Klipper: minimum_cruise_ratio – jaka część krótkiego ruchu ma przebiegać ze stałą prędkością (dawniej max_accel_to_decel). Wpływa na szacowany czas.",
+  get machine_max_speed_x() { return t("Maximum X axis speed allowed by the firmware. Used for time estimation."); },
+  get machine_max_speed_y() { return t("Maximum Y axis speed."); },
+  get machine_max_speed_z() { return t("Maximum Z axis speed – also used for layer change and z-hop moves."); },
+  get machine_max_speed_e() { return t("Maximum extruder speed."); },
+  get machine_max_acceleration_x() { return t("Maximum X axis acceleration in the firmware."); },
+  get machine_max_acceleration_y() { return t("Maximum Y axis acceleration."); },
+  get machine_max_acceleration_z() { return t("Maximum Z axis acceleration."); },
+  get machine_max_acceleration_e() { return t("Maximum extruder acceleration."); },
+  get machine_max_acceleration_extruding() { return t("Acceleration limit while printing. Used for time estimation when [[default_acceleration]] = 0."); },
+  get machine_max_acceleration_travel() { return t("Acceleration limit for travel moves."); },
+  get machine_max_jerk_x() { return t("Jerk (instant speed change without braking) of the X axis. In Klipper it corresponds to square_corner_velocity."); },
+  get machine_max_jerk_y() { return t("Y axis jerk."); },
+  get machine_max_jerk_z() { return t("Z axis jerk."); },
+  get machine_max_jerk_e() { return t("Extruder jerk."); },
+  get filament_shrink() { return t("Filament shrinkage in XY after cooling: 99.5% means the print comes out 0.5% smaller. The model is scaled up by 100/shrinkage. The “Dimensions and holes” wizard (Calibration…) calculates it."); },
+  get filament_shrinkage_compensation_z() { return t("Filament shrinkage along Z – like XY shrinkage, for the model height."); },
+  get xy_contour_compensation() { return t("Offset of the outer contours in XY [mm per side]. A negative value shrinks the object when the filament spreads and the outer dimensions come out too large. Doesn't change holes."); },
+  get xy_hole_compensation() { return t("Enlargement of vertical holes in XY [mm per side]. A positive value enlarges holes, which usually come out too small."); },
+  get horizontal_hole_compensation() { return t("Raises ceilings over empty space (the upper half of holes parallel to the bed, bridges) by the given height – compensates for their sagging, which makes a horizontal hole come out oval. Rounded to whole layers. The “Horizontal holes” wizard calculates it."); },
+  get machine_square_corner_velocity() { return t("Klipper: the speed at which the printer goes through a 90° corner (square_corner_velocity from printer.cfg). Used for time estimation instead of jerk when the Klipper G-code flavor is selected."); },
+  get machine_min_cruise_ratio() { return t("Klipper: minimum_cruise_ratio – what portion of a short move should run at constant speed (formerly max_accel_to_decel). Affects the estimated time."); },
 
   // G-code drukarki
-  start_gcode:
-    "Polecenia wykonywane przed drukiem. Można używać zmiennych w nawiasach klamrowych, np. `{nozzle_temperature_initial_layer[0]}`. Gdy zawiera makro `START_PRINT`/`PRINT_START`, program nie dodaje własnego nagrzewania. Etykiety obiektów są wstawiane przed nim, więc KAMP ma je już przy kalibracji.",
-  end_gcode: "Polecenia wykonywane po zakończeniu druku (np. `END_PRINT`, odjazd głowicy, wyłączenie grzania).",
-  before_layer_change_gcode: "Polecenia przed przejściem na kolejną warstwę. Zmienne: `{layer_num}`, `{layer_z}`, `{total_layer_count}`.",
-  layer_change_gcode: "Polecenia zaraz po zmianie warstwy (po ruchu w Z), np. zdjęcie do timelapse'u.",
-  toolchange_gcode: "Polecenia zmiany narzędzia (drukarki wieloekstruderowe).",
-  pause_gcode: "Polecenie pauzy wstawiane w zaplanowanych miejscach (np. `M601` albo `PAUSE`).",
+  get start_gcode() { return t("Commands executed before the print. You can use variables in curly braces, e.g. `{nozzle_temperature_initial_layer[0]}`. When it contains a `START_PRINT`/`PRINT_START` macro, the program doesn't add its own heating. Object labels are inserted before it, so KAMP already has them during calibration."); },
+  get end_gcode() { return t("Commands executed after the print finishes (e.g. `END_PRINT`, moving the toolhead away, turning off heating)."); },
+  get before_layer_change_gcode() { return t("Commands before moving to the next layer. Variables: `{layer_num}`, `{layer_z}`, `{total_layer_count}`."); },
+  get layer_change_gcode() { return t("Commands right after a layer change (after the Z move), e.g. taking a timelapse photo."); },
+  get toolchange_gcode() { return t("Tool change commands (multi-extruder printers)."); },
+  get pause_gcode() { return t("Pause command inserted at the planned places (e.g. `M601` or `PAUSE`)."); },
 
   // Filament
-  filament_type: "Rodzaj materiału (PLA, PETG, ABS…). Zapisywany w metadanych G-code i pokazywany przez Mainsail/Fluidd.",
-  filament_vendor: "Producent filamentu.",
-  filament_colour: "Kolor filamentu – używany w podglądzie i jako kolor modelu na miniaturach w G-code.",
-  filament_diameter: "Średnica filamentu (zwykle 1,75 mm). Wpływa bezpośrednio na ilość podawanego materiału.",
-  filament_density: "Gęstość materiału – do przeliczenia długości na gramy. PLA ≈ 1,24, PETG ≈ 1,27, ABS ≈ 1,04 g/cm³.",
-  filament_cost: "Cena za kilogram – do wyliczenia kosztu wydruku.",
-  filament_flow_ratio:
-    "Mnożnik ilości wytłaczanego materiału. Zmniejsz, gdy górne powierzchnie są przeciśnięte; zwiększ, gdy widać szpary między liniami. Zwykle 0,95–1,0.",
-  filament_max_volumetric_speed:
-    "Najwięcej mm³ materiału na sekundę, jakie hotend jest w stanie stopić. Program obniża prędkości tak, żeby go nie przekroczyć. Typowo: PLA 12–20 (szybkie hotendy do 30+), PETG 8–15, TPU 3–5.",
-  pressure_advance:
-    "Kompensacja ciśnienia w dyszy (Klipper: pressure advance, Marlin: linear advance). 0 = nie ustawiaj (wartość z firmware).",
-  filament_soluble: "Materiał rozpuszczalny (np. PVA) – przydatny jako interfejs podpór.",
-  nozzle_temperature: "Temperatura dyszy od drugiej warstwy.",
-  nozzle_temperature_initial_layer: "Temperatura dyszy na pierwszej warstwie – często o 5 °C wyższa dla lepszej przyczepności.",
-  bed_temperature: "Temperatura stołu od drugiej warstwy.",
-  bed_temperature_initial_layer: "Temperatura stołu na pierwszej warstwie.",
-  chamber_temperature: "Docelowa temperatura komory (drukarki z aktywnym grzaniem). 0 = bez kontroli.",
-  fan_min_speed: "Prędkość wentylatora chłodzącego wydruk na zwykłych warstwach.",
-  fan_max_speed: "Prędkość wentylatora na krótkich warstwach (gdy czas warstwy jest poniżej [[slow_down_layer_time]]).",
-  overhang_fan_speed: "Prędkość wentylatora na mostach i nawisach.",
-  disable_fan_first_layers: "Przez tyle pierwszych warstw wentylator jest wyłączony – lepsza przyczepność do stołu.",
-  slow_down_layer_time:
-    "Gdy warstwa drukowałaby się krócej niż ta wartość, program ją spowalnia, żeby poprzednia zdążyła ostygnąć (małe modele, czubki).",
-  slow_down_min_speed: "Dolna granica prędkości przy spowalnianiu krótkich warstw.",
-  filament_start_gcode: "Polecenia po G-code startowym, specyficzne dla filamentu (np. inny pressure advance).",
-  filament_end_gcode: "Polecenia przed G-code końcowym, specyficzne dla filamentu.",
+  get filament_type() { return t("Material type (PLA, PETG, ABS…). Stored in the G-code metadata and shown by Mainsail/Fluidd."); },
+  get filament_vendor() { return t("Filament manufacturer."); },
+  get filament_colour() { return t("Filament color – used in the preview and as the model color in the G-code thumbnails."); },
+  get filament_diameter() { return t("Filament diameter (usually 1.75 mm). Directly affects the amount of material extruded."); },
+  get filament_density() { return t("Material density – for converting length to grams. PLA ≈ 1.24, PETG ≈ 1.27, ABS ≈ 1.04 g/cm³."); },
+  get filament_cost() { return t("Price per kilogram – for calculating the print cost."); },
+  get filament_flow_ratio() { return t("Multiplier of the amount of extruded material. Decrease it when top surfaces are over-extruded; increase it when gaps between lines are visible. Usually 0.95–1.0."); },
+  get filament_max_volumetric_speed() { return t("The most mm³ of material per second the hotend can melt. The program lowers speeds so as not to exceed it. Typical: PLA 12–20 (fast hotends up to 30+), PETG 8–15, TPU 3–5."); },
+  get pressure_advance() { return t("Compensation of the pressure in the nozzle (Klipper: pressure advance, Marlin: linear advance). 0 = don't set (firmware value)."); },
+  get filament_soluble() { return t("Soluble material (e.g. PVA) – useful as a support interface."); },
+  get nozzle_temperature() { return t("Nozzle temperature from the second layer on."); },
+  get nozzle_temperature_initial_layer() { return t("Nozzle temperature on the first layer – often 5 °C higher for better adhesion."); },
+  get bed_temperature() { return t("Bed temperature from the second layer on."); },
+  get bed_temperature_initial_layer() { return t("Bed temperature on the first layer."); },
+  get chamber_temperature() { return t("Target chamber temperature (printers with active heating). 0 = no control."); },
+  get fan_min_speed() { return t("Part cooling fan speed on regular layers."); },
+  get fan_max_speed() { return t("Fan speed on short layers (when the layer time is below [[slow_down_layer_time]])."); },
+  get overhang_fan_speed() { return t("Fan speed on bridges and overhangs."); },
+  get disable_fan_first_layers() { return t("The fan is off for this many first layers – better bed adhesion."); },
+  get slow_down_layer_time() { return t("When a layer would print faster than this value, the program slows it down so the previous one has time to cool (small models, tips)."); },
+  get slow_down_min_speed() { return t("Lower speed limit when slowing down short layers."); },
+  get filament_start_gcode() { return t("Filament-specific commands after the start G-code (e.g. a different pressure advance)."); },
+  get filament_end_gcode() { return t("Filament-specific commands before the end G-code."); },
 
   // Proces – jakość
-  layer_height: "Grubość jednej warstwy. Niższa = gładsze ścianki i dłuższy druk. Typowo 0,1–0,3 mm dla dyszy 0,4.",
-  initial_layer_height: "Grubość pierwszej warstwy. Nieco grubsza wybacza nierówności stołu.",
-  line_width: "Domyślna szerokość linii. Zwykle 100–120% średnicy dyszy.",
-  initial_layer_line_width: "Szerokość linii pierwszej warstwy – szersza linia lepiej przylega do stołu.",
-  outer_wall_line_width: "Szerokość linii zewnętrznego obwodu. Węższa daje dokładniejszą powierzchnię.",
-  inner_wall_line_width: "Szerokość linii wewnętrznych obwodów.",
-  infill_line_width: "Szerokość linii wypełnienia (rzadkiego i pełnego).",
-  top_surface_line_width: "Szerokość linii górnej powierzchni.",
-  seam_position:
-    "Gdzie zaczyna się i kończy każdy obwód (szew): **aligned** – w jednej linii, **nearest** – najbliżej poprzedniej pozycji, **rear** – z tyłu modelu, **random** – losowo (rozprasza szew).",
-  resolution: "Dokładność upraszczania konturów. Mniejsza wartość = więcej punktów i większy plik G-code.",
-  elephant_foot_compensation:
-    "Pomniejsza obrys pierwszej warstwy o tyle, żeby skompensować „stopę słonia” (rozlanie dolnej warstwy pod naciskiem dyszy).",
+  get layer_height() { return t("Thickness of one layer. Lower = smoother walls and a longer print. Typically 0.1–0.3 mm for a 0.4 nozzle."); },
+  get initial_layer_height() { return t("Thickness of the first layer. A slightly thicker one forgives bed unevenness."); },
+  get line_width() { return t("Default line width. Usually 100–120% of the nozzle diameter."); },
+  get initial_layer_line_width() { return t("Line width of the first layer – a wider line sticks to the bed better."); },
+  get outer_wall_line_width() { return t("Line width of the outer wall. A narrower one gives a more accurate surface."); },
+  get inner_wall_line_width() { return t("Line width of the inner walls."); },
+  get infill_line_width() { return t("Line width of the infill (sparse and solid)."); },
+  get top_surface_line_width() { return t("Line width of the top surface."); },
+  get seam_position() { return t("Where each perimeter starts and ends (the seam): **aligned** – in one line, **nearest** – closest to the previous position, **rear** – at the back of the model, **random** – randomly (scatters the seam)."); },
+  get resolution() { return t("Precision of contour simplification. A smaller value = more points and a bigger G-code file."); },
+  get elephant_foot_compensation() { return t("Shrinks the outline of the first layer by this amount to compensate for “elephant foot” (the bottom layer spreading under the nozzle's pressure)."); },
 
-  adaptive_layer_height:
-    "Grubość każdej warstwy jest dobierana do kształtu modelu: na ścianach pionowych warstwy są grubsze (szybciej), a na łagodnych skosach, kopułach i zaokrągleniach cieńsze (gładko, bez widocznych schodków). Zakres wyznaczają [[min_layer_height]] i [[max_layer_height]] drukarki, a jak mocno warstwy cienieją – [[adaptive_layer_quality]]. Działa dla całej płyty; [[layer_height]] z zakresów wysokości obiektu ma pierwszeństwo. Efekt widać w podglądzie po pokolorowaniu wg wysokości warstwy.",
-  adaptive_layer_quality:
-    "Dla [[adaptive_layer_height]]: 0% – najszybciej (warstwy do [[max_layer_height]], na skosach umiarkowanie cieńsze), 100% – najgładziej (warstwy nie grubsze niż [[layer_height]], na skosach najcieńsze). 50% to rozsądny kompromis.",
+  get adaptive_layer_height() { return t("The thickness of each layer is matched to the model's shape: on vertical walls the layers are thicker (faster), and on gentle slopes, domes and roundings thinner (smooth, without visible steps). The range is set by the printer's [[min_layer_height]] and [[max_layer_height]], and how much the layers get thinner – by [[adaptive_layer_quality]]. Works for the whole plate; [[layer_height]] from the object's height ranges takes precedence. The effect is visible in the preview colored by layer height."); },
+  get adaptive_layer_quality() { return t("For [[adaptive_layer_height]]: 0% – fastest (layers up to [[max_layer_height]], moderately thinner on slopes), 100% – smoothest (layers no thicker than [[layer_height]], thinnest on slopes). 50% is a reasonable compromise."); },
 
   // Ściany
-  wall_loops: "Liczba obwodów (ścian) wokół każdej warstwy. Więcej obwodów = mocniejszy wydruk. Typowo 2–4.",
-  wall_sequence:
-    "Kolejność drukowania obwodów: **inner_outer** – od środka (lepsza powierzchnia, nawisy podparte), **outer_inner** – od zewnątrz (dokładniejsze wymiary), **inner_outer_inner** – najpierw obwody od trzeciego w głąb, potem zewnętrzny, na końcu drugi: zewnętrzny ma oparcie, a nie jest wypychany przez sąsiedni (dokładne wymiary i dobra powierzchnia; od 3 obwodów).",
-  top_shell_layers: "Liczba pełnych warstw pod górną powierzchnią. Za mało = prześwitujące wypełnienie.",
-  bottom_shell_layers: "Liczba pełnych warstw od dołu.",
-  detect_thin_wall:
-    "Fragmenty węższe niż linia obwodu zewnętrznego (cienkie żebra, ostre czubki, drobne napisy) są drukowane jedną linią środkową o **zmiennej szerokości**, dopasowanej do grubości fragmentu (najmniej ok. 80% szerokości linii). Wyłączone – takie fragmenty są pomijane. Patrz [[#thin]].",
-  gap_fill:
-    "Wąskie szczeliny między obwodami, w których nie mieści się kolejny obwód ani wypełnienie (np. w ostrych narożnikach i ścianach o grubości „pomiędzy”), są wypełniane linią o **zmiennej szerokości** prowadzoną środkiem szczeliny. Prędkość: [[gap_fill_speed]]. Patrz [[#thin]].",
-  spiral_mode:
-    "Tryb wazy: po warstwach dolnych ([[bottom_shell_layers]]) drukowany jest tylko jeden obwód zewnętrzny, a dysza wznosi się płynnie w trakcie każdego okrążenia – jedna ciągła spirala bez szwu, retrakcji i przeskoków między warstwami. Bez wypełnienia i górnej powierzchni. Model powinien mieć jeden obrys na każdej wysokości (wazon, doniczka, klosz).",
-  brick_layers:
-    "Na co drugiej warstwie o jeden obwód mniej, za to szerszy (np. 3 × 0,45 ↔ 2 × 0,65 mm), więc styki obwodów wypadają naprzemiennie jak cegły w murze. Ściany są mocniejsze i trudniej je rozwarstwić. Patrz [[#brick]].",
+  get wall_loops() { return t("Number of perimeters (walls) around each layer. More walls = a stronger print. Typically 2–4."); },
+  get wall_sequence() { return t("Order of printing the perimeters: **inner_outer** – from the inside (better surface, supported overhangs), **outer_inner** – from the outside (more accurate dimensions), **inner_outer_inner** – first the perimeters from the third inwards, then the outer one, and finally the second: the outer one has support and isn't pushed outward by its neighbor (accurate dimensions and a good surface; from 3 walls)."); },
+  get top_shell_layers() { return t("Number of solid layers under the top surface. Too few = infill showing through."); },
+  get bottom_shell_layers() { return t("Number of solid layers at the bottom."); },
+  get detect_thin_wall() { return t("Fragments narrower than an outer wall line (thin ribs, sharp tips, small lettering) are printed with a single center line of **variable width** matched to the thickness of the fragment (at least about 80% of the line width). When disabled, such fragments are skipped. See [[#thin]]."); },
+  get gap_fill() { return t("Narrow gaps between walls where neither another perimeter nor infill fits (e.g. in sharp corners and in walls of an “in-between” thickness) are filled with a **variable-width** line running along the middle of the gap. Speed: [[gap_fill_speed]]. See [[#thin]]."); },
+  get spiral_mode() { return t("Vase mode: after the bottom layers ([[bottom_shell_layers]]) only a single outer wall is printed, and the nozzle rises smoothly during each revolution – one continuous spiral without a seam, retractions or jumps between layers. No infill and no top surface. The model should have a single outline at every height (vase, flower pot, lampshade)."); },
+  get brick_layers() { return t("On every other layer one perimeter fewer, but wider (e.g. 3 × 0.45 ↔ 2 × 0.65 mm), so the seams between perimeters alternate like bricks in a wall. The walls are stronger and harder to delaminate. See [[#brick]]."); },
 
   // Wypełnienie
-  sparse_infill_density: "Gęstość wypełnienia wnętrza. 10–20% dla modeli dekoracyjnych, 30–50% dla części użytkowych.",
-  sparse_infill_pattern:
-    "Wzór wypełnienia:\n\n- **grid** – kratka, szybka i mocna;\n- **lines** / **rectilinear** – linie, najszybsze, najsłabsze w poprzek;\n- **cubic** – trzy kierunki przesuwane z wysokością: w przestrzeni sześciany stojące na wierzchołku, wytrzymałość podobna we wszystkich kierunkach, bez krzyżowania linii w jednej warstwie;\n- **gyroid** – falista powierzchnia minimalna: izotropowy, dobrze znosi obciążenia z każdej strony, dobry do TPU;\n- **honeycomb** – plaster miodu: bardzo sztywny, wolniejszy;\n- **lightning** – tylko tam, gdzie podpiera górne powierzchnie, zbiegając do ścian pod kątem 45° – najmniej materiału i czasu, dla modeli dekoracyjnych;\n- **concentric** – pętle równoległe do ścian.",
-  top_surface_pattern: "Wzór górnej powierzchni. **monotonic** daje równą, jednolicie błyszczącą powierzchnię; **concentric** – pętle wzdłuż krawędzi.",
-  bottom_surface_pattern: "Wzór dolnej powierzchni (pierwsza warstwa).",
-  infill_direction: "Kąt linii wypełnienia względem osi X.",
-  infill_wall_overlap: "Jak bardzo wypełnienie zachodzi na wewnętrzny obwód (w % szerokości linii) – lepsze połączenie.",
-  ironing_type:
-    "Prasowanie: po wydrukowaniu górnej powierzchni dysza przejeżdża po niej drugi raz gęstymi liniami z bardzo małym przepływem i wygładza ją. **top** – wszystkie górne powierzchnie, **topmost** – tylko najwyższe (nad którymi nie ma już nic), **all** – wszystkie pełne powierzchnie. Wydłuża druk.",
-  ironing_flow: "Ile materiału podawać przy prasowaniu, w % zwykłego przepływu. 10–20%: za mało zostawia rowki, za dużo – nadlewki.",
-  ironing_spacing: "Odstęp linii prasowania. Mniejszy = gładsza powierzchnia i dłuższe prasowanie. Typowo 0,1 mm.",
-  ironing_speed: "Prędkość prasowania.",
+  get sparse_infill_density() { return t("Density of the interior infill. 10–20% for decorative models, 30–50% for functional parts."); },
+  get sparse_infill_pattern() { return t("Infill pattern:\n\n- **grid** – a grid, fast and strong;\n- **lines** / **rectilinear** – lines, the fastest, weakest across the lines;\n- **cubic** – three directions shifting with height: in space, cubes standing on a corner; similar strength in all directions, no lines crossing within a layer;\n- **gyroid** – a wavy minimal surface: isotropic, handles loads from any side well, good for TPU;\n- **honeycomb** – very stiff, slower;\n- **lightning** – only where it supports top surfaces, converging to the walls at 45° – the least material and time, for decorative models;\n- **concentric** – loops parallel to the walls."); },
+  get top_surface_pattern() { return t("Top surface pattern. **monotonic** gives an even, uniformly glossy surface; **concentric** – loops along the edges."); },
+  get bottom_surface_pattern() { return t("Bottom surface pattern (first layer)."); },
+  get infill_direction() { return t("Angle of the infill lines relative to the X axis."); },
+  get infill_wall_overlap() { return t("How much the infill overlaps the inner wall (in % of the line width) – a better bond."); },
+  get ironing_type() { return t("Ironing: after the top surface is printed, the nozzle passes over it a second time with dense lines and very low flow and smooths it. **top** – all top surfaces, **topmost** – only the highest ones (with nothing above them), **all** – all solid surfaces. Makes the print longer."); },
+  get ironing_flow() { return t("How much material to extrude when ironing, in % of the normal flow. 10–20%: too little leaves grooves, too much – blobs."); },
+  get ironing_spacing() { return t("Spacing of the ironing lines. Smaller = a smoother surface and longer ironing. Typically 0.1 mm."); },
+  get ironing_speed() { return t("Ironing speed."); },
 
   // Prędkości
-  outer_wall_speed: "Prędkość zewnętrznego obwodu. Wolniej = ładniejsza powierzchnia.",
-  inner_wall_speed: "Prędkość wewnętrznych obwodów.",
-  sparse_infill_speed: "Prędkość rzadkiego wypełnienia. Ograniczona przez [[filament_max_volumetric_speed]].",
-  solid_infill_speed: "Prędkość pełnego wypełnienia.",
-  top_surface_speed: "Prędkość górnej powierzchni.",
-  bridge_speed: "Prędkość mostów (linii w powietrzu). Wolniej = mniej opadania.",
-  gap_fill_speed: "Prędkość wypełniania wąskich szczelin.",
-  reduce_infill_retraction:
-    "Przejazd, który nie wychodzi poza obrys modelu (np. między liniami wypełnienia albo z obwodu do wypełnienia), odbywa się **bez retrakcji i podnoszenia dyszy** – ewentualna nitka zostaje wewnątrz wydruku. Retrakcja jest tylko przy przejazdach nad pustym miejscem. Krótszy druk, mniej zużycia filamentu w ekstruderze. Patrz [[#travel]].",
-  reduce_crossing_wall:
-    "Gdy prosty przejazd przeciąłby ścianę zewnętrzną (np. w literze U, wokół otworu), dysza objeżdża wewnątrz modelu – po najkrótszej drodze wzdłuż wklęsłych narożników – zamiast przejeżdżać nad powierzchnią i zostawiać na niej ślad. Objazdy dłuższe niż ok. 3 × prosta są zastępowane zwykłym przejazdem z retrakcją. Patrz [[#travel]].",
-  support_speed: "Prędkość podstawy podpór.",
-  support_interface_speed: "Prędkość interfejsu podpór (warstwy stykające się z modelem).",
-  initial_layer_speed: "Maksymalna prędkość na pierwszej warstwie.",
-  travel_speed: "Prędkość ruchów jałowych (bez ekstruzji).",
-  bridge_flow: "Mnożnik przepływu na mostach. Nieco mniejszy niż 1 daje cieńsze, mniej opadające linie.",
+  get outer_wall_speed() { return t("Outer wall speed. Slower = a nicer surface."); },
+  get inner_wall_speed() { return t("Inner wall speed."); },
+  get sparse_infill_speed() { return t("Sparse infill speed. Limited by [[filament_max_volumetric_speed]]."); },
+  get solid_infill_speed() { return t("Solid infill speed."); },
+  get top_surface_speed() { return t("Top surface speed."); },
+  get bridge_speed() { return t("Bridge speed (lines in the air). Slower = less sagging."); },
+  get gap_fill_speed() { return t("Speed of filling narrow gaps."); },
+  get reduce_infill_retraction() { return t("A travel move that doesn't leave the model outline (e.g. between infill lines or from a wall to the infill) is done **without retraction or z-hop** – any string stays inside the print. Retraction is done only for travel over empty space. A shorter print and less filament wear in the extruder. See [[#travel]]."); },
+  get reduce_crossing_wall() { return t("When a straight travel move would cross an outer wall (e.g. in the letter U, around a hole), the nozzle goes around inside the model – along the shortest path past the concave corners – instead of moving over the surface and leaving a mark on it. Detours longer than about 3 × the straight line are replaced by a regular travel with retraction. See [[#travel]]."); },
+  get support_speed() { return t("Support base speed."); },
+  get support_interface_speed() { return t("Support interface speed (the layers touching the model)."); },
+  get initial_layer_speed() { return t("Maximum speed on the first layer."); },
+  get travel_speed() { return t("Speed of travel moves (without extrusion)."); },
+  get bridge_flow() { return t("Flow multiplier on bridges. Slightly less than 1 gives thinner lines that sag less."); },
 
   // Przyspieszenia
-  default_acceleration: "Przyspieszenie ustawiane poleceniem `M204` podczas druku. 0 = nie ustawiaj (wartość z firmware).",
-  outer_wall_acceleration: "Przyspieszenie na zewnętrznym obwodzie – mniejsze ogranicza ringing (falowanie powierzchni).",
-  travel_acceleration: "Przyspieszenie ruchów jałowych.",
-  initial_layer_acceleration: "Przyspieszenie na pierwszej warstwie.",
+  get default_acceleration() { return t("Acceleration set with the `M204` command during the print. 0 = don't set (firmware value)."); },
+  get outer_wall_acceleration() { return t("Acceleration on the outer wall – a lower value reduces ringing (surface waves)."); },
+  get travel_acceleration() { return t("Acceleration of travel moves."); },
+  get initial_layer_acceleration() { return t("Acceleration on the first layer."); },
 
   // Podpory
-  enable_support: "Generuje podpory pod nawisami. Patrz [[#supports]].",
-  support_type: "**normal** – podpory pionowe, **tree** – drzewiaste (mniej materiału, łatwiej usunąć). Patrz [[#supports]].",
-  support_threshold_angle:
-    "Kąt nawisu, od którego potrzebna jest podpora, mierzony od pionu. 45° = wszystko bardziej poziome niż 45° dostaje podporę.",
-  support_on_build_plate_only: "Podpory tylko tam, gdzie mogą stać na stole – bez podpór opartych na modelu.",
-  support_top_z_distance:
-    "Pionowa szczelina między górą podpory a modelem. Większa = łatwiej oderwać, gorsza powierzchnia pod spodem. Zwykle równa wysokości warstwy.",
-  support_interface_layers: "Liczba gęstych warstw interfejsu bezpośrednio pod modelem.",
-  support_bottom_z_distance: "Szczelina między modelem a podporą stojącą na nim.",
-  support_object_xy_distance: "Odstęp poziomy podpory od ścian modelu.",
-  support_base_pattern_spacing: "Odstęp między liniami podstawy podpór. Większy = mniej materiału, słabsza podpora.",
-  support_interface_spacing: "Odstęp linii interfejsu. Mniejszy = gładsza powierzchnia pod nawisem.",
-  support_line_width: "Szerokość linii podpór.",
-  tree_support_branch_angle: "Maksymalne pochylenie gałęzi od pionu. Większy kąt = gałęzie sięgają dalej, ale są mniej stabilne.",
-  tree_support_branch_distance: "Odstęp między czubkami gałęzi pod nawisem.",
-  tree_support_tip_diameter: "Średnica czubka gałęzi przy modelu – mniejsza zostawia mniejsze ślady.",
-  tree_support_branch_diameter: "Maksymalna średnica gałęzi/pnia.",
-  tree_support_branch_diameter_angle: "Jak szybko gałęzie grubieją w dół (kąt stożka).",
+  get enable_support() { return t("Generates supports under overhangs. See [[#supports]]."); },
+  get support_type() { return t("**normal** – vertical supports, **tree** – tree supports (less material, easier to remove). See [[#supports]]."); },
+  get support_threshold_angle() { return t("Overhang angle from which support is needed, measured from vertical. 45° = everything more horizontal than 45° gets support."); },
+  get support_on_build_plate_only() { return t("Supports only where they can stand on the bed – no supports resting on the model."); },
+  get support_top_z_distance() { return t("Vertical gap between the top of the support and the model. Larger = easier to break off, worse surface underneath. Usually equal to the layer height."); },
+  get support_interface_layers() { return t("Number of dense interface layers directly under the model."); },
+  get support_bottom_z_distance() { return t("Gap between the model and a support standing on it."); },
+  get support_object_xy_distance() { return t("Horizontal distance between the support and the model's walls."); },
+  get support_base_pattern_spacing() { return t("Spacing between the support base lines. Larger = less material, weaker support."); },
+  get support_interface_spacing() { return t("Spacing of the interface lines. Smaller = a smoother surface under the overhang."); },
+  get support_line_width() { return t("Line width of supports."); },
+  get tree_support_branch_angle() { return t("Maximum tilt of branches from vertical. A larger angle = branches reach farther but are less stable."); },
+  get tree_support_branch_distance() { return t("Distance between branch tips under an overhang."); },
+  get tree_support_tip_diameter() { return t("Diameter of the branch tip at the model – a smaller one leaves smaller marks."); },
+  get tree_support_branch_diameter() { return t("Maximum diameter of a branch/trunk."); },
+  get tree_support_branch_diameter_angle() { return t("How quickly branches get thicker downwards (cone angle)."); },
 
   // Przyczepność
-  skirt_loops: "Liczba linii skirtu – obrysu wokół modeli, który przygotowuje dyszę do druku. 0 = bez skirtu.",
-  skirt_distance: "Odległość skirtu od modelu.",
-  brim_type: "Brim – rondo wokół pierwszej warstwy modelu, poprawia przyczepność i ogranicza odkształcenia: **outer**, **inner**, **both**, **none**.",
-  brim_width: "Szerokość brimu.",
+  get skirt_loops() { return t("Number of skirt loops – an outline around the models that primes the nozzle before printing. 0 = no skirt."); },
+  get skirt_distance() { return t("Distance of the skirt from the model."); },
+  get brim_type() { return t("Brim – a flat rim around the model's first layer, improves adhesion and limits warping: **outer**, **inner**, **both**, **none**."); },
+  get brim_width() { return t("Brim width."); },
 
   // Zaawansowane
-  print_sequence: "**by_layer** – wszystkie obiekty warstwa po warstwie, **by_object** – obiekt po obiekcie (jeszcze nieobsługiwane).",
-  label_objects:
-    "Zapisuje w G-code nazwy i obrysy obiektów: w Klipperze `EXCLUDE_OBJECT_DEFINE/START/END` (anulowanie obiektu, KAMP: adaptacyjna siatka stołu, Smart Park, adaptacyjny purge), w innych firmware'ach `M486`. Patrz [[#metadata]].",
+  get print_sequence() { return t("**by_layer** – all objects layer by layer, **by_object** – object by object (not supported yet)."); },
+  get label_objects() { return t("Writes object names and outlines into the G-code: in Klipper `EXCLUDE_OBJECT_DEFINE/START/END` (object cancelling, KAMP: adaptive bed mesh, Smart Park, adaptive purge), in other firmware `M486`. See [[#metadata]]."); },
 };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

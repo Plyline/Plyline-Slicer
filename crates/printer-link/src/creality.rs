@@ -221,7 +221,7 @@ pub(crate) fn parse_filaments(r: &Value) -> Vec<crate::FilamentSlot> {
             cfs += 1;
             format!("CFS {cfs}")
         } else {
-            "zewnętrzna".to_string()
+            "external".to_string()
         };
         for m in b["materials"].as_array().into_iter().flatten() {
             let text =
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(s.len(), 3);
         assert_eq!(
             (s[0].unit.as_str(), s[0].color.as_deref(), s[0].name.clone()),
-            ("zewnętrzna", Some("#FF0000"), None)
+            ("external", Some("#FF0000"), None)
         );
         assert_eq!((s[1].unit.as_str(), s[1].slot, s[1].name.as_deref()), ("CFS 1", 1, Some("Creality Hyper PETG")));
         assert_eq!(s[1].color.as_deref(), Some("#0A1B2C"));

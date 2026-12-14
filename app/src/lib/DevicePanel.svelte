@@ -7,6 +7,7 @@
   import DeviceTabs from "./DeviceTabs.svelte";
   import FarmPanel from "./FarmPanel.svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { i18n, t } from "./i18n.svelte";
   import { api, formatTime, matchFilament, PRINTER_KINDS, PRINTER_STATES } from "./api";
   import type { FilamentSlot, FarmView, LocalLine, PrinterCommand, PrinterStatus, PrinterView, Webcam } from "./api";
 
@@ -58,7 +59,7 @@
   const active = $derived(status?.state === "printing" || status?.state === "paused");
   const camera = $derived.by((): Webcam | null => {
     if (current?.camera_url) {
-      return { name: "kamera", stream_url: current.camera_url, snapshot_url: null, flip_h: false, flip_v: false, rotation: 0 };
+      return { name: t("camera"), stream_url: current.camera_url, snapshot_url: null, flip_h: false, flip_v: false, rotation: 0 };
     }
     return cams[camIndex] ?? null;
   });
@@ -141,9 +142,9 @@
 
   async function command(cmd: PrinterCommand) {
     if (!current) return;
-    if (cmd === "cancel" && !(await ask(`Anulować wydruk na „${current.name}”?`, { title: "Anuluj wydruk", kind: "warning" })))
+    if (cmd === "cancel" && !(await ask(t("Cancel the print on “{name}”?", { name: current.name }), { title: t("Cancel print"), kind: "warning" })))
       return;
-    if (cmd === "firmware_restart" && !(await ask("Zrestartować firmware Klippera?", { title: "Restart firmware" }))) return;
+    if (cmd === "firmware_restart" && !(await ask(t("Restart the Klipper firmware?"), { title: t("Firmware restart") }))) return;
     busy = true;
     actionError = "";
     try {
@@ -188,7 +189,7 @@
 
   async function remove() {
     if (!current) return;
-    if (!(await ask(`Usunąć drukarkę „${current.name}”?`, { title: "Usuń drukarkę", kind: "warning" }))) return;
+    if (!(await ask(t("Remove printer “{name}”?", { name: current.name }), { title: t("Remove printer"), kind: "warning" }))) return;
     await api.removePrinter(current.id);
     onremoved();
   }
@@ -196,25 +197,24 @@
 
 {#if printers.length === 0}
   <div class="empty">
-    <h2>Brak drukarek</h2>
+    <h2>{t("No printers")}</h2>
     <p>
-      Dodaj drukarkę w sieci lokalnej, żeby wysyłać G-code jednym kliknięciem, śledzić wydruk na kamerze i sterować
-      nią z programu: Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab, Creality albo Marlin przez USB.
+      {t("Add a printer on your local network to send G-code with one click, watch the print on camera and control it from the program: Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab, Creality or Marlin over USB.")}
     </p>
-    <button class="primary" onclick={onadd}>Dodaj drukarkę…</button>
+    <button class="primary" onclick={onadd}>{t("Add printer…")}</button>
   </div>
 {:else}
   <div class="device">
     <aside>
       <div class="list-head">
-        <h3>Drukarki</h3>
-        <button class="small" onclick={onadd}>+ Dodaj</button>
+        <h3>{t("Printers")}</h3>
+        <button class="small" onclick={onadd}>+ {t("Add")}</button>
       </div>
       <button class="printer" class:active={dashboard} onclick={() => (selected = FARM)}>
         <span class="dot" style:background="var(--accent, #6aa9ff)"></span>
-        <span class="pname">Pulpit</span>
+        <span class="pname">{t("Dashboard")}</span>
         <span class="pstate">
-          wszystkie drukarki{farm?.queue.length ? ` · kolejka: ${farm.queue.length}` : ""}
+          {t("all printers")}{farm?.queue.length ? ` · ${t("queue: {n}", { n: farm.queue.length })}` : ""}
         </span>
       </button>
       {#each printers as p (p.id)}
@@ -223,7 +223,7 @@
           <span class="dot" style:background={failures[p.id] ? "var(--muted)" : s ? PRINTER_STATES[s.state].color : "var(--line)"}></span>
           <span class="pname">{p.name}</span>
           <span class="pstate">
-            {failures[p.id] ? "offline" : s ? PRINTER_STATES[s.state].label : "…"}
+            {failures[p.id] ? t("offline") : s ? PRINTER_STATES[s.state].label : "…"}
             {#if s?.state === "printing" && s.progress != null}· {Math.round(s.progress * 100)}%{/if}
             {#if s?.nozzle}· {s.nozzle.actual.toFixed(0)}/{s.bed?.actual.toFixed(0) ?? "—"} °C{/if}
           </span>
@@ -240,33 +240,33 @@
             <h2>{current.name}</h2>
             <div class="sub">
               {PRINTER_KINDS[current.kind].label} · {current.host}
-              {#if current.preset}· preset: {presetNames[current.preset] ?? current.preset}{/if}
+              {#if current.preset}· {t("preset:")} {presetNames[current.preset] ?? current.preset}{/if}
             </div>
           </div>
           <div class="spacer"></div>
           {#if caps.emergency_stop}
-            <button class="estop" onclick={emergencyStop} title="Natychmiastowe zatrzymanie (M112) – potem restart firmware">
+            <button class="estop" onclick={emergencyStop} title={t("Immediate stop (M112) – firmware restart needed afterwards")}>
               ⏻ STOP
             </button>
           {/if}
           {#if onlimits && current.kind === "moonraker"}
-            <button class="small" onclick={() => onlimits(current)} title="Odczytaj z Klippera przyspieszenia i prędkości do szacowania czasu">
-              Pobierz limity
+            <button class="small" onclick={() => onlimits(current)} title={t("Read accelerations and speeds from Klipper for time estimation")}>
+              {t("Fetch limits")}
             </button>
           {/if}
-          <button class="small" onclick={() => onedit(current)}>Edytuj</button>
-          <button class="small danger" onclick={remove}>Usuń</button>
+          <button class="small" onclick={() => onedit(current)}>{t("Edit")}</button>
+          <button class="small danger" onclick={remove}>{t("Remove")}</button>
         </div>
 
         <div class="top" class:with-cam={!!camera}>
           <div class="card status">
             {#if failure}
               <div class="offline">
-                <b>Brak połączenia</b>
+                <b>{t("No connection")}</b>
                 <span>{failure}</span>
               </div>
             {:else if !status}
-              <span class="muted">Łączenie…</span>
+              <span class="muted">{t("Connecting…")}</span>
             {:else}
               <div class="state-row">
                 <span class="badge" style:background={PRINTER_STATES[status.state].color}>{PRINTER_STATES[status.state].label}</span>
@@ -277,28 +277,28 @@
                 <div class="big">{(status.progress * 100).toFixed(1)}%</div>
                 <div class="progress"><div style:width="{Math.min(100, status.progress * 100)}%"></div></div>
                 <div class="facts">
-                  {#if status.layer != null}<span>warstwa <b>{status.layer}{status.total_layers ? ` / ${status.total_layers}` : ""}</b></span>{/if}
-                  {#if status.elapsed_s != null}<span>upłynęło <b>{formatTime(status.elapsed_s)}</b></span>{/if}
-                  {#if status.remaining_s != null && active}<span>pozostało <b>{formatTime(status.remaining_s)}</b></span>{/if}
+                  {#if status.layer != null}<span>{t("layer")} <b>{status.layer}{status.total_layers ? ` / ${status.total_layers}` : ""}</b></span>{/if}
+                  {#if status.elapsed_s != null}<span>{t("elapsed")} <b>{formatTime(status.elapsed_s)}</b></span>{/if}
+                  {#if status.remaining_s != null && active}<span>{t("remaining")} <b>{formatTime(status.remaining_s)}</b></span>{/if}
                   {#if status.remaining_s != null && active}
-                    <span>koniec ok. <b>{new Date(Date.now() + status.remaining_s * 1000).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}</b></span>
+                    <span>{t("ends approx.")} <b>{new Date(Date.now() + status.remaining_s * 1000).toLocaleTimeString(i18n.code, { hour: "2-digit", minute: "2-digit" })}</b></span>
                   {/if}
                 </div>
               {:else if status.state === "idle"}
-                <div class="muted">Drukarka czeka na zadanie. Potnij płytę i użyj „Wyślij do drukarki…” albo uruchom plik z zakładki poniżej.</div>
+                <div class="muted">{t("The printer is waiting for a job. Slice the plate and use “Send to printer…” or start a file from the tab below.")}</div>
               {/if}
               <div class="controls">
                 {#if status.state === "printing"}
-                  <button class="ghost" onclick={() => command("pause")} disabled={busy}>⏸ Wstrzymaj</button>
+                  <button class="ghost" onclick={() => command("pause")} disabled={busy}>⏸ {t("Pause")}</button>
                 {/if}
                 {#if status.state === "paused"}
-                  <button class="primary" onclick={() => command("resume")} disabled={busy}>▶ Wznów</button>
+                  <button class="primary" onclick={() => command("resume")} disabled={busy}>▶ {t("Resume")}</button>
                 {/if}
                 {#if active}
-                  <button class="danger" onclick={() => command("cancel")} disabled={busy}>■ Anuluj wydruk</button>
+                  <button class="danger" onclick={() => command("cancel")} disabled={busy}>■ {t("Cancel print")}</button>
                 {/if}
                 {#if status.state === "error" && caps.emergency_stop}
-                  <button class="primary" onclick={() => command("firmware_restart")} disabled={busy}>↻ Restart firmware</button>
+                  <button class="primary" onclick={() => command("firmware_restart")} disabled={busy}>↻ {t("Firmware restart")}</button>
                 {/if}
               </div>
             {/if}
@@ -317,22 +317,22 @@
           {/if}
         </div>
 
-        {#if camError}<p class="muted cam-note">Kamera: {camError}</p>{/if}
+        {#if camError}<p class="muted cam-note">{t("Camera:")} {camError}</p>{/if}
 
         {#if caps.filaments && (slots?.length || slotsError)}
           <div class="card slots">
             <div class="slots-head">
-              <h4>Filamenty w drukarce</h4>
+              <h4>{t("Filaments in the printer")}</h4>
               {#if onuseall && loaded.length > 1}
                 <button
                   class="small"
                   disabled={loaded.some((l) => !l.preset)}
                   title={loaded.some((l) => !l.preset)
-                    ? "Nie dla każdego slotu jest pasujący preset filamentu"
-                    : "Ustaw w slicerze filamenty 1…" + loaded.length + " według slotów (z kolorami) – do druku wielokolorowego"}
+                    ? t("Not every slot has a matching filament preset")
+                    : t("Set filaments 1…{n} in the slicer from the slots (with colors) – for multicolor printing", { n: loaded.length })}
                   onclick={() => onuseall(loaded.map((l) => ({ preset: l.preset!, slot: l.slot })))}
                 >
-                  Użyj wszystkich ({loaded.length})
+                  {t("Use all ({n})", { n: loaded.length })}
                 </button>
               {/if}
             </div>
@@ -341,21 +341,21 @@
               {@const match = s.material ? matchFilament(s, filamentPresets) : null}
               <div class="slot" class:active-slot={s.active}>
                 <span class="swatch" style:background={s.color ?? "transparent"} class:empty={!s.material}></span>
-                <span class="slot-id">{s.unit}{s.unit === "Spoolman" ? ` #${s.slot}` : s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}</span>
-                <span class="slot-mat">{s.material ?? "pusty"}</span>
+                <span class="slot-id">{s.unit === "external" ? t("External spool") : s.unit}{s.unit === "Spoolman" ? ` #${s.slot}` : s.unit === "external" ? "" : ` · ${s.slot}`}</span>
+                <span class="slot-mat">{s.material ?? t("empty")}</span>
                 <span class="slot-name" title={s.name ?? ""}>{s.name ?? ""}</span>
                 <span class="slot-rem">
                   {#if s.remaining_g != null}{s.remaining_g.toFixed(0)} g{:else if s.remaining != null}{Math.round(s.remaining * 100)}%{/if}
                 </span>
-                {#if s.active}<span class="badge-small">w użyciu</span>{/if}
+                {#if s.active}<span class="badge-small">{t("in use")}</span>{/if}
                 {#if s.material}
                   <button
                     class="small"
                     disabled={!match}
-                    title={match ? `Ustaw filament w slicerze: ${presetNames[match] ?? match}` : "Brak pasującego presetu filamentu dla wybranej drukarki"}
+                    title={match ? t("Set the filament in the slicer: {name}", { name: presetNames[match] ?? match }) : t("No matching filament preset for the selected printer")}
                     onclick={() => match && onusefilament(match, s)}
                   >
-                    Użyj
+                    {t("Use")}
                   </button>
                 {/if}
               </div>
@@ -370,7 +370,7 @@
         {#if caps.console || caps.files}
           <DeviceTabs printer={current} {active} {local} {send} onstarted={() => poll(current.id)} />
         {:else}
-          <p class="muted">PrusaLink nie udostępnia konsoli G-code ani listy plików – sterowanie z ekranu drukarki.</p>
+          <p class="muted">{t("PrusaLink provides no G-code console or file list – control the printer from its screen.")}</p>
         {/if}
       </section>
     {/if}

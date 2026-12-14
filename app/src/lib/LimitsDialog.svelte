@@ -43,19 +43,18 @@
   const chosen = $derived(rows.filter((r) => r.take && !same(r.now, r.got)));
 </script>
 
-<PresetDialog title={`Limity z drukarki – ${printer.name}`} size="small" {onclose}>
+<PresetDialog title={t("Limits from printer – {name}", { name: printer.name })} size="small" {onclose}>
   <div class="form">
     {#if loading}
-      <p class="hint">Odczyt konfiguracji Klippera…</p>
+      <p class="hint">{t("Reading Klipper configuration…")}</p>
     {:else if error}
       <div class="err">{error}</div>
     {:else}
       <p class="hint">
-        Wartości do szacowania czasu druku. Po zastosowaniu trafiają do zmian ustawień drukarki – zapisz je w presecie,
-        jeśli mają zostać na stałe.
+        {t("Values for print time estimation. When applied, they go to the printer settings changes – save them in the preset if they should stay permanently.")}
       </p>
       <table>
-        <thead><tr><th></th><th>Ustawienie</th><th>Teraz</th><th>Drukarka</th></tr></thead>
+        <thead><tr><th></th><th>{t("Setting")}</th><th>{t("Current value")}</th><th>{t("Printer")}</th></tr></thead>
         <tbody>
           {#each rows as r (r.key)}
             <tr class:same={same(r.now, r.got)}>
@@ -72,9 +71,9 @@
   </div>
   {#snippet footer()}
     <div class="spacer"></div>
-    <button class="ghost" onclick={onclose}>Anuluj</button>
+    <button class="ghost" onclick={onclose}>{t("Cancel")}</button>
     <button class="primary" disabled={!chosen.length} onclick={() => onapply(chosen.map((r) => [r.key, r.got]))}>
-      {chosen.length ? `Zastosuj (${chosen.length})` : "Bez zmian"}
+      {chosen.length ? t("Apply ({n})", { n: chosen.length }) : t("No changes")}
     </button>
   {/snippet}
 </PresetDialog>

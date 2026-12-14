@@ -3,7 +3,8 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import type { CalibKind } from "./api";
-  import { computeWizard, WIZARD_FIELDS } from "./wizards";
+  import { computeWizard, wizardFields } from "./wizards";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     kind: CalibKind;
@@ -14,7 +15,7 @@
   }
   let { kind, title, current, onapply, onclose }: Props = $props();
 
-  const fields = $derived(WIZARD_FIELDS[kind] ?? []);
+  const fields = $derived(wizardFields(kind));
   let input = $state<Record<string, number | null>>({});
   const result = $derived(computeWizard(kind, input, current));
   const show = (v: unknown) => (typeof v === "number" ? String(+v.toFixed(4)).replace(".", ",") : v == null ? "—" : String(v));
@@ -22,15 +23,15 @@
   const chosen = $derived(result.changes.filter((c) => !skip[c.key] && Math.abs(c.to - c.from) > 1e-9));
 </script>
 
-<PresetDialog title={`Pomiary: ${title}`} size="small" {onclose}>
+<PresetDialog title={t("Measurements: {title}", { title })} size="small" {onclose}>
   <div class="content">
-    <p class="sub">Wpisz wymiary zmierzone suwmiarką na ostygniętym wydruku (mm, z dokładnością do 0,01).</p>
+    <p class="sub">{t("Enter the dimensions measured with calipers on the cooled print (mm, to 0.01).")}</p>
     <div class="fields">
       {#each fields as f (f.id)}
         <label title={f.hint ?? ""}>
           <span>{f.label}</span>
           <input type="number" step="0.01" min="0" placeholder={String(f.nominal ?? "")} bind:value={input[f.id]} />
-          <em>{f.nominal != null ? `zadane ${show(f.nominal)}` : ""}</em>
+          <em>{f.nominal != null ? t("nominal {v}", { v: show(f.nominal) }) : ""}</em>
         </label>
       {/each}
     </div>
@@ -41,7 +42,7 @@
         <ul class="details">{#each result.details as d}<li>{d}</li>{/each}</ul>
       {/if}
       <table>
-        <thead><tr><th></th><th>Ustawienie</th><th>Teraz</th><th>Nowe</th></tr></thead>
+        <thead><tr><th></th><th>{t("Setting")}</th><th>{t("Current value")}</th><th>{t("New value")}</th></tr></thead>
         <tbody>
           {#each result.changes as c (c.key)}
             <tr>
@@ -55,16 +56,15 @@
       </table>
       {#each result.warnings as w}<div class="warn">{w}</div>{/each}
       <p class="sub">
-        Nowe wartości trafią do zmian ustawień – zapisz preset filamentu (skurcz, przepływ) lub procesu (kompensacje),
-        żeby je zachować. Najlepiej wydrukować test ponownie i sprawdzić wynik.
+        {t("The new values go to the settings changes – save the filament preset (shrinkage, flow) or process preset (compensations) to keep them. Ideally print the test again and check the result.")}
       </p>
     {/if}
   </div>
   {#snippet footer()}
     <span class="grow"></span>
-    <button class="small" onclick={onclose}>Anuluj</button>
+    <button class="small" onclick={onclose}>{t("Cancel")}</button>
     <button class="primary small" disabled={!!result.error || !chosen.length} onclick={() => onapply(chosen.map((c) => [c.key, c.to]))}>
-      Zastosuj
+      {t("Apply")}
     </button>
   {/snippet}
 </PresetDialog>

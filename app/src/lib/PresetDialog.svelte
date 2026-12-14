@@ -2,6 +2,7 @@
 <!-- Okno edycji presetu drukarki albo filamentu (jak „Edytuj” w OrcaSlicer). -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     title: string;
@@ -20,7 +21,7 @@
   <div class="dialog" class:small={size === "small"} role="dialog" aria-modal="true" aria-label={title}>
     <header>
       <h2>{title}</h2>
-      <button class="close" onclick={onclose} aria-label="Zamknij">✕</button>
+      <button class="close" onclick={onclose} aria-label={t("Close")}>✕</button>
     </header>
     <div class="body">{@render children()}</div>
     <footer>{@render footer()}</footer>

@@ -2,6 +2,7 @@
 <!-- Pulpit wszystkich drukarek: kafelki ze stanem, kolejka zadań, historia wydruków, powiadomienia. -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { i18n, t, tn } from "./i18n.svelte";
   import { api, formatTime, PRINTER_STATES } from "./api";
   import type { FarmView, HistoryEntry, PrinterView } from "./api";
 
@@ -36,21 +37,21 @@
   }
 
   async function clearHistory() {
-    if (!(await ask("Usunąć zakończone wpisy historii?", { title: "Historia", kind: "warning" }))) return;
+    if (!(await ask(t("Remove finished history entries?"), { title: t("History"), kind: "warning" }))) return;
     await run(() => api.farmClearHistory());
     history = await api.farmHistory();
   }
 
-  const RESULT: Record<HistoryEntry["result"], { label: string; color: string }> = {
-    printing: { label: "drukuje", color: "#f0a04b" },
-    completed: { label: "zakończony", color: "#7fcf8a" },
-    cancelled: { label: "anulowany", color: "#9097a3" },
-    error: { label: "błąd", color: "#ef6b6b" },
-    ended: { label: "przerwany", color: "#c9a7f2" },
-  };
+  const RESULT = $derived<Record<HistoryEntry["result"], { label: string; color: string }>>({
+    printing: { label: t("printing"), color: "#f0a04b" },
+    completed: { label: t("completed"), color: "#7fcf8a" },
+    cancelled: { label: t("cancelled"), color: "#9097a3" },
+    error: { label: t("error"), color: "#ef6b6b" },
+    ended: { label: t("interrupted"), color: "#c9a7f2" },
+  });
 
-  const date = (t: number) =>
-    new Date(t * 1000).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const date = (time: number) =>
+    new Date(time * 1000).toLocaleString(i18n.code, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   const stats = $derived.by(() => {
     const done = history.filter((h) => h.result === "completed");
@@ -63,11 +64,11 @@
 
 <div class="farm">
   <div class="head">
-    <h2>Pulpit drukarek</h2>
+    <h2>{t("Printer dashboard")}</h2>
     <div class="spacer"></div>
-    <label class="check" title="Powiadomienia systemowe o końcu wydruku, błędzie i pauzie">
+    <label class="check" title={t("System notifications about print end, error and pause")}>
       <input type="checkbox" checked={farm?.notify ?? true} onchange={(e) => run(() => api.farmSettings({ notify: e.currentTarget.checked }))} />
-      Powiadomienia
+      {t("Notifications")}
     </label>
   </div>
 
@@ -77,10 +78,10 @@
       {@const s = polled && "status" in polled ? polled.status : null}
       {@const clear = farm?.needs_clear.includes(p.id)}
       <div class="tile">
-        <button class="tile-head" onclick={() => onopen(p.id)} title="Szczegóły i sterowanie">
+        <button class="tile-head" onclick={() => onopen(p.id)} title={t("Details and control")}>
           <span class="dot" style:background={s ? PRINTER_STATES[s.state].color : "var(--muted)"}></span>
           <b>{p.name}</b>
-          <span class="state">{s ? PRINTER_STATES[s.state].label : polled ? "offline" : p.kind === "marlin" ? "USB – otwórz" : "…"}</span>
+          <span class="state">{s ? PRINTER_STATES[s.state].label : polled ? t("offline") : p.kind === "marlin" ? t("USB – open") : "…"}</span>
         </button>
         {#if s}
           {#if s.file && s.state !== "idle"}<div class="file" title={s.file}>{s.file}</div>{/if}
@@ -88,21 +89,21 @@
             <div class="progress"><div style:width="{Math.min(100, s.progress * 100)}%"></div></div>
             <div class="facts">
               <span>{(s.progress * 100).toFixed(0)}%</span>
-              {#if s.layer != null}<span>warstwa {s.layer}{s.total_layers ? `/${s.total_layers}` : ""}</span>{/if}
-              {#if s.remaining_s != null}<span>zostało {formatTime(s.remaining_s)}</span>{/if}
+              {#if s.layer != null}<span>{t("layer")} {s.layer}{s.total_layers ? `/${s.total_layers}` : ""}</span>{/if}
+              {#if s.remaining_s != null}<span>{t("{time} left", { time: formatTime(s.remaining_s) })}</span>{/if}
             </div>
           {/if}
           <div class="facts temps">
-            {#if s.nozzle}<span>dysza {s.nozzle.actual.toFixed(0)}{s.nozzle.target ? `/${s.nozzle.target.toFixed(0)}` : ""} °C</span>{/if}
-            {#if s.bed}<span>stół {s.bed.actual.toFixed(0)}{s.bed.target ? `/${s.bed.target.toFixed(0)}` : ""} °C</span>{/if}
+            {#if s.nozzle}<span>{t("nozzle")} {s.nozzle.actual.toFixed(0)}{s.nozzle.target ? `/${s.nozzle.target.toFixed(0)}` : ""} °C</span>{/if}
+            {#if s.bed}<span>{t("bed")} {s.bed.actual.toFixed(0)}{s.bed.target ? `/${s.bed.target.toFixed(0)}` : ""} °C</span>{/if}
           </div>
           {#if s.message}<div class="msg">{s.message}</div>{/if}
         {:else if polled && "error" in polled}
           <div class="msg">{polled.error}</div>
         {/if}
         {#if clear}
-          <button class="small clear" onclick={() => run(() => api.farmBedCleared(p.id))} title="Kolejka może wysłać następne zadanie">
-            ✓ Płyta pusta
+          <button class="small clear" onclick={() => run(() => api.farmBedCleared(p.id))} title={t("The queue may send the next job")}>
+            ✓ {t("Bed clear")}
           </button>
         {/if}
         {#if p.preset}<div class="preset">{presetNames[p.preset] ?? p.preset}</div>{/if}
@@ -112,36 +113,36 @@
 
   <section>
     <div class="sec-head">
-      <h3>Kolejka zadań</h3>
+      <h3>{t("Job queue")}</h3>
       <div class="spacer"></div>
-      <label class="check" title="Wysyłaj zadania na bezczynne drukarki z potwierdzoną pustą płytą">
+      <label class="check" title={t("Send jobs to idle printers with a confirmed clear bed")}>
         <input type="checkbox" checked={farm?.auto ?? false} onchange={(e) => run(() => api.farmSettings({ auto: e.currentTarget.checked }))} />
-        Wysyłaj automatycznie
+        {t("Send automatically")}
       </label>
     </div>
     {#if !farm?.queue.length}
-      <p class="muted">Kolejka jest pusta. Po pocięciu wybierz „Wyślij do drukarki…” → „Do kolejki”.</p>
+      <p class="muted">{t("The queue is empty. After slicing choose “Send to printer…” → “To queue”.")}</p>
     {:else}
       <table>
-        <thead><tr><th>Plik</th><th>Drukarka</th><th>Czas</th><th>Stan</th><th></th></tr></thead>
+        <thead><tr><th>{t("File")}</th><th>{t("Printer")}</th><th>{t("Time")}</th><th>{t("State")}</th><th></th></tr></thead>
         <tbody>
           {#each farm.queue as j, i (j.id)}
             <tr>
               <td>{j.name}</td>
               <td>
-                {#if j.target}{names[j.target] ?? j.target}{:else}dowolna: {presetNames[j.preset ?? ""] ?? j.preset}{/if}
+                {#if j.target}{names[j.target] ?? j.target}{:else}{t("any:")} {presetNames[j.preset ?? ""] ?? j.preset}{/if}
               </td>
               <td>{j.estimated_s != null ? formatTime(j.estimated_s) : "—"}</td>
               <td>
-                {#if j.status === "sending"}wysyłanie na {names[j.printer ?? ""] ?? j.printer}…
-                {:else if j.status === "failed"}<span class="err" title={j.error ?? ""}>błąd: {j.error}</span>
-                {:else}czeka{/if}
+                {#if j.status === "sending"}{t("sending to {printer}…", { printer: names[j.printer ?? ""] ?? j.printer ?? "" })}
+                {:else if j.status === "failed"}<span class="err" title={j.error ?? ""}>{t("error:")} {j.error}</span>
+                {:else}{t("waiting")}{/if}
               </td>
               <td class="actions">
-                <button class="small" onclick={() => run(() => api.farmJob(j.id, "up"))} disabled={i === 0} aria-label="W górę">↑</button>
-                <button class="small" onclick={() => run(() => api.farmJob(j.id, "down"))} disabled={i === farm.queue.length - 1} aria-label="W dół">↓</button>
-                {#if j.status === "failed"}<button class="small" onclick={() => run(() => api.farmJob(j.id, "retry"))}>Ponów</button>{/if}
-                <button class="small danger" onclick={() => run(() => api.farmJob(j.id, "remove"))} disabled={j.status === "sending"}>Usuń</button>
+                <button class="small" onclick={() => run(() => api.farmJob(j.id, "up"))} disabled={i === 0} aria-label={t("Up")}>↑</button>
+                <button class="small" onclick={() => run(() => api.farmJob(j.id, "down"))} disabled={i === farm.queue.length - 1} aria-label={t("Down")}>↓</button>
+                {#if j.status === "failed"}<button class="small" onclick={() => run(() => api.farmJob(j.id, "retry"))}>{t("Retry")}</button>{/if}
+                <button class="small danger" onclick={() => run(() => api.farmJob(j.id, "remove"))} disabled={j.status === "sending"}>{t("Remove")}</button>
               </td>
             </tr>
           {/each}
@@ -153,18 +154,18 @@
 
   <section>
     <div class="sec-head">
-      <h3>Historia</h3>
+      <h3>{t("History")}</h3>
       <span class="muted">
-        {stats.count} zakończonych · {stats.hours.toFixed(1)} h druku{stats.meters ? ` · ${stats.meters.toFixed(1)} m filamentu` : ""}{stats.failed ? ` · ${stats.failed} z błędem` : ""}
+        {tn(stats.count, "{n} completed|{n} completed")} · {t("{hours} h of printing", { hours: stats.hours.toFixed(1) })}{stats.meters ? ` · ${t("{m} m of filament", { m: stats.meters.toFixed(1) })}` : ""}{stats.failed ? ` · ${t("{n} with errors", { n: stats.failed })}` : ""}
       </span>
       <div class="spacer"></div>
-      {#if history.some((h) => h.ended != null)}<button class="small" onclick={clearHistory}>Wyczyść</button>{/if}
+      {#if history.some((h) => h.ended != null)}<button class="small" onclick={clearHistory}>{t("Clear")}</button>{/if}
     </div>
     {#if !history.length}
-      <p class="muted">Historia zapisuje wydruki wszystkich drukarek, gdy program jest otwarty (także uruchomione z ekranu drukarki).</p>
+      <p class="muted">{t("History records prints of all printers while the program is open (also those started from the printer screen).")}</p>
     {:else}
       <table>
-        <thead><tr><th>Start</th><th>Drukarka</th><th>Plik</th><th>Czas</th><th>Szacowany</th><th>Wynik</th></tr></thead>
+        <thead><tr><th>{t("Start")}</th><th>{t("Printer")}</th><th>{t("File")}</th><th>{t("Time")}</th><th>{t("Estimated")}</th><th>{t("Result")}</th></tr></thead>
         <tbody>
           {#each history.slice(0, 200) as h, i (i)}
             <tr>

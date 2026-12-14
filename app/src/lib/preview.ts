@@ -4,17 +4,18 @@
 import * as THREE from "three";
 import type { PreviewLayer, PreviewPath, Role } from "./api";
 import { ROLE_INFO } from "./api";
+import { t } from "./i18n.svelte";
 
 export type ColorMode = "role" | "filament" | "speed" | "width" | "height" | "flow" | "layer_time";
 
 export const COLOR_MODES: { id: ColorMode; label: string; unit: string }[] = [
-  { id: "role", label: "Typ linii", unit: "" },
-  { id: "filament", label: "Filament", unit: "" },
-  { id: "speed", label: "Prędkość", unit: "mm/s" },
-  { id: "flow", label: "Przepływ objętościowy", unit: "mm³/s" },
-  { id: "width", label: "Szerokość linii", unit: "mm" },
-  { id: "height", label: "Wysokość warstwy", unit: "mm" },
-  { id: "layer_time", label: "Czas warstwy", unit: "s" },
+  { id: "role", get label() { return t("Line type"); }, unit: "" },
+  { id: "filament", get label() { return t("Filament"); }, unit: "" },
+  { id: "speed", get label() { return t("Speed"); }, unit: "mm/s" },
+  { id: "flow", get label() { return t("Volumetric flow"); }, unit: "mm³/s" },
+  { id: "width", get label() { return t("Line width"); }, unit: "mm" },
+  { id: "height", get label() { return t("Layer height"); }, unit: "mm" },
+  { id: "layer_time", get label() { return t("Layer time"); }, unit: "s" },
 ];
 
 /** Gradient jak w OrcaSlicer: niebieski → zielony → żółty → czerwony. */

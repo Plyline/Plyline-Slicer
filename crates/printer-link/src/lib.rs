@@ -111,7 +111,7 @@ pub struct Status {
 /// ze Spoolmana (Moonraker).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FilamentSlot {
-    /// Np. „AMS 1”, „CFS 1”, „zewnętrzna”, „Spoolman”.
+    /// Np. „AMS 1”, „CFS 1”, „Spoolman”; `external` – szpula zewnętrzna (nazwę wyświetla interfejs).
     pub unit: String,
     /// Numer slotu w jednostce, od 1.
     pub slot: u32,

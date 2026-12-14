@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Położenie, obrót, skala i wymiary zaznaczonego obiektu. -->
 <script lang="ts">
+  import { t } from "./i18n.svelte";
   import type { PlateObject } from "./scene";
   import { placement } from "./scene";
   import type { ObjectChange } from "./Viewport.svelte";
@@ -65,42 +66,42 @@
     {#each AX as a (a)}<span class="ax">{a}</span>{/each}
     <span></span>
 
-    <span class="lbl">Pozycja</span>
+    <span class="lbl">{t("Position")}</span>
     <input value={fmt(object.x)} onchange={(e) => { const v = num(e.currentTarget.value); if (v !== null) onchange({ x: v }); }} />
     <input value={fmt(object.y)} onchange={(e) => { const v = num(e.currentTarget.value); if (v !== null) onchange({ y: v }); }} />
-    <input value="0" disabled title="Obiekt zawsze stoi na stole" />
+    <input value="0" disabled title={t("The object always rests on the bed")} />
     <span class="unit">mm</span>
 
-    <span class="lbl">Obrót</span>
+    <span class="lbl">{t("Rotation")}</span>
     {#each [0, 1, 2] as k (k)}
       <input value={fmt(object.rot[k])} onchange={(e) => { const v = num(e.currentTarget.value); if (v !== null) setRot(k, v); }} />
     {/each}
     <span class="unit">°</span>
 
-    <span class="lbl">Skala</span>
+    <span class="lbl">{t("Scale")}</span>
     {#each [0, 1, 2] as k (k)}
       <input value={fmt(object.scale[k] * 100)} onchange={(e) => { const v = num(e.currentTarget.value); if (v !== null) setScale(k, v / 100); }} />
     {/each}
     <span class="unit">%</span>
 
-    <span class="lbl">Wymiary</span>
+    <span class="lbl">{t("Dimensions")}</span>
     {#each [0, 1, 2] as k (k)}
       <input
         value={fmt(base[k] * object.scale[k])}
-        title="Wymiar w osiach obiektu"
+        title={t("Size along the object axes")}
         onchange={(e) => { const v = num(e.currentTarget.value); if (v !== null && base[k] > 0) setScale(k, v / base[k]); }}
       />
     {/each}
     <span class="unit">mm</span>
   </div>
   <div class="foot">
-    <label><input type="checkbox" bind:checked={uniform} /> skaluj proporcjonalnie</label>
-    <span class="muted">na stole: {world.map((v) => fmt(v, 1)).join(" × ")} mm</span>
+    <label><input type="checkbox" bind:checked={uniform} /> {t("scale uniformly")}</label>
+    <span class="muted">{t("on the bed: {size} mm", { size: world.map((v) => fmt(v, 1)).join(" × ") })}</span>
   </div>
   <div class="buttons">
-    <button onclick={oncenter}>Wyśrodkuj</button>
-    <button onclick={() => onchange({ rot: [0, 0, 0] })}>Zeruj obrót</button>
-    <button onclick={() => onchange({ scale: [1, 1, 1] })}>Skala 100%</button>
+    <button onclick={oncenter}>{t("Center")}</button>
+    <button onclick={() => onchange({ rot: [0, 0, 0] })}>{t("Reset rotation")}</button>
+    <button onclick={() => onchange({ scale: [1, 1, 1] })}>{t("Scale 100%")}</button>
   </div>
 </div>
 

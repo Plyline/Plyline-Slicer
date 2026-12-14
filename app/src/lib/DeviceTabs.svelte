@@ -2,6 +2,7 @@
 <!-- Dolne zakładki urządzenia: konsola (z odpowiedziami drukarki), pliki na drukarce, historia, makra. -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { i18n, t } from "./i18n.svelte";
   import { api, formatTime } from "./api";
   import type { HistoryJob, LocalLine, PrinterFile, PrinterView } from "./api";
 
@@ -21,10 +22,10 @@
   const tabs = $derived(
     (
       [
-        ["console", "Konsola", caps.console],
-        ["files", "Pliki na drukarce", caps.files],
-        ["history", "Historia", caps.history],
-        ["macros", "Makra", caps.macros],
+        ["console", t("Console"), caps.console],
+        ["files", t("Files on printer"), caps.files],
+        ["history", t("History"), caps.history],
+        ["macros", t("Macros"), caps.macros],
       ] as [Tab, string, boolean][]
     ).filter((t) => t[2]),
   );
@@ -126,7 +127,7 @@
   }
 
   async function startFile(f: PrinterFile) {
-    if (!(await ask(`Rozpocząć druk „${f.path}”?`, { title: "Drukuj plik" }))) return;
+    if (!(await ask(t("Start printing “{file}”?", { file: f.path }), { title: t("Print file") }))) return;
     try {
       await api.printerStartFile(printer.id, f.path);
       onstarted();
@@ -135,7 +136,7 @@
     }
   }
   async function deleteFile(f: PrinterFile) {
-    if (!(await ask(`Usunąć „${f.path}” z drukarki?`, { title: "Usuń plik", kind: "warning" }))) return;
+    if (!(await ask(t("Delete “{file}” from the printer?", { file: f.path }), { title: t("Delete file"), kind: "warning" }))) return;
     try {
       await api.printerDeleteFile(printer.id, f.path);
       files = files?.filter((x) => x.path !== f.path) ?? null;
@@ -144,7 +145,7 @@
     }
   }
   async function runMacro(m: string) {
-    if (!(await ask(`Uruchomić makro ${m}?`, { title: "Makro" }))) return;
+    if (!(await ask(t("Run macro {name}?", { name: m }), { title: t("Macro") }))) return;
     send(m);
   }
 
@@ -157,19 +158,20 @@
   }
 
   const date = (unix: number) =>
-    unix ? new Date(unix * 1000).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" }) : "—";
+    unix ? new Date(unix * 1000).toLocaleString(i18n.code, { dateStyle: "short", timeStyle: "short" }) : "—";
   const size = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} kB`);
   const meters = (mm: number | null) => (mm == null ? "—" : `${(mm / 1000).toFixed(2)} m`);
-  const JOB_STATUS: Record<string, string> = {
-    completed: "ukończony",
-    cancelled: "anulowany",
-    error: "błąd",
-    klippy_shutdown: "awaria Klippera",
-    klippy_disconnect: "rozłączono",
-    in_progress: "w toku",
-    server_exit: "przerwany",
-    interrupted: "przerwany",
-  };
+  const jobStatus = (s: string): string | undefined =>
+    ({
+      completed: t("completed"),
+      cancelled: t("cancelled"),
+      error: t("error"),
+      klippy_shutdown: t("Klipper shutdown"),
+      klippy_disconnect: t("disconnected"),
+      in_progress: t("in progress"),
+      server_exit: t("interrupted"),
+      interrupted: t("interrupted"),
+    })[s];
 </script>
 
 <section class="card">
@@ -178,9 +180,9 @@
       <button class:active={tab === id} onclick={() => (tab = id)}>{label}</button>
     {/each}
     <div class="spacer"></div>
-    {#if tab === "files"}<button class="small" onclick={loadFiles}>Odśwież</button>{/if}
-    {#if tab === "history"}<button class="small" onclick={loadHistory}>Odśwież</button>{/if}
-    {#if tab === "macros"}<button class="small" onclick={loadMacros}>Odśwież</button>{/if}
+    {#if tab === "files"}<button class="small" onclick={loadFiles}>{t("Refresh")}</button>{/if}
+    {#if tab === "history"}<button class="small" onclick={loadHistory}>{t("Refresh")}</button>{/if}
+    {#if tab === "macros"}<button class="small" onclick={loadMacros}>{t("Refresh")}</button>{/if}
   </nav>
   {#if error}<div class="err">{error}</div>{/if}
 
@@ -190,23 +192,23 @@
         <div class:cmd={l.command} class:error={l.error}>{l.command ? "› " : ""}{l.text}</div>
       {:else}
         <div class="muted">
-          {caps.console_log ? "Polecenia i odpowiedzi drukarki pojawią się tutaj." : "Wysłane polecenia pojawią się tutaj."}
+          {caps.console_log ? t("Commands and printer responses will appear here.") : t("Sent commands will appear here.")}
         </div>
       {/each}
     </div>
     <form onsubmit={submit}>
-      <input type="text" bind:value={input} placeholder="G-code albo makro, np. M106 S128, BED_MESH_CALIBRATE" />
-      <button class="small" type="submit" disabled={!input.trim()}>Wyślij</button>
+      <input type="text" bind:value={input} placeholder={t("G-code or macro, e.g. M106 S128, BED_MESH_CALIBRATE")} />
+      <button class="small" type="submit" disabled={!input.trim()}>{t("Send")}</button>
     </form>
   {:else if tab === "files"}
     <div class="table">
       {#if files === null}
-        <div class="muted">Wczytywanie…</div>
+        <div class="muted">{t("Loading…")}</div>
       {:else if files.length === 0}
-        <div class="muted">Brak plików G-code na drukarce.</div>
+        <div class="muted">{t("No G-code files on the printer.")}</div>
       {:else}
         <table>
-          <thead><tr><th></th><th>Plik</th><th>Czas</th><th>Filament</th><th>Dodano</th><th>Rozmiar</th><th></th></tr></thead>
+          <thead><tr><th></th><th>{t("File")}</th><th>{t("Time")}</th><th>{t("Filament")}</th><th>{t("Added")}</th><th>{t("Size")}</th><th></th></tr></thead>
           <tbody>
             {#each files as f (f.path)}
               <tr>
@@ -230,8 +232,8 @@
                 <td>{date(f.modified)}</td>
                 <td>{size(f.size)}</td>
                 <td class="actions">
-                  <button class="small" onclick={() => startFile(f)} disabled={active}>Drukuj</button>
-                  <button class="small danger" onclick={() => deleteFile(f)} aria-label="Usuń">✕</button>
+                  <button class="small" onclick={() => startFile(f)} disabled={active}>{t("Print")}</button>
+                  <button class="small danger" onclick={() => deleteFile(f)} aria-label={t("Delete")}>✕</button>
                 </td>
               </tr>
             {/each}
@@ -242,17 +244,17 @@
   {:else if tab === "history"}
     <div class="table">
       {#if history === null}
-        <div class="muted">Wczytywanie…</div>
+        <div class="muted">{t("Loading…")}</div>
       {:else if history.length === 0}
-        <div class="muted">Historia jest pusta.</div>
+        <div class="muted">{t("History is empty.")}</div>
       {:else}
         <table>
-          <thead><tr><th>Plik</th><th>Wynik</th><th>Start</th><th>Czas druku</th><th>Filament</th></tr></thead>
+          <thead><tr><th>{t("File")}</th><th>{t("Result")}</th><th>{t("Start")}</th><th>{t("Print time")}</th><th>{t("Filament")}</th></tr></thead>
           <tbody>
             {#each history as j, i (i)}
               <tr>
                 <td class="name" title={j.file}>{j.file}</td>
-                <td><span class="status s-{j.status}">{JOB_STATUS[j.status] ?? j.status}</span></td>
+                <td><span class="status s-{j.status}">{jobStatus(j.status) ?? j.status}</span></td>
                 <td>{date(j.start)}</td>
                 <td>{formatTime(j.duration_s)}</td>
                 <td>{meters(j.filament_mm)}</td>
@@ -264,9 +266,9 @@
     </div>
   {:else if tab === "macros"}
     {#if macros === null}
-      <div class="muted">Wczytywanie…</div>
+      <div class="muted">{t("Loading…")}</div>
     {:else if macros.length === 0}
-      <div class="muted">Brak makr.</div>
+      <div class="muted">{t("No macros.")}</div>
     {:else}
       <div class="macros">
         {#each macros as m (m)}<button class="small" onclick={() => runMacro(m)} disabled={active}>{m}</button>{/each}
@@ -275,7 +277,7 @@
   {/if}
 </section>
 {#if preview}
-  <img class="preview" src={preview.url} alt="Podgląd" style:left="{preview.x}px" style:top="{preview.y}px" />
+  <img class="preview" src={preview.url} alt={t("Preview")} style:left="{preview.x}px" style:top="{preview.y}px" />
 {/if}
 
 <style>
