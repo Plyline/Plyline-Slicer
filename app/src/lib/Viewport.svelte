@@ -115,7 +115,15 @@
     const [cx, cy] = round || bed.centered ? [0, 0] : [bed.x / 2, bed.y / 2];
     const plate = new THREE.Mesh(
       round ? new THREE.CircleGeometry(bed.x / 2, 96) : new THREE.PlaneGeometry(bed.x, bed.y),
-      new THREE.MeshStandardMaterial({ color: css("--bed"), roughness: 0.9 }),
+      // Przesunięcie głębi: płyta zawsze „za” siatką. Sama różnica 0.03 mm w Z przy
+      // zakresie kamery 1–20000 mm dawała z-fighting – siatka znikała i wracała.
+      new THREE.MeshStandardMaterial({
+        color: css("--bed"),
+        roughness: 0.9,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      }),
     );
     plate.position.set(cx, cy, -0.01);
     plate.name = "bed";
@@ -522,6 +530,9 @@
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      // setSize czyści płótno – rysujemy od razu, inaczej przy zmianie rozmiaru okna
+      // stół i siatka migają (pusta klatka do następnego requestAnimationFrame).
+      if (scene) renderer.render(scene, camera);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(host);
