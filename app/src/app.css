@@ -1,15 +1,26 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 :root {
   color-scheme: dark;
-  --bg: #16181c;
-  --panel: #1d2026;
-  --line: #2b2f37;
-  --hover: #242830;
-  --chip: #2a2e36;
-  --text: #e6e8eb;
-  --muted: #9097a3;
-  --accent: #f0a04b;
-  --accent-bg: #3a2c1b;
+  --bg: #0e1014;
+  --panel: #111318;
+  --card: #161920;
+  --card-line: #22262e;
+  --line: #20242c;
+  --hover: #1c2028;
+  --chip: #1f232b;
+  --field: #0f1115;
+  --text: #e8eaed;
+  --muted: #8b94a3;
+  --accent: #f5a524;
+  --accent-hi: #ffc35c;
+  --accent-ink: #1d1405;
+  --accent-bg: #2a2418;
+  --select: #6cc5ff;
+  --select-bg: #162330;
+  --ok: #4ade80;
+  --radius: 14px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.3, 1.35, 0.4, 1);
   --danger: #ef6b6b;
   --warn: #e3c35a;
   --src-printer: #8fb8f0;
@@ -18,16 +29,18 @@
   --src-filament-bg: #1e3326;
   --src-process: #c9a7f2;
   --src-process-bg: #2d2340;
-  --viewport: #1a1d22;
-  --bed: #2f343d;
-  --grid-minor: #3a404b;
-  --grid-major: #545c6a;
+  --viewport: #13161b;
+  --bed: #232831;
+  --grid-minor: #2e3440;
+  --grid-major: #444c5a;
   --volume: #6b7584;
-  --model: #d9893a;
+  --model: #e89a30;
   --model-bad: #c64a4a;
   --model-selected: #6fb7ff;
-  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --display: "Space Grotesk", "Inter Variable", "Segoe UI", sans-serif;
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv11", "ss01";
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
@@ -54,14 +67,26 @@ button {
 
 input[type="text"],
 input[type="search"],
+input[type="number"],
 select,
 textarea {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 8px;
+  background: var(--field);
+  border: 1px solid var(--card-line);
+  border-radius: 8px;
+  padding: 5px 9px;
   font-size: 13px;
   outline: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.2s ease,
+    background-color 0.15s ease;
+}
+input[type="text"]:hover,
+input[type="search"]:hover,
+input[type="number"]:hover,
+select:hover,
+textarea:hover {
+  border-color: #313744;
 }
 
 input:focus-visible,
@@ -69,43 +94,150 @@ select:focus-visible,
 textarea:focus-visible,
 button:focus-visible {
   border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.22);
 }
 
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
   accent-color: var(--accent);
+}
+input[type="checkbox"] {
   width: 16px;
   height: 16px;
 }
 
-/* Przyciski wspólne dla komponentów (te same co w nagłówku okna). */
+/* Przyciski wspólne dla komponentów. */
 button.primary,
 button.ghost,
 button.small,
 button.danger {
-  padding: 6px 14px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--card-line);
   background: var(--chip);
   cursor: pointer;
   font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.25s ease,
+    transform 0.12s ease;
+}
+button.ghost:hover:not(:disabled),
+button.small:hover:not(:disabled) {
+  background: #262b35;
+  border-color: #313744;
 }
 button.small {
   padding: 4px 10px;
   font-size: 12.5px;
+  border-radius: 8px;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #1b1206;
-  font-weight: 600;
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+button.primary:hover:not(:disabled) {
+  box-shadow:
+    0 0 0 4px rgba(245, 165, 36, 0.16),
+    0 8px 22px -8px rgba(245, 165, 36, 0.6);
 }
 button.danger {
-  color: var(--danger);
-  border-color: #5a2a2e;
+  color: #fca5a5;
+  border-color: #4a2626;
+  background: #221517;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* Paski przewijania. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2c313b transparent;
+}
+
+/* Ruch: wejście elementów, puls statusu, okna dialogowe. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 7px rgba(74, 222, 128, 0);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: -240px 0;
+  }
+  to {
+    background-position: 240px 0;
+  }
+}
+@keyframes toast {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+.rise {
+  animation: rise 0.42s var(--ease-out) both;
+}
+/* Wszystkie okna dialogowe: tło się rozjaśnia, okno wyskakuje. */
+.backdrop {
+  animation: fade 0.2s ease both;
+  backdrop-filter: blur(3px);
+}
+.backdrop > * {
+  animation: pop 0.32s var(--ease-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
 }

@@ -298,11 +298,12 @@
 
   // ---------- cykl życia ----------
   $effect(() => {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Przezroczyste tło: poświatę pod stołem rysuje CSS kontenera.
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(window.devicePixelRatio);
     host.appendChild(renderer.domElement);
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(css("--viewport"));
+    scene.background = null;
     scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f48, 2.0));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(0.6, -1, 1.6);

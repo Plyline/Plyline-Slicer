@@ -19,6 +19,8 @@
   import { AUTO, systemLanguageName, i18n, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import UpdateBanner from "$lib/UpdateBanner.svelte";
+  import Icon from "$lib/Icon.svelte";
+  import type { IconName } from "$lib/Icon.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
@@ -157,6 +159,10 @@
   // ---------- cięcie i podgląd ----------
   let sliced = $state<SliceSummary | null>(null);
   let busy = $state("");
+  let slicing = $state(false);
+  /** Krótkie potwierdzenie po cięciu (znika samo). */
+  let toast = $state<{ secs: string; time: string; weight: string; layers: number } | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let notice = $state("");
   let dragging = $state(false);
   let colorMode = $state<ColorMode>("role");
@@ -665,7 +671,9 @@
   async function slice() {
     if (!canSlice || !printer) return;
     busy = t("Slicing…");
+    slicing = true;
     notice = "";
+    const started = performance.now();
     try {
       const placed = objects.map((o) => ({
         id: o.id,
@@ -682,10 +690,19 @@
       move = -1;
       tab = "preview";
       notice = s.warnings.join("; ");
+      toast = {
+        secs: ((performance.now() - started) / 1000).toFixed(1),
+        time: formatTime(s.stats.time_s),
+        weight: s.stats.filament_g.toFixed(1),
+        layers: s.layers.length,
+      };
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => (toast = null), 4500);
     } catch (e) {
       notice = t("Slicing failed: {error}", { error: String(e) });
     } finally {
       busy = "";
+      slicing = false;
     }
   }
 
@@ -767,12 +784,13 @@
     return () => unlisten?.();
   });
 
-  const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = $derived([
-    { id: "move", label: t("Move"), key: "W", icon: "✥" },
-    { id: "rotate", label: t("Rotate"), key: "E", icon: "⟳" },
-    { id: "scale", label: t("Resize"), key: "S", icon: "⤢" },
-    { id: "layflat", label: t("Lay on face (click a model face)"), key: "F", icon: "▁" },
+  const TOOLS: { id: Tool; label: string; key: string; icon: IconName }[] = $derived([
+    { id: "move", label: t("Move"), key: "W", icon: "move" },
+    { id: "rotate", label: t("Rotate"), key: "E", icon: "rotate" },
+    { id: "scale", label: t("Resize"), key: "S", icon: "scale" },
+    { id: "layflat", label: t("Lay on face (click a model face)"), key: "F", icon: "face" },
   ]);
+  const TAB_IDS = ["prepare", "preview", "device"] as const;
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -780,27 +798,50 @@
 <div class="app">
   <UpdateBanner />
   <header>
-    <div class="brand">Plyline</div>
-    <nav class="tabs">
+    <div class="brand">
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <path d="M3 18 13 23 23 18" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M3 13 13 18 23 13" fill="none" stroke="var(--accent)" stroke-opacity=".7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M3 8 13 3 23 8 13 13Z" fill="var(--accent)" fill-opacity=".18" stroke="var(--accent)" stroke-opacity=".45" stroke-width="2.2" stroke-linejoin="round" />
+      </svg>
+      <span>Plyline</span>
+    </div>
+    <nav class="tabs" style:--i={TAB_IDS.indexOf(tab)}>
+      <span class="tab-indicator" aria-hidden="true"></span>
       <button class:active={tab === "prepare"} onclick={() => (tab = "prepare")}>{t("Prepare")}</button>
       <button class:active={tab === "preview"} onclick={showPreview}>{t("Preview")}</button>
       <button class:active={tab === "device"} onclick={() => (tab = "device")}>{t("Device")}</button>
     </nav>
-    <div class="spacer"></div>
-    <select class="lang" value={i18n.choice} onchange={(e) => setLanguage(e.currentTarget.value)} title={t("Language")} aria-label={t("Language")}>
-      <option value={AUTO}>{t("Automatic ({name})", { name: systemLanguageName() })}</option>
-      {#each i18n.languages as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
-    </select>
-    <button class="ghost" onclick={openProject} disabled={!!busy} title={t("Open 3MF project (Ctrl+Shift+O)")}>{t("Open…")}</button>
-    <button class="ghost" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title={t("Save 3MF project (Ctrl+S, “save as”: Ctrl+Shift+S)")}>
-      {t("Save")}{dirty ? " •" : ""}
-    </button>
-    <button class="ghost" onclick={pickFiles} disabled={!!busy} title="Ctrl+O">{t("Add model…")}</button>
-    <button class="ghost" onclick={() => (calibOpen = true)} disabled={!!busy} title={t("Test models: temperature, flow, pressure advance, retraction")}>{t("Calibration…")}</button>
-    <button class="primary" onclick={slice} disabled={!canSlice} title="Ctrl+R">{t("Slice plate")}</button>
-    <button class="ghost" onclick={exportGcode} disabled={!sliced || !!busy}>{t("Export G-code…")}</button>
-    <button class="ghost" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy}>{t("Send to printer…")}</button>
-    <button class="ghost help-btn" onclick={() => openHelp()} title={t("Help (F1)")} aria-label={t("Help")}>?</button>
+    <div class="project" title={projectPath || undefined}>
+      {#if projectName}
+        <span class="pname">{projectName.replace(/\.3mf$/i, "")}</span><span class="pext">.3mf</span>
+      {:else}
+        <span class="pext">{t("Untitled project")}</span>
+      {/if}
+      {#if dirty}<span class="pdirty" title={t("Unsaved changes")}></span>{/if}
+    </div>
+    <div class="actions">
+      <button class="hbtn" onclick={pickFiles} disabled={!!busy} title={`${t("Add model…")} (Ctrl+O)`} aria-label={t("Add model…")}><Icon name="plus" /></button>
+      <button class="hbtn" onclick={openProject} disabled={!!busy} title={t("Open 3MF project (Ctrl+Shift+O)")} aria-label={t("Open…")}><Icon name="open" /></button>
+      <button class="hbtn" onclick={() => saveProject(false)} disabled={!objects.length || !!busy} title={t("Save 3MF project (Ctrl+S, “save as”: Ctrl+Shift+S)")} aria-label={t("Save")}><Icon name="save" /></button>
+      <button class="hbtn" onclick={() => (calibOpen = true)} disabled={!!busy} title={t("Test models: temperature, flow, pressure advance, retraction")} aria-label={t("Calibration…")}><Icon name="calib" /></button>
+      <label class="hbtn lang" title={t("Language")}>
+        <Icon name="globe" />
+        <select value={i18n.choice} onchange={(e) => setLanguage(e.currentTarget.value)} aria-label={t("Language")}>
+          <option value={AUTO}>{t("Automatic ({name})", { name: systemLanguageName() })}</option>
+          {#each i18n.languages as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+        </select>
+      </label>
+      <button class="hbtn" onclick={() => openHelp()} title={t("Help (F1)")} aria-label={t("Help")}><Icon name="help" /></button>
+      <span class="vsep"></span>
+      <button class="slice-btn" class:running={slicing} onclick={slice} disabled={!canSlice} title="Ctrl+R">
+        <span class="slice-fill" aria-hidden="true"></span>
+        <Icon name="slice" size={16} stroke={2.2} />
+        <span>{slicing ? t("Slicing…") : t("Slice plate")}</span>
+      </button>
+      <button class="hbtn" onclick={exportGcode} disabled={!sliced || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
+      <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
+    </div>
   </header>
 
   {#if error || library?.diagnostics.length || errors.length}
@@ -871,13 +912,13 @@
   {/if}
   <!-- Ukryte, nie usuwane: widok 3D zachowuje stan przy przełączaniu zakładek. -->
   <main style:display={tab === "device" ? "none" : null}>
-    <aside>
-      <section class="card">
+    <aside class="left">
+      <section class="card rise">
         <div class="card-head">
           <h3>{t("Printer")}{#if changedIn("printer").length}<b class="dot">•</b>{/if}</h3>
           <span class="head-btns">
-            <button class="icon" title={t("Import a printer with filaments and processes from OrcaSlicer or PrusaSlicer")} onclick={() => (orcaOpen = true)}>⇩</button>
-            <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")}>✎</button>
+            <button class="icon" title={t("Import a printer with filaments and processes from OrcaSlicer or PrusaSlicer")} onclick={() => (orcaOpen = true)} aria-label={t("Import")}><Icon name="import" size={15} /></button>
+            <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")} aria-label={t("Edit printer settings")}><Icon name="edit" size={15} /></button>
           </span>
         </div>
         <select bind:value={printer}>
@@ -890,10 +931,10 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card rise" style:animation-delay="60ms">
         <div class="card-head">
           <h3>{t("Filament")}{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
-          <button class="icon" title={t("Edit filament settings")} onclick={() => (dialog = "filament")}>✎</button>
+          <button class="icon" title={t("Edit filament settings")} onclick={() => (dialog = "filament")} aria-label={t("Edit filament settings")}><Icon name="edit" size={15} /></button>
         </div>
         <div class="filament-row">
           <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title={t("Filament {n} colour", { n: 1 })}>
@@ -915,7 +956,7 @@
                 <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
               {/each}
             </select>
-            <button class="icon" title={t("Remove filament {n}", { n: i + 2 })} onclick={() => removeExtra(i)}>×</button>
+            <button class="icon" title={t("Remove filament {n}", { n: i + 2 })} onclick={() => removeExtra(i)} aria-label={t("Remove")}><Icon name="close" size={14} /></button>
           </div>
         {/each}
         <div class="sub fil-sub">
@@ -924,7 +965,7 @@
         </div>
       </section>
 
-      <section class="card objects">
+      <section class="card objects rise" style:animation-delay="120ms">
         <div class="card-head">
           <h3>{t("Objects")} <span class="count-muted">{objects.length}</span></h3>
         </div>
@@ -937,7 +978,7 @@
               {@const ok = fitsBed(pl, bed)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
-                  <span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title={t("The object has its own settings or height ranges")}> ⚙</b>{/if}</span>
+                  <span class="obj-ico"><Icon name="cube" size={16} stroke={1.7} /></span><span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title={t("The object has its own settings or height ranges")}> •</b>{/if}</span>
                   <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
                 </button>
                 {#if filaments.length > 1}
@@ -952,14 +993,17 @@
                     {#each filaments as _, n (n)}<option value={n + 1}>{n + 1}</option>{/each}
                   </select>
                 {/if}
-                <button class="icon" title={t("Remove")} onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
+                <button class="icon obj-del" title={t("Remove")} aria-label={t("Remove")} onclick={() => { selected = [o.id]; removeSelected(); }}><Icon name="trash" size={14} /></button>
               </li>
             {/each}
           </ul>
         {/if}
       </section>
 
-      <section class="card process">
+    </aside>
+
+    <aside class="right">
+      <section class="card process rise" style:animation-delay="80ms">
         <div class="card-head">
           <h3>{t("Process")}{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
           {#if byId.get(process)?.origin === "system" && !byId.get(process)?.verified}
@@ -1025,19 +1069,19 @@
       />
 
       {#if tab === "prepare"}
-        <div class="toolbar">
-          <button onclick={pickFiles} title={t("Add model (Ctrl+O)")}>＋</button>
-          <button onclick={removeSelected} disabled={!selected.length} title={t("Remove (Delete)")}>🗑</button>
-          <button onclick={duplicateSelected} disabled={!selected.length} title={t("Copy (Ctrl+D)")}>⧉</button>
-          <button onclick={arrangeAll} disabled={!objects.length} title={t("Arrange (A)")}>▦</button>
+        <div class="toolbar rise">
+          <button onclick={pickFiles} title={t("Add model (Ctrl+O)")} aria-label={t("Add model (Ctrl+O)")}><Icon name="plus" /></button>
+          <button onclick={removeSelected} disabled={!selected.length} title={t("Remove (Delete)")} aria-label={t("Remove (Delete)")}><Icon name="trash" /></button>
+          <button onclick={duplicateSelected} disabled={!selected.length} title={t("Copy (Ctrl+D)")} aria-label={t("Copy (Ctrl+D)")}><Icon name="copy" /></button>
+          <button onclick={arrangeAll} disabled={!objects.length} title={t("Arrange (A)")} aria-label={t("Arrange (A)")}><Icon name="arrange" /></button>
           <span class="sep"></span>
           {#each TOOLS as tl (tl.id)}
-            <button class:active={tool === tl.id} onclick={() => (tool = tl.id)} title={`${tl.label} (${tl.key})`}>{tl.icon}</button>
+            <button class:active={tool === tl.id} onclick={() => (tool = tl.id)} title={`${tl.label} (${tl.key})`} aria-label={tl.label}><Icon name={tl.icon} /></button>
           {/each}
           <span class="sep"></span>
-          <button onclick={() => viewport?.setView("iso")} title={t("Isometric view")}>◰</button>
-          <button onclick={() => viewport?.setView("top")} title={t("Top view")}>⊤</button>
-          <button onclick={() => viewport?.setView("front")} title={t("Front view")}>⊡</button>
+          <button onclick={() => viewport?.setView("iso")} title={t("Isometric view")} aria-label={t("Isometric view")}><Icon name="iso" /></button>
+          <button onclick={() => viewport?.setView("top")} title={t("Top view")} aria-label={t("Top view")}><Icon name="top" /></button>
+          <button onclick={() => viewport?.setView("front")} title={t("Front view")} aria-label={t("Front view")}><Icon name="front" /></button>
         </div>
 
         {#if selectedObject}
@@ -1094,7 +1138,16 @@
       {#if notice}
         <div class="notice">
           <span>{notice}</span>
-          <button onclick={() => (notice = "")} aria-label={t("Close")}>✕</button>
+          <button onclick={() => (notice = "")} aria-label={t("Close")}><Icon name="close" size={14} /></button>
+        </div>
+      {/if}
+      {#if toast}
+        <div class="toast" role="status">
+          <span class="toast-ok"><Icon name="check" size={16} stroke={2.4} /></span>
+          <span class="toast-text">
+            <b>{t("Plate sliced in {secs} s", { secs: toast.secs })}</b>
+            <span>{toast.time} · {toast.weight} g · {tn(toast.layers, "{n} layer|{n} layers")}</span>
+          </span>
         </div>
       {/if}
       {#if sliced && tab === "prepare"}
@@ -1231,79 +1284,206 @@
     inset: 0;
     display: flex;
     flex-direction: column;
+    background: var(--bg);
   }
   .device-area {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    animation: rise 0.35s var(--ease-out) both;
   }
+
+  /* ── Nagłówek ── */
   header {
+    height: 54px;
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 6px 12px;
+    gap: 16px;
+    padding: 0 12px 0 16px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-family: var(--display);
     font-weight: 700;
-    color: var(--accent);
-    margin-right: 10px;
+    font-size: 17px;
+    letter-spacing: -0.01em;
   }
   .tabs {
+    --w: 112px;
+    position: relative;
     display: flex;
-    gap: 2px;
-    background: var(--bg);
+    background: #171a20;
+    border: 1px solid #232831;
+    border-radius: 10px;
     padding: 3px;
-    border-radius: 8px;
+  }
+  .tab-indicator {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: var(--w);
+    height: calc(100% - 6px);
+    border-radius: 7px;
+    background: #262b35;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 2px 8px rgba(0, 0, 0, 0.35);
+    transform: translateX(calc(var(--i) * var(--w)));
+    transition: transform 0.38s var(--ease-spring);
   }
   .tabs button {
-    padding: 5px 16px;
+    position: relative;
+    width: var(--w);
+    height: 30px;
     border: none;
-    border-radius: 6px;
+    border-radius: 7px;
     background: none;
     color: var(--muted);
     cursor: pointer;
     font-size: 13px;
+    font-weight: 600;
+    transition: color 0.25s ease;
   }
+  .tabs button:hover,
   .tabs button.active {
-    background: var(--chip);
-    color: var(--text);
+    color: #f2f4f7;
   }
-  .spacer {
+  .project {
     flex: 1;
-  }
-  button.primary,
-  button.ghost,
-  button.small {
-    padding: 6px 14px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--chip);
-    cursor: pointer;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
     font-size: 13px;
     white-space: nowrap;
   }
-  button.small {
-    padding: 4px 10px;
-    font-size: 12.5px;
+  .pname {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  button.primary {
+  .pext {
+    color: #6b7380;
+  }
+  .pdirty {
+    width: 6px;
+    height: 6px;
+    margin-left: 8px;
+    border-radius: 50%;
     background: var(--accent);
-    border-color: var(--accent);
-    color: #1b1206;
+    animation: fade 0.3s ease both;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hbtn {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: #a3abb8;
+    cursor: pointer;
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      transform 0.12s ease;
+  }
+  .hbtn:hover:not(:disabled),
+  .hbtn:focus-within {
+    background: #20242d;
+    color: #f2f4f7;
+  }
+  .lang select {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .vsep {
+    width: 1px;
+    height: 24px;
+    background: #262b34;
+    margin: 0 6px;
+  }
+  .slice-btn {
+    position: relative;
+    overflow: hidden;
+    height: 36px;
+    min-width: 150px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      box-shadow 0.25s ease,
+      transform 0.12s ease;
+  }
+  .slice-btn > :not(.slice-fill) {
+    position: relative;
+  }
+  .slice-btn:hover:not(:disabled) {
+    box-shadow:
+      0 0 0 4px rgba(245, 165, 36, 0.16),
+      0 8px 24px -6px rgba(245, 165, 36, 0.55);
+  }
+  .slice-fill {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background: linear-gradient(90deg, #ffcf70, #ffe6ad 40%, #ffcf70) 0 0 / 240px 100%;
+    transition: opacity 0.2s ease;
+  }
+  .slice-btn.running .slice-fill {
+    opacity: 1;
+    animation: shimmer 1s linear infinite;
+  }
+  .send-btn {
+    height: 36px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid #2a2f39;
+    border-radius: 10px;
+    background: #171a20;
+    color: #d6dae1;
     font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 0.16s ease,
+      transform 0.12s ease;
   }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
+  .send-btn:hover:not(:disabled) {
+    background: #222731;
   }
+
+  /* ── Paski pod nagłówkiem ── */
   .calib-bar {
-    padding: 6px 14px;
+    padding: 8px 16px;
     font-size: 12.5px;
-    background: #1b2433;
+    background: #141c27;
     border-bottom: 1px solid var(--line);
+    animation: rise 0.3s var(--ease-out) both;
   }
   .calib-head {
     display: flex;
@@ -1319,7 +1499,7 @@
   .calib-head .link {
     background: none;
     border: none;
-    color: var(--accent, #6aa9ff);
+    color: var(--accent);
     cursor: pointer;
   }
   .calib-help {
@@ -1328,39 +1508,57 @@
     max-width: 1100px;
   }
   .banner {
-    padding: 6px 14px;
+    padding: 6px 16px;
     font-size: 12.5px;
-    color: var(--danger);
-    background: #2a1a1c;
-    border-bottom: 1px solid var(--line);
+    color: #fca5a5;
+    background: #221517;
+    border-bottom: 1px solid #4a2626;
     max-height: 96px;
     overflow-y: auto;
   }
+
+  /* ── Układ: panel lewy, widok, panel prawy ── */
   main {
     flex: 1;
     display: grid;
-    grid-template-columns: 400px minmax(0, 1fr);
+    grid-template-columns: 300px minmax(0, 1fr) 340px;
+    grid-template-areas: "left view right";
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
   aside {
     display: flex;
     flex-direction: column;
+    gap: 10px;
     min-height: 0;
+    padding: 12px;
     background: var(--panel);
+  }
+  aside.left {
+    grid-area: left;
     border-right: 1px solid var(--line);
+    overflow-y: auto;
+  }
+  aside.right {
+    grid-area: right;
+    border-left: 1px solid var(--line);
+    gap: 0;
+    padding: 0;
   }
   .card {
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--line);
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
   .card-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-height: 24px;
   }
   .head-btns {
     display: flex;
@@ -1368,52 +1566,55 @@
   }
   h3 {
     margin: 0;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
   }
   .mod {
     color: var(--accent);
-    font-weight: 400;
   }
   .dot {
     color: var(--accent);
     margin-left: 4px;
   }
   .count-muted {
-    font-weight: 400;
+    font-weight: 500;
     margin-left: 4px;
+    letter-spacing: 0;
   }
   .sub {
     font-size: 11.5px;
     color: var(--muted);
   }
   button.icon {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
     background: none;
-    border: 1px solid transparent;
-    border-radius: 5px;
+    border: none;
+    border-radius: 7px;
     color: var(--muted);
     cursor: pointer;
-    padding: 1px 6px;
-    font-size: 13px;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
   }
   button.icon:hover {
-    border-color: var(--line);
+    background: #22262f;
     color: var(--text);
   }
   .filament-row {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
   }
   .filament-row select {
     flex: 1;
     min-width: 0;
-  }
-  .filament-row + .filament-row {
-    margin-top: 4px;
   }
   .swatch input {
     position: absolute;
@@ -1433,11 +1634,15 @@
     color: var(--accent);
     cursor: pointer;
     font-size: inherit;
+    font-weight: 600;
     white-space: nowrap;
   }
+  .link:hover {
+    color: var(--accent-hi);
+  }
   .obj-fil {
-    width: 44px;
-    padding: 1px 2px;
+    width: 46px;
+    padding: 2px 4px;
     border-left: 5px solid;
     flex: none;
   }
@@ -1445,40 +1650,64 @@
     position: relative;
     flex: none;
     cursor: pointer;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-    width: 24px;
-    height: 24px;
-    border-radius: 5px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
     background: var(--model);
-    color: #1b1206;
+    box-shadow:
+      inset 0 -3px 6px rgba(0, 0, 0, 0.25),
+      0 0 0 2px var(--card),
+      0 0 0 3px #2c313b;
+    color: var(--accent-ink);
     font-size: 11px;
     font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
+    transition: transform 0.2s var(--ease-spring);
+  }
+  .swatch:hover {
+    transform: scale(1.08);
+  }
+  .objects {
+    min-height: 0;
   }
   .objects ul {
     list-style: none;
     margin: 0;
     padding: 0;
-    max-height: 150px;
+    max-height: 260px;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .objects li {
     display: flex;
     align-items: center;
-    border-radius: 5px;
+    gap: 4px;
+    padding-right: 4px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    animation: rise 0.3s var(--ease-out) both;
+    transition:
+      background-color 0.2s ease,
+      border-color 0.2s ease;
+  }
+  .objects li:hover {
+    background: #1c2028;
   }
   .objects li.sel {
-    background: var(--accent-bg);
+    background: var(--select-bg);
+    border-color: #2f5b7c;
   }
   .obj {
     flex: 1;
     display: flex;
-    justify-content: space-between;
+    align-items: center;
     gap: 8px;
     min-width: 0;
-    padding: 4px 6px;
+    padding: 7px 8px;
     background: none;
     border: none;
     color: var(--text);
@@ -1486,7 +1715,18 @@
     text-align: left;
     font-size: 12.5px;
   }
+  .obj-ico {
+    display: grid;
+    color: var(--muted);
+    transition: color 0.2s ease;
+  }
+  li.sel .obj-ico {
+    color: var(--select);
+  }
   .obj .name {
+    flex: 1;
+    min-width: 0;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1497,10 +1737,20 @@
   .obj .dims {
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: 10.5px;
     white-space: nowrap;
   }
+  .obj-del {
+    opacity: 0;
+  }
+  .objects li:hover .obj-del,
+  .objects li.sel .obj-del {
+    opacity: 1;
+  }
   .process {
+    margin: 12px 12px 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
     border-bottom: none;
     padding-bottom: 0;
   }
@@ -1509,23 +1759,31 @@
     color: var(--warn);
     border: 1px solid currentColor;
     border-radius: 999px;
-    padding: 0 6px;
+    padding: 0 7px;
   }
   .ptabs {
     display: flex;
-    border-bottom: 1px solid var(--line);
+    gap: 2px;
     margin: 4px -12px 0;
-    padding: 0 6px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--card-line);
   }
   .ptabs button {
     flex: 1;
-    padding: 7px 0;
+    padding: 8px 0;
     background: none;
     border: none;
     border-bottom: 2px solid transparent;
     color: var(--muted);
     cursor: pointer;
     font-size: 12.5px;
+    font-weight: 500;
+    transition:
+      color 0.2s ease,
+      border-color 0.25s ease;
+  }
+  .ptabs button:hover {
+    color: var(--text);
   }
   .ptabs button.active {
     color: var(--text);
@@ -1536,14 +1794,19 @@
     min-height: 0;
     display: grid;
     grid-template-rows: auto 1fr;
+    margin: 0 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-top: none;
+    border-radius: 0 0 var(--radius) var(--radius);
+    overflow: hidden;
   }
   .process-settings :global(.groups) {
     min-height: 0;
   }
   .save {
-    padding: 8px 12px;
-    border-top: 1px solid var(--line);
-    min-height: 46px;
+    padding: 10px 12px;
+    min-height: 54px;
     display: flex;
     align-items: center;
   }
@@ -1558,47 +1821,59 @@
     flex: 1;
     min-width: 0;
   }
+
+  /* ── Widok 3D ── */
   .viewport {
+    grid-area: view;
     position: relative;
     min-width: 0;
     overflow: hidden;
+    background: radial-gradient(ellipse 70% 60% at 50% 58%, #1b1f27 0%, #0f1115 78%);
   }
   .toolbar {
     position: absolute;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 4px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+    gap: 3px;
+    padding: 5px;
+    background: rgba(22, 25, 32, 0.86);
+    border: 1px solid #262b34;
+    border-radius: 12px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
   }
   .toolbar button {
-    width: 34px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
     border: none;
-    border-radius: 6px;
+    border-radius: 9px;
     background: none;
-    color: var(--text);
+    color: #a3abb8;
     cursor: pointer;
-    font-size: 16px;
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      transform 0.12s ease;
   }
   .toolbar button:hover:not(:disabled) {
-    background: var(--hover);
+    background: #232833;
+    color: var(--text);
   }
   .toolbar button.active {
     background: var(--accent-bg);
     color: var(--accent);
   }
   .sep {
-    width: 1px;
-    height: 22px;
-    background: var(--line);
-    margin: 0 4px;
+    width: 22px;
+    height: 1px;
+    background: #2a2f38;
+    margin: 3px 0;
   }
   .empty {
     position: absolute;
@@ -1607,98 +1882,135 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 12px;
     color: var(--muted);
     pointer-events: none;
+    animation: rise 0.4s var(--ease-out) both;
   }
   .empty button {
     pointer-events: auto;
   }
   .warn-strip {
     position: absolute;
-    top: 56px;
+    top: 14px;
     left: 50%;
     transform: translateX(-50%);
-    padding: 6px 12px;
-    border-radius: 6px;
-    background: #3a1f1f;
-    border: 1px solid var(--danger);
-    color: #ffb4b4;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: #2a1719;
+    border: 1px solid #5a2a2e;
+    color: #fca5a5;
     font-size: 12.5px;
-    max-width: 80%;
+    max-width: 70%;
+    animation: rise 0.3s var(--ease-out) both;
   }
   .drop {
     position: absolute;
-    inset: 12px;
+    inset: 14px;
     border: 2px dashed var(--accent);
-    border-radius: 12px;
+    border-radius: 16px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 18px;
+    font-weight: 600;
     color: var(--accent);
-    background: rgba(0, 0, 0, 0.35);
+    background: rgba(245, 165, 36, 0.06);
     pointer-events: none;
+    animation: fade 0.2s ease both;
   }
   .busy {
     position: absolute;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    padding: 10px 18px;
-    border-radius: 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 12px 20px;
+    border-radius: 12px;
+    background: rgba(22, 25, 32, 0.92);
+    border: 1px solid #262b34;
+    backdrop-filter: blur(10px);
+    animation: fade 0.2s ease both;
   }
   .notice {
     position: absolute;
     left: 50%;
-    bottom: 100px;
+    bottom: 96px;
     transform: translateX(-50%);
     display: flex;
     gap: 10px;
     align-items: flex-start;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(22, 25, 32, 0.94);
+    border: 1px solid #3a3420;
     font-size: 12.5px;
     color: var(--warn);
     max-width: 60%;
+    animation: rise 0.3s var(--ease-out) both;
   }
   .notice button {
+    display: grid;
     background: none;
     border: none;
     color: var(--muted);
     cursor: pointer;
   }
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 150px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: #1c2029;
+    border: 1px solid #2e3440;
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.7);
+    animation: toast 0.45s var(--ease-spring) both;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .toast-ok {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--ok);
+    background: rgba(74, 222, 128, 0.15);
+  }
+  .toast-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .toast-text span {
+    color: #a3abb8;
+    font-size: 12px;
+  }
   .slice-info {
     position: absolute;
-    right: 12px;
-    bottom: 12px;
+    right: 14px;
+    bottom: 14px;
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(22, 25, 32, 0.9);
+    border: 1px solid #262b34;
+    backdrop-filter: blur(10px);
     font-size: 12.5px;
+    animation: rise 0.35s var(--ease-out) both;
   }
   .slice-info button {
-    background: var(--chip);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    padding: 3px 8px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    border: 1px solid #6b4b14;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-weight: 600;
     cursor: pointer;
-  }
-  .lang {
-    width: auto;
-    max-width: 120px;
-  }
-  .help-btn {
-    width: 30px;
-    padding: 0;
-    font-weight: 700;
   }
 </style>
