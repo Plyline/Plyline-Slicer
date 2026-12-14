@@ -150,8 +150,10 @@
     <b>{sliced.layers[layerHi]?.z.toFixed(2)}</b>
     <span>{layerHi + 1}</span>
   </div>
-  <div class="vtrack glass">
-    <input class="v" type="range" min="0" max={n - 1} step="1" bind:value={layerHi}
+  <div class="vtrack glass" style:--hi={n > 1 ? layerHi / (n - 1) : 1} style:--lo={n > 1 ? layerLo / (n - 1) : 0}>
+    <span class="rail" aria-hidden="true"></span>
+    <span class="fill" aria-hidden="true"></span>
+    <input class="v hi" type="range" min="0" max={n - 1} step="1" bind:value={layerHi}
       oninput={() => { if (layerHi < layerLo) layerLo = layerHi; }} />
     <input class="v lo" type="range" min="0" max={n - 1} step="1" bind:value={layerLo}
       oninput={() => { if (layerLo > layerHi) layerHi = layerLo; }} />
@@ -436,6 +438,28 @@
     border-radius: 999px;
     animation-delay: 0.08s;
   }
+  /* Dwa suwaki na jednej szynie: własna szyna i wypełnienie między nimi,
+     przezroczyste tory pól (żaden nie zasłania uchwytu drugiego). */
+  .rail,
+  .fill {
+    position: absolute;
+    left: 50%;
+    width: 4px;
+    translate: -50% 0;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .rail {
+    top: 14px;
+    bottom: 14px;
+    background: #2a2f39;
+  }
+  .fill {
+    top: calc(14px + (1 - var(--hi)) * (100% - 28px));
+    bottom: calc(14px + var(--lo) * (100% - 28px));
+    background: linear-gradient(var(--accent), var(--select));
+    opacity: 0.85;
+  }
   input.v {
     position: absolute;
     inset: 6px 3px;
@@ -444,16 +468,41 @@
     margin: 0;
     writing-mode: vertical-lr;
     direction: rtl;
+    -webkit-appearance: none;
+    appearance: none;
     background: transparent;
     pointer-events: none;
-    accent-color: var(--accent);
     cursor: pointer;
   }
-  input.v::-webkit-slider-thumb {
-    pointer-events: auto;
+  input.v::-webkit-slider-runnable-track {
+    background: transparent;
+    border: none;
   }
-  input.v.lo {
-    accent-color: var(--select);
+  input.v::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #111318;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15), 0 2px 6px rgba(0, 0, 0, 0.5);
+    pointer-events: auto;
+    cursor: grab;
+    transition: transform 0.15s var(--ease-spring);
+  }
+  input.v::-webkit-slider-thumb:hover {
+    transform: scale(1.2);
+  }
+  input.v::-webkit-slider-thumb:active {
+    cursor: grabbing;
+  }
+  input.v.lo::-webkit-slider-thumb {
+    background: var(--select);
+  }
+  /* Górny uchwyt zawsze nad dolnym. */
+  input.v.hi {
+    z-index: 2;
   }
   .nozzle {
     position: absolute;

@@ -1017,7 +1017,7 @@
         </select>
         <nav class="ptabs">
           {#each PROCESS_TABS as pt (pt.id)}
-            <button class:active={processTab === pt.id} onclick={() => (processTab = pt.id)}>{pt.label}</button>
+            <button class:active={processTab === pt.id} title={pt.label} onclick={() => (processTab = pt.id)}>{pt.label}</button>
           {/each}
         </nav>
       </section>
@@ -1761,33 +1761,44 @@
     border-radius: 999px;
     padding: 0 7px;
   }
+  /* Zakładki procesu: siatka kafelków, zawija się w kilka wierszy zamiast ucinać. */
   .ptabs {
-    display: flex;
-    gap: 2px;
-    margin: 4px -12px 0;
-    padding: 0 8px;
-    border-bottom: 1px solid var(--card-line);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    gap: 4px;
+    margin: 4px 0 12px;
+    padding: 4px;
+    background: #12151a;
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
   }
   .ptabs button {
-    flex: 1;
-    padding: 8px 0;
+    min-width: 0;
+    padding: 6px 6px;
     background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
     color: var(--muted);
     cursor: pointer;
     font-size: 12.5px;
     font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition:
       color 0.2s ease,
-      border-color 0.25s ease;
+      background-color 0.2s ease,
+      border-color 0.2s ease;
   }
   .ptabs button:hover {
     color: var(--text);
+    background: #1c2028;
   }
   .ptabs button.active {
-    color: var(--text);
-    border-bottom-color: var(--accent);
+    color: var(--accent-hi);
+    background: var(--accent-bg);
+    border-color: #6b4b14;
+    font-weight: 600;
   }
   .process-settings {
     flex: 1;
