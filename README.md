@@ -20,7 +20,9 @@ gyroid infill and skirt, cut at mid-height.</sub>
 ## Features
 
 - **Slicing engine** – walls with selectable order, variable-width thin walls and gap fill,
-  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random), seven sparse
+  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
+  seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
+  "make overhangs printable" cones, one wall on top surfaces, fuzzy skin, seven sparse
   infill patterns including gyroid, cubic and lightning, gradual and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
@@ -88,7 +90,7 @@ colours as the app's preview.
 | Page | Contents |
 |---|---|
 | [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
-| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations, polyholes |
+| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive layers, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |

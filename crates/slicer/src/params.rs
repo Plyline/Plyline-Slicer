@@ -143,6 +143,8 @@ pub struct Params {
     pub interlock: Option<crate::interlock::InterlockParams>,
     /// Wytrzymałość wypełnienia: pionowe powłoki, stopniowanie, próg pola, łączenie warstw.
     pub infill_opts: InfillOpts,
+    /// Szew szalowy, nawisy, jedna ściana na górze, fuzzy skin.
+    pub walls_ext: WallFeatures,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
 }
@@ -162,6 +164,115 @@ pub struct InfillOpts {
     /// Łączenie rzadkiego wypełnienia kilku warstw: największa wysokość łączonej linii [mm]
     /// (`None` = wyłączone).
     pub combine_max_height: Option<f64>,
+}
+
+/// Dodatkowe funkcje ścian (nazwy ustawień jak w OrcaSlicerze).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WallFeatures {
+    /// Szew szalowy (`seam_slope_type`); None = wyłączony.
+    pub scarf: Option<ScarfParams>,
+    /// Podział ścian według stopnia nawisu (`enable_overhang_speed`).
+    pub overhang_speed: bool,
+    /// Dodatkowe obwody nad nawisami (`extra_perimeters_on_overhangs`).
+    pub extra_perimeters_on_overhangs: bool,
+    /// Odwracanie kierunku ścian z nawisem na parzystych warstwach – próg [ułamek szerokości linii].
+    pub overhang_reverse: Option<f64>,
+    /// Nawisy drukowalne (`make_overhang_printable`): (kąt od pionu [°], największe zachowane pole otworu [mm²]).
+    pub printable_overhangs: Option<(f64, f64)>,
+    /// Jedna ściana na górnych powierzchniach (`only_one_wall_top`): najmniejsza szerokość powierzchni [mm].
+    pub one_wall_top: Option<f64>,
+    /// Fuzzy skin.
+    pub fuzzy: Option<FuzzyParams>,
+}
+
+/// Rodzaj pętli z szwem szalowym.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScarfKind {
+    /// Tylko kontury zewnętrzne (Orca: „Contour”).
+    External,
+    /// Kontury i otwory (Orca: „Contour and hole”).
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScarfParams {
+    pub kind: ScarfKind,
+    /// Wysokość początku rampy nad poprzednią warstwą [mm].
+    pub start_height: f64,
+    /// Rampa przez całą pętlę.
+    pub entire_loop: bool,
+    /// Długość rampy [mm].
+    pub length: f64,
+    /// Liczba stopni przepływu na rampie.
+    pub steps: usize,
+    /// Także ściany wewnętrzne.
+    pub inner_walls: bool,
+}
+
+/// Które ściany dostają fuzzy skin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuzzyKind {
+    /// Zewnętrzna ściana konturów (bez otworów).
+    External,
+    /// Zewnętrzna ściana konturów i otworów.
+    All,
+    /// Wszystkie ściany.
+    AllWalls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FuzzyParams {
+    pub kind: FuzzyKind,
+    /// Największe przesunięcie punktu w bok [mm].
+    pub thickness: f64,
+    /// Średni odstęp punktów [mm].
+    pub point_distance: f64,
+}
+
+impl WallFeatures {
+    pub fn from_config(cfg: &ResolvedConfig) -> WallFeatures {
+        let scarf_kind = match text(cfg, "seam_slope_type").as_str() {
+            "external" => Some(ScarfKind::External),
+            "all" => Some(ScarfKind::All),
+            _ => None,
+        };
+        let fuzzy_kind = match text(cfg, "fuzzy_skin").as_str() {
+            "external" => Some(FuzzyKind::External),
+            "all" => Some(FuzzyKind::All),
+            "allwalls" => Some(FuzzyKind::AllWalls),
+            _ => None,
+        };
+        let inner_w = num(cfg, "inner_wall_line_width");
+        WallFeatures {
+            scarf: scarf_kind.map(|kind| ScarfParams {
+                kind,
+                start_height: num(cfg, "seam_slope_start_height").max(0.0),
+                entire_loop: flag(cfg, "seam_slope_entire_loop"),
+                length: num(cfg, "seam_slope_min_length").max(0.0),
+                steps: (num(cfg, "seam_slope_steps").round() as i64).max(1) as usize,
+                inner_walls: flag(cfg, "seam_slope_inner_walls"),
+            }),
+            overhang_speed: flag(cfg, "enable_overhang_speed"),
+            extra_perimeters_on_overhangs: flag(cfg, "extra_perimeters_on_overhangs"),
+            overhang_reverse: flag(cfg, "overhang_reverse")
+                .then(|| (num(cfg, "overhang_reverse_threshold") / 100.0).max(0.0)),
+            printable_overhangs: flag(cfg, "make_overhang_printable").then(|| {
+                (
+                    num(cfg, "make_overhang_printable_angle").clamp(0.0, 90.0),
+                    num(cfg, "make_overhang_printable_hole_size").max(0.0),
+                )
+            }),
+            one_wall_top: flag(cfg, "only_one_wall_top").then(|| {
+                let w = num(cfg, "min_width_top_surface");
+                if w > 0.0 { w } else { 3.0 * inner_w }
+            }),
+            fuzzy: fuzzy_kind.map(|kind| FuzzyParams {
+                kind,
+                thickness: num(cfg, "fuzzy_skin_thickness").max(0.0),
+                point_distance: num(cfg, "fuzzy_skin_point_distance").max(0.05),
+            }),
+        }
+    }
 }
 
 /// Filamenty (indeksy od 0) poszczególnych typów linii.
@@ -495,6 +606,7 @@ impl Params {
                     combine_max_height: flag(cfg, "infill_combination").then_some(max_h).filter(|h| *h > 0.0),
                 }
             },
+            walls_ext: WallFeatures::from_config(cfg),
             unsupported,
         }
     }

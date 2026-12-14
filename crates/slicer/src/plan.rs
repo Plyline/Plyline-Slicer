@@ -17,6 +17,9 @@ pub struct IslandPlan {
     pub free_lines: Vec<(Role, f64, Vec<Polyline>)>,
     /// Linie o zmiennej szerokości (cienkie ściany, szczeliny), drukowane po obwodach.
     pub var_lines: Vec<(Role, Vec<VarLine>)>,
+    /// Linie drukowane po obwodach w podanej kolejności (każda od bliższego końca),
+    /// np. dodatkowe obwody nad nawisem od krawędzi podparcia na zewnątrz.
+    pub chains: Vec<(Role, f64, Vec<Polyline>)>,
     /// Punkt odniesienia wyspy (do kolejności wysp).
     pub anchor: Point,
     /// Obszar przejazdów bez przecinania ściany zewnętrznej.
@@ -45,6 +48,10 @@ impl IslandPlan {
         for l in self.loops {
             let i = part(&mut parts, tool(l.0));
             parts[i].loops.push(l);
+        }
+        for l in self.chains {
+            let i = part(&mut parts, tool(l.0));
+            parts[i].chains.push(l);
         }
         for l in self.var_lines {
             let i = part(&mut parts, tool(l.0));
@@ -376,6 +383,16 @@ pub fn order_layer(
                 }
                 push_loop(&mut out, role, width, height, &poly, start);
                 *pos = poly.points[start];
+            }
+        }
+
+        for (role, width, lines) in island.chains {
+            for mut l in lines.into_iter().filter(|l| l.points.len() >= 2) {
+                if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
+                    l.reverse();
+                }
+                *pos = *l.points.last().unwrap();
+                out.push(ExtrusionPath::new(role, l.points, false, width, height));
             }
         }
 

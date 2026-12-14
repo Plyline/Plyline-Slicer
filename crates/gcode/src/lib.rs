@@ -115,6 +115,8 @@ struct S {
     retract_min_travel: f64,
     retract_layer_change: bool,
     speed: HashMap<Role, f64>,
+    /// Prędkości ścian według stopnia nawisu 1…5 (0 = bez zmiany; 5 = most), gdy włączone.
+    overhang_speed: Option<[f64; 5]>,
     first_speed: f64,
     travel_speed: f64,
     accel_default: f64,
@@ -233,6 +235,15 @@ impl S {
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
             speed,
+            overhang_speed: b("enable_overhang_speed").then(|| {
+                [
+                    f("overhang_1_4_speed"),
+                    f("overhang_2_4_speed"),
+                    f("overhang_3_4_speed"),
+                    f("overhang_4_4_speed"),
+                    f("bridge_speed"),
+                ]
+            }),
             first_speed: f("initial_layer_speed"),
             travel_speed: f("travel_speed"),
             accel_default: f("default_acceleration"),
@@ -831,6 +842,13 @@ impl Emitter<'_> {
                 }
             }
             self.no_retract = spiral;
+            // Po rampie szwu szalowego dysza może być niżej niż góra warstwy.
+            let moves = !self.st.known_xy
+                || (unscaled(p0.x) - self.st.x).abs() > 1e-4
+                || (unscaled(p0.y) - self.st.y).abs() > 1e-4;
+            if !spiral && moves && self.st.z.is_finite() && self.st.z < layer.z - 1e-6 {
+                self.move_z(layer.z);
+            }
             if !self.objects.is_empty() {
                 let obj = objects::object_of(self.objects, path.role, unscaled(p0.x), unscaled(p0.y));
                 self.set_object(obj);
@@ -857,10 +875,24 @@ impl Emitter<'_> {
             if bridge && li >= s.fan_off_layers {
                 self.set_fan(s.fan_overhang.max(layer_fan));
             }
+            // Początek rampy szwu szalowego – zejście w dół po przejeździe.
+            let start_z = layer.z + path.attrs.first().map_or(0.0, |a| a.dz);
+            if !spiral && self.st.z.is_finite() && (self.st.z - start_z).abs() > 1e-6 {
+                self.move_z(start_z);
+            }
             self.deretract();
 
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
+            if let Some(levels) = s.overhang_speed
+                && path.overhang > 0
+                && matches!(path.role, Role::OuterWall | Role::InnerWall)
+            {
+                let v = levels[(path.overhang as usize - 1).min(4)];
+                if v > 0.0 {
+                    speed = v;
+                }
+            }
             if li == 0 && s.first_speed > 0.0 {
                 speed = speed.min(s.first_speed);
             }
@@ -906,6 +938,18 @@ impl Emitter<'_> {
                     let z = spiral_from + (layer.z - spiral_from) * (done / total).min(1.0);
                     self.extrude_to_z(x, y, z, mm_per_mm, speed);
                 }
+            } else if !path.attrs.is_empty() && path.attrs.len() == path.points.len() {
+                // Punkty z własnym Z i przepływem (szew szalowy).
+                let n = path.points.len();
+                for (k, p) in pts.enumerate() {
+                    let a = path.attrs[(k + 1) % n];
+                    let (x, y, z) = (unscaled(p.x), unscaled(p.y), layer.z + a.dz);
+                    if !spiral && (z - self.st.z).abs() > 1e-6 {
+                        self.extrude_to_z(x, y, z, mm_per_mm * a.flow, speed);
+                    } else {
+                        self.extrude_to(x, y, mm_per_mm * a.flow, speed);
+                    }
+                }
             } else if let Some(tol) = s.arc_tol {
                 let pts: Vec<(f64, f64)> = pts.map(|p| (unscaled(p.x), unscaled(p.y))).collect();
                 self.extrude_arcs(&pts, tol, mm_per_mm, speed);
@@ -922,6 +966,8 @@ impl Emitter<'_> {
         self.no_retract = false;
         if spiral {
             self.st.z = layer.z;
+        } else if self.st.z.is_finite() && self.st.z < layer.z - 1e-6 {
+            self.move_z(layer.z);
         }
     }
 }

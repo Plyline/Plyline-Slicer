@@ -168,6 +168,17 @@ export const TOPICS: HelpTopic[] = [
     },
   },
   {
+    id: "scarf",
+    get title() { return t("Scarf joint seam"); },
+    get body() {
+      return md(
+        t("A normal wall loop starts and ends at one point – a small blob or gap (the seam) stays there. With the **scarf joint seam** ([[seam_slope_type]]) the beginning and the end of the loop are cut at a slant, like a scarf joint in carpentry, and overlap:"),
+        t("- the loop starts low – [[seam_slope_start_height]] above the previous layer – and the nozzle rises to the top of the layer over [[seam_slope_min_length]] (or the whole loop – [[seam_slope_entire_loop]]); the flow grows with the height of the gap, in [[seam_slope_steps]] steps;\n- the rest of the loop is printed normally;\n- at the end the nozzle passes over the ramp once more at full height with decreasing flow – it adds exactly the material that the ramp was missing."),
+        t("In the G-code the ramp is a series of `G1 X… Y… Z… E…` moves. The first layer and spiral vase layers have no ramp. Works best with [[seam_position]] = aligned or rear."),
+      );
+    },
+  },
+  {
     id: "metadata",
     get title() { return t("Thumbnails and G-code metadata"); },
     get body() {
@@ -358,6 +369,18 @@ export const SETTING_HELP: Record<string, string> = {
   get hole_to_polyhole_threshold() { return t("How far the hole's points may be from a perfect circle to be detected as round: in mm (e.g. `0.01`) or as a percentage of the radius (e.g. `5%`). Increase it for meshes with uneven triangles."); },
   get hole_to_polyhole_twisted() { return t("Rotates the polyhole by half a side on every other layer, so the corners of neighboring layers don't line up – the hole is rounder and a pin slides in more evenly."); },
   get elephant_foot_compensation() { return t("Shrinks the outline of the first layer by this amount to compensate for “elephant foot” (the bottom layer spreading under the nozzle's pressure)."); },
+  get seam_slope_type() { return t("Scarf joint seam: instead of starting at full height, each wall loop starts on a ramp – the nozzle begins low ([[seam_slope_start_height]] above the previous layer) with reduced flow and climbs to the top of the layer over [[seam_slope_min_length]]. At the end the loop passes over the ramp again with decreasing flow, filling it up, so the start and the end overlap and the seam almost disappears. **external** – outer walls of the outer contours only, **all** – also around holes. Not used on the first layer. See [[#scarf]]."); },
+  get seam_slope_start_height() { return t("Height of the start of the scarf ramp above the previous layer. 0 = the ramp starts right at the previous layer (the smoothest seam); half of the layer height shortens the low, thin part."); },
+  get seam_slope_entire_loop() { return t("The scarf ramp runs around the whole loop instead of [[seam_slope_min_length]] – the layer gets gradually higher along the entire wall."); },
+  get seam_slope_min_length() { return t("Length of the scarf ramp (and of the overlap at the end of the loop). Longer = a less visible seam; shorter loops use their whole length."); },
+  get seam_slope_steps() { return t("Number of flow steps on the scarf ramp. The height rises smoothly; the flow changes in this many steps."); },
+  get seam_slope_inner_walls() { return t("Use the scarf joint seam on the inner walls too."); },
+  get fuzzy_skin() { return t("Fuzzy skin: the outer wall gets dense points shifted randomly sideways – a rough, matte, “textured” surface that hides layer lines. **external** – outer walls of the outer contours, **all** – also around holes, **allwalls** – all walls. Not used on the first layer. The randomness is repeatable – the same model gives the same G-code."); },
+  get fuzzy_skin_thickness() { return t("How far each fuzzy skin point may move sideways (in both directions). Larger = a rougher surface."); },
+  get fuzzy_skin_point_distance() { return t("Average distance between fuzzy skin points. Smaller = a finer texture and a bigger G-code file."); },
+  get make_overhang_printable() { return t("Changes the model so that overhangs become printable without supports: under every overhang flatter than [[make_overhang_printable_angle]] material is added in the shape of a cone that narrows downwards. The model is no longer exactly the same shape – use it for parts where the look underneath doesn't matter."); },
+  get make_overhang_printable_angle() { return t("Largest overhang angle left after [[make_overhang_printable]], measured from vertical. 90° doesn't change the model, 0° turns every overhang into a vertical wall; 45–55° prints well without supports."); },
+  get make_overhang_printable_hole_size() { return t("For [[make_overhang_printable]]: holes smaller than this area stay open; larger holes in the layer above get filled by the cone. 0 = fill all holes."); },
 
   get adaptive_layer_height() { return t("The thickness of each layer is matched to the model's shape: on vertical walls the layers are thicker (faster), and on gentle slopes, domes and roundings thinner (smooth, without visible steps). The range is set by the printer's [[min_layer_height]] and [[max_layer_height]], and how much the layers get thinner – by [[adaptive_layer_quality]]. Works for the whole plate; [[layer_height]] from the object's height ranges takes precedence. The effect is visible in the preview colored by layer height."); },
   get adaptive_layer_quality() { return t("For [[adaptive_layer_height]]: 0% – fastest (layers up to [[max_layer_height]], moderately thinner on slopes), 100% – smoothest (layers no thicker than [[layer_height]], thinnest on slopes). 50% is a reasonable compromise."); },
@@ -371,6 +394,11 @@ export const SETTING_HELP: Record<string, string> = {
   get gap_fill() { return t("Narrow gaps between walls where neither another perimeter nor infill fits (e.g. in sharp corners and in walls of an “in-between” thickness) are filled with a **variable-width** line running along the middle of the gap. Speed: [[gap_fill_speed]]. See [[#thin]]."); },
   get spiral_mode() { return t("Vase mode: after the bottom layers ([[bottom_shell_layers]]) only a single outer wall is printed, and the nozzle rises smoothly during each revolution – one continuous spiral without a seam, retractions or jumps between layers. No infill and no top surface. The model should have a single outline at every height (vase, flower pot, lampshade)."); },
   get brick_layers() { return t("On every other layer one perimeter fewer, but wider (e.g. 3 × 0.45 ↔ 2 × 0.65 mm), so the seams between perimeters alternate like bricks in a wall. The walls are stronger and harder to delaminate. See [[#brick]]."); },
+  get only_one_wall_top() { return t("On top surfaces (not covered by the next layer) only the outer wall is printed, and the space of the inner walls goes to the top infill – a more even top without wall lines showing. Surfaces narrower than [[min_width_top_surface]] keep all walls."); },
+  get min_width_top_surface() { return t("For [[only_one_wall_top]]: an exposed top surface narrower than this is not treated as a top surface (e.g. the narrow steps of a slope) and keeps all walls. Default: 3 × the inner wall line width."); },
+  get extra_perimeters_on_overhangs() { return t("Where the infill area hangs over nothing, it is printed with extra wall lines instead of bridge lines: parallel to the edge of the supported part, from that edge outwards, each one resting on the previous one (simplified version, up to 20 mm from the support). Helps with steep overhangs that a bridge can't anchor on both sides."); },
+  get overhang_reverse() { return t("Walls that stick out beyond the layer below by more than [[overhang_reverse_threshold]] are printed in the opposite direction on every even layer. The alternating direction stops the overhang from curling up in one direction and noticeably improves steep overhangs."); },
+  get overhang_reverse_threshold() { return t("For [[overhang_reverse]]: how far (in % of the wall line width) a wall must stick out beyond the layer below to be reversed. 0 = reverse all walls on every even layer."); },
 
   // Wypełnienie
   get sparse_infill_density() { return t("Density of the interior infill. 10–20% for decorative models, 30–50% for functional parts."); },
@@ -413,6 +441,11 @@ export const SETTING_HELP: Record<string, string> = {
   get bridge_angle() { return t("Direction of bridge lines in degrees. 0 = automatic: the direction in which the most lines are anchored on both ends, and among those the shortest lines – across the gap."); },
   get bridge_density() { return t("Density of bridge lines over air. Below 100% the lines are spaced apart and cool better, but the surface is less closed."); },
   get internal_bridge_density() { return t("Density of internal bridges – the first solid layer over sparse infill. Lower density uses less material; the next solid layers close the surface."); },
+  get enable_overhang_speed() { return t("Walls are divided by how much of the line hangs beyond the layer below, and each part gets its own speed: [[overhang_1_4_speed]] … [[overhang_4_4_speed]], and a wall completely in the air – [[bridge_speed]]. The preview colored by speed shows the slower sections."); },
+  get overhang_1_4_speed() { return t("Wall speed where 10–25% of the line width hangs beyond the layer below. 0 = no change (normal wall speed). Requires [[enable_overhang_speed]]."); },
+  get overhang_2_4_speed() { return t("Wall speed where 25–50% of the line width hangs beyond the layer below. 0 = no change. Requires [[enable_overhang_speed]]."); },
+  get overhang_3_4_speed() { return t("Wall speed where 50–75% of the line width hangs beyond the layer below. 0 = no change. Requires [[enable_overhang_speed]]."); },
+  get overhang_4_4_speed() { return t("Wall speed where 75–100% of the line width hangs beyond the layer below (a wall completely in the air uses [[bridge_speed]]). 0 = no change. Requires [[enable_overhang_speed]]."); },
 
   // Przyspieszenia
   get default_acceleration() { return t("Acceleration set with the `M204` command during the print. 0 = don't set (firmware value)."); },

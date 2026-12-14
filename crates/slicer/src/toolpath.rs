@@ -64,6 +64,27 @@ pub struct ExtrusionPath {
     pub flow: f64,
     /// Filament (ekstruder, od 0), którym drukowana jest ścieżka.
     pub extruder: usize,
+    /// Stopień nawisu ściany względem warstwy poniżej (0 = podparta, 1–4 = ćwiartki
+    /// niepodpartej szerokości linii, 5 = cała w powietrzu); prędkość wybiera generator G-code.
+    pub overhang: u8,
+    /// Atrybuty punktów (puste = brak; inaczej tyle co `points`): przesunięcie Z i mnożnik
+    /// przepływu odcinka kończącego się w punkcie (szew szalowy).
+    pub attrs: Vec<PointAttr>,
+}
+
+/// Atrybut punktu ścieżki.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointAttr {
+    /// Przesunięcie Z względem góry warstwy [mm] (≤ 0).
+    pub dz: f64,
+    /// Mnożnik przepływu odcinka kończącego się w tym punkcie.
+    pub flow: f64,
+}
+
+impl Default for PointAttr {
+    fn default() -> Self {
+        PointAttr { dz: 0.0, flow: 1.0 }
+    }
 }
 
 impl ExtrusionPath {
@@ -78,6 +99,8 @@ impl ExtrusionPath {
             retract: true,
             flow: 1.0,
             extruder: 0,
+            overhang: 0,
+            attrs: Vec::new(),
         }
     }
 
