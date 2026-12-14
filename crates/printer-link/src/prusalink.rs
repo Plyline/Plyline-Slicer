@@ -16,7 +16,7 @@ fn encode(name: &str) -> String {
 }
 
 /// Treść żądania z dodatkowymi nagłówkami.
-type Body<'a> = (Vec<u8>, Vec<(&'a str, &'a str)>);
+type Body<'a> = (Vec<u8>, Vec<(&'a str, &'a str)>, Option<crate::Progress>);
 
 /// Wysyła żądanie; przy Digest dołącza nagłówek `Authorization` i ponawia raz po 401
 /// (nowy `nonce`). `body` jest klonowane tylko przy ponowieniu.
@@ -34,11 +34,12 @@ async fn send(
         if let Some(a) = auth {
             r = r.header("Authorization", a);
         }
-        if let Some((data, headers)) = body {
+        if let Some((data, headers, progress)) = body {
             for (k, v) in headers {
                 r = r.header(*k, *v);
             }
-            r = r.body(data.clone());
+            r = r.header("Content-Length", data.len().to_string());
+            r = r.body(crate::progress_body(data.clone(), progress.clone()));
         }
         r
     };
@@ -158,7 +159,13 @@ async fn storage(p: &Printer) -> String {
         .unwrap_or(fallback)
 }
 
-pub async fn upload(p: &Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
+pub async fn upload(
+    p: &Printer,
+    filename: &str,
+    data: Vec<u8>,
+    start: bool,
+    progress: Option<crate::Progress>,
+) -> Result<()> {
     // Najpierw lekkie żądanie: pobiera nonce Digest i nośnik, zanim wyślemy duży plik.
     let storage = storage(p).await;
     let path = format!("/api/v1/files/{storage}/{}", encode(filename));
@@ -167,7 +174,7 @@ pub async fn upload(p: &Printer, filename: &str, data: Vec<u8>, start: bool) -> 
         ("Print-After-Upload", if start { "?1" } else { "?0" }),
         ("Overwrite", "?1"),
     ];
-    let resp = send(p, &p.upload_http, Method::PUT, &path, Some((data, headers))).await?;
+    let resp = send(p, &p.upload_http, Method::PUT, &path, Some((data, headers, progress))).await?;
     check(resp).await.map(|_| ())
 }
 

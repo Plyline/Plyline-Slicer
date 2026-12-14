@@ -299,6 +299,35 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Postęp wysyłania pliku: (wysłane bajty, wszystkie bajty).
+pub type Progress = std::sync::Arc<dyn Fn(u64, u64) + Send + Sync>;
+
+/// Treść żądania wysyłana porcjami z raportem postępu.
+pub(crate) fn progress_body(data: Vec<u8>, progress: Option<Progress>) -> reqwest::Body {
+    let Some(progress) = progress else {
+        return reqwest::Body::from(data);
+    };
+    let total = data.len() as u64;
+    let chunks: Vec<Vec<u8>> = data.chunks(64 * 1024).map(<[u8]>::to_vec).collect();
+    let mut sent = 0u64;
+    progress(0, total);
+    let stream = futures_util::stream::iter(chunks.into_iter().map(move |c| {
+        sent += c.len() as u64;
+        progress(sent, total);
+        Ok::<_, std::io::Error>(c)
+    }));
+    reqwest::Body::wrap_stream(stream)
+}
+
+/// Część multipart z plikiem (z postępem).
+pub(crate) fn file_part(data: Vec<u8>, name: &str, mime: &str, progress: Option<Progress>) -> reqwest::multipart::Part {
+    let len = data.len() as u64;
+    reqwest::multipart::Part::stream_with_length(progress_body(data, progress), len)
+        .file_name(name.to_string())
+        .mime_str(mime)
+        .expect("poprawny typ MIME")
+}
+
 /// Adres bazowy z wpisu użytkownika: dopisuje `http://`, usuwa końcowy `/`.
 pub fn base_url(host: &str) -> String {
     let h = host.trim().trim_end_matches('/');
@@ -413,12 +442,24 @@ impl Printer {
 
     /// Wysyła plik G-code; z `start` od razu rozpoczyna druk.
     pub async fn upload(&self, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
+        self.upload_with_progress(filename, data, start, None).await
+    }
+
+    /// Jak [`Printer::upload`], z raportem postępu wysyłania (Marlin USB drukuje strumieniowo –
+    /// tam postęp to postęp wydruku, nie wysyłania).
+    pub async fn upload_with_progress(
+        &self,
+        filename: &str,
+        data: Vec<u8>,
+        start: bool,
+        progress: Option<Progress>,
+    ) -> Result<()> {
         match self.conn.kind {
-            Kind::Moonraker => moonraker::upload(self, filename, data, start).await,
-            Kind::Octoprint => octoprint::upload(self, filename, data, start).await,
-            Kind::Prusalink => prusalink::upload(self, filename, data, start).await,
-            Kind::Bambu => bambu::upload(self, filename, data, start).await,
-            Kind::Creality => creality::upload(self, filename, data, start).await,
+            Kind::Moonraker => moonraker::upload(self, filename, data, start, progress).await,
+            Kind::Octoprint => octoprint::upload(self, filename, data, start, progress).await,
+            Kind::Prusalink => prusalink::upload(self, filename, data, start, progress).await,
+            Kind::Bambu => bambu::upload(self, filename, data, start, progress).await,
+            Kind::Creality => creality::upload(self, filename, data, start, progress).await,
             Kind::Marlin => marlin::upload(self, filename, data, start).await,
         }
     }

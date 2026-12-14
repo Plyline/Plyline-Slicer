@@ -302,11 +302,17 @@ pub async fn gcode(p: &crate::Printer, script: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
+pub async fn upload(
+    p: &crate::Printer,
+    filename: &str,
+    data: Vec<u8>,
+    start: bool,
+    progress: Option<crate::Progress>,
+) -> Result<()> {
     let name = filename.rsplit(['/', '\\']).next().unwrap_or(filename).to_string();
     let (h, _) = host_only(&p.conn.host);
     let url = format!("http://{h}:{}/upload/{}", p.file_port.unwrap_or(HTTP_PORT), crate::encode(&name, false));
-    let part = reqwest::multipart::Part::bytes(data).file_name(name.clone()).mime_str("text/x-gcode").expect("mime");
+    let part = crate::file_part(data, &name, "text/x-gcode", progress);
     let form = reqwest::multipart::Form::new().part("file", part);
     let resp = p.upload_http.post(&url).multipart(form).send().await.map_err(|e| crate::map_send_err(&url, e))?;
     crate::check(resp).await?;

@@ -623,3 +623,45 @@ fn two_filaments_with_prime_tower() {
     let r2 = slicer::slice_objects(&objs, &off).unwrap();
     assert!(r2.layers.iter().all(|l| l.paths.iter().all(|p| p.role != slicer::Role::WipeTower)));
 }
+
+#[test]
+fn lightning_supports_top_and_is_anchored() {
+    let cfg = config("creality.k1.0.4", &[("sparse_infill_pattern", serde_json::json!("lightning"))]);
+    let mesh = cube(20.0, (100.0, 100.0));
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let top_shells = cfg.f64("top_shell_layers").unwrap() as usize;
+    let under_top = &r.layers[r.layers.len() - top_shells - 1];
+    let lines: Vec<Vec<(f64, f64)>> = under_top
+        .paths
+        .iter()
+        .filter(|p| p.role == slicer::Role::SparseInfill)
+        .map(|p| p.points.iter().map(|q| (core_geom::unscaled(q.x), core_geom::unscaled(q.y))).collect())
+        .collect();
+    assert!(!lines.is_empty());
+    let seg_d = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
+    };
+    let dist =
+        |p: (f64, f64)| lines.iter().flat_map(|l| l.windows(2)).map(|w| seg_d(p, w[0], w[1])).fold(f64::MAX, f64::min);
+    // Odstęp linii przy 15–20%: ~2–3 mm; żaden punkt pod górą nie jest dalej niż odstęp.
+    let mut worst: f64 = 0.0;
+    for i in 0..15 {
+        for j in 0..15 {
+            let p = (102.5 + i as f64, 102.5 + j as f64);
+            worst = worst.max(dist(p));
+        }
+    }
+    assert!(worst < 3.5, "najdalszy punkt powierzchni od linii lightning: {worst:.2} mm");
+    // Każda linia kończy się przy ścianie albo na innej linii (nic nie wisi w powietrzu).
+    let wall = |p: (f64, f64)| (p.0 - 100.0).min(120.0 - p.0).min(p.1 - 100.0).min(120.0 - p.1);
+    for (k, l) in lines.iter().enumerate() {
+        let touches = |p: (f64, f64)| {
+            wall(p) < 1.6
+                || lines.iter().enumerate().any(|(m, o)| m != k && o.windows(2).any(|w| seg_d(p, w[0], w[1]) < 0.1))
+        };
+        assert!(touches(l[0]) || touches(*l.last().unwrap()), "linia {k} bez oparcia: {l:?}");
+    }
+}

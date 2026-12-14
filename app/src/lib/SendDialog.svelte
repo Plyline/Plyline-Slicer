@@ -3,6 +3,7 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import { api, PRINTER_KINDS } from "./api";
+  import { listen } from "@tauri-apps/api/event";
   import type { PrinterView } from "./api";
 
   interface Props {
@@ -59,16 +60,31 @@
     }
   }
 
+  /** Postęp wysyłania: bajty wysłane / wszystkie, prędkość [B/s]. */
+  let progress = $state<{ sent: number; total: number; rate: number } | null>(null);
+
+  const fmtSize = (b: number) =>
+    b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} kB` : `${b} B`;
+
   async function send() {
     if (!printer) return;
     sending = true;
     error = "";
+    progress = null;
+    const id = printer.id;
+    const t0 = performance.now();
+    const unlisten = await listen<{ id: string; sent: number; total: number }>("upload-progress", (e) => {
+      if (e.payload.id !== id) return;
+      const dt = (performance.now() - t0) / 1000;
+      progress = { sent: e.payload.sent, total: e.payload.total, rate: dt > 0.2 ? e.payload.sent / dt : 0 };
+    });
     try {
-      await api.sendToPrinter(printer.id, name, start, estimatedS, filamentMm);
+      await api.sendToPrinter(id, name, start, estimatedS, filamentMm);
       onsent(printer, start);
     } catch (e) {
       error = String(e);
     } finally {
+      unlisten();
       sending = false;
     }
   }
@@ -128,6 +144,21 @@
           „{presetNames[printer.preset] ?? printer.preset}”. Sprawdź, czy to na pewno właściwa drukarka.
         </div>
       {/if}
+      {/if}
+      {#if sending && mode === "now"}
+        {@const pct = progress && progress.total ? (progress.sent / progress.total) * 100 : 0}
+        <div class="progress">
+          <div class="bar"><i style:width={`${pct}%`} class:wait={!progress}></i></div>
+          <div class="ptext">
+            {#if !progress}
+              Łączenie z drukarką…
+            {:else if progress.sent >= progress.total}
+              Wysłano {fmtSize(progress.total)} – drukarka zapisuje plik{start ? " i rozpoczyna druk" : ""}…
+            {:else}
+              {pct.toFixed(0)}% · {fmtSize(progress.sent)} z {fmtSize(progress.total)}{#if progress.rate > 0} · {fmtSize(progress.rate)}/s · zostało ok. {Math.max(1, Math.round((progress.total - progress.sent) / progress.rate))} s{/if}
+            {/if}
+          </div>
+        </div>
       {/if}
       {#if error}<div class="err">{error}</div>{/if}
     {/if}
@@ -210,6 +241,40 @@
   .modes button.active {
     border-color: var(--accent, #6aa9ff);
     background: rgba(106, 169, 255, 0.1);
+  }
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .bar {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent, #6aa9ff);
+    transition: width 0.15s linear;
+  }
+  .bar i.wait {
+    width: 30% !important;
+    animation: slide 1.1s ease-in-out infinite alternate;
+  }
+  @keyframes slide {
+    from {
+      margin-left: 0;
+    }
+    to {
+      margin-left: 70%;
+    }
+  }
+  .ptext {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .hint {
     margin: 0;

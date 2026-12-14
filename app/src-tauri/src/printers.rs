@@ -187,6 +187,7 @@ pub(crate) fn gcode_name(filename: &str) -> String {
 /// Wysyła ostatnio wygenerowany G-code.
 #[tauri::command]
 pub async fn send_to_printer(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     filename: String,
@@ -200,7 +201,19 @@ pub async fn send_to_printer(
     };
     let name = gcode_name(&filename);
     let p = link(&state, &id)?;
-    p.upload(&name, data, start).await.map_err(|e| e.to_string())?;
+    // Postęp do okna wysyłki (najwyżej co 1% albo co 200 ms, żeby nie zalać interfejsu zdarzeniami).
+    let last = Arc::new(Mutex::new((0u64, std::time::Instant::now())));
+    let pid = id.clone();
+    let progress: printer_link::Progress = Arc::new(move |sent, total| {
+        use tauri::Emitter;
+        let mut l = last.lock().unwrap();
+        let step = (total / 100).max(1);
+        if sent == total || sent >= l.0 + step || l.1.elapsed().as_millis() >= 200 {
+            *l = (sent, std::time::Instant::now());
+            let _ = app.emit("upload-progress", serde_json::json!({"id": pid, "sent": sent, "total": total}));
+        }
+    });
+    p.upload_with_progress(&name, data, start, Some(progress)).await.map_err(|e| e.to_string())?;
     crate::farm::sent_manually(&state, &id, crate::farm::Pending { name, estimated_s, filament_mm }, start);
     Ok(())
 }

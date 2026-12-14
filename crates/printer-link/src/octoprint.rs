@@ -74,11 +74,14 @@ pub async fn status(p: &Printer) -> Result<Status> {
     })
 }
 
-pub async fn upload(p: &Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
-    let part = reqwest::multipart::Part::bytes(data)
-        .file_name(filename.to_string())
-        .mime_str("application/octet-stream")
-        .map_err(|e| Error::Protocol(e.to_string()))?;
+pub async fn upload(
+    p: &Printer,
+    filename: &str,
+    data: Vec<u8>,
+    start: bool,
+    progress: Option<crate::Progress>,
+) -> Result<()> {
+    let part = crate::file_part(data, filename, "application/octet-stream", progress);
     let mut form = reqwest::multipart::Form::new().part("file", part);
     if start {
         form = form.text("select", "true").text("print", "true");

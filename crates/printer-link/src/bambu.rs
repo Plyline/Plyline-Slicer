@@ -640,7 +640,13 @@ pub(crate) fn tools_used(gcode: &[u8]) -> usize {
     max + 1
 }
 
-pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
+pub async fn upload(
+    p: &crate::Printer,
+    filename: &str,
+    data: Vec<u8>,
+    start: bool,
+    progress: Option<crate::Progress>,
+) -> Result<()> {
     // Sama nazwa pliku – drukarka zapisuje w katalogu głównym karty.
     let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = base.strip_suffix(".gcode").unwrap_or(base);
@@ -650,7 +656,7 @@ pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bo
     let pkg = gcode_3mf(&data);
     let code = p.conn.secret.clone().unwrap_or_default();
     let (host, _) = split_host(&p.conn.host, MQTT_PORT);
-    ftps_store(&host, p.file_port.unwrap_or(FTP_PORT), &code, &name, &pkg).await?;
+    ftps_store(&host, p.file_port.unwrap_or(FTP_PORT), &code, &name, &pkg, progress).await?;
     if start {
         let s = session(p)?;
         s.report(Duration::from_secs(10)).await?;
@@ -731,7 +737,14 @@ fn pasv_port(text: &str) -> Option<u16> {
 }
 
 /// Zapis pliku przez FTPS z niejawnym TLS.
-pub(crate) async fn ftps_store(host: &str, port: u16, code: &str, name: &str, data: &[u8]) -> Result<()> {
+pub(crate) async fn ftps_store(
+    host: &str,
+    port: u16,
+    code: &str,
+    name: &str,
+    data: &[u8],
+    progress: Option<crate::Progress>,
+) -> Result<()> {
     let addr = format!("{host}:{port}");
     let io = |e: std::io::Error| Error::Connect(format!("FTPS {addr}"), e.to_string());
     let bad = |what: &str, (c, t): (u16, String)| Error::Protocol(format!("FTPS {what}: {c} {t}"));
@@ -769,7 +782,15 @@ pub(crate) async fn ftps_store(host: &str, port: u16, code: &str, name: &str, da
     let sname = pki_types::ServerName::try_from(host.to_string()).map_err(|e| Error::Protocol(e.to_string()))?;
     let mut data_tls = tls().connect(sname, tcp).await.map_err(io)?;
     tokio::time::timeout(Duration::from_secs(600), async {
-        data_tls.write_all(data).await?;
+        let total = data.len() as u64;
+        let mut sent = 0u64;
+        for chunk in data.chunks(64 * 1024) {
+            data_tls.write_all(chunk).await?;
+            sent += chunk.len() as u64;
+            if let Some(p) = &progress {
+                p(sent, total);
+            }
+        }
         data_tls.shutdown().await
     })
     .await

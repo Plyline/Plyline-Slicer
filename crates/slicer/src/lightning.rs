@@ -128,12 +128,27 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                 }
             }
         }
-        // Dzieci martwych rodziców podłączamy do ściany.
+        // Dzieci martwych rodziców tracą rodzica (podłączane do ściany niżej).
         for i in 0..nodes.len() {
             if let Some(p) = nodes[i].parent
                 && !nodes[p].alive
             {
                 nodes[i].parent = None;
+            }
+        }
+        // Każdy korzeń musi leżeć przy ścianie – inaczej gałąź wisiałaby w powietrzu.
+        // Korzeń w środku obszaru dostaje nowego rodzica: najbliższy punkt brzegu.
+        let anchor = (step * 1.5).max(1.0);
+        for i in 0..nodes.len() {
+            if !nodes[i].alive || nodes[i].parent.is_some() {
+                continue;
+            }
+            if let Some((q, d)) = nearest_boundary(&sparse, nodes[i].pos)
+                && d > anchor
+            {
+                nodes.push(Node { pos: q, parent: None, alive: true });
+                let k = nodes.len() - 1;
+                nodes[i].parent = Some(k);
             }
         }
 
@@ -172,8 +187,9 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                     }
                 }
             }
-            // Pomijamy punkty, które drzewo już podpiera (w promieniu podparcia od gałęzi).
-            let radius = g as f64 * 1.5;
+            // Pomijamy punkty, które drzewo już podpiera: w promieniu połowy odstępu od gałęzi
+            // (jak w Curze/Orce – żaden punkt powierzchni nie jest dalej od linii niż pół odstępu).
+            let radius = g as f64 * 0.5;
             let near = |p: Point, nodes: &[Node]| {
                 nodes.iter().any(|n| {
                     n.alive
