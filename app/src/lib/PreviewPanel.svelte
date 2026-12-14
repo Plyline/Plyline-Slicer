@@ -15,6 +15,8 @@
     colorMode: ColorMode;
     roles: Record<Role, boolean>;
     showTravel: boolean;
+    showSeams: boolean;
+    showRetracts: boolean;
     layerLo: number;
     layerHi: number;
     move: number;
@@ -30,6 +32,8 @@
     colorMode = $bindable(),
     roles = $bindable(),
     showTravel = $bindable(),
+    showSeams = $bindable(),
+    showRetracts = $bindable(),
     layerLo = $bindable(),
     layerHi = $bindable(),
     move = $bindable(),
@@ -169,6 +173,12 @@
     <label class="check"><input type="checkbox" bind:checked={showTravel} /> {t("travel moves")}</label>
   {/if}
 
+  <div class="marks">
+    <span>{t("Show")}</span>
+    <label class="mark"><input type="checkbox" bind:checked={showSeams} /><i class="dot seam"></i>{t("seams")}</label>
+    <label class="mark"><input type="checkbox" bind:checked={showRetracts} /><i class="dot retract"></i>{t("retractions")}</label>
+  </div>
+
   <div class="summary">
     <div class="wide"><span>{t("Print time")}</span><b class="big">{formatTime(sliced.stats.time_s)}</b></div>
     <div class="wide"><span>{t("Filament")}</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
@@ -239,6 +249,36 @@
     overflow-x: hidden;
     padding: 10px 12px 12px;
     font-size: 12px;
+  }
+  .marks {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0 2px;
+    padding: 6px 4px 0;
+    border-top: 1px solid var(--card-line);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.5px solid #111318;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+  }
+  .dot.seam {
+    background: #f4f1ea;
+  }
+  .dot.retract {
+    background: #e0559b;
   }
   .legend.collapsed {
     width: 300px;

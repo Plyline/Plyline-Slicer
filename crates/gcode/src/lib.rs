@@ -84,6 +84,8 @@ pub struct GcodeOutput {
     /// Zadana temperatura dyszy [°C] w chwili drukowania każdej ścieżki (pierwsza warstwa,
     /// filament, zakresy wysokości / wieża temperatur), warstwa po warstwie.
     pub path_temps: Vec<Vec<u16>>,
+    /// Miejsca retrakcji (x, y [mm]) warstwa po warstwie – do pokazania w podglądzie.
+    pub retractions: Vec<Vec<[f32; 2]>>,
 }
 
 pub fn format_time(s: f64) -> String {
@@ -354,6 +356,8 @@ struct Emitter<'a> {
     path_speeds: Vec<f64>,
     /// Temperatury dyszy ścieżek bieżącej warstwy.
     path_temps: Vec<u16>,
+    /// Miejsca retrakcji bieżącej warstwy.
+    retract_at: Vec<[f32; 2]>,
     /// Bez retrakcji i z-hopu przy przejazdach (tryb wazy).
     no_retract: bool,
     /// Pressure advance ustawiany jawnie od pierwszej warstwy (wydruk zmienia go w zakresach).
@@ -526,6 +530,9 @@ impl Emitter<'_> {
         self.push_block(0.0, 0.0, 0.0, -len, f, false);
         self.st.retracted = true;
         self.st.retracted_len = len;
+        if self.st.known_xy {
+            self.retract_at.push([self.st.x as f32, self.st.y as f32]);
+        }
     }
 
     fn deretract(&mut self) {
@@ -1120,6 +1127,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
         path_temps: Vec::new(),
+        retract_at: Vec::new(),
         no_retract: false,
         force_pa,
         top: None,
@@ -1194,6 +1202,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     em.block_roles.clear();
     let mut path_speeds = Vec::with_capacity(total_layers);
     let mut path_temps = Vec::with_capacity(total_layers);
+    let mut retractions = Vec::with_capacity(total_layers);
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
     let mut layer_extra: Vec<f64> = Vec::with_capacity(total_layers);
@@ -1209,6 +1218,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             block_roles: Vec::new(),
             path_speeds: Vec::new(),
             path_temps: Vec::new(),
+            retract_at: Vec::new(),
             no_retract: false,
             force_pa,
             top: None,
@@ -1231,6 +1241,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
         path_temps.push(std::mem::take(&mut em.path_temps));
+        retractions.push(std::mem::take(&mut em.retract_at));
     }
 
     em.retract();
@@ -1420,7 +1431,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
-    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds, path_temps }
+    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds, path_temps, retractions }
 }
 
 #[cfg(test)]

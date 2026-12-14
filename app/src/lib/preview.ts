@@ -77,6 +77,54 @@ export interface PreviewGeometry {
   paths: PathMeta[][];
   /** Zakres wartości dla legendy gradientu. */
   range: [number, number];
+  /** Znaczniki szwów i retrakcji (punkty) z zakresami punktów każdej warstwy. */
+  seams: Markers;
+  retracts: Markers;
+}
+
+export interface Markers {
+  points: THREE.BufferGeometry;
+  start: number[];
+  end: number[];
+}
+
+/** Punkty x,y,z warstwa po warstwie → geometria punktów z zakresem każdej warstwy. */
+function markers(perLayer: number[][]): Markers {
+  const start: number[] = [];
+  const end: number[] = [];
+  const all: number[] = [];
+  for (const l of perLayer) {
+    start.push(all.length / 3);
+    for (const v of l) all.push(v);
+    end.push(all.length / 3);
+  }
+  const points = new THREE.BufferGeometry();
+  points.setAttribute("position", new THREE.Float32BufferAttribute(all, 3));
+  return { points, start, end };
+}
+
+/**
+ * Szwy: początek każdej pętli obwodu zewnętrznego. Pętla podzielona na odcinki (np. nawisy) to
+ * kolejne ścieżki obwodu zewnętrznego, z których każda zaczyna się w końcu poprzedniej – wtedy
+ * znacznik jest tylko na początku pierwszej.
+ */
+function seamPoints(l: PreviewLayer): number[] {
+  const out: number[] = [];
+  let prevEnd: [number, number] | null = null;
+  let prevOuter = false;
+  for (const p of l.paths) {
+    const pts = p.points;
+    if (pts.length < 4) {
+      prevOuter = false;
+      continue;
+    }
+    const outer = p.role === "outer_wall";
+    const continues = prevOuter && prevEnd !== null && Math.hypot(pts[0] - prevEnd[0], pts[1] - prevEnd[1]) < 0.02;
+    if (outer && !continues) out.push(pts[0], pts[1], l.z + 0.03);
+    prevOuter = outer;
+    prevEnd = [pts[pts.length - 2], pts[pts.length - 1]];
+  }
+  return out;
 }
 
 /** Normalne (składowa pozioma, pionowa) i przyciemnienie na krawędzi i spodzie przekroju linii. */
@@ -236,7 +284,16 @@ export function buildPreview(
   mesh.setAttribute("color", new THREE.BufferAttribute(col, 3));
   const travel = new THREE.BufferGeometry();
   travel.setAttribute("position", new THREE.BufferAttribute(tpos, 3));
-  return { mesh, travel, layerStart, layerEnd, pathEnds, travelStart, travelEnd, paths: metas, range: [lo, hi] };
+  const seams = markers(layers.map(seamPoints));
+  const retracts = markers(
+    layers.map((l) => {
+      const r = l.retracts ?? [];
+      const out: number[] = [];
+      for (let i = 0; i + 1 < r.length; i += 2) out.push(r[i], r[i + 1], l.z + 0.05);
+      return out;
+    }),
+  );
+  return { mesh, travel, layerStart, layerEnd, pathEnds, travelStart, travelEnd, paths: metas, range: [lo, hi], seams, retracts };
 }
 
 /** Pozycja dyszy po ostatniej widocznej ścieżce (warstwa `hi`, `move` ścieżek; -1 = cała warstwa). */

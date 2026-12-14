@@ -408,6 +408,8 @@ struct PreviewLayer {
     height: f64,
     time_s: f64,
     paths: Vec<PreviewPath>,
+    /// Miejsca retrakcji x,y… [mm].
+    retracts: Vec<f32>,
 }
 
 #[derive(Serialize)]
@@ -548,10 +550,12 @@ async fn slice_model(
             .zip(&out.stats.layer_times)
             .zip(&out.path_speeds)
             .zip(&out.path_temps)
-            .map(|(((l, &time_s), speeds), temps)| PreviewLayer {
+            .zip(&out.retractions)
+            .map(|((((l, &time_s), speeds), temps), retracts)| PreviewLayer {
                 z: l.z,
                 height: l.height,
                 time_s,
+                retracts: retracts.iter().flatten().copied().collect(),
                 paths: l
                     .paths
                     .iter()

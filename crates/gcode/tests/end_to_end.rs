@@ -1016,3 +1016,21 @@ fn lightning_check(density: u32, (sx, sy, sz): (f64, f64, f64)) {
         bad[0].1
     );
 }
+
+#[test]
+fn retraction_points_are_reported_per_layer() {
+    // Dwa obiekty: przejazd między nimi wymaga retrakcji na każdej warstwie.
+    let cfg = config("creality.k1.0.4", &[]);
+    let mesh = mesh::primitives::merge([&cube(10.0, (100.0, 100.0)), &cube(10.0, (150.0, 100.0))]);
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    assert_eq!(out.retractions.len(), r.layers.len());
+    let total: usize = out.retractions.iter().map(Vec::len).sum();
+    assert!(total >= r.layers.len(), "retrakcje: {total}");
+    // Retrakcje leżą przy obiektach (albo na skircie wokół nich).
+    for l in &out.retractions {
+        for [x, y] in l {
+            assert!((90.0..=170.0).contains(&(*x as f64)) && (90.0..=120.0).contains(&(*y as f64)), "{x},{y}");
+        }
+    }
+}

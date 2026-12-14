@@ -242,6 +242,8 @@ export interface PreviewLayer {
   height: number;
   time_s: number;
   paths: PreviewPath[];
+  /** Miejsca retrakcji x,y… [mm]. */
+  retracts?: number[];
 }
 
 export interface RoleStat {

@@ -13,6 +13,12 @@ Every extrusion is drawn as a solid bead with its real line width and layer heig
 section and rounded joints), so single lines and layers are visible. Travel moves can be shown with
 the **travel moves** checkbox (light blue lines).
 
+Under the legend, **Show** adds markers for the visible layer range:
+
+- **seams** (white dots) – where every outer wall loop starts, i.e. the seam position chosen by
+  `seam_position`, seam painting or the scarf joint seam;
+- **retractions** (pink dots) – every place the G-code retracts the filament before a travel.
+
 ## Layer and toolpath sliders
 
 - The vertical **layer range slider** sets the lowest and highest visible layer – use it to look

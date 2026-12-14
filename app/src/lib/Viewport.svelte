@@ -28,6 +28,9 @@
     /** Liczba ścieżek widocznych w najwyższej warstwie (-1 = wszystkie). */
     move: number;
     showTravel: boolean;
+    /** Znaczniki szwów i retrakcji w podglądzie. */
+    showSeams?: boolean;
+    showRetracts?: boolean;
     onselect: (id: number | null, additive: boolean) => void;
     onchange: (id: number, change: ObjectChange) => void;
     /** Kolor filamentu (`#RRGGBB`, także z kanałem alfa); pusty = kolor motywu. */
@@ -48,6 +51,8 @@
     layerHi,
     move,
     showTravel,
+    showSeams = false,
+    showRetracts = false,
     onselect,
     onchange,
     modelColors = [],
@@ -71,6 +76,23 @@
   const meshes = new Map<number, THREE.Mesh>();
   let previewMesh: THREE.Mesh | undefined;
   let travelLines: THREE.LineSegments | undefined;
+  let seamDots: THREE.Points | undefined;
+  let retractDots: THREE.Points | undefined;
+  /** Okrągły znacznik (punkt jako kółko z obwódką), rozmiar w pikselach ekranu. */
+  function dotMaterial(color: string): THREE.PointsMaterial {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 64;
+    const g = cv.getContext("2d")!;
+    g.beginPath();
+    g.arc(32, 32, 26, 0, Math.PI * 2);
+    g.fillStyle = color;
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = "#111318";
+    g.stroke();
+    const tex = new THREE.CanvasTexture(cv);
+    return new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: tex, transparent: true, alphaTest: 0.3, depthTest: true });
+  }
   let nozzle: THREE.Group | undefined;
 
   /** Model dyszy: stożek z końcówką w punkcie (0,0,0), oś w górę. */
@@ -375,19 +397,27 @@
   function syncPreview() {
     if (!scene) return;
     if (previewMesh?.geometry !== preview?.mesh) {
-      for (const o of [previewMesh, travelLines]) {
+      for (const o of [previewMesh, travelLines, seamDots, retractDots]) {
         if (o) {
           scene.remove(o);
+          (o.material as THREE.PointsMaterial).map?.dispose();
           (o.material as THREE.Material).dispose();
         }
       }
       previewMesh = travelLines = undefined;
+      seamDots = retractDots = undefined;
       if (preview) {
         previewMesh = new THREE.Mesh(preview.mesh, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
         previewMesh.frustumCulled = false;
         travelLines = new THREE.LineSegments(preview.travel, new THREE.LineBasicMaterial({ color: "#59c2ff", transparent: true, opacity: 0.6 }));
         travelLines.frustumCulled = false;
-        scene.add(previewMesh, travelLines);
+        seamDots = new THREE.Points(preview.seams.points, dotMaterial("#f4f1ea"));
+        retractDots = new THREE.Points(preview.retracts.points, dotMaterial("#e0559b"));
+        for (const d of [seamDots, retractDots]) {
+          d.frustumCulled = false;
+          d.renderOrder = 2;
+        }
+        scene.add(previewMesh, travelLines, seamDots, retractDots);
       }
     }
     if (!preview || !previewMesh || !travelLines) {
@@ -403,6 +433,14 @@
     travelLines.geometry.setDrawRange(preview.travelStart[lo], Math.max(0, preview.travelEnd[hi] - preview.travelStart[lo]));
     previewMesh.visible = mode === "preview";
     travelLines.visible = mode === "preview" && showTravel;
+    for (const [dots, m, on] of [
+      [seamDots, preview.seams, showSeams],
+      [retractDots, preview.retracts, showRetracts],
+    ] as const) {
+      if (!dots) continue;
+      dots.geometry.setDrawRange(m.start[lo], Math.max(0, m.end[hi] - m.start[lo]));
+      dots.visible = mode === "preview" && on;
+    }
     if (!nozzle) {
       nozzle = makeNozzle();
       scene.add(nozzle);
@@ -580,7 +618,7 @@
   });
 
   $effect(() => {
-    void [preview, layerLo, layerHi, move, showTravel, mode];
+    void [preview, layerLo, layerHi, move, showTravel, showSeams, showRetracts, mode];
     syncPreview();
   });
 </script>

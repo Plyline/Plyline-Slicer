@@ -179,6 +179,8 @@
     Object.fromEntries(Object.keys(ROLE_INFO).map((r) => [r, true])) as Record<Role, boolean>,
   );
   let showTravel = $state(false);
+  let showSeams = $state(false);
+  let showRetracts = $state(false);
   let layerLo = $state(0);
   let layerHi = $state(0);
   let move = $state(-1);
@@ -1169,6 +1171,8 @@
         {layerHi}
         {move}
         {showTravel}
+        {showSeams}
+        {showRetracts}
         {onselect}
         onchange={changeObject}
         modelColors={filamentColors}
@@ -1225,6 +1229,8 @@
           bind:colorMode
           bind:roles
           bind:showTravel
+          bind:showSeams
+          bind:showRetracts
           bind:layerLo
           bind:layerHi
           bind:move
