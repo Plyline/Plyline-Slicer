@@ -940,3 +940,79 @@ fn preview_temperatures_follow_gcode() {
         }
     }
 }
+
+#[test]
+fn lightning_trees_reach_the_walls_on_every_layer() {
+    // Każde drzewo lightning (zbiór stykających się linii) na każdej warstwie dochodzi do ściany –
+    // także niżej, gdzie gałęzie są już przycięte.
+    for (density, size) in [(15, (20.0, 20.0, 20.0)), (20, (30.0, 30.0, 12.0)), (10, (40.0, 25.0, 15.0))] {
+        lightning_check(density, size);
+    }
+}
+
+fn lightning_check(density: u32, (sx, sy, sz): (f64, f64, f64)) {
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("sparse_infill_pattern", serde_json::json!("lightning")),
+            ("sparse_infill_density", serde_json::json!(density)),
+        ],
+    );
+    let mesh = mesh::primitives::cuboid(core_geom::Vec3::new(100.0, 100.0, 0.0), core_geom::Vec3::new(sx, sy, sz));
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let seg_d = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
+    };
+    let wall = |p: (f64, f64)| (p.0 - 100.0).min(100.0 + sx - p.0).min(p.1 - 100.0).min(100.0 + sy - p.1);
+    let mut bad = Vec::new();
+    for (li, layer) in r.layers.iter().enumerate() {
+        let lines: Vec<Vec<(f64, f64)>> = layer
+            .paths
+            .iter()
+            .filter(|p| p.role == slicer::Role::SparseInfill)
+            .map(|p| p.points.iter().map(|q| (core_geom::unscaled(q.x), core_geom::unscaled(q.y))).collect())
+            .collect();
+        let n = lines.len();
+        let touch = |a: &Vec<(f64, f64)>, b: &Vec<(f64, f64)>| {
+            a.iter().any(|p| b.windows(2).any(|w| seg_d(*p, w[0], w[1]) < 0.15))
+                || b.iter().any(|p| a.windows(2).any(|w| seg_d(*p, w[0], w[1]) < 0.15))
+        };
+        let mut comp: Vec<usize> = (0..n).collect();
+        fn find(c: &mut Vec<usize>, i: usize) -> usize {
+            if c[i] != i {
+                let r = find(c, c[i]);
+                c[i] = r;
+            }
+            c[i]
+        }
+        for i in 0..n {
+            for j in i + 1..n {
+                if touch(&lines[i], &lines[j]) {
+                    let (a, b) = (find(&mut comp, i), find(&mut comp, j));
+                    comp[a] = b;
+                }
+            }
+        }
+        let mut anchored = std::collections::HashMap::<usize, bool>::new();
+        for (i, line) in lines.iter().enumerate() {
+            let c = find(&mut comp, i);
+            let at_wall = line.iter().any(|p| wall(*p) < 1.6);
+            *anchored.entry(c).or_default() |= at_wall;
+        }
+        for (c, ok) in anchored {
+            if !ok {
+                bad.push((li, lines[c].clone()));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{sx}x{sy}x{sz} {density}%: {} drzew bez oparcia, np. warstwa {}: {:?}",
+        bad.len(),
+        bad[0].0,
+        bad[0].1
+    );
+}

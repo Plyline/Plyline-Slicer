@@ -199,19 +199,21 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                         }
                 })
             };
-            // Od najdalszych od ściany: najpierw pnie ze środka do ściany, potem bliższe punkty
-            // dołączają do nich jako gałęzie (zamiast osobnej linii do ściany dla każdego punktu).
+            // Od najbliższych ściany: pierwsze punkty dostają gałąź do ściany, dalsze dołączają do
+            // gałęzi rosnących od ścian – drzewa wyrastają ze wszystkich ścian do środka (jak w Curze),
+            // zamiast jednego pnia ze środka z ośćmi wiszącymi na jednym zakotwieniu.
             let mut fresh: Vec<(Point, Point, f64)> = fresh
                 .into_iter()
                 .filter(|p| !near(*p, &nodes))
                 .filter_map(|p| nearest_boundary(&sparse, p).map(|(q, d)| (p, q, d)))
                 .collect();
-            fresh.sort_by(|a, b| b.2.total_cmp(&a.2));
+            fresh.sort_by(|a, b| a.2.total_cmp(&b.2));
             for (p, wall, dw) in fresh {
                 if near(p, &nodes) {
                     continue;
                 }
-                // Najbliższy punkt gałęzi (węzeł albo rzut na odcinek) bliżej niż ściana – dołącz tam.
+                // Najbliższy punkt gałęzi (węzeł albo rzut na odcinek) bliżej niż ściana – dołącz tam;
+                // inaczej nowa gałąź do ściany.
                 let mut best: Option<(usize, Point, f64)> = None;
                 for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.alive) {
                     let q = match n.parent {
