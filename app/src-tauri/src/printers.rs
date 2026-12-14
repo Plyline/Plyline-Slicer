@@ -76,7 +76,7 @@ impl PrinterStore {
 }
 
 fn keyring_entry(id: &str) -> CmdResult<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, id).map_err(|e| format!("magazyn poświadczeń: {e}"))
+    keyring::Entry::new(KEYRING_SERVICE, id).map_err(|e| i18n::tr!("credential store: {err}", err = e))
 }
 
 fn stored_secret(id: &str) -> Option<String> {
@@ -97,7 +97,7 @@ pub(crate) fn link(state: &AppState, id: &str) -> CmdResult<Arc<Printer>> {
     if let Some(p) = store.links.get(id) {
         return Ok(p.clone());
     }
-    let entry = store.entries.iter().find(|e| e.id == id).ok_or("nie ma takiej drukarki")?.clone();
+    let entry = store.entries.iter().find(|e| e.id == id).ok_or_else(|| i18n::tr!("no such printer"))?.clone();
     let p = Arc::new(Printer::new(connection(&entry, stored_secret(id))));
     store.links.insert(id.to_string(), p.clone());
     Ok(p)
@@ -125,7 +125,7 @@ pub fn save_printer(
     secret: Option<String>,
 ) -> CmdResult<PrinterEntry> {
     if entry.name.trim().is_empty() || entry.host.trim().is_empty() {
-        return Err("podaj nazwę i adres drukarki".into());
+        return Err(i18n::tr!("enter the printer name and address"));
     }
     let mut store = state.printers.lock().map_err(|e| e.to_string())?;
     if entry.id.is_empty() {
@@ -137,7 +137,9 @@ pub fn save_printer(
         Some("") => {
             let _ = keyring_entry(&entry.id)?.delete_credential();
         }
-        Some(s) => keyring_entry(&entry.id)?.set_password(s).map_err(|e| format!("magazyn poświadczeń: {e}"))?,
+        Some(s) => {
+            keyring_entry(&entry.id)?.set_password(s).map_err(|e| i18n::tr!("credential store: {err}", err = e))?
+        }
     }
     match store.entries.iter_mut().find(|e| e.id == entry.id) {
         Some(e) => *e = entry.clone(),
@@ -204,7 +206,7 @@ pub async fn send_to_printer(
 ) -> CmdResult<()> {
     let data = {
         let g = state.gcode.lock().map_err(|e| e.to_string())?;
-        g.as_ref().ok_or("najpierw potnij płytę")?.clone().into_bytes()
+        g.as_ref().ok_or_else(|| i18n::tr!("slice the plate first"))?.clone().into_bytes()
     };
     let name = gcode_name(&filename);
     let p = link(&state, &id)?;

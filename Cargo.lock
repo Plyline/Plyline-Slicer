@@ -575,6 +575,7 @@ dependencies = [
  "config",
  "core-geom",
  "gcode",
+ "i18n",
  "indexmap 2.15.0",
  "mesh",
  "profiles-io",
@@ -620,6 +621,7 @@ dependencies = [
 name = "config"
 version = "0.1.0"
 dependencies = [
+ "i18n",
  "indexmap 2.15.0",
  "regex",
  "serde",
@@ -1359,6 +1361,7 @@ dependencies = [
  "base64 0.22.1",
  "config",
  "core-geom",
+ "i18n",
  "mesh",
  "png",
  "serde",
@@ -2352,6 +2355,7 @@ name = "mesh"
 version = "0.1.0"
 dependencies = [
  "core-geom",
+ "i18n",
  "quick-xml",
  "thiserror 2.0.21",
  "zip",
@@ -3003,6 +3007,7 @@ name = "printer-link"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "i18n",
  "md-5",
  "mdns-sd",
  "rand 0.9.5",
@@ -3042,6 +3047,7 @@ name = "profiles-io"
 version = "0.1.0"
 dependencies = [
  "config",
+ "i18n",
  "indexmap 2.15.0",
  "regex",
  "serde",
@@ -3814,6 +3820,7 @@ version = "0.1.0"
 dependencies = [
  "config",
  "core-geom",
+ "i18n",
  "mesh",
  "rayon",
  "serde",
@@ -3835,6 +3842,7 @@ dependencies = [
  "mesh",
  "printer-link",
  "profiles-io",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "slicer",

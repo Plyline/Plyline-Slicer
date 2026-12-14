@@ -14,7 +14,7 @@ pub fn load(path: &std::path::Path) -> Result<Vec<(String, TriangleMesh)>, Strin
         "stl" => Ok(vec![(name, stl::parse(&bytes).map_err(|e| e.to_string())?)]),
         "obj" => Ok(vec![(name, obj::parse(&String::from_utf8_lossy(&bytes))?)]),
         "3mf" => threemf::parse(&bytes),
-        _ => Err(format!("nieobsługiwany format `.{ext}` (obsługiwane: STL, OBJ, 3MF)")),
+        _ => Err(i18n::tr!("unsupported format `.{ext}` (supported: STL, OBJ, 3MF)", ext = ext)),
     }
 }
 

@@ -75,8 +75,11 @@ pub(crate) fn limits_from(s: &Value) -> crate::MachineLimits {
         if let (Some(c), Some(file)) = (cur, f(&cfg["printer"][key]))
             && (c - file).abs() > 0.5
         {
-            notes.push(format!(
-                "{key}: bieżąca wartość {c} różni się od printer.cfg ({file}) – zmienił ją SET_VELOCITY_LIMIT albo makro; pobrano bieżącą."
+            notes.push(i18n::tr!(
+                "{key}: the current value {current} differs from printer.cfg ({file}) – it was changed by SET_VELOCITY_LIMIT or a macro; the current value was used.",
+                key = key,
+                current = c,
+                file = file
             ));
         }
     }
@@ -367,7 +370,7 @@ pub async fn webcams(p: &Printer) -> Result<Vec<Webcam>> {
             a.iter()
                 .filter(|w| w["enabled"].as_bool().unwrap_or(true))
                 .map(|w| Webcam {
-                    name: w["name"].as_str().unwrap_or("kamera").to_string(),
+                    name: w["name"].as_str().map(str::to_string).unwrap_or_else(|| i18n::tr!("camera")),
                     stream_url: url(w, "stream_url"),
                     snapshot_url: url(w, "snapshot_url"),
                     flip_h: w["flip_horizontal"].as_bool().unwrap_or(false),

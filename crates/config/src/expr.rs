@@ -14,15 +14,15 @@ use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum ExprError {
-    #[error("błąd składni na pozycji {pos}: {msg}")]
+    #[error("{}", i18n::tr!("Syntax error at position {pos}: {msg}", pos = .pos, msg = .msg))]
     Syntax { pos: usize, msg: String },
-    #[error("nieznana zmienna `{0}`")]
+    #[error("{}", i18n::tr!("Unknown variable `{name}`", name = .0))]
     UnknownVariable(String),
-    #[error("nieznana funkcja `{0}`")]
+    #[error("{}", i18n::tr!("Unknown function `{name}`", name = .0))]
     UnknownFunction(String),
     #[error("{0}")]
     Type(String),
-    #[error("cykl w formułach: {0}")]
+    #[error("{}", i18n::tr!("Formula cycle: {chain}", chain = .0))]
     Cycle(String),
 }
 
@@ -99,7 +99,7 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
                 i += 1;
             }
             let text: String = chars[start..i].iter().collect();
-            let n: f64 = text.parse().map_err(|_| err(start, "niepoprawna liczba"))?;
+            let n: f64 = text.parse().map_err(|_| err(start, &i18n::tr!("invalid number")))?;
             out.push((start, Tok::Num(n, !text.contains('.'))));
             continue;
         }
@@ -114,7 +114,7 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
                 i += 1;
             }
             if i >= chars.len() {
-                return Err(err(start, "niezamknięty napis"));
+                return Err(err(start, &i18n::tr!("unterminated string")));
             }
             i += 1;
             out.push((start, Tok::Str(s)));
@@ -139,7 +139,7 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
                 i += 1;
             }
             if i >= chars.len() {
-                return Err(err(start, "niezamknięty wzorzec"));
+                return Err(err(start, &i18n::tr!("unterminated pattern")));
             }
             i += 1;
             out.push((start, Tok::Str(s)));
@@ -168,7 +168,7 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
             '*' => Tok::Op("*"),
             '/' => Tok::Op("/"),
             '!' => Tok::Op("!"),
-            _ => return Err(err(start, &format!("nieoczekiwany znak `{c}`"))),
+            _ => return Err(err(start, &i18n::tr!("unexpected character `{ch}`", ch = c))),
         };
         out.push((start, tok));
         i += 1;
@@ -214,7 +214,7 @@ impl Parser {
         self.bump();
         let yes = self.ternary()?;
         if !self.is_op(":") {
-            return Err(self.err("oczekiwano `:`"));
+            return Err(self.err(&i18n::tr!("expected `:`")));
         }
         self.bump();
         let no = self.ternary()?;
@@ -296,7 +296,7 @@ impl Parser {
             self.bump();
             let idx = self.ternary()?;
             if self.bump() != Some(Tok::RBracket) {
-                return Err(self.err("oczekiwano `]`"));
+                return Err(self.err(&i18n::tr!("expected `]`")));
             }
             e = Expr::Index(Box::new(e), Box::new(idx));
         }
@@ -316,12 +316,12 @@ impl Parser {
                         items.push(self.ternary()?);
                     }
                     if self.bump() != Some(Tok::RParen) {
-                        return Err(self.err("oczekiwano `)`"));
+                        return Err(self.err(&i18n::tr!("expected `)`")));
                     }
                     return Ok(Expr::Tuple(items));
                 }
                 if self.bump() != Some(Tok::RParen) {
-                    return Err(self.err("oczekiwano `)`"));
+                    return Err(self.err(&i18n::tr!("expected `)`")));
                 }
                 Ok(e)
             }
@@ -342,7 +342,7 @@ impl Parser {
                         }
                     }
                     if self.bump() != Some(Tok::RParen) {
-                        return Err(self.err("oczekiwano `)`"));
+                        return Err(self.err(&i18n::tr!("expected `)`")));
                     }
                     Ok(Expr::Call(name, args))
                 }
@@ -350,7 +350,7 @@ impl Parser {
             },
             _ => {
                 self.pos -= 1;
-                Err(self.err("oczekiwano wartości"))
+                Err(self.err(&i18n::tr!("expected a value")))
             }
         }
     }
@@ -361,7 +361,7 @@ pub fn parse(src: &str) -> Result<Expr, ExprError> {
     let mut p = Parser { toks, pos: 0, len: src.len() };
     let e = p.ternary()?;
     if p.pos < p.toks.len() {
-        return Err(p.err("nadmiarowe znaki po końcu wyrażenia"));
+        return Err(p.err(&i18n::tr!("unexpected characters after the end of the expression")));
     }
     Ok(e)
 }
@@ -394,17 +394,16 @@ impl Expr {
                 let t = target.eval(ctx)?;
                 let i = num(&idx.eval(ctx)?)?;
                 if i < 0.0 || i.fract() != 0.0 {
-                    return Err(ExprError::Type(format!("niepoprawny indeks {i}")));
+                    return Err(ExprError::Type(i18n::tr!("invalid index {i}", i = i)));
                 }
                 let i = i as usize;
                 match t {
-                    Value::List(items) => items
-                        .get(i)
-                        .cloned()
-                        .ok_or_else(|| ExprError::Type(format!("indeks {i} poza zakresem (długość {})", items.len()))),
+                    Value::List(items) => items.get(i).cloned().ok_or_else(|| {
+                        ExprError::Type(i18n::tr!("index {i} out of range (length {len})", i = i, len = items.len()))
+                    }),
                     // Skalar jak lista jednoelementowa: `nozzle_diameter[0]` działa też dla 1 ekstrudera.
                     scalar if i == 0 => Ok(scalar),
-                    _ => Err(ExprError::Type(format!("indeks {i} dla wartości skalarnej"))),
+                    _ => Err(ExprError::Type(i18n::tr!("index {i} on a scalar value", i = i))),
                 }
             }
             Expr::Not(e) => Ok(Value::Bool(!truthy(&e.eval(ctx)?)?)),
@@ -431,14 +430,14 @@ impl Expr {
 fn num(v: &Value) -> Result<f64, ExprError> {
     match v {
         Value::Int(_) | Value::Float(_) => Ok(v.as_f64().unwrap()),
-        _ => Err(ExprError::Type(format!("oczekiwano liczby, jest {} `{v}`", v.type_name()))),
+        _ => Err(ExprError::Type(i18n::tr!("expected a number, got {ty} `{value}`", ty = v.type_name(), value = v))),
     }
 }
 
 fn truthy(v: &Value) -> Result<bool, ExprError> {
     match v {
         Value::Bool(b) => Ok(*b),
-        _ => Err(ExprError::Type(format!("oczekiwano wartości logicznej, jest {} `{v}`", v.type_name()))),
+        _ => Err(ExprError::Type(i18n::tr!("expected a boolean, got {ty} `{value}`", ty = v.type_name(), value = v))),
     }
 }
 
@@ -483,7 +482,7 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
             let pattern = b.as_str().ok_or_else(|| ExprError::Type("=~ wymaga wzorca".into()))?;
             // Jak w PrusaSlicerze: dopasowanie całego napisu, `.` obejmuje też nowe linie.
             let re = regex::Regex::new(&format!("(?s)^(?:{pattern})$"))
-                .map_err(|e| ExprError::Type(format!("wzorzec /{pattern}/: {e}")))?;
+                .map_err(|e| ExprError::Type(i18n::tr!("pattern /{pattern}/: {err}", pattern = pattern, err = e)))?;
             Ok(Value::Bool(re.is_match(&text) == (op == Match)))
         }
         Add if matches!((&a, &b), (Value::Str(_), Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
@@ -522,20 +521,25 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
         if args.len() == n {
             Ok(())
         } else {
-            Err(ExprError::Type(format!("`{name}` wymaga {n} argumentów, podano {}", args.len())))
+            Err(ExprError::Type(i18n::tr!(
+                "`{name}` takes {n} arguments, {given} given",
+                name = name,
+                n = n,
+                given = args.len()
+            )))
         }
     };
     match name {
         "has_tag" => {
             arity(1)?;
             let v = args[0].eval(ctx)?;
-            let tag = v.as_str().ok_or_else(|| ExprError::Type("has_tag wymaga napisu".into()))?;
+            let tag = v.as_str().ok_or_else(|| ExprError::Type(i18n::tr!("has_tag requires a string")))?;
             Ok(Value::Bool(ctx.has_tag(tag)))
         }
         "min" | "max" => {
             let v = vals()?;
             if v.is_empty() {
-                return Err(ExprError::Type(format!("`{name}` wymaga argumentów")));
+                return Err(ExprError::Type(i18n::tr!("`{name}` requires arguments", name = name)));
             }
             let mut best = v[0].clone();
             for x in &v[1..] {
@@ -577,22 +581,23 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
             Ok(Value::Bool(match (&v[0], &v[1]) {
                 (Value::Str(h), Value::Str(n)) => h.contains(n.as_str()),
                 (Value::List(items), needle) => items.contains(needle),
-                _ => return Err(ExprError::Type("contains(napis|lista, wartość)".into())),
+                _ => return Err(ExprError::Type(i18n::tr!("usage: contains(string or list, value)"))),
             }))
         }
         "interpolate_table" => {
             // interpolate_table(x, (x0, y0), (x1, y1), …) – interpolacja liniowa, poza tabelą skrajne y.
             let v = vals()?;
-            let x = num(v.first().ok_or_else(|| ExprError::Type("interpolate_table wymaga argumentów".into()))?)?;
+            let x =
+                num(v.first().ok_or_else(|| ExprError::Type(i18n::tr!("interpolate_table requires arguments")))?)?;
             let mut pts = Vec::new();
             for p in &v[1..] {
                 match p {
                     Value::List(l) if l.len() == 2 => pts.push((num(&l[0])?, num(&l[1])?)),
-                    _ => return Err(ExprError::Type("interpolate_table: oczekiwano par (x, y)".into())),
+                    _ => return Err(ExprError::Type(i18n::tr!("interpolate_table: expected (x, y) pairs"))),
                 }
             }
             let (Some(first), Some(last)) = (pts.first(), pts.last()) else {
-                return Err(ExprError::Type("interpolate_table: pusta tabela".into()));
+                return Err(ExprError::Type(i18n::tr!("interpolate_table: empty table")));
             };
             if x <= first.0 {
                 return Ok(Value::Float(first.1));

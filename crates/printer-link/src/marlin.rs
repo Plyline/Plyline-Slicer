@@ -164,7 +164,7 @@ impl Session {
     }
 
     fn send(&self, m: Msg) -> Result<()> {
-        self.tx.send(m).map_err(|_| Error::Protocol("połączenie USB zamknięte".into()))
+        self.tx.send(m).map_err(|_| Error::Protocol(i18n::tr!("USB connection closed")))
     }
 
     /// Czeka, aż drukarka się zgłosi (po otwarciu portu płyta zwykle się restartuje).
@@ -177,13 +177,16 @@ impl Session {
                     return Ok(());
                 }
                 if let Some(e) = &s.error {
-                    return Err(Error::Connect(format!("{} ({} bodów)", self.port, self.baud), e.clone()));
+                    return Err(Error::Connect(
+                        i18n::tr!("{port} ({baud} baud)", port = self.port, baud = self.baud),
+                        e.clone(),
+                    ));
                 }
             }
             if Instant::now() > deadline {
                 return Err(Error::Connect(
                     self.port.clone(),
-                    "drukarka nie odpowiada – sprawdź prędkość portu".into(),
+                    i18n::tr!("the printer is not responding – check the port speed"),
                 ));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -299,7 +302,7 @@ impl Engine {
                 self.handle_line(&line)?;
             }
             if self.awaiting && self.last_rx.elapsed() > OK_TIMEOUT {
-                self.shared.lock().unwrap().log(false, "(brak „ok” – wysyłam dalej)");
+                self.shared.lock().unwrap().log(false, &i18n::tr!("(no “ok” – continuing)"));
                 self.awaiting = false;
                 self.last_rx = Instant::now();
             }
@@ -450,7 +453,7 @@ impl Engine {
             }
         } else if line == "start" && s.connected {
             // Restart płyty w trakcie – numeracja od nowa, druk przerwany.
-            s.error = Some("drukarka zrestartowała się".into());
+            s.error = Some(i18n::tr!("the printer restarted"));
             self.job.clear();
             if let Some(j) = s.job.as_mut().filter(|j| j.finished.is_none()) {
                 j.cancelled = true;
@@ -496,7 +499,10 @@ pub async fn info(p: &crate::Printer) -> Result<Info> {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let fw = s.shared.lock().unwrap().firmware.clone().unwrap_or_else(|| "Marlin".into());
-    Ok(Info { description: format!("{fw} (USB {}, {} bodów)", s.port, s.baud), console: true })
+    Ok(Info {
+        description: i18n::tr!("{fw} (USB {port}, {baud} baud)", fw = fw, port = s.port, baud = s.baud),
+        console: true,
+    })
 }
 
 pub async fn status(p: &crate::Printer) -> Result<Status> {
@@ -544,16 +550,16 @@ pub async fn status(p: &crate::Printer) -> Result<Status> {
 
 pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
     if !start {
-        return Err(Error::Protocol(
-            "przez USB G-code jest drukowany od razu (strumieniowo) – zaznacz „rozpocznij druk”".into(),
-        ));
+        return Err(Error::Protocol(i18n::tr!(
+            "over USB, G-code is printed right away (streamed) – check “Start printing after sending”"
+        )));
     }
     let s = session(p);
     s.ready(Duration::from_secs(10)).await?;
     {
         let sh = s.shared.lock().unwrap();
         if sh.job.as_ref().is_some_and(|j| j.finished.is_none()) {
-            return Err(Error::Busy("trwa wydruk".into()));
+            return Err(Error::Busy(i18n::tr!("a print is in progress")));
         }
     }
     let text = String::from_utf8_lossy(&data);

@@ -10,6 +10,7 @@ rust-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+i18n.workspace = true
 reqwest.workspace = true
 md-5 = "0.10"
 rand = "0.9"

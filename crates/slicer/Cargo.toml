@@ -13,5 +13,6 @@ mesh.workspace = true
 config.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
+i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true

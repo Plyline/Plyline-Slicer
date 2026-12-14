@@ -344,6 +344,8 @@ export const api = {
   testPrinter: (entry: PrinterEntry, secret: string | null) => invoke<PrinterInfo>("test_printer", { entry, secret }),
   printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
   printerLimits: (id: string) => invoke<MachineLimits>("printer_limits", { id }),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: (url: string, name: string) => invoke<string>("install_update", { url, name }),
   sendToPrinter: (id: string, filename: string, start: boolean, estimatedS: number | null, filamentMm: number | null) =>
     invoke<void>("send_to_printer", { id, filename, start, estimatedS, filamentMm }),
   farmState: () => invoke<FarmView>("farm_state"),
@@ -616,4 +618,16 @@ export function first(entry: Entry | undefined): Resolved | undefined {
 export function at(entry: Entry | undefined, i: number): Resolved | undefined {
   if (!entry) return undefined;
   return entry.scope === "global" ? entry.values : (entry.values[i] ?? entry.values[entry.values.length - 1]);
+}
+
+/** Nowsze wydanie z GitHub (autoaktualizacja). */
+export interface UpdateInfo {
+  version: string;
+  current: string;
+  name: string;
+  notes: string;
+  page: string;
+  asset_url: string | null;
+  asset_name: string | null;
+  asset_size: number;
 }

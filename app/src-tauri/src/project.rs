@@ -147,15 +147,16 @@ pub fn read_project(archive: &mesh::threemf::Archive) -> Result<Option<(ProjectS
     let Some(raw) = archive.extra.get(PROJECT_FILE) else {
         return Ok(None);
     };
-    let json: ProjectJson =
-        serde_json::from_slice(raw).map_err(|e| format!("uszkodzone metadane projektu ({PROJECT_FILE}): {e}"))?;
+    let json: ProjectJson = serde_json::from_slice(raw)
+        .map_err(|e| i18n::tr!("corrupted project metadata ({file}): {err}", file = PROJECT_FILE, err = e))?;
     if json.format != FORMAT {
         return Ok(None);
     }
     if json.version > VERSION {
-        return Err(format!(
-            "projekt zapisano nowszą wersją programu (format {}, obsługiwany {VERSION}) – zaktualizuj program",
-            json.version
+        return Err(i18n::tr!(
+            "the project was saved by a newer version of the program (format {version}, supported {supported}) – update the program",
+            version = json.version,
+            supported = VERSION
         ));
     }
     if json.objects.len() != archive.items.len() {
@@ -173,7 +174,7 @@ pub fn save_project(
     objects: Vec<SaveObject>,
 ) -> CmdResult<()> {
     if objects.is_empty() {
-        return Err("płyta jest pusta – nie ma czego zapisać".into());
+        return Err(i18n::tr!("the plate is empty – nothing to save"));
     }
     let mut settings = settings;
     {
@@ -189,7 +190,7 @@ pub fn save_project(
         objects
             .into_iter()
             .map(|o| {
-                let m = store.meshes.get(&o.id).cloned().ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
+                let m = store.meshes.get(&o.id).cloned().ok_or_else(|| i18n::tr!("no object {id}", id = o.id))?;
                 Ok((o.name, m, o.matrix, o.state))
             })
             .collect::<CmdResult<Vec<_>>>()?

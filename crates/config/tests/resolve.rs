@@ -144,7 +144,7 @@ fn user_layers_win_and_formula_cycles_are_reported() {
     let cfg = resolve(&lib, schema(), &sel).unwrap();
     assert_eq!(cfg.get_for("layer_height", 0).unwrap().source.layer, Layer::User(0));
     assert!(cfg.has_errors(), "cykl line_width ↔ outer_wall_line_width powinien dać błąd");
-    assert!(cfg.diagnostics.iter().any(|d| d.message.contains("cykl")));
+    assert!(cfg.diagnostics.iter().any(|d| d.message.contains("cycle")));
 }
 
 #[test]
@@ -204,12 +204,12 @@ fn validation_reports_problems() {
     let diags = lib.validate(schema());
     let for_bad: Vec<_> = diags.iter().filter(|d| d.preset.as_deref() == Some("bad.fil")).collect();
     let has = |needle: &str| for_bad.iter().any(|d| d.to_string().contains(needle));
-    assert!(has("należy do presetu typu process"), "{for_bad:#?}");
-    assert!(has("poza zakresem"));
-    assert!(has("nieznany klucz"));
-    assert!(has("nie może nadpisać"));
-    assert!(has("nie jest ustawieniem drukarki"));
-    assert!(has("nie pasuje do żadnej drukarki"));
+    assert!(has("belongs to a preset of type process"), "{for_bad:#?}");
+    assert!(has("out of range"));
+    assert!(has("Unknown key"));
+    assert!(has("cannot override"));
+    assert!(has("is not a printer setting"));
+    assert!(has("Does not match any printer"));
     // Poprawne presety nie mają błędów.
     assert!(diags.iter().all(|d| d.preset.as_deref() == Some("bad.fil")), "{diags:#?}");
 }

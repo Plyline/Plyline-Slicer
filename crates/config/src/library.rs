@@ -167,7 +167,8 @@ impl PresetLibrary {
         };
         let printer = self.flatten(printer_id).map_err(|e| e.to_string())?;
         let cfg = resolve(self, schema, &Selection::printer_only(printer_id)).map_err(|e| e.to_string())?;
-        eval_compat(&cond, &cfg, &printer.tags).map_err(|e| format!("warunek kompatybilności `{preset_id}`: {e}"))
+        eval_compat(&cond, &cfg, &printer.tags)
+            .map_err(|e| i18n::tr!("Compatibility condition `{id}`: {err}", id = preset_id, err = e))
     }
 
     /// Wybieralne presety danego typu, pasujące do drukarki, posortowane po nazwie.
@@ -206,8 +207,8 @@ impl PresetLibrary {
         let mut file = PresetFile::new(new_id, parent.kind, name);
         file.inherits = Some(parent_id.to_string());
         for (key, raw) in values {
-            let def = schema.get(key).ok_or_else(|| format!("nieznany klucz `{key}`"))?;
-            let new = schema.coerce(def, raw).map_err(|e| format!("`{key}`: {e}"))?;
+            let def = schema.get(key).ok_or_else(|| i18n::tr!("Unknown key `{key}`", key = key))?;
+            let new = schema.coerce(def, raw).map_err(|e| i18n::tr!("`{key}`: {err}", key = key, err = e))?;
             let inherited = parent.settings.get(key).map(|d| &d.raw).unwrap_or(&def.default);
             if schema.coerce(def, inherited).ok().as_ref() != Some(&new) {
                 file.settings.insert(key.clone(), new.to_json());
@@ -249,25 +250,33 @@ impl PresetLibrary {
 
         if f.kind == PresetType::PrinterModel {
             if !f.settings.is_empty() || !f.overrides.is_empty() {
-                out.push(Diagnostic::error(id, None, "model drukarki nie może mieć `settings` ani `overrides`"));
+                out.push(Diagnostic::error(
+                    id,
+                    None,
+                    i18n::tr!("A printer model cannot have `settings` or `overrides`"),
+                ));
             }
             return;
         }
 
         for (key, raw) in &f.settings {
             let Some(def) = schema.get(key) else {
-                out.push(Diagnostic::warning(id, Some(key), "nieznany klucz (pominięty)"));
+                out.push(Diagnostic::warning(id, Some(key), i18n::tr!("Unknown key (skipped)")));
                 continue;
             };
             if def.owner != f.kind {
-                out.push(Diagnostic::error(id, Some(key), format!("klucz należy do presetu typu {}", def.owner)));
+                out.push(Diagnostic::error(
+                    id,
+                    Some(key),
+                    i18n::tr!("Key belongs to a preset of type {kind}", kind = def.owner),
+                ));
                 continue;
             }
             match schema.coerce(def, raw) {
                 Err(e) => out.push(Diagnostic::error(id, Some(key), e)),
                 Ok(crate::schema::SettingValue::Literal(v)) => {
                     if let Some(w) = schema.range_warning(def, &v) {
-                        out.push(Diagnostic::warning(id, Some(key), format!("poza zakresem: {w}")));
+                        out.push(Diagnostic::warning(id, Some(key), i18n::tr!("out of range: {detail}", detail = w)));
                     }
                 }
                 Ok(_) => {}
@@ -275,13 +284,13 @@ impl PresetLibrary {
         }
 
         if !f.overrides.is_empty() && f.kind != PresetType::Filament {
-            out.push(Diagnostic::error(id, None, "`overrides` są dozwolone tylko w filamentach"));
+            out.push(Diagnostic::error(id, None, i18n::tr!("`overrides` are allowed only in filaments")));
         }
         for (key, raw) in &f.overrides {
             match schema.get(key) {
-                None => out.push(Diagnostic::warning(id, Some(key), "nieznany klucz w overrides")),
+                None => out.push(Diagnostic::warning(id, Some(key), i18n::tr!("Unknown key in overrides"))),
                 Some(def) if !def.filament_overridable => {
-                    out.push(Diagnostic::error(id, Some(key), "tego klucza filament nie może nadpisać"))
+                    out.push(Diagnostic::error(id, Some(key), i18n::tr!("A filament cannot override this key")))
                 }
                 Some(def) => {
                     if let Err(e) = schema.coerce(def, raw) {
@@ -293,10 +302,14 @@ impl PresetLibrary {
 
         if let Some(cond) = &f.compatible {
             if !matches!(f.kind, PresetType::Filament | PresetType::Process) {
-                out.push(Diagnostic::error(id, None, "`compatible` ma sens tylko dla filamentu i procesu"));
+                out.push(Diagnostic::error(
+                    id,
+                    None,
+                    i18n::tr!("`compatible` only makes sense for filaments and processes"),
+                ));
             }
             match expr::parse(cond) {
-                Err(e) => out.push(Diagnostic::error(id, None, format!("warunek kompatybilności: {e}"))),
+                Err(e) => out.push(Diagnostic::error(id, None, i18n::tr!("Compatibility condition: {err}", err = e))),
                 Ok(e) => {
                     let mut vars = Vec::new();
                     e.variables(&mut vars);
@@ -306,9 +319,13 @@ impl PresetLibrary {
                             Some(_) => out.push(Diagnostic::warning(
                                 id,
                                 None,
-                                format!("warunek używa `{v}`, który nie jest ustawieniem drukarki"),
+                                i18n::tr!("The condition uses `{name}`, which is not a printer setting", name = v),
                             )),
-                            None => out.push(Diagnostic::error(id, None, format!("warunek używa nieznanego `{v}`"))),
+                            None => out.push(Diagnostic::error(
+                                id,
+                                None,
+                                i18n::tr!("The condition uses unknown `{name}`", name = v),
+                            )),
                         }
                     }
                 }
@@ -320,7 +337,11 @@ impl PresetLibrary {
                 if let Some(model) = &flat.printer_model {
                     match self.presets.get(model) {
                         Some(m) if m.file.kind == PresetType::PrinterModel => {}
-                        _ => out.push(Diagnostic::warning(id, None, format!("brak modelu drukarki `{model}`"))),
+                        _ => out.push(Diagnostic::warning(
+                            id,
+                            None,
+                            i18n::tr!("Printer model `{model}` not found", model = model),
+                        )),
                     }
                 }
                 if f.instantiable {
@@ -336,7 +357,7 @@ impl PresetLibrary {
                     .filter(|p| p.file.instantiable)
                     .any(|p| self.is_compatible(schema, &f.id, &p.file.id).unwrap_or(false));
                 if !any {
-                    out.push(Diagnostic::warning(id, None, "nie pasuje do żadnej drukarki w bibliotece"));
+                    out.push(Diagnostic::warning(id, None, i18n::tr!("Does not match any printer in the library")));
                 }
             }
             _ => {}
@@ -358,14 +379,19 @@ fn eval_compat(cond: &str, cfg: &ResolvedConfig, tags: &[String]) -> Result<bool
         }
     }
     let v = expr::parse(cond)?.eval(&Ctx { cfg, tags })?;
-    v.as_bool().ok_or_else(|| ExprError::Type(format!("warunek zwrócił {} zamiast bool", v.type_name())))
+    v.as_bool()
+        .ok_or_else(|| ExprError::Type(i18n::tr!("The condition returned {ty} instead of bool", ty = v.type_name())))
 }
 
 fn collect_json(dir: &Path, out: &mut Vec<PathBuf>, diags: &mut Vec<Diagnostic>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) => {
-            diags.push(Diagnostic::error(None, None, format!("nie można odczytać {}: {e}", dir.display())));
+            diags.push(Diagnostic::error(
+                None,
+                None,
+                i18n::tr!("Cannot read {path}: {err}", path = dir.display(), err = e),
+            ));
             return;
         }
     };

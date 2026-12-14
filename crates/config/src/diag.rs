@@ -8,23 +8,23 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("nie można odczytać {path}: {source}")]
+    #[error("{}", i18n::tr!("Cannot read {path}: {err}", path = .path.display(), err = .source))]
     Io { path: PathBuf, source: std::io::Error },
-    #[error("niepoprawny JSON w {path}: {source}")]
+    #[error("{}", i18n::tr!("Invalid JSON in {path}: {err}", path = .path.display(), err = .source))]
     Json { path: PathBuf, source: serde_json::Error },
-    #[error("preset `{0}` już istnieje")]
+    #[error("{}", i18n::tr!("Preset `{id}` already exists", id = .0))]
     DuplicateId(String),
-    #[error("nie znaleziono presetu `{0}`")]
+    #[error("{}", i18n::tr!("Preset `{id}` not found", id = .0))]
     NotFound(String),
-    #[error("cykl dziedziczenia: {}", .0.join(" → "))]
+    #[error("{}", i18n::tr!("Inheritance cycle: {chain}", chain = .0.join(" → ")))]
     InheritanceCycle(Vec<String>),
-    #[error("preset `{child}` ({child_kind}) dziedziczy po `{parent}` innego typu ({parent_kind})")]
+    #[error("{}", i18n::tr!("Preset `{child}` ({child_kind}) inherits from `{parent}` of a different type ({parent_kind})", child = .child, child_kind = .child_kind, parent = .parent, parent_kind = .parent_kind))]
     ParentKindMismatch { child: String, child_kind: String, parent: String, parent_kind: String },
-    #[error("preset `{id}` jest typu {found}, oczekiwano {expected}")]
+    #[error("{}", i18n::tr!("Preset `{id}` is of type {found}, expected {expected}", id = .id, found = .found, expected = .expected))]
     WrongKind { id: String, expected: String, found: String },
-    #[error("wybrano {filaments} filamentów, a drukarka ma {extruders} ekstruderów")]
+    #[error("{}", i18n::tr!("{filaments} filaments selected, but the printer has {extruders} extruders", filaments = .filaments, extruders = .extruders))]
     TooManyFilaments { filaments: usize, extruders: usize },
-    #[error("nieobsługiwana wersja formatu presetu {found} w `{id}` (obsługiwana: {supported})")]
+    #[error("{}", i18n::tr!("Unsupported preset format version {found} in `{id}` (supported: {supported})", found = .found, id = .id, supported = .supported))]
     UnsupportedSchema { id: String, found: u32, supported: u32 },
 }
 
@@ -65,8 +65,8 @@ impl Diagnostic {
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sev = match self.severity {
-            Severity::Warning => "ostrzeżenie",
-            Severity::Error => "błąd",
+            Severity::Warning => i18n::tr!("warning"),
+            Severity::Error => i18n::tr!("error"),
         };
         write!(f, "{sev}")?;
         if let Some(p) = &self.preset {

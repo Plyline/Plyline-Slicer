@@ -93,7 +93,7 @@ fn gcode_structure() {
         }
     }
     assert!((last_z - 20.0).abs() < 0.5, "{last_z}");
-    assert!(out.warnings.iter().all(|w| !w.contains("szablon")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().all(|w| !w.contains("template")), "{:?}", out.warnings);
     // Dane dla podglądu: prędkość każdej ścieżki, czasy typów linii sumują się do całości.
     assert_eq!(out.path_speeds.len(), result.layers.len());
     for (speeds, layer) in out.path_speeds.iter().zip(&result.layers) {
@@ -219,7 +219,7 @@ fn all_sparse_patterns_print() {
             &[("sparse_infill_pattern", serde_json::json!(pattern)), ("sparse_infill_density", serde_json::json!(20))],
         );
         let result = slicer::slice(&mesh, &cfg).unwrap();
-        assert!(!result.warnings.iter().any(|w| w.contains("nieobsługiwane")), "{pattern}: {:?}", result.warnings);
+        assert!(!result.warnings.iter().any(|w| w.contains("not supported")), "{pattern}: {:?}", result.warnings);
         let sparse: f64 = result.layers[40]
             .paths
             .iter()
@@ -448,12 +448,12 @@ fn thin_walls_and_gap_fill() {
     let (outer, _, widths, warnings) = layer_roles(&wall, &cfg);
     assert!(outer > 28.0 && outer < 31.0, "{outer}");
     assert!(widths.iter().all(|w| *w < 0.42), "{widths:?}");
-    assert!(warnings.iter().all(|w| !w.contains("pominięto")), "{warnings:?}");
+    assert!(warnings.iter().all(|w| !w.contains("skipped")), "{warnings:?}");
     // Bez wykrywania cienkich ścian – pominięta.
     let off = config("creality.k1.0.4", &[("detect_thin_wall", serde_json::json!(false))]);
     let (outer, _, _, warnings) = layer_roles(&wall, &off);
     assert_eq!(outer, 0.0);
-    assert!(warnings.iter().any(|w| w.contains("pominięto")));
+    assert!(warnings.iter().any(|w| w.contains("skipped")));
     // Klin 0.2 → 1.2 mm: cienka część linią środkową, szersza – obwód i wypełnienie szczeliny.
     let wedge = prism(&[(100.0, 99.9), (130.0, 99.4), (130.0, 100.6), (100.0, 100.1)], 5.0);
     let (outer, gap, widths, _) = layer_roles(&wedge, &cfg);
@@ -617,7 +617,7 @@ fn two_filaments_with_prime_tower() {
     assert_eq!(out.stats.extruders.len(), 2);
     assert!(out.stats.extruders.iter().all(|e| e.filament_mm > 100.0));
     assert!(t.contains("; filament used [mm] = ") && t.contains(", "));
-    assert!(out.warnings.iter().any(|w| w.contains("zmian filamentu")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("filament change")), "{:?}", out.warnings);
     // Wyłączona wieża: zmiany bez wieży.
     let off = config_fils("creality.k1.0.4", &fils, &[("enable_prime_tower", serde_json::json!(false))]);
     let r2 = slicer::slice_objects(&objs, &off).unwrap();
@@ -752,7 +752,7 @@ fn loops_extent(r: &slicer::SliceResult, li: usize) -> Vec<(f64, f64)> {
 #[test]
 fn shrink_and_contour_compensation() {
     use slicer::calib::CalibKind::Dimensions;
-    let bar = wizard_object(Dimensions, "Wymiar X");
+    let bar = wizard_object(Dimensions, "X size");
     let ext = |set: &[(&str, serde_json::Value)]| {
         let cfg = config("creality.k1.0.4", set);
         let r = slicer::slice(&bar, &cfg).unwrap();
@@ -771,7 +771,7 @@ fn shrink_and_contour_compensation() {
 
 #[test]
 fn hole_compensation() {
-    let tile = wizard_object(slicer::calib::CalibKind::Dimensions, "Otwór Ø10");
+    let tile = wizard_object(slicer::calib::CalibKind::Dimensions, "Hole Ø10");
     let ext = |set: &[(&str, serde_json::Value)]| {
         let cfg = config("creality.k1.0.4", set);
         let r = slicer::slice(&tile, &cfg).unwrap();
@@ -786,7 +786,7 @@ fn hole_compensation() {
 
 #[test]
 fn horizontal_hole_roof_raise() {
-    let block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Otwór poziomy Ø10");
+    let block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Horizontal hole Ø10");
     let split = |set: &[(&str, serde_json::Value)]| {
         let cfg = config("creality.k1.0.4", set);
         let r = slicer::slice(&block, &cfg).unwrap();
@@ -802,7 +802,7 @@ fn horizontal_hole_roof_raise() {
 fn sparse_links_follow_edges() {
     // Obszar wypełnienia zmienia kształt z warstwy na warstwę (otwór poziomy) – łączniki linii
     // siatki mają biec wzdłuż krawędzi, a nie na skos przez wnętrze.
-    let mut block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Otwór poziomy Ø14");
+    let mut block = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Horizontal hole Ø14");
     // Większy blok: 3× szerszy w X, żeby wnętrze było wyraźne.
     for v in block.vertices.iter_mut() {
         v.x = 120.0 + (v.x - 120.0) * 3.0;

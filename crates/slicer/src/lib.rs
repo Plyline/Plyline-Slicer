@@ -32,18 +32,18 @@ pub use toolpath::{ExtrusionPath, LayerOverrides, LayerToolpaths, Role, SliceRes
 
 #[derive(Debug, Error, PartialEq)]
 pub enum SliceError {
-    #[error("model nie zawiera trójkątów")]
+    #[error("{}", i18n::tr!("model contains no triangles"))]
     EmptyMesh,
-    #[error("model nie mieści się w przestrzeni roboczej drukarki: {0}")]
+    #[error("{}", i18n::tr!("model does not fit in the printer build volume: {reason}", reason = .0))]
     OutsideBed(String),
-    #[error("niepoprawne ustawienia: {0}")]
+    #[error("{}", i18n::tr!("invalid settings: {reason}", reason = .0))]
     BadParams(String),
 }
 
 fn check_params(p: &Params) -> Result<(), SliceError> {
     let bad = |m: &str| Err(SliceError::BadParams(m.to_string()));
     if p.layer_height <= 0.0 || p.first_layer_height <= 0.0 {
-        return bad("wysokość warstwy musi być dodatnia");
+        return bad(&i18n::tr!("layer height must be positive"));
     }
     for (name, w) in [
         ("initial_layer_line_width", p.first_layer_width),
@@ -53,7 +53,11 @@ fn check_params(p: &Params) -> Result<(), SliceError> {
         ("top_surface_line_width", p.top_width),
     ] {
         if spacing(w, p.layer_height.max(p.first_layer_height)) <= 0.0 {
-            return Err(SliceError::BadParams(format!("{name} = {w} mm jest za mała względem wysokości warstwy")));
+            return Err(SliceError::BadParams(i18n::tr!(
+                "{name} = {w} mm is too small for the layer height",
+                name = name,
+                w = w
+            )));
         }
     }
     Ok(())
@@ -63,29 +67,36 @@ fn check_bounds(mesh: &TriangleMesh, p: &Params) -> Result<(), SliceError> {
     let bb = mesh.bounding_box().ok_or(SliceError::EmptyMesh)?;
     let eps = 1e-6;
     if bb.max.z > p.max_height + eps {
-        return Err(SliceError::OutsideBed(format!("wysokość {:.2} mm > maks. {:.2} mm", bb.max.z, p.max_height)));
+        return Err(SliceError::OutsideBed(i18n::tr!(
+            "height {h} mm > max. {max} mm",
+            h = format!("{:.2}", bb.max.z),
+            max = format!("{:.2}", p.max_height)
+        )));
     }
     if p.bed_circle {
         let r = p.bed_x / 2.0;
         let (cx, cy) = if p.bed_center_origin { (0.0, 0.0) } else { (r, r) };
         let far = mesh.vertices.iter().map(|v| ((v.x - cx).powi(2) + (v.y - cy).powi(2)).sqrt()).fold(0.0, f64::max);
         if far > r + eps {
-            return Err(SliceError::OutsideBed(format!("model wystaje poza okrągły stół (r = {r:.1} mm)")));
+            return Err(SliceError::OutsideBed(i18n::tr!(
+                "model extends beyond the round bed (r = {r} mm)",
+                r = format!("{r:.1}")
+            )));
         }
         return Ok(());
     }
     let (x0, y0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
     if bb.min.x < x0 - eps || bb.min.y < y0 - eps || bb.max.x > x0 + p.bed_x + eps || bb.max.y > y0 + p.bed_y + eps {
-        return Err(SliceError::OutsideBed(format!(
-            "model X {:.1}…{:.1}, Y {:.1}…{:.1}; stół X {:.1}…{:.1}, Y {:.1}…{:.1}",
-            bb.min.x,
-            bb.max.x,
-            bb.min.y,
-            bb.max.y,
-            x0,
-            x0 + p.bed_x,
-            y0,
-            y0 + p.bed_y
+        return Err(SliceError::OutsideBed(i18n::tr!(
+            "model X {x0}…{x1}, Y {y0}…{y1}; bed X {bx0}…{bx1}, Y {by0}…{by1}",
+            x0 = format!("{:.1}", bb.min.x),
+            x1 = format!("{:.1}", bb.max.x),
+            y0 = format!("{:.1}", bb.min.y),
+            y1 = format!("{:.1}", bb.max.y),
+            bx0 = format!("{:.1}", x0),
+            bx1 = format!("{:.1}", x0 + p.bed_x),
+            by0 = format!("{:.1}", y0),
+            by1 = format!("{:.1}", y0 + p.bed_y)
         )));
     }
     Ok(())
@@ -104,7 +115,7 @@ fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut
     let mut footprint = islands.to_vec();
 
     if matches!(p.brim, Brim::Inner | Brim::Both) {
-        warnings.push("brim wewnętrzny nie jest jeszcze obsługiwany (użyto zewnętrznego)".into());
+        warnings.push(i18n::tr!("inner brim is not supported yet (outer brim used)"));
     }
     if p.brim != Brim::None && p.brim_width > 0.0 {
         let count = ((scaled(p.brim_width) - s / 2) / s + 1).max(0);
@@ -466,7 +477,8 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     }
     let mut p = Params::from_config(cfg);
     check_params(&p)?;
-    let mut warnings: Vec<String> = p.unsupported.iter().map(|u| format!("nieobsługiwane: {u}")).collect();
+    let mut warnings: Vec<String> =
+        p.unsupported.iter().map(|u| i18n::tr!("not supported: {what}", what = u)).collect();
     let extruders = p.extruders;
     let mut bad_tool = p.tools.clamp(extruders);
 
@@ -517,9 +529,11 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     check_bounds(&plate, &p)?;
     let stats = plate.stats();
     if !stats.is_watertight() {
-        warnings.push(format!(
-            "siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {}) – wynik może mieć błędy",
-            stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
+        warnings.push(i18n::tr!(
+            "mesh is not watertight (open edges: {open}, non-manifold: {nonmanifold}, flipped: {flipped}) – the result may contain errors",
+            open = stats.open_edges,
+            nonmanifold = stats.non_manifold_edges,
+            flipped = stats.flipped_edges
         ));
     }
 
@@ -547,8 +561,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges } });
     }
     if bad_tool {
-        warnings.push(format!(
-            "obiekt lub podpory używają filamentu o numerze większym niż liczba filamentów ({extruders}) – użyto ostatniego"
+        warnings.push(i18n::tr!(
+            "an object or supports use a filament number higher than the number of filaments ({extruders}) – the last one was used",
+            extruders = extruders
         ));
     }
     if !plain.is_empty() {
@@ -620,10 +635,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             })
         });
         if overlap {
-            warnings.push(
-                "obiekty z różnymi ustawieniami nachodzą na siebie – część wspólna zostanie wydrukowana dwa razy"
-                    .into(),
-            );
+            warnings.push(i18n::tr!("objects with different settings overlap – the shared part will be printed twice"));
         }
     }
 
@@ -632,8 +644,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     if p.spiral {
         let multi = slices.iter().skip(spiral_from).filter(|s| s.len() > 1).count();
         if multi > 0 {
-            warnings.push(format!(
-                "tryb wazy: {multi} warstw ma kilka osobnych obrysów – spirala jest ciągła tylko dla jednego"
+            warnings.push(i18n::trn!(
+                multi,
+                "spiral vase: {n} layer has several separate outlines – the spiral is continuous for only one|spiral vase: {n} layers have several separate outlines – the spiral is continuous for only one"
             ));
         }
     }
@@ -721,7 +734,10 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         group_plans.push(plans);
     }
     if thin > 0 {
-        warnings.push(format!("pominięto {thin} fragmentów zbyt wąskich do wydrukowania"));
+        warnings.push(i18n::trn!(
+            thin,
+            "skipped {n} fragment too narrow to print|skipped {n} fragments too narrow to print"
+        ));
     }
 
     let supports = support::generate(&slices, &specs, &p);
@@ -790,17 +806,19 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             match tower::Tower::place(&tp, lw, depth, bed, &obstacles, margin, last) {
                 (Some(t), moved) => {
                     if moved {
-                        warnings.push(format!(
-                            "wieża czyszcząca nachodziła na obiekty lub wystawała poza stół – przesunięta na X {:.1}, Y {:.1}",
-                            t.x0, t.y0
+                        warnings.push(i18n::tr!(
+                            "the prime tower overlapped objects or extended beyond the bed – moved to X {x}, Y {y}",
+                            x = format!("{:.1}", t.x0),
+                            y = format!("{:.1}", t.y0)
                         ));
                     }
                     Some(t)
                 }
                 (None, _) => {
-                    warnings.push(format!(
-                        "brak miejsca na stole na wieżę czyszczącą {:.0} × {:.0} mm – zmiany filamentu bez wieży",
-                        tp.width, depth
+                    warnings.push(i18n::tr!(
+                        "no room on the bed for the {w} × {d} mm prime tower – filament changes without a tower",
+                        w = format!("{:.0}", tp.width),
+                        d = format!("{:.0}", depth)
                     ));
                     None
                 }

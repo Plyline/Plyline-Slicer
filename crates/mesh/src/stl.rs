@@ -7,13 +7,13 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq)]
 pub enum StlError {
-    #[error("plik jest za krótki na STL")]
+    #[error("{}", i18n::tr!("file is too short for STL"))]
     TooShort,
-    #[error("binarny STL: nagłówek deklaruje {declared} trójkątów, a dane mieszczą {available}")]
+    #[error("{}", i18n::tr!("binary STL: header declares {declared} triangles, but the data holds {available}", declared = .declared, available = .available))]
     Truncated { declared: u32, available: usize },
-    #[error("ASCII STL, linia {line}: {msg}")]
+    #[error("{}", i18n::tr!("ASCII STL, line {line}: {msg}", line = .line, msg = .msg))]
     Ascii { line: usize, msg: String },
-    #[error("STL nie zawiera trójkątów")]
+    #[error("{}", i18n::tr!("STL contains no triangles"))]
     Empty,
 }
 
@@ -73,7 +73,7 @@ fn parse_ascii(bytes: &[u8]) -> Result<TriangleMesh, StlError> {
                 if current.len() != 3 {
                     return Err(StlError::Ascii {
                         line: n + 1,
-                        msg: format!("pętla ma {} wierzchołków zamiast 3", current.len()),
+                        msg: i18n::tr!("loop has {count} vertices instead of 3", count = current.len()),
                     });
                 }
                 tris.push([current[0], current[1], current[2]]);
@@ -86,7 +86,7 @@ fn parse_ascii(bytes: &[u8]) -> Result<TriangleMesh, StlError> {
             .collect::<Result<_, _>>()
             .map_err(|e| StlError::Ascii { line: n + 1, msg: e.to_string() })?;
         if coords.len() != 3 {
-            return Err(StlError::Ascii { line: n + 1, msg: "wierzchołek musi mieć 3 współrzędne".into() });
+            return Err(StlError::Ascii { line: n + 1, msg: i18n::tr!("vertex must have 3 coordinates") });
         }
         current.push(Vec3::new(coords[0], coords[1], coords[2]));
     }

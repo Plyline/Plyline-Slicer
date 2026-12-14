@@ -5,70 +5,75 @@ use clap::{Parser, Subcommand};
 use config::{
     Entry, Layer, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, Severity, UserLayer, resolve,
 };
+use i18n::{tr, trn};
 use indexmap::IndexMap;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "slicer-cli", version, about = "Slicer FDM – narzędzie wiersza poleceń")]
+#[command(name = "slicer-cli", version, about = "FDM slicer – command-line tool")]
 struct Cli {
-    /// Katalog presetów systemowych (domyślnie `profiles` lub $SLICER_PROFILES).
+    /// System preset directory (default: `profiles` or $SLICER_PROFILES).
     #[arg(long, global = true)]
     profiles: Option<PathBuf>,
-    /// Katalog presetów użytkownika.
+    /// User preset directory.
     #[arg(long, global = true)]
     user: Option<PathBuf>,
+    /// Message language: loads `lang/<CODE>.json` (default: English).
+    #[arg(long, global = true, value_name = "CODE")]
+    lang: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Operacje na presetach.
+    /// Preset operations.
     #[command(subcommand)]
     Presets(PresetsCmd),
-    /// Rozwiązana konfiguracja dla wyboru drukarka + filamenty + proces.
+    /// Resolved configuration for a printer + filaments + process selection.
     Config {
         #[arg(long)]
         printer: String,
-        /// Filament dla kolejnych ekstruderów (można podać kilka razy).
+        /// Filament for each extruder in turn (can be given several times).
         #[arg(long)]
         filament: Vec<String>,
         #[arg(long)]
         process: Option<String>,
-        /// Nadpisanie `klucz=wartość` (wartość jako JSON, np. 0.2, true, "napis", "=formuła").
-        #[arg(long = "set", value_name = "KLUCZ=WARTOŚĆ")]
+        /// Override `key=value` (value as JSON, e.g. 0.2, true, "text", "=formula").
+        #[arg(long = "set", value_name = "KEY=VALUE")]
         set: Vec<String>,
-        /// Pokaż też wartości domyślne ze schematu.
+        /// Also show default values from the schema.
         #[arg(long)]
         all: bool,
-        /// Wynik jako JSON.
+        /// Output as JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Informacje o modelu (STL).
+    /// Model (STL) information.
     Mesh { file: PathBuf },
-    /// Cięcie modelu STL do G-code.
+    /// Slice an STL model to G-code.
     Slice {
         file: PathBuf,
         #[arg(long)]
         printer: String,
-        /// Filament dla kolejnych ekstruderów (można podać kilka razy).
+        /// Filament for each extruder in turn (can be given several times).
         #[arg(long)]
         filament: Vec<String>,
         #[arg(long)]
         process: Option<String>,
-        /// Nadpisanie `klucz=wartość` (jak w `config`).
-        #[arg(long = "set", value_name = "KLUCZ=WARTOŚĆ")]
+        /// Override `key=value` (as in `config`).
+        #[arg(long = "set", value_name = "KEY=VALUE")]
         set: Vec<String>,
-        /// Plik wynikowy (domyślnie obok modelu, z rozszerzeniem .gcode).
+        /// Output file (default: next to the model, with the .gcode extension).
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Nie centruj modelu na stole (użyj współrzędnych z pliku).
+        /// Do not center the model on the bed (use the coordinates from the file).
         #[arg(long)]
         keep_position: bool,
     },
-    /// Model kalibracyjny pocięty od razu do G-code (zakresy wysokości jak w aplikacji).
+    /// Calibration model sliced straight to G-code (height ranges as in the app).
     Calib {
         /// temperature | flow | pa | retraction
         kind: String,
@@ -84,63 +89,63 @@ enum Cmd {
         filament: Vec<String>,
         #[arg(long)]
         process: Option<String>,
-        #[arg(long = "set", value_name = "KLUCZ=WARTOŚĆ")]
+        #[arg(long = "set", value_name = "KEY=VALUE")]
         set: Vec<String>,
-        /// Plik G-code.
+        /// G-code file.
         #[arg(short, long)]
         output: PathBuf,
-        /// Zapisz też siatkę (STL) – bez zakresów wysokości.
+        /// Also save the mesh (STL) – without height ranges.
         #[arg(long)]
         stl: Option<PathBuf>,
     },
-    /// Schemat ustawień jako JSON.
+    /// Settings schema as JSON.
     Schema,
-    /// Import presetów z innych slicerów.
+    /// Import presets from other slicers.
     #[command(subcommand)]
     Import(ImportCmd),
 }
 
 #[derive(Subcommand)]
 enum ImportCmd {
-    /// OrcaSlicer: drukarka z pasującymi filamentami i procesami.
+    /// OrcaSlicer: a printer with matching filaments and processes.
     Orca {
-        /// Nazwa drukarki w Orca (można podać kilka razy). Bez niej – lista drukarek.
+        /// Printer name in Orca (can be given several times). Without it – list printers.
         #[arg(long)]
         printer: Vec<String>,
-        /// Katalog profili systemowych Orca (pliki .opc lub katalogi producentów); można kilka.
-        /// Domyślnie instalacja i dane OrcaSlicera w systemie.
+        /// Orca system profile directory (.opc files or vendor directories); can be given several times.
+        /// Default: the OrcaSlicer installation and data on this system.
         #[arg(long = "orca-system")]
         orca_system: Vec<PathBuf>,
-        /// Katalog presetów użytkownika Orca (`…/OrcaSlicer/user`).
+        /// Orca user preset directory (`…/OrcaSlicer/user`).
         #[arg(long = "orca-user")]
         orca_user: Option<PathBuf>,
-        /// Plik wyeksportowany z Orca (.json, .orca_printer, .orca_filament, .zip); można kilka.
-        /// Zawarte w nim filamenty i procesy są importowane w całości.
+        /// File exported from Orca (.json, .orca_printer, .orca_filament, .zip); can be given several times.
+        /// All filaments and processes it contains are imported.
         #[arg(long)]
         file: Vec<PathBuf>,
-        /// Cała biblioteka filamentów Orca (domyślnie tylko filamenty włączone w Orca).
+        /// The whole Orca filament library (default: only filaments enabled in Orca).
         #[arg(long)]
         library: bool,
-        /// Katalog zapisu (domyślnie katalog `--user`); bez niego tylko podsumowanie.
+        /// Output directory (default: the `--user` directory); without it – summary only.
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// PrusaSlicer: drukarka z pasującymi filamentami i procesami.
+    /// PrusaSlicer: a printer with matching filaments and processes.
     Prusa {
-        /// Nazwa drukarki w PrusaSlicerze (można podać kilka razy). Bez niej – lista drukarek.
+        /// Printer name in PrusaSlicer (can be given several times). Without it – list printers.
         #[arg(long)]
         printer: Vec<String>,
-        /// Katalog paczek producentów (`*.ini`, także repozytorium `<producent>/<wersja>.ini`);
-        /// można kilka. Domyślnie instalacja i dane PrusaSlicera w systemie.
+        /// Vendor bundle directory (`*.ini`, also a `<vendor>/<version>.ini` repository);
+        /// can be given several times. Default: the PrusaSlicer installation and data on this system.
         #[arg(long = "prusa-system")]
         prusa_system: Vec<PathBuf>,
-        /// Katalog danych PrusaSlicera z presetami użytkownika (`…/PrusaSlicer`).
+        /// PrusaSlicer data directory with user presets (`…/PrusaSlicer`).
         #[arg(long = "prusa-data")]
         prusa_data: Option<PathBuf>,
-        /// Plik .ini z PrusaSlicera (preset, paczka konfiguracji, pełna konfiguracja); można kilka.
+        /// PrusaSlicer .ini file (preset, config bundle, full config); can be given several times.
         #[arg(long)]
         file: Vec<PathBuf>,
-        /// Katalog zapisu (domyślnie katalog `--user`); bez niego tylko podsumowanie.
+        /// Output directory (default: the `--user` directory); without it – summary only.
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -148,43 +153,82 @@ enum ImportCmd {
 
 #[derive(Subcommand)]
 enum PresetsCmd {
-    /// Lista presetów.
+    /// List presets.
     List {
         #[arg(long, value_parser = parse_kind)]
         kind: Option<PresetType>,
-        /// Pokaż też presety bazowe (instantiable = false).
+        /// Also show base presets (instantiable = false).
         #[arg(long)]
         all: bool,
     },
-    /// Walidacja wszystkich presetów (kod wyjścia 1 przy błędach).
+    /// Validate all presets (exit code 1 on errors).
     Validate {
-        /// Ostrzeżenia też kończą się kodem 1.
+        /// Warnings also give exit code 1.
         #[arg(long)]
         strict: bool,
     },
-    /// Filamenty i procesy pasujące do drukarki.
+    /// Filaments and processes compatible with a printer.
     Compatible {
         #[arg(long)]
         printer: String,
     },
-    /// Pokaż preset po rozwinięciu dziedziczenia.
+    /// Show a preset with inheritance expanded.
     Show { id: String },
 }
 
 fn parse_kind(s: &str) -> Result<PresetType, String> {
     serde_json::from_value(serde_json::Value::String(s.to_string()))
-        .map_err(|_| "dozwolone: printer_model, printer, filament, process".to_string())
+        .map_err(|_| tr!("allowed: printer_model, printer, filament, process"))
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(code) = &cli.lang {
+        if let Err(e) = set_language(code) {
+            eprintln!("{}", tr!("warning: {msg}", msg = e));
+        }
+    }
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("błąd: {e}");
+            eprintln!("{}", tr!("error: {err}", err = e));
             ExitCode::FAILURE
         }
     }
+}
+
+/// Wczytuje `lang/<kod>.json` (katalog bieżący, potem katalog programu i jego nadrzędne)
+/// i ustawia słownik komunikatów.
+fn set_language(code: &str) -> Result<(), String> {
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(tr!("invalid language code `{code}`", code = code));
+    }
+    let name = format!("{code}.json");
+    let mut dirs = vec![PathBuf::from("lang")];
+    if let Some(exe_dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        dirs.extend(exe_dir.ancestors().take(5).map(|d| d.join("lang")));
+    }
+    let Some(path) = dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file()) else {
+        if code == "en" {
+            i18n::set_dictionary(None);
+            return Ok(());
+        }
+        return Err(tr!("language file lang/{file} not found", file = name));
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let serde_json::Value::Object(obj) = json else {
+        return Err(tr!("{path}: not a JSON object", path = path.display()));
+    };
+    let map: HashMap<String, String> =
+        obj.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect();
+    i18n::set_dictionary(Some(map));
+    Ok(())
+}
+
+/// Wiersz „etykieta: wartość” z wyrównaniem wartości do kolumny.
+fn row(label: &str, width: usize, value: impl std::fmt::Display) {
+    println!("{:<width$}{value}", format!("{label}:"));
 }
 
 fn load_library(cli: &Cli) -> Result<PresetLibrary, String> {
@@ -202,7 +246,7 @@ fn load_library(cli: &Cli) -> Result<PresetLibrary, String> {
         eprintln!("{d}");
     }
     if lib.is_empty() {
-        return Err(format!("brak presetów w {}", system.display()));
+        return Err(tr!("no presets in {dir}", dir = system.display()));
     }
     Ok(lib)
 }
@@ -222,7 +266,7 @@ fn selection(
     if !set.is_empty() {
         let mut values = IndexMap::new();
         for kv in set {
-            let (k, v) = kv.split_once('=').ok_or_else(|| format!("`{kv}`: oczekiwano KLUCZ=WARTOŚĆ"))?;
+            let (k, v) = kv.split_once('=').ok_or_else(|| tr!("`{arg}`: expected KEY=VALUE", arg = kv))?;
             let v = serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
             values.insert(k.to_string(), v);
         }
@@ -233,12 +277,12 @@ fn selection(
 
 fn layer_label(layer: &Layer) -> String {
     match layer {
-        Layer::Default => "domyślne".into(),
-        Layer::Printer => "drukarka".into(),
-        Layer::Filament(i) => format!("filament #{i}"),
-        Layer::FilamentOverride(i) => format!("filament #{i} (override)"),
-        Layer::Process => "proces".into(),
-        Layer::User(i) => format!("użytkownik #{i}"),
+        Layer::Default => tr!("default"),
+        Layer::Printer => tr!("printer"),
+        Layer::Filament(i) => tr!("filament #{n}", n = i),
+        Layer::FilamentOverride(i) => tr!("filament #{n} (override)", n = i),
+        Layer::Process => tr!("process"),
+        Layer::User(i) => tr!("user #{n}", n = i),
     }
 }
 
@@ -277,17 +321,18 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 }
             };
             for e in &lib.errors {
-                eprintln!("ostrzeżenie: {e}");
+                eprintln!("{}", tr!("warning: {msg}", msg = e));
             }
             if lib.is_empty() {
-                return Err("nie znaleziono profili (podaj katalog profili albo plik)".into());
+                return Err(tr!("no profiles found (give a profile directory or a file)"));
             }
             if printer.is_empty() && file.is_empty() {
                 for u in lib.user_presets() {
                     println!("* {:?}: {} | {}", u.kind, u.name, u.source);
                 }
                 for p in lib.printers() {
-                    println!("{}{} | {} | dysza {}", if p.user { "* " } else { "" }, p.name, p.vendor, p.nozzle);
+                    let nozzle = tr!("nozzle {size}", size = p.nozzle);
+                    println!("{}{} | {} | {nozzle}", if p.user { "* " } else { "" }, p.name, p.vendor);
                 }
                 return Ok(ExitCode::SUCCESS);
             }
@@ -299,32 +344,46 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 user_presets: (!file.is_empty()).then(|| {
                     lib.user_presets()
                         .into_iter()
-                        .filter(|u| u.source.starts_with("Plik: "))
+                        .filter(|u| u.from_file)
                         .map(|u| orca::PresetRef { kind: u.kind, name: u.name })
                         .collect()
                 }),
             };
             let r = orca::import(&lib, Schema::builtin(), &opts, &Default::default());
             let rep = &r.report;
-            println!("drukarki: {}, filamenty: {}, procesy: {}", rep.printers, rep.filaments, rep.processes);
+            println!(
+                "{}",
+                tr!(
+                    "printers: {printers}, filaments: {filaments}, processes: {processes}",
+                    printers = rep.printers,
+                    filaments = rep.filaments,
+                    processes = rep.processes
+                )
+            );
             for e in &rep.errors {
-                eprintln!("błąd: {e}");
+                eprintln!("{}", tr!("error: {err}", err = e));
             }
             for w in rep.warnings.iter().take(40) {
-                println!("uwaga: {w}");
+                println!("{}", tr!("note: {msg}", msg = w));
             }
             let mut unmapped: Vec<_> = rep.unmapped.iter().collect();
             unmapped.sort_by(|a, b| b.1.cmp(a.1));
             println!(
-                "bez odpowiednika ({}): {}",
-                unmapped.len(),
-                unmapped.iter().take(30).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")
+                "{}",
+                tr!(
+                    "no equivalent ({count}): {keys}",
+                    count = unmapped.len(),
+                    keys = unmapped.iter().take(30).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")
+                )
             );
             if let Some(dir) = out.clone().or_else(|| cli.user.clone()) {
                 for p in &r.presets {
                     config::write_preset(&dir, p).map_err(|e| format!("{}: {e}", dir.display()))?;
                 }
-                println!("zapisano {} presetów w {}", r.presets.len(), dir.display());
+                println!(
+                    "{}",
+                    trn!(r.presets.len(), "saved {n} preset to {dir}|saved {n} presets to {dir}", dir = dir.display())
+                );
             }
             if !rep.errors.is_empty() {
                 return Ok(ExitCode::FAILURE);
@@ -337,21 +396,38 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Cmd::Mesh { file } => {
             let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
-            let bb = mesh.bounding_box().expect("niepusta siatka");
+            let bb = mesh.bounding_box().expect("non-empty mesh");
             let s = mesh.stats();
             let size = bb.size();
-            println!("plik:        {}", file.display());
-            println!("trójkąty:    {}", s.triangles);
-            println!("wierzchołki: {}", s.vertices);
-            println!("wymiary:     {:.2} × {:.2} × {:.2} mm", size.x, size.y, size.z);
-            println!("objętość:    {:.2} cm³", mesh.volume() / 1000.0);
-            println!("powierzchnia:{:.2} cm²", mesh.surface_area() / 100.0);
+            let labels = [
+                tr!("file"),
+                tr!("triangles"),
+                tr!("vertices"),
+                tr!("size"),
+                tr!("volume"),
+                tr!("surface area"),
+                tr!("mesh"),
+            ];
+            let w = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 2;
+            row(&labels[0], w, file.display());
+            row(&labels[1], w, s.triangles);
+            row(&labels[2], w, s.vertices);
+            row(&labels[3], w, format!("{:.2} × {:.2} × {:.2} mm", size.x, size.y, size.z));
+            row(&labels[4], w, format!("{:.2} cm³", mesh.volume() / 1000.0));
+            row(&labels[5], w, format!("{:.2} cm²", mesh.surface_area() / 100.0));
             if s.is_watertight() && s.degenerate == 0 {
-                println!("siatka:      szczelna");
+                row(&labels[6], w, tr!("watertight"));
             } else {
-                println!(
-                    "siatka:      PROBLEMY – otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {}, zdegenerowane trójkąty: {}",
-                    s.open_edges, s.non_manifold_edges, s.flipped_edges, s.degenerate
+                row(
+                    &labels[6],
+                    w,
+                    tr!(
+                        "PROBLEMS – open edges: {open}, non-manifold: {nonmanifold}, flipped: {flipped}, degenerate triangles: {degenerate}",
+                        open = s.open_edges,
+                        nonmanifold = s.non_manifold_edges,
+                        flipped = s.flipped_edges,
+                        degenerate = s.degenerate
+                    ),
                 );
             }
         }
@@ -363,7 +439,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 eprintln!("{d}");
             }
             if cfg.has_errors() {
-                return Err("konfiguracja zawiera błędy".into());
+                return Err(tr!("configuration contains errors"));
             }
             let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let mut mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
@@ -393,32 +469,47 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let path = output.clone().unwrap_or_else(|| file.with_extension("gcode"));
             std::fs::write(&path, &out.text).map_err(|e| format!("{}: {e}", path.display()))?;
             for w in result.warnings.iter().chain(&out.warnings) {
-                eprintln!("ostrzeżenie: {w}");
+                eprintln!("{}", tr!("warning: {msg}", msg = w));
             }
             let s = &out.stats;
-            println!("zapisano:      {}", path.display());
-            println!("warstwy:       {}", s.layers);
-            println!(
-                "czas druku:    {} (przejazdy i retrakcje: {})",
-                gcode::format_time(s.time_s),
-                gcode::format_time(s.travel_s)
+            let ex: Vec<String> =
+                (1..=s.extruders.len()).map(|i| format!("  {}", tr!("filament {n}", n = i))).collect();
+            let labels = [
+                tr!("saved"),
+                tr!("layers"),
+                tr!("print time"),
+                tr!("filament"),
+                tr!("filament changes"),
+                tr!("cost"),
+                tr!("slicing time"),
+            ];
+            let w = labels.iter().chain(&ex).map(|l| l.chars().count()).max().unwrap_or(0) + 2;
+            row(&labels[0], w, path.display());
+            row(&labels[1], w, s.layers);
+            row(
+                &labels[2],
+                w,
+                tr!(
+                    "{time} (travel and retractions: {travel})",
+                    time = gcode::format_time(s.time_s),
+                    travel = gcode::format_time(s.travel_s)
+                ),
             );
-            println!(
-                "filament:      {:.2} m, {:.1} g, {:.2} cm³",
-                s.filament_mm / 1000.0,
-                s.filament_g,
-                s.filament_cm3
+            row(
+                &labels[3],
+                w,
+                format!("{:.2} m, {:.1} g, {:.2} cm³", s.filament_mm / 1000.0, s.filament_g, s.filament_cm3),
             );
-            for (i, e) in s.extruders.iter().enumerate() {
-                println!("  filament {}:   {:.2} m, {:.1} g", i + 1, e.filament_mm / 1000.0, e.filament_g);
+            for (label, e) in ex.iter().zip(&s.extruders) {
+                row(label, w, format!("{:.2} m, {:.1} g", e.filament_mm / 1000.0, e.filament_g));
             }
             if s.tool_changes > 0 {
-                println!("zmiany filam.: {}", s.tool_changes);
+                row(&labels[4], w, s.tool_changes);
             }
             if s.cost > 0.0 {
-                println!("koszt:         {:.2}", s.cost);
+                row(&labels[5], w, format!("{:.2}", s.cost));
             }
-            println!("czas cięcia:   {:.2} s", elapsed.as_secs_f64());
+            row(&labels[6], w, format!("{:.2} s", elapsed.as_secs_f64()));
         }
         Cmd::Calib { kind, start, end, step, printer, filament, process, set, output, stl } => {
             use slicer::calib::{CalibKind, CalibRequest};
@@ -427,7 +518,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 "flow" => CalibKind::Flow,
                 "pa" | "pressure_advance" => CalibKind::PressureAdvance,
                 "retraction" => CalibKind::Retraction,
-                k => return Err(format!("nieznana kalibracja `{k}` (temperature, flow, pa, retraction)")),
+                k => return Err(tr!("unknown calibration `{kind}` (temperature, flow, pa, retraction)", kind = k)),
             };
             let c = slicer::calib::generate(&CalibRequest { kind, start: *start, end: *end, step: *step })?;
             let lib = load_library(&cli)?;
@@ -438,7 +529,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                         if !e.is_empty() {
                             let values = e.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
                             sel.user_layers.push(UserLayer {
-                                label: format!("kalibracja {i}"),
+                                label: tr!("calibration {n}", n = i),
                                 values,
                                 extruder: None,
                             });
@@ -514,13 +605,16 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 std::fs::write(p, mesh::stl::write_binary(&all)).map_err(|e| format!("{}: {e}", p.display()))?;
             }
             for w in result.warnings.iter().chain(&out.warnings) {
-                eprintln!("ostrzeżenie: {w}");
+                eprintln!("{}", tr!("warning: {msg}", msg = w));
             }
             println!(
-                "zapisano: {} ({} warstw, {})",
-                output.display(),
-                out.stats.layers,
-                gcode::format_time(out.stats.time_s)
+                "{}",
+                trn!(
+                    out.stats.layers,
+                    "saved: {path} ({n} layer, {time})|saved: {path} ({n} layers, {time})",
+                    path = output.display(),
+                    time = gcode::format_time(out.stats.time_s)
+                )
             );
             println!("{}", c.instructions);
             for s in &c.steps {
@@ -536,7 +630,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 .collect();
             items.sort_by(|a, b| (a.file.kind, &a.file.name).cmp(&(b.file.kind, &b.file.name)));
             for p in items {
-                let base = if p.file.instantiable { "" } else { " (bazowy)" };
+                let base = if p.file.instantiable { String::new() } else { format!(" ({})", tr!("base preset")) };
                 println!("{:<13} {:<45} {}{base}", p.file.kind.to_string(), p.file.id, p.file.name);
             }
         }
@@ -548,7 +642,15 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             let errors = diags.iter().filter(|d| d.severity == Severity::Error).count();
             let warnings = diags.len() - errors;
-            println!("{} presetów, błędy: {errors}, ostrzeżenia: {warnings}", lib.len());
+            println!(
+                "{}",
+                trn!(
+                    lib.len(),
+                    "{n} preset, errors: {errors}, warnings: {warnings}|{n} presets, errors: {errors}, warnings: {warnings}",
+                    errors = errors,
+                    warnings = warnings
+                )
+            );
             if errors > 0 || (*strict && warnings > 0) {
                 return Ok(ExitCode::FAILURE);
             }
@@ -566,12 +668,14 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let lib = load_library(&cli)?;
             let flat = lib.flatten(id).map_err(|e| e.to_string())?;
             println!("{} ({}) – {}", flat.id, flat.kind, flat.name);
-            println!("łańcuch:   {}", flat.chain.join(" → "));
+            let labels = [tr!("chain"), tr!("tags"), tr!("compatible with")];
+            let w = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 2;
+            row(&labels[0], w, flat.chain.join(" → "));
             if !flat.tags.is_empty() {
-                println!("tagi:      {}", flat.tags.join(", "));
+                row(&labels[1], w, flat.tags.join(", "));
             }
             if let Some(c) = &flat.compatible {
-                println!("pasuje do: {c}");
+                row(&labels[2], w, c);
             }
             for (k, d) in &flat.settings {
                 println!("  {k:<38} = {:<20} ({})", d.raw.to_string(), d.defined_in);
@@ -587,7 +691,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             if *json {
                 println!("{}", serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?);
             } else {
-                println!("ekstrudery: {}", cfg.extruders);
+                println!("{}", tr!("extruders: {n}", n = cfg.extruders));
                 for (key, entry) in &cfg.entries {
                     let items = match entry {
                         Entry::Global(r) => vec![r],

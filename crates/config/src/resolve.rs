@@ -212,7 +212,7 @@ pub fn resolve(lib: &PresetLibrary, schema: &Schema, sel: &Selection) -> Result<
                     diags.push(Diagnostic::error(
                         slot.source.preset.as_deref(),
                         Some(&def.key),
-                        format!("formuła: {e}"),
+                        i18n::tr!("formula: {err}", err = e),
                     ));
                     fallback(schema, def)
                 }
@@ -221,7 +221,7 @@ pub fn resolve(lib: &PresetLibrary, schema: &Schema, sel: &Selection) -> Result<
                 diags.push(Diagnostic::warning(
                     slot.source.preset.as_deref(),
                     Some(&def.key),
-                    format!("poza zakresem: {w}"),
+                    i18n::tr!("out of range: {detail}", detail = w),
                 ));
             }
             let formula = match &slot.raw {
@@ -298,9 +298,11 @@ fn pick(
                 };
                 return Slot { raw, source: Source { layer, preset: preset.map(str::to_string) } };
             }
-            Err(e) => {
-                diags.push(Diagnostic::error(preset, Some(key), format!("{e} (użyto wartości z niższej warstwy)")))
-            }
+            Err(e) => diags.push(Diagnostic::error(
+                preset,
+                Some(key),
+                i18n::tr!("{err} (value from a lower layer used)", err = e),
+            )),
         }
     }
     let raw = schema.coerce(def, &def.default).expect("domyślne sprawdzone przy wczytaniu schematu");

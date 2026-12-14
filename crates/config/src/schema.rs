@@ -113,21 +113,21 @@ impl Schema {
         let mut defs = IndexMap::new();
         for def in file.settings {
             if def.kind == Kind::Enum && def.values.is_empty() {
-                return Err(format!("`{}`: enum bez wartości", def.key));
+                return Err(i18n::tr!("`{key}`: enum without values", key = def.key));
             }
             if def.filament_overridable && def.owner == PresetType::Filament {
-                return Err(format!("`{}`: klucz filamentu nie może być filament_overridable", def.key));
+                return Err(i18n::tr!("`{key}`: a filament key cannot be filament_overridable", key = def.key));
             }
             let key = def.key.clone();
             if defs.insert(key.clone(), def).is_some() {
-                return Err(format!("zduplikowany klucz `{key}`"));
+                return Err(i18n::tr!("Duplicate key `{key}`", key = key));
             }
         }
         let schema = Schema { version: file.schema_version, defs };
         for def in schema.defs.values() {
             schema
                 .coerce(def, &def.default)
-                .map_err(|e| format!("`{}`: niepoprawna wartość domyślna: {e}", def.key))?;
+                .map_err(|e| i18n::tr!("`{key}`: invalid default value: {err}", key = def.key, err = e))?;
         }
         Ok(schema)
     }
@@ -156,13 +156,13 @@ impl Schema {
             && let Some(formula) = s.strip_prefix('=')
             && def.kind.allows_formula()
         {
-            expr::parse(formula).map_err(|e| format!("formuła `{formula}`: {e}"))?;
+            expr::parse(formula).map_err(|e| i18n::tr!("formula `{formula}`: {err}", formula = formula, err = e))?;
             return Ok(SettingValue::Formula(formula.trim().to_string()));
         }
         match raw {
             serde_json::Value::Array(items) if def.per_extruder => {
                 if items.is_empty() {
-                    return Err("pusta lista".into());
+                    return Err(i18n::tr!("empty list"));
                 }
                 let vals = items.iter().map(|v| coerce_scalar(def, v)).collect::<Result<Vec<_>, _>>()?;
                 Ok(SettingValue::Literal(Value::List(vals)))
@@ -196,7 +196,7 @@ impl Schema {
 
 fn coerce_scalar(def: &SettingDef, raw: &serde_json::Value) -> Result<Value, String> {
     use serde_json::Value as J;
-    let found = || format!("oczekiwano {:?}, jest `{raw}`", def.kind);
+    let found = || i18n::tr!("expected {kind}, got `{raw}`", kind = format!("{:?}", def.kind), raw = raw);
     Ok(match (def.kind, raw) {
         (Kind::Bool, J::Bool(b)) => Value::Bool(*b),
         (Kind::Int, J::Number(n)) => match n.as_i64() {
@@ -213,7 +213,11 @@ fn coerce_scalar(def: &SettingDef, raw: &serde_json::Value) -> Result<Value, Str
         (Kind::String | Kind::Gcode, J::String(s)) => Value::Str(s.clone()),
         (Kind::Enum, J::String(s)) => {
             if !def.values.iter().any(|v| v == s) {
-                return Err(format!("`{s}` nie należy do {:?}", def.values));
+                return Err(i18n::tr!(
+                    "`{value}` is not one of {values}",
+                    value = s,
+                    values = format!("{:?}", def.values)
+                ));
             }
             Value::Str(s.clone())
         }
@@ -223,7 +227,14 @@ fn coerce_scalar(def: &SettingDef, raw: &serde_json::Value) -> Result<Value, Str
 
 /// Doprowadza wynik formuły do typu z definicji.
 pub(crate) fn conform(def: &SettingDef, v: Value) -> Result<Value, String> {
-    let err = |v: &Value| format!("wynik `{v}` ({}) nie pasuje do typu {:?}", v.type_name(), def.kind);
+    let err = |v: &Value| {
+        i18n::tr!(
+            "result `{value}` ({ty}) does not match type {kind}",
+            value = v,
+            ty = v.type_name(),
+            kind = format!("{:?}", def.kind)
+        )
+    };
     match (def.kind, v) {
         (Kind::Float, v @ (Value::Int(_) | Value::Float(_))) => Ok(Value::Float(v.as_f64().unwrap())),
         (Kind::Int, Value::Int(i)) => Ok(Value::Int(i)),

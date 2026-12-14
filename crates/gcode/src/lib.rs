@@ -831,11 +831,10 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let s = S::new(cfg);
     let mut warnings = Vec::new();
     match s.flavor.as_str() {
-        "bambu" => warnings.push(
-            "odmiana Bambu: generowany jest zwykły G-code Marlin; format .gcode.3mf i bloki startowe Bambu dojdą w fazie 2"
-                .into(),
-        ),
-        "prusa" => warnings.push("odmiana Prusa: kontrola M862 i .bgcode dojdą w fazie 2".into()),
+        "bambu" => warnings.push(i18n::tr!(
+            "Bambu flavor: plain Marlin G-code is generated; the .gcode.3mf format and Bambu start blocks will come in phase 2"
+        )),
+        "prusa" => warnings.push(i18n::tr!("Prusa flavor: M862 checks and .bgcode will come in phase 2")),
         _ => {}
     }
     let total_layers = result.layers.len();
@@ -1070,11 +1069,13 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         tool_changes: em.st.tool_changes,
     };
     if em.st.tool_changes > 0 && s.toolchange.trim().is_empty() {
-        warnings.push(format!(
-            "{} zmian filamentu poleceniem T – drukarka musi je obsługiwać (AMS, MMU, CFS albo makra T0…T{}); \
-             przy innym podajniku wpisz G-code zmiany narzędzia w ustawieniach drukarki",
+        warnings.push(i18n::trn!(
             em.st.tool_changes,
-            s.tools.len() - 1
+            "{n} filament change with the T command – the printer must support it (AMS, MMU, CFS or T0…T{last} macros); \
+             with a different feeder, enter the tool change G-code in the printer settings|{n} filament changes with the T command – \
+             the printer must support them (AMS, MMU, CFS or T0…T{last} macros); with a different feeder, enter the tool change \
+             G-code in the printer settings",
+            last = s.tools.len() - 1
         ));
     }
 
@@ -1098,7 +1099,10 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     header.push_str(";\n");
     let (specs, bad) = thumbnail::parse_specs(&txt("thumbnails"));
     if !bad.is_empty() {
-        warnings.push(format!("miniatury: nieobsługiwane wpisy {} (dostępne: PNG, QOI)", bad.join(", ")));
+        warnings.push(i18n::tr!(
+            "thumbnails: unsupported entries {entries} (available: PNG, QOI)",
+            entries = bad.join(", ")
+        ));
     }
     if let Some(mesh) = job.mesh.as_deref().filter(|_| !specs.is_empty()) {
         header.push_str(&thumbnail::gcode_thumbnails(mesh, &specs, thumbnail::parse_color(&txt("filament_colour"))));
@@ -1187,7 +1191,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     }
     let _ = writeln!(footer, "; slicer_config = end");
 
-    warnings.extend(tpl_errors.into_inner().into_iter().map(|e| format!("szablon G-code: {e}")));
+    warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
     GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds }
 }

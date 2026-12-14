@@ -96,8 +96,10 @@ pub struct UserPresetEntry {
     pub app: App,
     pub kind: Kind,
     pub name: String,
-    /// „Użytkownik” albo „Plik: …”.
+    /// „User” albo „File: …” (w bieżącym języku).
     pub source: String,
+    /// Preset wczytany z pliku (nie z katalogu użytkownika Orca).
+    pub from_file: bool,
     pub inherits: Option<String>,
 }
 
@@ -118,6 +120,8 @@ pub struct OrcaLibrary {
     pub vendors: IndexMap<String, String>,
     /// Pliki, których nie dało się odczytać.
     pub errors: Vec<String>,
+    /// Etykiety źródeł presetów wczytanych z plików.
+    file_sources: std::collections::HashSet<String>,
 }
 
 /// Domyślne położenia OrcaSlicera w systemie: katalogi profili systemowych
@@ -260,7 +264,7 @@ impl OrcaLibrary {
             for sub in ["machine", "filament", "process"] {
                 let d = u.path().join(sub);
                 if d.is_dir() {
-                    self.load_json_tree(&d, Kind::from_dir(sub).unwrap(), "Użytkownik", true);
+                    self.load_json_tree(&d, Kind::from_dir(sub).unwrap(), &i18n::tr!("User"), true);
                 }
             }
         }
@@ -300,9 +304,9 @@ impl OrcaLibrary {
         depth: usize,
     ) -> Result<(), String> {
         if depth > 24 {
-            return Err(format!("zbyt głębokie dziedziczenie (cykl?) przy „{name}”"));
+            return Err(i18n::tr!("inheritance too deep (cycle?) at “{name}”", name = name));
         }
-        let p = self.get(kind, name).ok_or_else(|| format!("brak presetu „{name}”"))?;
+        let p = self.get(kind, name).ok_or_else(|| i18n::tr!("preset “{name}” not found", name = name))?;
         if let Some(parent) = &p.inherits {
             // Presety użytkownika PrusaSlicera zawierają pełne ustawienia – brak rodzica
             // (profile producenta niezainstalowane) nie przeszkadza.
@@ -426,6 +430,7 @@ impl OrcaLibrary {
                 kind: p.kind,
                 name: p.name.clone(),
                 source: p.vendor.clone(),
+                from_file: self.file_sources.contains(&p.vendor),
                 inherits: p.inherits.clone(),
             })
             .collect();
@@ -437,7 +442,9 @@ impl OrcaLibrary {
     /// (`.orca_printer`, `.orca_filament`, `.zip` – archiwa z plikami JSON presetów).
     pub fn load_files(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            let label = format!("Plik: {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+            let label =
+                i18n::tr!("File: {name}", name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+            self.file_sources.insert(label.clone());
             let bytes = match std::fs::read(path) {
                 Ok(b) => b,
                 Err(e) => {
@@ -462,13 +469,13 @@ impl OrcaLibrary {
                 self.load_bundle(&bytes, &label)
             } else {
                 parse_json_preset(&bytes, Kind::Filament, &label, true).and_then(|p| {
-                    let p = p.ok_or("plik nie jest presetem Orca (brak pola name)")?;
+                    let p = p.ok_or_else(|| i18n::tr!("the file is not an Orca preset (no name field)"))?;
                     self.add(p);
                     Ok(1)
                 })
             };
             match res {
-                Ok(0) => self.errors.push(format!("{}: brak presetów w pliku", path.display())),
+                Ok(0) => self.errors.push(i18n::tr!("{path}: no presets in the file", path = path.display())),
                 Ok(_) => {}
                 Err(e) => self.errors.push(format!("{}: {e}", path.display())),
             }
@@ -476,7 +483,8 @@ impl OrcaLibrary {
     }
 
     fn load_bundle(&mut self, bytes: &[u8], label: &str) -> Result<usize, String> {
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("archiwum: {e}"))?;
+        let mut zip =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| i18n::tr!("archive: {err}", err = e))?;
         let mut n = 0;
         for i in 0..zip.len() {
             let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -636,7 +644,7 @@ pub fn import(
 
     for printer in &opts.printers {
         let Some(p) = lib.get(Kind::Machine, printer) else {
-            report.errors.push(format!("brak drukarki „{printer}” w znalezionych profilach"));
+            report.errors.push(i18n::tr!("printer “{printer}” not found in the detected profiles", printer = printer));
             continue;
         };
         let flat = match lib.flatten(Kind::Machine, printer) {
@@ -693,7 +701,7 @@ pub fn import(
     let mut free: BTreeSet<(Kind, String)> = BTreeSet::new();
     for r in opts.user_presets.iter().flatten() {
         let Some(q) = lib.get(r.kind, &r.name) else {
-            report.errors.push(format!("brak presetu „{}”", r.name));
+            report.errors.push(i18n::tr!("preset “{name}” not found", name = r.name));
             continue;
         };
         let tags: BTreeSet<String> = opts
@@ -756,7 +764,13 @@ pub fn import(
 fn source(lib: &OrcaLibrary, app: App, vendor: &str, name: &str) -> String {
     let label = app.label();
     match lib.vendors.get(vendor) {
-        Some(v) => format!("{label}, profile {vendor} {v}: {name}"),
+        Some(v) => i18n::tr!(
+            "{app}, {vendor} profiles {version}: {name}",
+            app = label,
+            vendor = vendor,
+            version = v,
+            name = name
+        ),
         None => format!("{label}, {vendor}: {name}"),
     }
 }

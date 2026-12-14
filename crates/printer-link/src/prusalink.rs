@@ -180,7 +180,7 @@ pub async fn upload(
 
 pub async fn command(p: &Printer, cmd: Command) -> Result<()> {
     let v = get_json(p, "/api/v1/status").await?.unwrap_or_default();
-    let id = num(&v, &["job", "id"]).ok_or_else(|| Error::Busy("brak aktywnego zadania".into()))? as u64;
+    let id = num(&v, &["job", "id"]).ok_or_else(|| Error::Busy(i18n::tr!("no active job")))? as u64;
     let (method, path) = match cmd {
         Command::Pause => (Method::PUT, format!("/api/v1/job/{id}/pause")),
         Command::Resume => (Method::PUT, format!("/api/v1/job/{id}/resume")),

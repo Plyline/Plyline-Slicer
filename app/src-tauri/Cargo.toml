@@ -28,6 +28,7 @@ slicer.workspace = true
 gcode.workspace = true
 printer-link.workspace = true
 tokio.workspace = true
+reqwest.workspace = true
 profiles-io.workspace = true
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 tauri-plugin-notification = "2"

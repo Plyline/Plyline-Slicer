@@ -108,7 +108,7 @@ pub async fn orca_import(
         .await
         .map_err(|e| e.to_string())?;
     if lib.is_empty() {
-        return Err("nie znaleziono profili OrcaSlicera ani PrusaSlicera".into());
+        return Err(i18n::tr!("no OrcaSlicer or PrusaSlicer profiles found"));
     }
     let schema = Schema::builtin();
     let mut library = state.library.write().map_err(|e| e.to_string())?;

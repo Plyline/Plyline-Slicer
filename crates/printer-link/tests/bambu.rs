@@ -231,7 +231,7 @@ async fn bambu_wrong_access_code() {
         user: None,
         secret: Some(CODE.into()),
     });
-    assert!(p.status().await.unwrap_err().to_string().contains("numer seryjny"));
+    assert!(p.status().await.unwrap_err().to_string().contains("serial number"));
 }
 
 /// Kamera P1/A1: sprawdza pakiet logowania i wysyła klatki JPEG co 30 ms.

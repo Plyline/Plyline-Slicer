@@ -97,12 +97,12 @@ pub(crate) async fn connect_tls(host: &str, port: u16) -> Result<tokio_rustls::c
     let err = |e: String| Error::Connect(addr.clone(), e);
     let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&addr))
         .await
-        .map_err(|_| err("przekroczono czas".into()))?
+        .map_err(|_| err(i18n::tr!("timed out")))?
         .map_err(|e| err(e.to_string()))?;
     let name = pki_types::ServerName::try_from(host.to_string()).map_err(|e| err(e.to_string()))?;
     tokio::time::timeout(Duration::from_secs(10), tls().connect(name, tcp))
         .await
-        .map_err(|_| err("przekroczono czas uzgadniania TLS".into()))?
+        .map_err(|_| err(i18n::tr!("TLS handshake timed out")))?
         .map_err(|e| err(format!("TLS: {e}")))
 }
 
@@ -174,7 +174,7 @@ pub(crate) async fn mqtt_read<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Resul
         }
     }
     if len > 16 << 20 {
-        return Err(std::io::Error::other("za duży pakiet MQTT"));
+        return Err(std::io::Error::other(i18n::tr!("MQTT packet too large")));
     }
     let mut body = vec![0; len];
     r.read_exact(&mut body).await?;
@@ -259,7 +259,7 @@ impl Session {
         let topic = format!("device/{}/request", self.serial);
         self.out
             .send(mqtt_publish(&topic, msg.to_string().as_bytes()))
-            .map_err(|_| Error::Protocol("połączenie MQTT zamknięte".into()))
+            .map_err(|_| Error::Protocol(i18n::tr!("MQTT connection closed")))
     }
 
     /// Stan drukarki; przy pierwszym wywołaniu czeka na pełny raport (do `wait`).
@@ -280,7 +280,9 @@ impl Session {
                 let s = self.shared.lock().unwrap();
                 return Err(match &s.error {
                     Some(e) => Error::Connect(format!("MQTT {}", self.serial), e.clone()),
-                    None => Error::Protocol("drukarka nie przysłała stanu – sprawdź numer seryjny i tryb LAN".into()),
+                    None => Error::Protocol(i18n::tr!(
+                        "the printer did not send its status – check the serial number and LAN mode"
+                    )),
                 });
             }
         }
@@ -327,15 +329,15 @@ async fn connection(
     wr.write_all(&mqtt_connect(&client_id, USER, code)).await.map_err(io)?;
     let (head, body) = tokio::time::timeout(Duration::from_secs(10), mqtt_read(&mut rd))
         .await
-        .map_err(|_| Error::Protocol("brak odpowiedzi MQTT".into()))?
+        .map_err(|_| Error::Protocol(i18n::tr!("no MQTT response")))?
         .map_err(io)?;
     if head >> 4 != 2 || body.len() < 2 {
-        return Err(Error::Protocol("nieoczekiwana odpowiedź MQTT".into()));
+        return Err(Error::Protocol(i18n::tr!("unexpected MQTT response")));
     }
     match body[1] {
         0 => {}
         4 | 5 => return Err(Error::Unauthorized),
-        c => return Err(Error::Protocol(format!("MQTT odrzucił połączenie (kod {c})"))),
+        c => return Err(Error::Protocol(i18n::tr!("MQTT rejected the connection (code {code})", code = c))),
     }
     wr.write_all(&mqtt_subscribe(1, &format!("device/{serial}/report"))).await.map_err(io)?;
     let req = format!("device/{serial}/request");
@@ -376,7 +378,7 @@ async fn connection(
     loop {
         tokio::select! {
             r = in_rx.recv() => {
-                let (head, body) = r.ok_or_else(|| Error::Protocol("połączenie zamknięte".into()))?.map_err(io)?;
+                let (head, body) = r.ok_or_else(|| Error::Protocol(i18n::tr!("connection closed")))?.map_err(io)?;
                 last_rx = Instant::now();
                 if head >> 4 == 3
                     && let Some((_, payload)) = mqtt_parse_publish(head, &body)
@@ -397,7 +399,7 @@ async fn connection(
             }
             _ = ping.tick() => {
                 if last_rx.elapsed() > Duration::from_secs(95) {
-                    return Err(Error::Protocol("drukarka przestała odpowiadać".into()));
+                    return Err(Error::Protocol(i18n::tr!("the printer stopped responding")));
                 }
                 wr.write_all(&[0xC0, 0]).await.map_err(io)?;
             }
@@ -428,13 +430,15 @@ pub(crate) fn parse_status(report: &Value) -> Status {
     };
     let temp = |a: &str, t: &str| Some(Temp { actual: f(&p[a])?, target: f(&p[t]).unwrap_or(0.0) });
     let active = matches!(state, State::Printing | State::Paused | State::Busy);
-    let mut message = error.filter(|_| state != State::Cancelled).map(|e| format!("błąd drukarki 0x{e:08X}"));
+    let mut message = error
+        .filter(|_| state != State::Cancelled)
+        .map(|e| i18n::tr!("printer error {code}", code = format!("0x{e:08X}")));
     if let Some(hms) = p["hms"].as_array().filter(|h| !h.is_empty()) {
         let codes: Vec<String> = hms
             .iter()
             .filter_map(|h| Some(format!("{:08X}_{:08X}", h["attr"].as_u64()?, h["code"].as_u64()?)))
             .collect();
-        let hms = format!("komunikaty HMS: {}", codes.join(", "));
+        let hms = i18n::tr!("HMS messages: {codes}", codes = codes.join(", "));
         message = Some(match message {
             Some(m) => format!("{m}; {hms}"),
             None => hms,
@@ -442,7 +446,7 @@ pub(crate) fn parse_status(report: &Value) -> Status {
     }
     let mut sensors = Vec::new();
     if let Some(c) = f(&p["chamber_temper"]).filter(|&c| c > 0.0) {
-        sensors.push(Sensor { name: "komora".into(), actual: c, target: None });
+        sensors.push(Sensor { name: i18n::tr!("chamber"), actual: c, target: None });
     }
     let file = p["subtask_name"].as_str().or(p["gcode_file"].as_str()).filter(|s| !s.is_empty()).map(str::to_string);
     let now =
@@ -518,10 +522,10 @@ pub async fn filaments(p: &crate::Printer) -> Result<Vec<crate::FilamentSlot>> {
 
 fn session(p: &crate::Printer) -> Result<Arc<Session>> {
     let serial = p.conn.user.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
-        Error::Protocol("podaj numer seryjny drukarki (Ustawienia → Urządzenie na ekranie drukarki)".into())
+        Error::Protocol(i18n::tr!("enter the printer serial number (Settings → Device on the printer screen)"))
     })?;
     let code = p.conn.secret.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
-        Error::Protocol("podaj kod dostępu LAN (Ustawienia → WLAN / Sieć na ekranie drukarki)".into())
+        Error::Protocol(i18n::tr!("enter the LAN access code (Settings → WLAN / Network on the printer screen)"))
     })?;
     let mut slot = p.bambu.lock().unwrap();
     if let Some(s) = slot.as_ref() {
@@ -551,7 +555,7 @@ pub async fn info(p: &crate::Printer) -> Result<Info> {
     }
     let modules = r["info"]["module"].as_array().cloned().unwrap_or_default();
     let ota = modules.iter().find(|m| m["name"] == "ota");
-    let mut d = format!("Bambu Lab (LAN), numer {}", s.serial);
+    let mut d = i18n::tr!("Bambu Lab (LAN), serial {serial}", serial = s.serial);
     if let Some(v) = ota.and_then(|m| m["sw_ver"].as_str()) {
         d.push_str(&format!(", firmware {v}"));
     }
@@ -751,7 +755,7 @@ pub(crate) async fn ftps_store(
     let mut ftp = Ftp { s: connect_tls(host, port).await?, buf: Vec::new() };
     let r = ftp.reply().await.map_err(io)?;
     if r.0 != 220 {
-        return Err(bad("powitanie", r));
+        return Err(bad(&i18n::tr!("greeting"), r));
     }
     let r = ftp.cmd(&format!("USER {USER}")).await.map_err(io)?;
     if r.0 == 331 {
@@ -760,10 +764,10 @@ pub(crate) async fn ftps_store(
             return Err(Error::Unauthorized);
         }
         if r.0 != 230 {
-            return Err(bad("logowanie", r));
+            return Err(bad(&i18n::tr!("login"), r));
         }
     } else if r.0 != 230 {
-        return Err(bad("logowanie", r));
+        return Err(bad(&i18n::tr!("login"), r));
     }
     for c in ["PBSZ 0", "PROT P", "TYPE I"] {
         let r = ftp.cmd(c).await.map_err(io)?;
@@ -794,15 +798,15 @@ pub(crate) async fn ftps_store(
         data_tls.shutdown().await
     })
     .await
-    .map_err(|_| Error::Connect(addr.clone(), "przekroczono czas wysyłania".into()))?
+    .map_err(|_| Error::Connect(addr.clone(), i18n::tr!("upload timed out")))?
     .map_err(io)?;
     drop(data_tls);
     let r = tokio::time::timeout(Duration::from_secs(60), ftp.reply())
         .await
-        .map_err(|_| Error::Protocol("FTPS: brak potwierdzenia zapisu".into()))?
+        .map_err(|_| Error::Protocol(i18n::tr!("FTPS: no write confirmation")))?
         .map_err(io)?;
     if r.0 != 226 && r.0 != 250 {
-        return Err(bad("zapis", r));
+        return Err(bad(&i18n::tr!("write"), r));
     }
     let _ = ftp.cmd("QUIT").await;
     Ok(())

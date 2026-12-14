@@ -9,5 +9,6 @@ rust-version.workspace = true
 [dependencies]
 core-geom.workspace = true
 thiserror.workspace = true
+i18n.workspace = true
 zip.workspace = true
 quick-xml.workspace = true

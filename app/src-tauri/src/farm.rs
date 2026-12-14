@@ -240,7 +240,7 @@ impl Farm {
         }
         let ev = transition(prev, st.state)?;
         let open = self.history.iter().rposition(|h| h.printer == id && h.ended.is_none());
-        let file = st.file.clone().unwrap_or_else(|| "wydruk".into());
+        let file = st.file.clone().unwrap_or_else(|| i18n::tr!("print"));
         let mut note = None;
         match ev {
             Event::Started => {
@@ -269,8 +269,10 @@ impl Farm {
                 }
             }
             Event::Paused => {
-                note =
-                    Some((format!("{name}: wydruk wstrzymany"), format!("{file} – może czekać na zmianę filamentu.")))
+                note = Some((
+                    i18n::tr!("{name}: print paused", name = name),
+                    i18n::tr!("{file} – may be waiting for a filament change.", file = file),
+                ))
             }
             Event::Finished | Event::Cancelled | Event::Failed | Event::Ended => {
                 self.needs_clear.insert(id.to_string());
@@ -300,10 +302,13 @@ impl Farm {
                 h.message = st.message.clone();
                 let took = format_duration(h.ended.unwrap_or(h.started) - h.started);
                 note = match ev {
-                    Event::Finished => Some((format!("{name}: wydruk zakończony"), format!("{} – {took}", h.file))),
-                    Event::Failed => {
-                        Some((format!("{name}: błąd wydruku"), st.message.clone().unwrap_or_else(|| h.file.clone())))
+                    Event::Finished => {
+                        Some((i18n::tr!("{name}: print finished", name = name), format!("{} – {took}", h.file)))
                     }
+                    Event::Failed => Some((
+                        i18n::tr!("{name}: print failed", name = name),
+                        st.message.clone().unwrap_or_else(|| h.file.clone()),
+                    )),
                     _ => None,
                 };
             }
@@ -359,7 +364,7 @@ async fn cycle(app: &AppHandle) {
             let r = match r {
                 Ok(Ok(s)) => Ok(s),
                 Ok(Err(e)) => Err(e.to_string()),
-                Err(_) => Err("przekroczono czas".into()),
+                Err(_) => Err(i18n::tr!("timed out")),
             };
             (id, name, preset, r)
         });
@@ -453,8 +458,12 @@ async fn send_job(app: &AppHandle, job: Job, printer: String) {
     };
     if notify_on {
         match &result {
-            Ok(()) => notify(app, &format!("{printer_name}: start z kolejki"), &job.name),
-            Err(e) => notify(app, &format!("{printer_name}: nie wysłano zadania"), &format!("{} – {e}", job.name)),
+            Ok(()) => notify(app, &i18n::tr!("{printer}: started from queue", printer = printer_name), &job.name),
+            Err(e) => notify(
+                app,
+                &i18n::tr!("{printer}: job not sent", printer = printer_name),
+                &format!("{} – {e}", job.name),
+            ),
         }
     }
     emit(app);
@@ -480,11 +489,12 @@ pub fn farm_enqueue(
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
-    let gcode = state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or("najpierw potnij płytę")?;
+    let gcode =
+        state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
     let name = crate::printers::gcode_name(&name);
     let mut farm = state.farm.lock().map_err(|e| e.to_string())?;
     if target.is_none() && preset.is_none() {
-        return Err("bez wskazanej drukarki zadanie musi mieć preset drukarki".into());
+        return Err(i18n::tr!("a job without a chosen printer needs a printer preset"));
     }
     let dir = farm.dir.join("queue");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -525,11 +535,11 @@ pub fn farm_enqueue(
 #[tauri::command]
 pub fn farm_job(app: AppHandle, state: tauri::State<AppState>, id: u64, action: String) -> CmdResult<()> {
     let mut farm = state.farm.lock().map_err(|e| e.to_string())?;
-    let i = farm.saved.queue.iter().position(|j| j.id == id).ok_or("nie ma takiego zadania")?;
+    let i = farm.saved.queue.iter().position(|j| j.id == id).ok_or_else(|| i18n::tr!("no such job"))?;
     match action.as_str() {
         "remove" => {
             if farm.saved.queue[i].status == JobStatus::Sending {
-                return Err("zadanie jest właśnie wysyłane".into());
+                return Err(i18n::tr!("the job is being sent right now"));
             }
             let j = farm.saved.queue.remove(i);
             let _ = std::fs::remove_file(j.file);
@@ -692,9 +702,9 @@ mod tests {
         assert_eq!(f.history.len(), 1);
         assert_eq!(f.history[0].filament_mm, Some(1234.0));
         let (title, _) = f.observe("p1", "K1", &status(PState::Paused)).unwrap();
-        assert!(title.contains("wstrzymany"));
+        assert!(title.contains("paused"));
         let (title, body) = f.observe("p1", "K1", &status(PState::Finished)).unwrap();
-        assert!(title.contains("zakończony") && body.contains("kostka"));
+        assert!(title.contains("finished") && body.contains("kostka"));
         assert_eq!(f.history[0].result, "completed");
         assert!(f.needs_clear.contains("p1"));
         // Po zapisie historia wczytuje się ponownie.

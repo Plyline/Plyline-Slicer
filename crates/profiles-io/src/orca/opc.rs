@@ -41,7 +41,8 @@ type R<T> = Result<T, String>;
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> R<&'a [u8]> {
-        let end = self.p.checked_add(n).filter(|&e| e <= self.d.len()).ok_or("plik .opc jest ucięty")?;
+        let end =
+            self.p.checked_add(n).filter(|&e| e <= self.d.len()).ok_or_else(|| i18n::tr!(".opc file is truncated"))?;
         let s = &self.d[self.p..end];
         self.p = end;
         Ok(s)
@@ -68,7 +69,7 @@ impl<'a> Reader<'a> {
     fn len(&mut self) -> R<usize> {
         let n = self.u64()?;
         if n > (self.d.len() - self.p) as u64 {
-            return Err("plik .opc: niepoprawna długość".into());
+            return Err(i18n::tr!(".opc file: invalid length"));
         }
         Ok(n as usize)
     }
@@ -115,7 +116,7 @@ fn scalar(r: &mut Reader, base: u16) -> R<String> {
         POINT => format!("{}x{}", num(r.f64()?), num(r.f64()?)),
         POINT3 => format!("{}x{}x{}", num(r.f64()?), num(r.f64()?), num(r.f64()?)),
         BOOL => (if r.u8()? != 0 { "1" } else { "0" }).to_string(),
-        t => return Err(format!("plik .opc: nieznany typ opcji {t}")),
+        t => return Err(i18n::tr!(".opc file: unknown option type {ty}", ty = t)),
     })
 }
 
@@ -130,7 +131,7 @@ fn value(r: &mut Reader, t: u16, enums: &[String]) -> R<Value> {
             let name = if i == 0 {
                 r.i32()?.to_string()
             } else {
-                enums.get(i).cloned().ok_or("plik .opc: indeks wartości poza słownikiem")?
+                enums.get(i).cloned().ok_or_else(|| i18n::tr!(".opc file: value index outside the dictionary"))?
             };
             vals.push(Value::String(name));
         }
@@ -163,12 +164,16 @@ fn value(r: &mut Reader, t: u16, enums: &[String]) -> R<Value> {
 /// Czyta plik `.opc`: producent i presety (każdy w postaci „różnicy” jak w pliku JSON).
 pub fn read(bytes: &[u8]) -> R<(OpcVendor, Vec<OrcaPreset>)> {
     if bytes.len() < 20 || &bytes[..4] != MAGIC {
-        return Err("to nie jest plik profili OrcaSlicera (.opc)".into());
+        return Err(i18n::tr!("this is not an OrcaSlicer profile file (.opc)"));
     }
     let mut r = Reader { d: &bytes[20..], p: 0 };
     let ver = r.u32()?;
     if ver != VERSION {
-        return Err(format!("nieobsługiwana wersja pliku .opc ({ver}, obsługiwana {VERSION})"));
+        return Err(i18n::tr!(
+            "unsupported .opc file version ({version}, supported: {supported})",
+            version = ver,
+            supported = VERSION
+        ));
     }
     let vendor_name = r.str()?;
     let vendor_version = r.str()?;
@@ -176,7 +181,7 @@ pub fn read(bytes: &[u8]) -> R<(OpcVendor, Vec<OrcaPreset>)> {
     let n = r.len()?;
     let types: Vec<u16> = (0..n).map(|_| r.u16()).collect::<R<_>>()?;
     if types.len() != keys.len() {
-        return Err("plik .opc: słownik kluczy i typów ma różne długości".into());
+        return Err(i18n::tr!(".opc file: key and type dictionaries differ in length"));
     }
     let enums = r.strings()?;
 
@@ -211,7 +216,7 @@ pub fn read(bytes: &[u8]) -> R<(OpcVendor, Vec<OrcaPreset>)> {
             let mut config = IndexMap::new();
             for _ in 0..r.u32()? {
                 let idx = r.u16()? as usize;
-                let key = keys.get(idx).ok_or("plik .opc: indeks klucza poza słownikiem")?;
+                let key = keys.get(idx).ok_or_else(|| i18n::tr!(".opc file: key index outside the dictionary"))?;
                 config.insert(key.clone(), value(&mut r, types[idx], &enums)?);
             }
             let inherits = r.str()?;

@@ -5,6 +5,7 @@ mod farm;
 mod orca_import;
 mod printers;
 mod project;
+mod updater;
 
 use config::{
     Diagnostic, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, SettingDef, UserLayer, resolve,
@@ -121,7 +122,7 @@ fn save_user_preset(
 ) -> CmdResult<String> {
     let schema = Schema::builtin();
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
-    let parent_kind = lib.get(&parent).ok_or_else(|| format!("nie ma presetu `{parent}`"))?.file.kind;
+    let parent_kind = lib.get(&parent).ok_or_else(|| i18n::tr!("no preset `{id}`", id = parent))?.file.kind;
     // Zapisujemy tylko klucze należące do typu presetu (np. zmiany filamentu do filamentu).
     let relevant: IndexMap<_, _> =
         changes.into_iter().filter(|(k, _)| schema.get(k).is_some_and(|d| d.owner == parent_kind)).collect();
@@ -164,15 +165,19 @@ fn selection(
         .into_iter()
         .partition(|(k, _)| multi && schema.get(k).is_some_and(|d| d.per_extruder && d.owner == PresetType::Filament));
     if !plate.is_empty() {
-        sel.user_layers.push(UserLayer { label: "niezapisane zmiany".into(), values: plate, extruder: None });
+        sel.user_layers.push(UserLayer { label: i18n::tr!("unsaved changes"), values: plate, extruder: None });
     }
     if !first.is_empty() {
-        sel.user_layers.push(UserLayer { label: "zmiany filamentu 1".into(), values: first, extruder: Some(0) });
+        sel.user_layers.push(UserLayer {
+            label: i18n::tr!("filament {n} changes", n = 1),
+            values: first,
+            extruder: Some(0),
+        });
     }
     for (i, ch) in slots.iter().flatten().enumerate() {
         if !ch.is_empty() && i + 1 < sel.filaments.len() {
             sel.user_layers.push(UserLayer {
-                label: format!("zmiany filamentu {}", i + 2),
+                label: i18n::tr!("filament {n} changes", n = i + 2),
                 values: ch.clone(),
                 extruder: Some(i + 1),
             });
@@ -236,9 +241,12 @@ fn register_mesh(
     let stats = m.stats();
     let mut warnings = Vec::new();
     if !stats.is_watertight() {
-        warnings.push(format!(
-            "{name}: siatka nie jest szczelna (otwarte krawędzie: {}, niemanifoldowe: {}, odwrócone: {})",
-            stats.open_edges, stats.non_manifold_edges, stats.flipped_edges
+        warnings.push(i18n::tr!(
+            "{name}: mesh is not watertight (open edges: {open}, non-manifold: {nonmanifold}, flipped: {flipped})",
+            name = name,
+            open = stats.open_edges,
+            nonmanifold = stats.non_manifold_edges,
+            flipped = stats.flipped_edges
         ));
     }
     let positions = m
@@ -323,7 +331,7 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         }
     }
     if out.is_empty() {
-        return Err("plik nie zawiera trójkątów".into());
+        return Err(i18n::tr!("the file contains no triangles"));
     }
     Ok(LoadedModel { objects: out, project })
 }
@@ -332,7 +340,7 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
 #[tauri::command]
 fn duplicate_object(state: State<AppState>, id: u32) -> CmdResult<u32> {
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
-    let m = objects.meshes.get(&id).cloned().ok_or("nie ma takiego obiektu")?;
+    let m = objects.meshes.get(&id).cloned().ok_or_else(|| i18n::tr!("no such object"))?;
     let new_id = objects.next_id;
     objects.next_id += 1;
     objects.meshes.insert(new_id, m);
@@ -448,7 +456,7 @@ async fn slice_model(
             .map_err(|e| e.to_string())?;
             if c.has_errors() {
                 let msgs: Vec<String> = c.diagnostics.iter().map(|d| d.to_string()).collect();
-                return Err(format!("ustawienia obiektu zawierają błędy: {}", msgs.join("; ")));
+                return Err(i18n::tr!("object settings contain errors: {errors}", errors = msgs.join("; ")));
             }
             Ok(c)
         };
@@ -476,10 +484,10 @@ async fn slice_model(
     };
     if cfg.has_errors() {
         let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
-        return Err(format!("konfiguracja zawiera błędy: {}", msgs.join("; ")));
+        return Err(i18n::tr!("configuration contains errors: {errors}", errors = msgs.join("; ")));
     }
     if objects.is_empty() {
-        return Err("płyta jest pusta – dodaj model".into());
+        return Err(i18n::tr!("the plate is empty – add a model"));
     }
     // Obiekty we współrzędnych drukarki; scalona siatka do miniatur.
     let mut merged = mesh::TriangleMesh::default();
@@ -487,7 +495,7 @@ async fn slice_model(
     {
         let store = state.objects.lock().map_err(|e| e.to_string())?;
         for o in &objects {
-            let m = store.meshes.get(&o.id).ok_or_else(|| format!("nie ma obiektu {}", o.id))?;
+            let m = store.meshes.get(&o.id).ok_or_else(|| i18n::tr!("no object {id}", id = o.id))?;
             let placed = placed_mesh(m, &o.matrix);
             let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
             job.objects.push(gcode::objects::ObjectInfo::from_mesh(&label, &placed));
@@ -568,7 +576,7 @@ async fn slice_model(
 #[tauri::command]
 fn save_gcode(state: State<AppState>, path: String) -> CmdResult<()> {
     let g = state.gcode.lock().map_err(|e| e.to_string())?;
-    let text = g.as_ref().ok_or("najpierw potnij płytę")?;
+    let text = g.as_ref().ok_or_else(|| i18n::tr!("slice the plate first"))?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -633,9 +641,7 @@ struct Languages {
 /// Słownik języka dla komunikatów backendu (silnik, drukarki); `None` – angielski.
 #[tauri::command]
 fn set_language(dict: Option<std::collections::HashMap<String, serde_json::Value>>) {
-    let map = dict.map(|d| {
-        d.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect()
-    });
+    let map = dict.map(|d| d.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect());
     i18n::set_dictionary(map);
 }
 
@@ -660,7 +666,7 @@ fn list_languages(state: State<AppState>) -> Languages {
                 serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
             }) {
                 Ok(v) if v.is_object() => files.push(LangFile { path: p.display().to_string(), content: v }),
-                Ok(_) => errors.push(format!("{}: not a JSON object", p.display())),
+                Ok(_) => errors.push(i18n::tr!("{path}: not a JSON object", path = p.display())),
                 Err(e) => errors.push(format!("{}: {e}", p.display())),
             }
         }
@@ -713,6 +719,8 @@ pub fn run() {
             create_calibration,
             list_languages,
             set_language,
+            updater::check_update,
+            updater::install_update,
             remove_objects,
             slice_model,
             save_gcode,
@@ -743,5 +751,5 @@ pub fn run() {
             farm::farm_clear_history
         ])
         .run(tauri::generate_context!())
-        .expect("błąd uruchamiania aplikacji");
+        .expect("error while running the application");
 }

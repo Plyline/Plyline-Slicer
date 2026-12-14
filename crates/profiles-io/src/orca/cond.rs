@@ -44,7 +44,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 j += 1;
             }
             if j >= c.len() {
-                return Err("niezamknięte wyrażenie regularne".into());
+                return Err(i18n::tr!("unterminated regular expression"));
             }
             out.push(Tok::Re(re));
             i = j + 1;
@@ -73,7 +73,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                     j += 1;
                 }
                 if j >= c.len() {
-                    return Err("niezamknięty napis".into());
+                    return Err(i18n::tr!("unterminated string"));
                 }
                 out.push(Tok::Str(s));
                 i = j + 1;
@@ -85,7 +85,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                     j += 1;
                 }
                 let t: String = c[i..j].iter().collect();
-                out.push(Tok::Num(t.parse().map_err(|_| format!("liczba `{t}`"))?));
+                out.push(Tok::Num(t.parse().map_err(|_| i18n::tr!("invalid number `{text}`", text = t))?));
                 i = j;
                 continue;
             }
@@ -104,7 +104,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 i = j;
                 continue;
             }
-            other => return Err(format!("nieznany znak `{other}`")),
+            other => return Err(i18n::tr!("unknown character `{ch}`", ch = other)),
         }
         i += 1;
     }
@@ -190,7 +190,7 @@ impl P<'_> {
         };
         self.i += 1;
         if op == "=~" || op == "!~" {
-            let Some(Tok::Re(re)) = self.next() else { return Err("po =~ oczekiwano /wyrażenia/".into()) };
+            let Some(Tok::Re(re)) = self.next() else { return Err(i18n::tr!("expected /regex/ after =~")) };
             let re = regex::Regex::new(&format!("(?s)^(?:{re})$")).map_err(|e| e.to_string())?;
             let m = re.is_match(&l.as_str());
             return Ok(V::Bool(if op == "=~" { m } else { !m }));
@@ -223,7 +223,7 @@ impl P<'_> {
             Some(Tok::LParen) => {
                 let v = self.or()?;
                 if self.next() != Some(Tok::RParen) {
-                    return Err("brak nawiasu zamykającego".into());
+                    return Err(i18n::tr!("missing closing bracket"));
                 }
                 Ok(v)
             }
@@ -234,13 +234,13 @@ impl P<'_> {
                 let mut idx = None;
                 if self.peek() == Some(&Tok::LBracket) {
                     self.i += 1;
-                    let Some(Tok::Num(n)) = self.next() else { return Err("indeks musi być liczbą".into()) };
+                    let Some(Tok::Num(n)) = self.next() else { return Err(i18n::tr!("index must be a number")) };
                     if self.next() != Some(Tok::RBracket) {
-                        return Err("brak `]`".into());
+                        return Err(i18n::tr!("missing `]`"));
                     }
                     idx = Some(n as usize);
                 }
-                let raw = self.vars.get(&name).ok_or_else(|| format!("nieznana zmienna `{name}`"))?;
+                let raw = self.vars.get(&name).ok_or_else(|| i18n::tr!("Unknown variable `{name}`", name = name))?;
                 let s = match raw {
                     J::Array(a) => a.get(idx.unwrap_or(0)).map(|v| super::first_str(Some(v))).unwrap_or_default(),
                     other => super::first_str(Some(other)),
@@ -250,7 +250,7 @@ impl P<'_> {
                     _ => V::Str(s),
                 })
             }
-            t => Err(format!("nieoczekiwany element {t:?}")),
+            t => Err(i18n::tr!("unexpected token {token}", token = format!("{t:?}"))),
         }
     }
 }
@@ -260,7 +260,7 @@ pub fn eval(cond: &str, vars: &IndexMap<String, J>) -> Result<bool, String> {
     let mut p = P { t: lex(cond)?, i: 0, vars };
     let v = p.or()?;
     if p.i != p.t.len() {
-        return Err("nadmiarowe elementy na końcu warunku".into());
+        return Err(i18n::tr!("unexpected tokens at the end of the condition"));
     }
     Ok(v.truthy())
 }

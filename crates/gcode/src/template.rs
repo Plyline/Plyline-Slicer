@@ -129,7 +129,7 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
                     f.active = ok;
                     f.taken |= ok;
                 }
-                None => errors.push("`{elsif}` bez `{if}`".into()),
+                None => errors.push(i18n::tr!("{tag} without {opening}", tag = "`{elsif}`", opening = "`{if}`")),
             }
         } else if word("else").is_some_and(str::is_empty) {
             match stack.last_mut() {
@@ -137,11 +137,11 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
                     f.active = f.parent && !f.taken;
                     f.taken = true;
                 }
-                None => errors.push("`{else}` bez `{if}`".into()),
+                None => errors.push(i18n::tr!("{tag} without {opening}", tag = "`{else}`", opening = "`{if}`")),
             }
         } else if word("endif").is_some_and(str::is_empty) {
             if stack.pop().is_none() {
-                errors.push("`{endif}` bez `{if}`".into());
+                errors.push(i18n::tr!("{tag} without {opening}", tag = "`{endif}`", opening = "`{if}`"));
             }
         } else if active(&stack) {
             match expr::parse(src).and_then(|e| e.eval(ctx)) {
@@ -158,7 +158,7 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
         out.push_str(rest);
     }
     if !stack.is_empty() {
-        errors.push("brak `{endif}`".into());
+        errors.push(i18n::tr!("missing {tag}", tag = "`{endif}`"));
     }
     (out, errors)
 }

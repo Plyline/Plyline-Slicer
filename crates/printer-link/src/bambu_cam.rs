@@ -62,7 +62,9 @@ async fn ensure_server() -> Result<Arc<Server>> {
     if let Some(s) = server().get() {
         return Ok(s.clone());
     }
-    let l = TcpListener::bind("127.0.0.1:0").await.map_err(|e| Error::Protocol(format!("serwer kamery: {e}")))?;
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| Error::Protocol(i18n::tr!("camera server: {err}", err = e)))?;
     let port = l.local_addr().map_err(|e| Error::Protocol(e.to_string()))?.port();
     let s = Arc::new(Server { port, started: Instant::now(), feeds: Mutex::new(HashMap::new()) });
     if server().set(s.clone()).is_err() {
@@ -184,17 +186,18 @@ async fn read_frames(
     started: Instant,
 ) -> Result<()> {
     let mut s = crate::bambu::connect_tls(host, port).await?;
-    let io = |e: std::io::Error| Error::Connect(format!("kamera {host}:{port}"), e.to_string());
+    let io =
+        |e: std::io::Error| Error::Connect(i18n::tr!("camera {addr}", addr = format!("{host}:{port}")), e.to_string());
     s.write_all(&auth_packet("bblp", code)).await.map_err(io)?;
     loop {
         let mut head = [0u8; 16];
         tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut head))
             .await
-            .map_err(|_| Error::Protocol("kamera nie przysyła obrazu – sprawdź kod dostępu".into()))?
+            .map_err(|_| Error::Protocol(i18n::tr!("the camera is not sending images – check the access code")))?
             .map_err(io)?;
         let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         if len == 0 || len > 8 << 20 {
-            return Err(Error::Protocol(format!("kamera: nieprawidłowa długość klatki {len}")));
+            return Err(Error::Protocol(i18n::tr!("camera: invalid frame length {len}", len = len)));
         }
         let mut jpeg = vec![0u8; len];
         s.read_exact(&mut jpeg).await.map_err(io)?;
@@ -243,9 +246,10 @@ pub async fn webcams(p: &crate::Printer) -> Result<Vec<Webcam>> {
             // Czy kamera P1/A1 jest dostępna? X1/H2D nie mają portu 6000.
             let ok = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect((host.as_str(), port))).await;
             if !matches!(ok, Ok(Ok(_))) {
-                return Err(Error::Protocol(format!(
-                    "brak kamery na porcie {port}: X1 i H2D wysyłają obraz przez RTSPS, którego program nie wyświetla – \
-                     otwórz rtsps://bblp:<kod dostępu>@{host}:322/streaming/live/1 np. w VLC (włącz „LAN Only Liveview” na drukarce)"
+                return Err(Error::Protocol(i18n::tr!(
+                    "no camera on port {port}: X1 and H2D stream video over RTSPS, which this program cannot display – open rtsps://bblp:<access code>@{host}:322/streaming/live/1 e.g. in VLC (enable “LAN Only Liveview” on the printer)",
+                    port = port,
+                    host = host
                 )));
             }
             let srv = ensure_server().await?;
@@ -257,7 +261,7 @@ pub async fn webcams(p: &crate::Printer) -> Result<Vec<Webcam>> {
     };
     let base = format!("http://127.0.0.1:{srv_port}");
     Ok(vec![Webcam {
-        name: "kamera".into(),
+        name: i18n::tr!("camera"),
         stream_url: Some(format!("{base}/stream/{key}")),
         snapshot_url: Some(format!("{base}/snap/{key}")),
         flip_h: false,

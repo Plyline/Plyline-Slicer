@@ -212,7 +212,7 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
-        return Err("brak wartości".into());
+        return Err(i18n::tr!("no value"));
     }
     let v = match def.kind {
         VKind::Bool => json!(matches!(text.trim(), "1" | "true" | "True")),
@@ -221,7 +221,7 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
                 // Pusta wartość = nieustawiona – zostaje nasza domyślna.
                 return Err(String::new());
             }
-            let (mut x, pct) = number(&text).ok_or_else(|| format!("`{text}` nie jest liczbą"))?;
+            let (mut x, pct) = number(&text).ok_or_else(|| i18n::tr!("`{text}` is not a number", text = text))?;
             if pct && def.unit.as_deref() != Some("%") {
                 if def.key.ends_with("line_width") || def.key == "support_object_xy_distance" {
                     // Szerokość linii (i odstęp podpory w PrusaSlicerze) może być procentem
@@ -231,10 +231,12 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
                     // Procent innej wartości – przeliczany po przeniesieniu wszystkich.
                     return Err(String::new());
                 } else {
-                    return Err(format!(
-                        "`{text}` – procent tam, gdzie oczekiwano {}",
-                        def.unit.as_deref().unwrap_or("liczby")
-                    ));
+                    return Err(match def.unit.as_deref() {
+                        Some(unit) => {
+                            i18n::tr!("`{text}` – a percentage where {unit} was expected", text = text, unit = unit)
+                        }
+                        None => i18n::tr!("`{text}` – a percentage where a number was expected", text = text),
+                    });
                 }
             }
             if x == 0.0 && def.key.ends_with("line_width") {
@@ -248,7 +250,7 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
                     // 0 = wyłączone / automatycznie (np. `resolution`, `max_layer_height` w PrusaSlicerze).
                     return Err(String::new());
                 }
-                return Err(format!("`{text}` poza zakresem – zostaje wartość domyślna"));
+                return Err(i18n::tr!("`{text}` out of range – the default value is kept", text = text));
             }
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
@@ -261,7 +263,7 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             match mapped {
                 Some(m) if def.values.contains(&m) => json!(m),
                 _ if def.key == "filament_type" => json!("OTHER"),
-                _ => return Err(format!("wartość `{text}` nie ma odpowiednika")),
+                _ => return Err(i18n::tr!("value `{text}` has no equivalent", text = text)),
             }
         }
     };
@@ -336,10 +338,13 @@ pub(crate) fn printer(
         let centered = x0 < -1.0 && y0 < -1.0;
         set(&mut file, "bed_origin", json!(if centered { "center" } else { "corner" }));
         if !centered && (x0.abs() > 0.5 || y0.abs() > 0.5) {
-            report.warn(name, format!("obszar druku zaczyna się w ({x0}, {y0}) – przyjęto stół od (0, 0)"));
+            report.warn(
+                name,
+                i18n::tr!("print area starts at ({x}, {y}) – bed assumed to start at (0, 0)", x = x0, y = y0),
+            );
         }
     } else {
-        report.warn(name, "brak obszaru druku (printable_area) – zostaje domyślny stół".into());
+        report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
     }
     if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
         set(&mut file, "extruder_count", json!(n.len().max(1)));

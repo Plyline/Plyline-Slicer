@@ -281,7 +281,7 @@ impl Params {
             "honeycomb" => SparsePattern::Honeycomb,
             "lightning" => SparsePattern::Lightning,
             other => {
-                unsupported.push(format!("wzór wypełnienia `{other}` (użyto `grid`)"));
+                unsupported.push(i18n::tr!("infill pattern `{pattern}` (`grid` used)", pattern = other));
                 SparsePattern::Grid
             }
         };
@@ -300,7 +300,7 @@ impl Params {
             "inner_outer" => WallSequence::InnerOuter,
             "inner_outer_inner" => WallSequence::InnerOuterInner,
             other => {
-                unsupported.push(format!("kolejność ścian `{other}` (użyto `inner_outer`)"));
+                unsupported.push(i18n::tr!("wall order `{order}` (`inner_outer` used)", order = other));
                 WallSequence::InnerOuter
             }
         };
@@ -336,7 +336,7 @@ impl Params {
         }
         .map(|kind| IroningParams { kind, spacing: num(cfg, "ironing_spacing").max(0.02) });
         if text(cfg, "print_sequence") == "by_object" {
-            unsupported.push("druk obiekt po obiekcie".into());
+            unsupported.push(i18n::tr!("sequential printing (object by object)"));
         }
 
         Params {

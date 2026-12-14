@@ -41,8 +41,8 @@ fn parse_mat(s: &str) -> Result<Mat, String> {
         .split_whitespace()
         .map(|x| x.parse::<f64>())
         .collect::<Result<_, _>>()
-        .map_err(|e| format!("transformacja `{s}`: {e}"))?;
-    v.try_into().map_err(|_| format!("transformacja `{s}`: oczekiwano 12 liczb"))
+        .map_err(|e| i18n::tr!("transform `{value}`: {error}", value = s, error = e))?;
+    v.try_into().map_err(|_| i18n::tr!("transform `{value}`: expected 12 numbers", value = s))
 }
 
 #[derive(Default)]
@@ -80,7 +80,10 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
     let mut file = ModelFile { scale: 1.0, ..Default::default() };
     let mut current: Option<(String, Object)> = None;
     let num = |m: &HashMap<String, String>, k: &str| -> Result<f64, String> {
-        m.get(k).ok_or(format!("brak atrybutu `{k}`"))?.parse::<f64>().map_err(|e| format!("`{k}`: {e}"))
+        m.get(k)
+            .ok_or_else(|| i18n::tr!("missing attribute `{name}`", name = k))?
+            .parse::<f64>()
+            .map_err(|e| format!("`{k}`: {e}"))
     };
     loop {
         let ev = reader.read_event().map_err(|e| format!("{path}: XML: {e}"))?;
@@ -158,10 +161,10 @@ fn collect(
     depth: usize,
 ) -> Result<(), String> {
     if depth > 32 {
-        return Err("zbyt głęboko zagnieżdżone komponenty (cykl?)".into());
+        return Err(i18n::tr!("components nested too deeply (cycle?)"));
     }
-    let file = files.get(path).ok_or_else(|| format!("brak pliku `{path}` w archiwum"))?;
-    let obj = file.objects.get(id).ok_or_else(|| format!("brak obiektu {id} w `{path}`"))?;
+    let file = files.get(path).ok_or_else(|| i18n::tr!("file `{path}` missing from the archive", path = path))?;
+    let obj = file.objects.get(id).ok_or_else(|| i18n::tr!("object {id} missing in `{path}`", id = id, path = path))?;
     let s = file.scale;
     for t in &obj.triangles {
         let mut tri = [Vec3::new(0., 0., 0.); 3];
@@ -169,7 +172,7 @@ fn collect(
             let v = *obj
                 .vertices
                 .get(t[k] as usize)
-                .ok_or_else(|| format!("obiekt {id}: indeks wierzchołka {} poza zakresem", t[k]))?;
+                .ok_or_else(|| i18n::tr!("object {id}: vertex index {index} out of range", id = id, index = t[k]))?;
             tri[k] = apply(m, Vec3::new(v.x * s, v.y * s, v.z * s));
         }
         out.push(tri);
@@ -202,8 +205,8 @@ pub struct Archive {
 
 /// Czyta archiwum 3MF: obiekty z `<build>` bez nakładania transformacji elementu.
 pub fn read(bytes: &[u8]) -> Result<Archive, String> {
-    let mut zip =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("to nie jest poprawny plik 3MF (zip): {e}"))?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| i18n::tr!("not a valid 3MF file (zip): {error}", error = e))?;
     let mut files = HashMap::new();
     let mut extra = HashMap::new();
     for i in 0..zip.len() {
@@ -225,7 +228,7 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
         .iter()
         .find(|(_, f)| !f.build.is_empty())
         .map(|(p, _)| p.clone())
-        .ok_or("w pliku 3MF nie ma sekcji <build> z obiektami")?;
+        .ok_or_else(|| i18n::tr!("the 3MF file has no <build> section with objects"))?;
     let mut items = Vec::new();
     let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
@@ -245,11 +248,11 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
             .get(id)
             .map(|o| o.name.clone())
             .filter(|s| !s.is_empty())
-            .unwrap_or(format!("obiekt {}", n + 1));
+            .unwrap_or_else(|| i18n::tr!("object {n}", n = n + 1));
         items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform });
     }
     if items.is_empty() {
-        return Err("plik 3MF nie zawiera siatek".into());
+        return Err(i18n::tr!("3MF file contains no meshes"));
     }
     Ok(Archive { items, extra })
 }

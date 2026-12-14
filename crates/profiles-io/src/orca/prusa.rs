@@ -283,14 +283,14 @@ pub fn parse_ini(
     let mut out = Vec::new();
     if sections.is_empty() {
         if flat.is_empty() {
-            return Err("plik nie zawiera ustawień PrusaSlicera".into());
+            return Err(i18n::tr!("the file contains no PrusaSlicer settings"));
         }
         let kinds = match kind {
             Some(k) => vec![k],
             None => kinds_of(&flat),
         };
         if kinds.is_empty() {
-            return Err("nie rozpoznano rodzaju ustawień (drukarka, filament, druk)".into());
+            return Err(i18n::tr!("unrecognized settings type (printer, filament, print)"));
         }
         // Pełna konfiguracja: te same ustawienia w każdym rodzaju (mapowanie bierze swoje).
         for k in kinds {
@@ -403,7 +403,7 @@ impl OrcaLibrary {
                     let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     match std::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())
-                        .and_then(|t| parse_ini(&t, "Użytkownik", true, Some(kind), &stem))
+                        .and_then(|t| parse_ini(&t, &i18n::tr!("User"), true, Some(kind), &stem))
                     {
                         Ok((_, presets)) => presets.into_iter().for_each(|p| self.add(p)),
                         Err(e) => self.errors.push(format!("{}: {e}", path.display())),

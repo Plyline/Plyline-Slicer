@@ -39,7 +39,8 @@ function walkRs(dir, out = []) {
   }
   return out;
 }
-const reRs = /(?<![\w.$])trn?!\(\s*(?:[^,()"]*,\s*)?"((?:[^"\\]|\\[\s\S])*)"/g;
+// Pierwszy argument trn! (liczba) może zawierać wywołania, np. `lib.len()`.
+const reRs = /(?<![\w.$])trn?!\(\s*(?:(?:[^,()"]|\([^()"]*\))*,\s*)?"((?:[^"\\]|\\[\s\S])*)"/g;
 const unescapeRs = (s) => JSON.parse(`"${s.replace(/\\\r?\n\s*/g, "").replace(/\r?\n/g, "\\n").replace(/\\'/g, "'")}"`);
 for (const dir of [join(root, "crates"), join(root, "app", "src-tauri", "src")]) {
   for (const f of walkRs(dir)) {

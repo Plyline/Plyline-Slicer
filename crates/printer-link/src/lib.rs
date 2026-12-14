@@ -283,17 +283,17 @@ pub struct Info {
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("nie można połączyć się z {0}: {1}")]
+    #[error("{}", i18n::tr!("Cannot connect to {host}: {err}", host = .0, err = .1))]
     Connect(String, String),
-    #[error("odmowa dostępu – sprawdź klucz API lub hasło")]
+    #[error("{}", i18n::tr!("Access denied – check the API key or password"))]
     Unauthorized,
-    #[error("drukarka zwróciła błąd {0}: {1}")]
+    #[error("{}", i18n::tr!("Printer returned error {code}: {body}", code = .0, body = .1))]
     Http(u16, String),
-    #[error("nieoczekiwana odpowiedź drukarki: {0}")]
+    #[error("{}", i18n::tr!("Unexpected printer response: {detail}", detail = .0))]
     Protocol(String),
-    #[error("{0} nie obsługuje tej operacji")]
+    #[error("{}", i18n::tr!("{name} does not support this operation", name = .0))]
     Unsupported(&'static str),
-    #[error("drukarka jest zajęta: {0}")]
+    #[error("{}", i18n::tr!("Printer is busy: {reason}", reason = .0))]
     Busy(String),
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn client(timeout: Duration) -> reqwest::Client {
 }
 
 pub(crate) fn map_send_err(url: &str, e: reqwest::Error) -> Error {
-    Error::Connect(url.to_string(), if e.is_timeout() { "przekroczono czas".into() } else { e.to_string() })
+    Error::Connect(url.to_string(), if e.is_timeout() { i18n::tr!("timed out") } else { e.to_string() })
 }
 
 /// Sprawdza kod odpowiedzi; przy błędzie zwraca treść (skróconą) w komunikacie.
@@ -457,7 +457,7 @@ impl Printer {
             Kind::Octoprint => Err(Error::Unsupported("OctoPrint")),
             Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
             Kind::Bambu => Err(Error::Unsupported("Bambu Lab")),
-            Kind::Creality => Err(Error::Unsupported("Creality (fabryczne oprogramowanie)")),
+            Kind::Creality => Err(Error::Unsupported("Creality OS")),
             Kind::Marlin => Err(Error::Unsupported("Marlin (USB)")),
         }
     }

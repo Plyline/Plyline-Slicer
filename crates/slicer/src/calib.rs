@@ -145,17 +145,21 @@ fn centered(mut m: TriangleMesh) -> TriangleMesh {
 
 fn values(r: &CalibRequest, max: usize) -> Result<Vec<f64>, String> {
     if r.step.is_nan() || r.step <= 0.0 || !r.start.is_finite() || !r.end.is_finite() {
-        return Err("krok musi być dodatni".into());
+        return Err(i18n::tr!("step must be positive"));
     }
     if r.end < r.start {
-        return Err("wartość końcowa musi być większa od początkowej".into());
+        return Err(i18n::tr!("end value must be greater than start value"));
     }
     let count = ((r.end - r.start) / r.step + 1e-6).floor() as usize + 1;
     if count < 2 {
-        return Err("zakres musi obejmować co najmniej dwie wartości".into());
+        return Err(i18n::tr!("range must include at least two values"));
     }
     if count > max {
-        return Err(format!("za dużo wartości ({count}) – najwyżej {max}; zwiększ krok"));
+        return Err(i18n::tr!(
+            "too many values ({count}) – at most {max}; increase the step",
+            count = count,
+            max = max
+        ));
     }
     // Zaokrąglenie do kroku (bez 0.30000000000000004).
     let digits = (-(r.step.log10().floor()) as i32 + 1).clamp(0, 6);
@@ -237,25 +241,25 @@ fn dimensions() -> Calibration {
     let none = serde_json::Map::new;
     let mut objects = vec![
         obj(
-            "Wymiar X",
+            i18n::tr!("X size"),
             loft(&[(0.0, rect(0.0, 0.0, DIM_LONG, DIM_SHORT)), (DIM_HEIGHT, rect(0.0, 0.0, DIM_LONG, DIM_SHORT))]),
             none(),
         ),
         obj(
-            "Wymiar Y",
+            i18n::tr!("Y size"),
             loft(&[(0.0, rect(0.0, 0.0, DIM_SHORT, DIM_LONG)), (DIM_HEIGHT, rect(0.0, 0.0, DIM_SHORT, DIM_LONG))]),
             none(),
         ),
     ];
     for d in DIM_HOLES {
-        objects.push(obj(format!("Otwór Ø{}", fmt(d)), holed_block(d + 10.0, d + 10.0, 6.0, d), none()));
+        objects.push(obj(i18n::tr!("Hole Ø{d}", d = fmt(d)), holed_block(d + 10.0, d + 10.0, 6.0, d), none()));
     }
     Calibration {
         kind: CalibKind::Dimensions,
         objects,
         steps: Vec::new(),
-        instructions: format!(
-            "Wydrukuj przy ustawieniach, których używasz na co dzień, i zostaw do ostygnięcia. Zmierz suwmiarką: długość i szerokość obu prętów ({l}×{s} mm), wysokość ({h} mm, mierz pręt, nie pierwszą warstwę) oraz średnice trzech otworów (w dwóch kierunkach, wpisz średnią). Kreator policzy skurcz filamentu w XY i Z oraz kompensację konturów i otworów.",
+        instructions: i18n::tr!(
+            "Print with the settings you use every day and let it cool down. Measure with calipers: the length and width of both bars ({l}×{s} mm), the height ({h} mm, measure a bar, not the first layer) and the diameters of the three holes (in two directions, enter the average). The wizard will calculate filament shrinkage in XY and Z and the contour and hole compensation.",
             l = fmt(DIM_LONG),
             s = fmt(DIM_SHORT),
             h = fmt(DIM_HEIGHT)
@@ -272,15 +276,16 @@ fn horizontal_holes() -> Calibration {
             for v in &mut m.vertices {
                 *v = Vec3::new(v.x, -v.z, v.y);
             }
-            obj(format!("Otwór poziomy Ø{}", fmt(d)), m, serde_json::Map::new())
+            obj(i18n::tr!("Horizontal hole Ø{d}", d = fmt(d)), m, serde_json::Map::new())
         })
         .collect();
     Calibration {
         kind: CalibKind::HorizontalHoles,
         objects,
         steps: Vec::new(),
-        instructions: "Bloki z otworami równoległymi do stołu, bez podpór. Zmierz każdy otwór poziomo (szerokość) i pionowo (wysokość). Górna część otworu drukuje się jak most i opada, więc wysokość wychodzi mniejsza – kreator policzy, o ile podnieść stropy otworów (kompensacja opadania otworów poziomych)."
-            .into(),
+        instructions: i18n::tr!(
+            "Blocks with holes parallel to the bed, no supports. Measure each hole horizontally (width) and vertically (height). The top of the hole prints like a bridge and sags, so the height comes out smaller – the wizard will calculate how much to raise the hole ceilings (horizontal hole sag compensation)."
+        ),
     }
 }
 
@@ -288,10 +293,11 @@ fn elephant_foot() -> Calibration {
     let cube = loft(&[(0.0, rect(0.0, 0.0, 20.0, 20.0)), (10.0, rect(0.0, 0.0, 20.0, 20.0))]);
     Calibration {
         kind: CalibKind::ElephantFoot,
-        objects: vec![obj("Stopa słonia 20 mm", cube, serde_json::Map::new())],
+        objects: vec![obj(i18n::tr!("Elephant foot 20 mm"), cube, serde_json::Map::new())],
         steps: Vec::new(),
-        instructions: "Kostka 20×20×10 mm. Zmierz szerokość przy samym dole (pierwsza warstwa, końcówkami szczęk suwmiarki) i w połowie wysokości. Różnica to rozlanie pierwszej warstwy – kreator poprawi kompensację stopy słonia."
-            .into(),
+        instructions: i18n::tr!(
+            "A 20×20×10 mm cube. Measure the width at the very bottom (first layer, with the tips of the caliper jaws) and at half height. The difference is the first layer squish – the wizard will correct the elephant foot compensation."
+        ),
     }
 }
 
@@ -303,10 +309,11 @@ fn wall_flow() -> Calibration {
     let boxm = loft(&[(0.0, rect(0.0, 0.0, 30.0, 30.0)), (15.0, rect(0.0, 0.0, 30.0, 30.0))]);
     Calibration {
         kind: CalibKind::WallFlow,
-        objects: vec![obj("Przepływ – ściana", boxm, changes)],
+        objects: vec![obj(i18n::tr!("Flow – wall"), boxm, changes)],
         steps: Vec::new(),
-        instructions: "Otwarte pudełko 30×30×15 mm ze ścianą z dwóch obwodów (bez wypełnienia i góry). Zmierz grubość ściany suwmiarką na każdym z czterech boków, w połowie wysokości, i wpisz średnią. Kreator porówna ją z grubością wynikającą z szerokości linii i poprawi współczynnik przepływu."
-            .into(),
+        instructions: i18n::tr!(
+            "An open 30×30×15 mm box with a two-perimeter wall (no infill or top). Measure the wall thickness with calipers on each of the four sides at half height and enter the average. The wizard will compare it with the thickness expected from the line width and correct the flow ratio."
+        ),
     }
 }
 
@@ -338,23 +345,29 @@ fn temperature(r: &CalibRequest) -> Result<Calibration, String> {
         .enumerate()
         .map(|(i, &v)| CalibStep {
             value: v,
-            place: format!("sekcja {} od dołu ({}–{} mm)", i + 1, fmt(i as f64 * H), fmt((i + 1) as f64 * H)),
+            place: i18n::tr!(
+                "section {i} from the bottom ({from}–{to} mm)",
+                i = i + 1,
+                from = fmt(i as f64 * H),
+                to = fmt((i + 1) as f64 * H)
+            ),
         })
         .collect();
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
-            name: format!("Wieża temperatur {}–{} °C", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            name: i18n::tr!("Temperature tower {from}–{to} °C", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes: serde_json::Map::new(),
             ranges,
         }],
         steps,
-        instructions: "Temperatura maleje od dołu wieży, co 10 mm (rowki oznaczają granice sekcji). \
-Wybierz najniższą sekcję, w której: nawis po prawej stronie jest gładki, nie ma nitek między wieżą a nawisem, \
-ścianki są błyszczące/matowe tak, jak lubisz, a warstwy dobrze się kleją (spróbuj złamać wieżę na granicy sekcji). \
-Zbyt gorąco: nitki, opadający nawis, przebarwienia. Zbyt zimno: matowe, chropowate ścianki i słabe łączenie warstw."
-            .into(),
+        instructions: i18n::tr!(
+            "The temperature decreases from the bottom of the tower every 10 mm (grooves mark section boundaries). \
+Pick the lowest section where the overhang on the right is smooth, there is no stringing between the tower and the overhang, \
+the walls are as glossy/matte as you like and the layers bond well (try to break the tower at a section boundary). \
+Too hot: stringing, sagging overhang, discoloration. Too cold: matte, rough walls and weak layer adhesion."
+        ),
     })
 }
 
@@ -365,7 +378,7 @@ fn flow(r: &CalibRequest) -> Result<Calibration, String> {
     let mut objects = Vec::new();
     let mut steps = Vec::new();
     for &v in &vals {
-        let name = format!("Przepływ {}", fmt(v));
+        let name = i18n::tr!("Flow {v}", v = fmt(v));
         let mut changes = serde_json::Map::new();
         changes.insert(key.into(), json!(v));
         // Gładka, pełna powierzchnia do oceny.
@@ -377,17 +390,18 @@ fn flow(r: &CalibRequest) -> Result<Calibration, String> {
             changes,
             ranges: Vec::new(),
         });
-        steps.push(CalibStep { value: v, place: format!("płytka „{name}”") });
+        steps.push(CalibStep { value: v, place: i18n::tr!("tile “{name}”", name = name) });
     }
     Ok(Calibration {
         kind: r.kind,
         objects,
         steps,
-        instructions: "Każda płytka ma inny współczynnik przepływu (nazwa obiektu na liście). \
-Oglądaj górne powierzchnie pod światło i przesuń po nich palcem. Wybierz płytkę z najgładszą powierzchnią: \
-bez szczelin między liniami (za mały przepływ) i bez wałków, zgrubień czy szorstkich krawędzi (za duży przepływ). \
-Gdy dwie płytki są podobne, wybierz wartość pośrodku."
-            .into(),
+        instructions: i18n::tr!(
+            "Each tile has a different flow ratio (object name in the list). \
+Look at the top surfaces against the light and run your finger over them. Pick the tile with the smoothest surface: \
+no gaps between lines (flow too low) and no ridges, bulges or rough edges (flow too high). \
+If two tiles look similar, pick the value in between."
+        ),
     })
 }
 
@@ -415,19 +429,20 @@ fn pressure_advance(r: &CalibRequest) -> Result<Calibration, String> {
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
-            name: format!("Wieża PA {}–{}", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            name: i18n::tr!("PA tower {from}–{to}", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes,
             ranges,
         }],
         steps,
-        instructions: "Pressure advance rośnie od dołu wieży co 2 mm. Oglądaj narożniki i ścianki tuż za nimi: \
-przy za małym PA narożniki są wybrzuszone, a za narożnikiem ścianka jest cieńsza; przy za dużym narożniki są \
-zaokrąglone lub niedolane, a przed narożnikiem pojawiają się przerwy. Zmierz wysokość (suwmiarką) najlepszego \
-miejsca i odczytaj wartość z tabeli. Najlepiej widać to przy dużych prędkościach i przyspieszeniach ścian. Po wydruku drukarka zostaje z ostatnią wartością z wieży, jeśli preset filamentu nie ma \
-własnego PA (0 = wartość z firmware): zrestartuj firmware (Klipper: FIRMWARE_RESTART) albo od razu wpisz znalezioną \
-wartość do presetu filamentu lub konfiguracji drukarki."
-            .into(),
+        instructions: i18n::tr!(
+            "Pressure advance increases from the bottom of the tower every 2 mm. Look at the corners and the walls right after them: \
+with too little PA the corners bulge and the wall after the corner is thinner; with too much the corners are \
+rounded or underextruded and gaps appear before the corner. Measure the height of the best spot (with calipers) \
+and read the value from the table. It is most visible at high wall speeds and accelerations. After the print the printer keeps the last value from the tower if the filament preset has no \
+PA of its own (0 = firmware value): restart the firmware (Klipper: FIRMWARE_RESTART) or enter the value you found \
+into the filament preset or printer configuration right away."
+        ),
     })
 }
 
@@ -466,27 +481,28 @@ fn retraction(r: &CalibRequest) -> Result<Calibration, String> {
         .enumerate()
         .map(|(i, &v)| CalibStep {
             value: v,
-            place: format!(
-                "sekcja {} od dołu ({}–{} mm)",
-                i + 1,
-                fmt(BASE + i as f64 * H),
-                fmt(BASE + (i + 1) as f64 * H)
+            place: i18n::tr!(
+                "section {i} from the bottom ({from}–{to} mm)",
+                i = i + 1,
+                from = fmt(BASE + i as f64 * H),
+                to = fmt(BASE + (i + 1) as f64 * H)
             ),
         })
         .collect();
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
-            name: format!("Wieża retrakcji {}–{} mm", fmt(vals[0]), fmt(vals[vals.len() - 1])),
+            name: i18n::tr!("Retraction tower {from}–{to} mm", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes: serde_json::Map::new(),
             ranges,
         }],
         steps,
-        instructions: "Długość retrakcji rośnie od dołu co 5 mm (rowki oznaczają granice sekcji). Dysza przeskakuje \
-między słupkami na każdej warstwie. Wybierz najniższą sekcję bez nitek i „włosów” między słupkami; większa \
-retrakcja niż potrzeba tylko wydłuża druk i może zapychać dyszę. Słupki powinny mieć równe, nieposzarpane ścianki."
-            .into(),
+        instructions: i18n::tr!(
+            "The retraction length increases from the bottom every 5 mm (grooves mark section boundaries). The nozzle jumps \
+between the pillars on every layer. Pick the lowest section without strings and “hairs” between the pillars; more \
+retraction than needed only lengthens the print and can clog the nozzle. The pillars should have even, clean walls."
+        ),
     })
 }
 
@@ -538,7 +554,7 @@ mod tests {
         let c = generate(&req(CalibKind::Flow, 0.9, 1.0, 0.025)).unwrap();
         assert_eq!(c.objects.len(), 5);
         assert_eq!(c.objects[1].changes["filament_flow_ratio"], 0.925);
-        assert_eq!(c.objects[1].name, "Przepływ 0.925");
+        assert_eq!(c.objects[1].name, "Flow 0.925");
 
         assert!(generate(&req(CalibKind::PressureAdvance, 0.0, 1.0, 0.001)).is_err());
         assert!(generate(&req(CalibKind::Retraction, 2.0, 1.0, 0.1)).is_err());

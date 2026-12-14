@@ -18,6 +18,7 @@
   import MeasureDialog from "$lib/MeasureDialog.svelte";
   import { AUTO, systemLanguageName, i18n, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
+  import UpdateBanner from "$lib/UpdateBanner.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
@@ -777,6 +778,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="app">
+  <UpdateBanner />
   <header>
     <div class="brand">Slicer</div>
     <nav class="tabs">

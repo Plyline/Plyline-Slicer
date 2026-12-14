@@ -63,7 +63,7 @@ impl Session {
     fn set(&self, params: Value) -> Result<()> {
         self.out
             .send(json!({"method": "set", "params": params}).to_string())
-            .map_err(|_| Error::Protocol("połączenie WebSocket zamknięte".into()))
+            .map_err(|_| Error::Protocol(i18n::tr!("WebSocket connection closed")))
     }
 
     async fn report(&self, wait: Duration) -> Result<Value> {
@@ -80,7 +80,7 @@ impl Session {
                 let s = self.shared.lock().unwrap();
                 return Err(match &s.error {
                     Some(e) => Error::Connect("WebSocket Creality".into(), e.clone()),
-                    None => Error::Protocol("drukarka nie przysłała stanu".into()),
+                    None => Error::Protocol(i18n::tr!("the printer did not send its status")),
                 });
             }
         }
@@ -113,7 +113,7 @@ async fn connection(
     let err = |e: String| Error::Connect(url.to_string(), e);
     let (ws, _) = tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(url))
         .await
-        .map_err(|_| err("przekroczono czas".into()))?
+        .map_err(|_| err(i18n::tr!("timed out")))?
         .map_err(|e| err(e.to_string()))?;
     let (mut tx, mut rd) = ws.split();
     shared.lock().unwrap().error = None;
@@ -126,11 +126,11 @@ async fn connection(
     loop {
         tokio::select! {
             m = rd.next() => {
-                let m = m.ok_or_else(|| err("połączenie zamknięte".into()))?.map_err(|e| err(e.to_string()))?;
+                let m = m.ok_or_else(|| err(i18n::tr!("connection closed")))?.map_err(|e| err(e.to_string()))?;
                 last_rx = Instant::now();
                 let text = match m {
                     Message::Text(t) => t.to_string(),
-                    Message::Close(_) => return Err(err("drukarka zamknęła połączenie".into())),
+                    Message::Close(_) => return Err(err(i18n::tr!("the printer closed the connection"))),
                     _ => continue,
                 };
                 // Odpowiedź na heart_beat to zwykły tekst „ok”.
@@ -148,7 +148,7 @@ async fn connection(
             }
             _ = beat.tick() => {
                 if last_rx.elapsed() > Duration::from_secs(60) {
-                    return Err(err("drukarka przestała odpowiadać".into()));
+                    return Err(err(i18n::tr!("the printer stopped responding")));
                 }
                 let hb = json!({"ModeCode": "heart_beat", "msg": now_text()}).to_string();
                 tx.send(send(hb)).await.map_err(|e| err(e.to_string()))?;
@@ -187,13 +187,17 @@ pub(crate) fn parse_status(r: &Value) -> Status {
     });
     let mut sensors = Vec::new();
     if let Some(c) = f(&r["boxTemp"]).filter(|&c| c > 0.0) {
-        sensors.push(Sensor { name: "komora".into(), actual: c, target: f(&r["targetBoxTemp"]).filter(|&t| t > 0.0) });
+        sensors.push(Sensor {
+            name: i18n::tr!("chamber"),
+            actual: c,
+            target: f(&r["targetBoxTemp"]).filter(|&t| t > 0.0),
+        });
     }
     let file =
         r["printFileName"].as_str().filter(|s| !s.is_empty()).map(|s| s.rsplit('/').next().unwrap_or(s).to_string());
     Status {
         state,
-        message: errcode.map(|c| format!("błąd drukarki {c}")),
+        message: errcode.map(|c| i18n::tr!("printer error {code}", code = c)),
         file: file.filter(|_| state != State::Idle),
         progress: f(&r["printProgress"]).filter(|_| state != State::Idle).map(|p| p / 100.0),
         elapsed_s: f(&r["printJobTime"]).filter(|_| active),
@@ -334,7 +338,7 @@ pub async fn upload(
 pub async fn webcams(p: &crate::Printer) -> Result<Vec<Webcam>> {
     let (h, _) = host_only(&p.conn.host);
     Ok(vec![Webcam {
-        name: "kamera".into(),
+        name: i18n::tr!("camera"),
         stream_url: Some(format!("http://{h}:8080/?action=stream")),
         snapshot_url: Some(format!("http://{h}:8080/?action=snapshot")),
         flip_h: false,

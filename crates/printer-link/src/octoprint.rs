@@ -154,7 +154,7 @@ pub async fn webcams(p: &Printer) -> Result<Vec<Webcam>> {
         return Ok(Vec::new());
     }
     let cam = Webcam {
-        name: "kamera".into(),
+        name: i18n::tr!("camera"),
         stream_url: url("streamUrl"),
         snapshot_url: url("snapshotUrl"),
         flip_h: w["flipH"].as_bool().unwrap_or(false),
