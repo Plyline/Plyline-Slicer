@@ -216,6 +216,7 @@
     <span><i class="chip" style:background={ROLE_INFO[nozzle.role].color}></i>{ROLE_INFO[nozzle.role].label}</span>
     <span><b>{nozzle.speed.toFixed(0)}</b> mm/s</span>
     <span><b>{nozzle.width.toFixed(2)}</b> mm</span>
+    <span><b>{nozzle.temp}</b> °C</span>
   </div>
 {/if}
 

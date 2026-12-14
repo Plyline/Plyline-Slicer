@@ -862,3 +862,79 @@ fn top_surface_patterns_differ() {
     assert!(lines_count > 20, "monotonic_lines: {lines_count} ścieżek, {lines:?}");
     assert!(!rect.is_empty(), "rectilinear: {rect:?}");
 }
+
+/// Temperatura każdej warstwy (dla podglądu): jedna wartość na warstwę jednego filamentu.
+fn layer_temps(out: &gcode::GcodeOutput) -> Vec<u16> {
+    out.path_temps
+        .iter()
+        .map(|l| {
+            assert!(l.windows(2).all(|w| w[0] == w[1]), "jedna temperatura w warstwie: {l:?}");
+            l[0]
+        })
+        .collect()
+}
+
+#[test]
+fn preview_temperatures_follow_gcode() {
+    use slicer::calib::{CalibKind, CalibRequest, generate};
+    let base = config("creality.k1.0.4", &[]);
+    let t0 = base.get_for("nozzle_temperature_initial_layer", 0).unwrap().value.as_f64().unwrap() as u16;
+
+    // Wieża temperatur: malejąco co 10 mm (pierwsza warstwa w temperaturze pierwszej warstwy).
+    let c = generate(&CalibRequest { kind: CalibKind::Temperature, start: 200.0, end: 210.0, step: 5.0 }).unwrap();
+    let tower = &c.objects[0];
+    let (r, _) = slice_calib(tower, "creality.k1.0.4", (150.0, 150.0));
+    let out = gcode::generate(&r, &base, &job());
+    assert_eq!(out.path_temps.len(), r.layers.len());
+    for (t, l) in out.path_temps.iter().zip(&r.layers) {
+        assert_eq!(t.len(), l.paths.len());
+    }
+    let temps = layer_temps(&out);
+    assert_eq!(temps[0], t0);
+    let section = |z: f64| temps[r.layers.iter().position(|l| l.z > z).unwrap()];
+    assert_eq!([section(5.0), section(15.0), section(25.0)], [210, 205, 200]);
+    assert!(temps[1..].windows(2).all(|w| w[1] <= w[0]), "malejąco: {temps:?}");
+
+    // Zakresy w odwrotnej kolejności: temperatura rośnie z wysokością.
+    let mut rising = tower.clone();
+    let vals: Vec<serde_json::Value> =
+        rising.ranges.iter().rev().map(|r| r.changes["nozzle_temperature"].clone()).collect();
+    for (rg, v) in rising.ranges.iter_mut().zip(vals) {
+        rg.changes.insert("nozzle_temperature".into(), v);
+    }
+    let (r, _) = slice_calib(&rising, "creality.k1.0.4", (150.0, 150.0));
+    let temps = layer_temps(&gcode::generate(&r, &base, &job()));
+    let section = |z: f64| temps[r.layers.iter().position(|l| l.z > z).unwrap()];
+    assert_eq!([section(5.0), section(15.0), section(25.0)], [200, 205, 210]);
+    assert!(temps[1..].windows(2).all(|w| w[1] >= w[0]), "rosnąco: {temps:?}");
+
+    // Inna temperatura pierwszej warstwy.
+    let cfg = config(
+        "creality.k1.0.4",
+        &[("nozzle_temperature", serde_json::json!(210)), ("nozzle_temperature_initial_layer", serde_json::json!(225))],
+    );
+    let r = slicer::slice(&cube(10.0, (100.0, 100.0)), &cfg).unwrap();
+    let temps = layer_temps(&gcode::generate(&r, &cfg, &job()));
+    assert_eq!(temps[0], 225);
+    assert!(temps[1..].iter().all(|&t| t == 210), "{temps:?}");
+
+    // Dwa filamenty: każda ścieżka w temperaturze swojego filamentu.
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config_fils("creality.k1.0.4", &fils, &[]);
+    let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![] },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    let want = |key: &str, e: usize| cfg.get_for(key, e).unwrap().value.as_f64().unwrap() as u16;
+    assert_ne!(want("nozzle_temperature", 0), want("nozzle_temperature", 1));
+    for (l, temps) in r.layers.iter().zip(&out.path_temps) {
+        for (p, &t) in l.paths.iter().zip(temps) {
+            let key = if l.index == 0 { "nozzle_temperature_initial_layer" } else { "nozzle_temperature" };
+            assert_eq!(t, want(key, p.extruder), "warstwa {} filament {}", l.index, p.extruder);
+        }
+    }
+}

@@ -182,6 +182,8 @@ export interface PreviewPath {
   via?: number[];
   /** Filament (od 0). */
   extruder: number;
+  /** Zadana temperatura dyszy [°C] podczas drukowania ścieżki. */
+  temp: number;
 }
 
 export interface PreviewLayer {

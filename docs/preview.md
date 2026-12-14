@@ -18,7 +18,8 @@ the **travel moves** checkbox (light blue lines).
 - The vertical **layer range slider** sets the lowest and highest visible layer – use it to look
   inside the model. **↑ / ↓** move the top layer.
 - The horizontal **toolpath slider** under the view plays back the top layer path by path; the
-  **Nozzle** marker shows where the nozzle is. **← / →** step along the paths. The label shows the
+  **Nozzle** marker shows where the nozzle is, with the feature, speed, line width and nozzle
+  temperature of the current path. **← / →** step along the paths. The label shows the
   path count and the print time of the layer.
 
 ## Colour modes
@@ -32,8 +33,23 @@ the **travel moves** checkbox (light blue lines).
 | **Line width** | mm – shows variable-width thin walls and gap fill |
 | **Layer height** | mm – shows [adaptive layers](slicing.md#adaptive-layer-height) |
 | **Layer time** | s – shows layers slowed down for cooling |
+| **Temperature** | °C – nozzle temperature set when each path is printed (see below) |
 
 Numeric modes use a blue → green → yellow → red gradient with the range shown in the legend.
+
+### Temperature
+
+The *Temperature* mode shows the nozzle target temperature exactly as the G-code sets it
+(`M104` / `M109`) at the moment each path is printed:
+
+- the first layer uses **Nozzle temperature – initial layer**
+  (`nozzle_temperature_initial_layer`), later layers **Nozzle temperature**,
+- in multi-material prints every path uses the temperature of its own filament,
+- height-range and per-object overrides of `nozzle_temperature` – including the
+  [temperature tower](calibration.md) – change the colour section by section.
+
+Use it to check that a temperature tower steps through the expected values and that the first
+layer is printed hotter (or cooler) than the rest.
 
 ### Feature colours
 

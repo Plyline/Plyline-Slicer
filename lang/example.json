@@ -943,6 +943,7 @@
   "System notifications about print end, error and pause": "System notifications about print end, error and pause",
   "tags": "tags",
   "Target chamber temperature (printers with active heating). 0 = no control.": "Target chamber temperature (printers with active heating). 0 = no control.",
+  "Temperature": "Temperature",
   "Temperature tower": "Temperature tower",
   "Temperature tower {from}–{to} °C": "Temperature tower {from}–{to} °C",
   "Temperatures": "Temperatures",

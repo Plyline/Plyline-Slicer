@@ -386,6 +386,8 @@ struct PreviewPath {
     via: Vec<f32>,
     /// Filament (od 0).
     extruder: usize,
+    /// Zadana temperatura dyszy [°C] podczas drukowania ścieżki.
+    temp: u16,
 }
 
 #[derive(Serialize)]
@@ -529,7 +531,8 @@ async fn slice_model(
             .iter()
             .zip(&out.stats.layer_times)
             .zip(&out.path_speeds)
-            .map(|((l, &time_s), speeds)| PreviewLayer {
+            .zip(&out.path_temps)
+            .map(|(((l, &time_s), speeds), temps)| PreviewLayer {
                 z: l.z,
                 height: l.height,
                 time_s,
@@ -537,7 +540,8 @@ async fn slice_model(
                     .paths
                     .iter()
                     .zip(speeds)
-                    .map(|(p, &speed)| {
+                    .zip(temps)
+                    .map(|((p, &speed), &temp)| {
                         let mut pts: Vec<f32> = p
                             .points
                             .iter()
@@ -558,6 +562,7 @@ async fn slice_model(
                             points: pts,
                             via,
                             extruder: p.extruder,
+                            temp,
                         }
                     })
                     .collect(),
