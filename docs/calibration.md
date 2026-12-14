@@ -1,0 +1,115 @@
+# Calibration
+
+[← README](../README.md)
+
+The **Calibration…** button on the top bar adds a ready-made test model to the plate. There are two
+kinds of tests:
+
+- **Calibration tests** – a model in which the tested value changes with height (or per object);
+  you pick the best section after printing.
+- **Measurement wizards** – a model you print with your normal settings and measure with
+  calipers; the wizard calculates new settings from the measurements.
+
+The app offers to remove the current objects first – a calibration model is best printed alone.
+
+## Calibration tests
+
+![Calibration test models](images/calibration-tests.png)
+
+| Test | Model | Tested setting | Values | Default range |
+|---|---|---|---|---|
+| **Temperature tower** | 10 mm sections, hottest at the bottom, each with a 45° overhang; grooves mark the section boundaries | **Nozzle temperature** (`nozzle_temperature`) | up to 12 | current temperature ± 15 °C, step 5 |
+| **Flow** | separate 20 × 20 × 3 mm tiles, one flow ratio each (the value is in the object name) | **Flow ratio** (`filament_flow_ratio`) | up to 15 | current ratio ± 8 %, step 0.025 |
+| **Pressure advance** | hollow 40 × 40 mm tower (walls only), PA increases every 2 mm | **Pressure advance** (`pressure_advance`) | up to 60 | 0 – 0.1, step 0.005 |
+| **Retraction** | two 6 × 6 mm pillars 40 mm apart on a common base, length increases every 5 mm | **Retraction length** (`retraction_length`) | up to 16 | 0.2 – 2 mm step 0.2 (Bowden-like values > 2.5 mm: 1 – 6 mm step 0.5) |
+
+How it works: the tested value is put into the object's **height ranges** (or, for the flow test,
+into each tile's object settings). They are ordinary [object modifiers](getting-started.md#object-modifiers-and-height-ranges),
+so you can inspect and adjust them before slicing. Temperature, pressure advance and retraction are
+written into the G-code at the start of each section; flow changes the extrusion of the paths.
+The pressure-advance command depends on the G-code flavor: `SET_PRESSURE_ADVANCE ADVANCE=…`
+(Klipper), `M900 K…` (Marlin), `M572 S…` (Prusa), `M572 D0 S…` (RepRapFirmware).
+
+After adding the model a **calibration bar** appears under the top bar with instructions
+(*how to evaluate?*). Print the test, then:
+
+1. choose the best section/tile in the bar (**Best value**),
+2. click **Apply** – the value goes into the current settings as an unsaved change,
+3. save the filament preset (or the printer preset for retraction) to keep it.
+
+Recommended order: temperature → flow → pressure advance → retraction.
+
+What to look for:
+
+- **Temperature** – the lowest section with a smooth overhang, no strings between the tower and the
+  overhang, the gloss you like and good layer bonding (try breaking the tower at a groove). Too hot:
+  strings, drooping overhang, discoloration. Too cold: matte, rough walls and weak layer bonding.
+- **Flow** – look at the top surfaces against the light and run a finger over them. Choose the
+  smoothest tile: no gaps between lines (too little flow) and no ridges or rough edges (too much).
+- **Pressure advance** – look at the corners and the wall right after them: with too little PA the
+  corners bulge and the wall after them is thinner; with too much they are rounded or under-filled and
+  gaps appear before the corner. Measure the height of the best spot and read the value from the
+  table in the bar. Typical: 0.02–0.1 for direct drive, 0.3–1 for Bowden. After the test the printer
+  keeps the last value from the tower unless the filament preset sets its own PA (0 = firmware
+  value) – restart the firmware (Klipper: `FIRMWARE_RESTART`) or save the value.
+- **Retraction** – the lowest section without strings and hairs between the pillars. More
+  retraction than needed only slows the print down and can clog the nozzle.
+
+The same mechanism works in your own models: temperature, pressure advance, retraction length and
+speed, and flow set in a height range or in object settings change the G-code from that height on.
+
+From the command line: `plyline-cli calib temperature|flow|pa|retraction` (see [CLI](cli.md#calib)).
+
+## Measurement wizards
+
+![Measurement wizard models](images/calibration-wizards.png)
+
+Print the model with the settings you use every day, let it cool down, click **Enter
+measurements…** in the calibration bar and type the values measured with calipers (mm, to 0.01).
+The wizard shows the current value, the new value and an explanation for every setting before
+anything is applied. **Apply** puts the new values into the unsaved changes – save the filament
+preset (shrinkage, flow) or the process preset (compensations) to keep them. Ideally print the test
+again to check.
+
+### Dimensions and holes
+
+Model: two bars, 60 × 12 × 20 mm along X and along Y, and three 6 mm high blocks with Ø6, Ø10 and
+Ø15 mm vertical holes.
+
+Measure the length and width of both bars, the height (on a bar, above the first layer) and,
+optionally, the hole diameters (in two directions, enter the average). For each axis the wizard
+solves *measured = scale × nominal + 2 × offset* from the long and short dimension, so scaling
+(shrinkage) and the per-side contour error are separated:
+
+| Result | Setting |
+|---|---|
+| XY scale (average of X and Y) | **Shrinkage (XY)** (`filament_shrink`) |
+| Z scale | **Shrinkage (Z)** (`filament_shrinkage_compensation_z`) |
+| Per-side contour error | **XY contour compensation** (`xy_contour_compensation`) |
+| Hole error after scaling | **XY hole compensation** (`xy_hole_compensation`) |
+
+If the X and Y scales differ by more than 0.3 % the wizard warns that the cause is more likely
+mechanical (belts, steps/mm) than filament shrinkage.
+
+### Horizontal holes
+
+Model: three blocks with Ø6, Ø10 and Ø14 mm holes parallel to the bed, printed without supports.
+Measure each hole's width (horizontal) and height (vertical). The top of a horizontal hole is printed
+like a bridge and sags, so the hole comes out lower than wide; the average difference becomes
+**Horizontal hole sag compensation** (`horizontal_hole_compensation`), which raises ceilings over
+empty space. It is applied in whole layers. Very different sag between the holes suggests checking
+bridge cooling and bridge speed.
+
+### Elephant foot
+
+Model: a 20 × 20 × 10 mm cube. Measure the width at the very bottom (first layer, with the tips of
+the caliper jaws) and at mid-height. Half of the difference is added to **Elephant foot
+compensation** (`elephant_foot_compensation`).
+
+### Flow from wall
+
+Model: a 30 × 30 × 15 mm box printed with 2 walls, no infill and no top. Measure the wall thickness
+on all four sides at half height and enter the average. The expected thickness of two touching lines
+is `outer width + inner width − layer height × (1 − π/4)`; the ratio expected / measured corrects
+the **Flow ratio** (`filament_flow_ratio`). A difference over 15 % triggers a warning to re-check the
+measurement and the filament diameter.

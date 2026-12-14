@@ -1,0 +1,76 @@
+# Preview
+
+[← README](../README.md)
+
+After **Slice plate** (Ctrl+R) the app switches to the **Preview** tab, which shows the toolpaths of
+the generated G-code in 3D.
+
+![Preview coloured by speed](images/preview-speed.png)
+
+## What is shown
+
+Every extrusion is drawn as a solid bead with its real line width and layer height (rounded cross
+section and rounded joints), so single lines and layers are visible. Travel moves can be shown with
+the **travel moves** checkbox (light blue lines).
+
+## Layer and toolpath sliders
+
+- The vertical **layer range slider** sets the lowest and highest visible layer – use it to look
+  inside the model. **↑ / ↓** move the top layer.
+- The horizontal **toolpath slider** under the view plays back the top layer path by path; the
+  **Nozzle** marker shows where the nozzle is. **← / →** step along the paths. The label shows the
+  path count and the print time of the layer.
+
+## Colour modes
+
+| Mode | Colours by |
+|---|---|
+| **Line type** | Feature (see the table below) |
+| **Filament** | Filament number and colour (multi-material) |
+| **Speed** | Actual speed of each path in mm/s, after volumetric-flow limits and short-layer slow-down |
+| **Volumetric flow** | mm³/s |
+| **Line width** | mm – shows variable-width thin walls and gap fill |
+| **Layer height** | mm – shows [adaptive layers](slicing.md#adaptive-layer-height) |
+| **Layer time** | s – shows layers slowed down for cooling |
+
+Numeric modes use a blue → green → yellow → red gradient with the range shown in the legend.
+
+### Feature colours
+
+| Feature | G-code `;TYPE:` | Colour |
+|---|---|---|
+| Outer wall | `External perimeter` | orange (`#f0a04b`) |
+| Inner wall | `Perimeter` | yellow (`#e6dc5a`) |
+| Gap fill | `Gap fill` | white (`#ffffff`) |
+| Sparse infill | `Internal infill` | red (`#c85050`) |
+| Solid infill | `Solid infill` | purple (`#a05adc`) |
+| Top surface | `Top solid infill` | pink (`#f050a0`) |
+| Bridge | `Bridge infill` | blue (`#50a0f0`) |
+| Support | `Support material` | cyan (`#4fc3c8`) |
+| Support interface | `Support material interface` | dark blue (`#2878aa`) |
+| Ironing | `Ironing` | light red (`#ff9a9a`) |
+| Skirt / Brim | `Skirt/Brim` | green (skirt `#5ac878`, brim `#3ca064`) |
+| Wipe tower | `Wipe tower` | grey (`#9aa4b0`) |
+
+## Statistics
+
+The legend lists, for every feature, its **time**, **share of the print time** and **filament
+used**, plus a row for *Travel, retractions*. The summary shows:
+
+- **Print time** – from the motion-planner estimate (see
+  [G-code → print time estimation](gcode.md#print-time-estimation)),
+- **Filament** – length and weight (from the filament density),
+- **Filament changes** and per-filament usage for multi-material prints,
+- **Cost** – when a filament price is set (`filament_cost`),
+- **Layers** count.
+
+The same numbers are written into the G-code header, so printers and hosts show the same estimate.
+
+## Tips
+
+- After changing a setting the preview stays visible but the header shows that settings have
+  changed – slice again to update it.
+- Use the *Layer time* mode to find layers that will be slowed down by **Slow down if layer time
+  below** (`slow_down_layer_time`).
+- Use *Volumetric flow* to check that fast moves stay under the filament's
+  **Max volumetric speed** (`filament_max_volumetric_speed`).

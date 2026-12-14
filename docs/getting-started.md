@@ -1,0 +1,104 @@
+# Using the app
+
+[← README](../README.md)
+
+Plyline Slicer has three tabs at the top of the window:
+
+| Tab | What it is for |
+|---|---|
+| **Prepare** | Add models, arrange them on the bed, choose the printer, filament(s) and process, edit settings. |
+| **Preview** | Inspect the sliced toolpaths layer by layer, see print time and filament usage. See [Preview](preview.md). |
+| **Device** | Printers on your network or USB: status, camera, control, files, dashboard and job queue. See [Printers](printers.md) and [Print farm](farm.md). |
+
+The header also holds **Open… / Save** (3MF projects), **Add model…**, **Calibration…**,
+**Slice plate**, **Export G-code…**, **Send to printer…**, **Help** and the language selector.
+
+## Basic workflow
+
+1. **Choose presets** in the left panel: the *Printer* card, the *Filament* card and the *Process*
+   (see [Presets](presets.md)). The ✎ button on a card edits that preset in a dialog; the ⇩ button on
+   the *Printer* card imports printers from OrcaSlicer or PrusaSlicer.
+2. **Add models** – *Add model…* (Ctrl+O) or drag STL, OBJ or 3MF files onto the window. A 3MF with
+   several objects (including Bambu Studio / OrcaSlicer projects whose parts live in separate
+   `.model` files) is loaded as several objects.
+3. **Arrange** – select an object and move, rotate or scale it with the gizmo (W / E / S), lay it on
+   a face (F, then click the face) or let the program arrange all objects (A). Objects always rest
+   on the bed; objects outside the printable area are reported before slicing.
+4. **Adjust the process** – the process settings are grouped in tabs: *Quality*, *Strength*,
+   *Speed*, *Support*, *Filaments* and *Others*.
+5. **Slice plate** (Ctrl+R) – slicing runs in the background; afterwards the app switches to the
+   preview and shows the print time and weight.
+6. **Export G-code…** saves the file; **Send to printer…** uploads it to a connected printer
+   (optionally starting the print) or adds it to the [job queue](farm.md).
+
+## Settings panel
+
+Each setting shows where its value comes from – *default*, *printer*, *filament*,
+*filament ⟶ override*, *process* or *unsaved* (changed by you) – and a ↺ button that restores the
+value from the preset. Values starting with `=` are formulas (marked ƒ), e.g. `=nozzle_diameter * 1.125`;
+typing a plain number replaces the formula.
+
+The **Simple / Advanced / Expert** list hides less-used options; the search field always searches
+all settings. The **?** next to a setting, or **F1** while a setting field has focus, opens its
+description in the built-in help, which also has topic pages with illustrations.
+
+Unsaved changes apply immediately to slicing. To keep them, save them as a new preset
+(*Save as new*) – see [Presets](presets.md#saving-your-own-presets).
+
+## Object modifiers and height ranges
+
+Select an object and the **Object modifiers** panel appears in the bottom-right corner of the view:
+
+- **Object settings** – settings that replace the plate settings for this object only, e.g.
+  4 walls and 40 % infill for one part. Available are quality, wall and infill settings
+  (`wall_loops`, `sparse_infill_density`, `sparse_infill_pattern`, `top_shell_layers`, line widths,
+  `ironing_type`, …).
+- **Height ranges** – settings applied only between two heights of the object (mm from the bed),
+  e.g. denser infill under a thread or thinner layers on a rounded top.
+
+Notes:
+
+- Layers are shared by the whole plate, so a **Layer height** set in a range applies at that height
+  to all objects.
+- Settings that concern the whole print – first layer, supports, skirt, seam, speeds,
+  temperatures – are always plate-wide. Temperature, pressure advance, retraction length/speed and
+  flow set in a range or in object settings *are* written to the G-code from that height on; the
+  calibration tests use exactly this mechanism.
+- An object with modifiers is marked ⚙ in the object list. If objects with different settings
+  overlap, the common part is printed twice and the app warns about it.
+
+## Projects
+
+**Save** (Ctrl+S, *save as*: Ctrl+Shift+S) writes a 3MF project: meshes with their transforms in the
+standard `<build>` section, plus `Metadata/slicer_project.json` with the selected presets, unsaved
+setting changes, object modifiers, extra filaments and a thumbnail. PrusaSlicer, OrcaSlicer and
+Bambu Studio can open the geometry of such a project. A dot next to *Save* and in the window title
+marks unsaved changes, and the app asks before closing with unsaved changes. **Open…**
+(Ctrl+Shift+O) loads a project; if its presets are missing, the current ones are used.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| F1 | Help (on a setting field: that setting's description) |
+| Ctrl+O | Add model |
+| Ctrl+S / Ctrl+Shift+S | Save project / save as |
+| Ctrl+Shift+O | Open project |
+| Ctrl+R | Slice plate |
+| W / E / S / F | Move / rotate / scale / lay on face |
+| A | Arrange objects |
+| Ctrl+A, Esc | Select all, deselect |
+| Ctrl+D, Delete | Duplicate, delete selection |
+| ↑ / ↓ (preview) | Previous / next layer |
+| ← / → (preview) | Move the nozzle along the toolpaths of the layer |
+| Double-click / Esc (camera) | Enlarge / close the printer camera |
+
+## Command-line arguments of the app
+
+```sh
+plyline.exe model.stl [more models…] [--slice] [--device] [--help=<setting_key>|--help=#<topic>]
+```
+
+Models given on the command line are added to the plate; `--slice` slices immediately, `--device`
+opens the Device tab and `--help=` opens the help at a setting (e.g. `--help=brick_layers`) or a
+topic (e.g. `--help=#supports`).

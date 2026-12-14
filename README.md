@@ -1,89 +1,183 @@
-# Slicer (nazwa robocza)
+# Plyline Slicer
 
-Open source'owy slicer do druku 3D FDM: Rust + Tauri 2 + Svelte 5 + Three.js, licencja AGPL-3.0.
+**An open-source FDM slicer for desktop 3D printing – written in Rust, with a Tauri + Svelte interface.**
 
-> **Stan:** faza 0, czyli fundamenty. Działa system presetów (dziedziczenie, kompatybilność, stos nadpisań, formuły), wczytywanie STL, CLI i szkielet aplikacji desktopowej. Cięcia jeszcze nie ma. Plan całości jest w [PLAN.md](PLAN.md), a mapa modułów w [SPIS-SYSTEMU.md](SPIS-SYSTEMU.md).
+Plyline Slicer (short: Plyline) turns STL, OBJ and 3MF models into G-code for FDM printers and sends
+the result straight to the printer. The slicing engine, G-code generator and printer connections are
+Rust crates; the desktop app is a Tauri 2 shell with a Svelte 5 frontend and a Three.js preview. The
+layout follows the familiar Prepare / Preview / Device workflow of OrcaSlicer and Bambu Studio.
 
-## Struktura
+> **Status:** under active development. Slicing, G-code, the preview, printer connections and
+> calibration all work, but the bundled printer presets contain approximate values
+> (`verified: false`) – import your printer from OrcaSlicer or PrusaSlicer for real profiles. The
+> project has no binary releases yet; build it from source.
 
-```
-crates/
-  core-geom   geometria 2D/3D (współrzędne całkowite w nm dla warstw)
-  mesh        siatki trójkątów, wczytywanie STL, kontrola szczelności
-  config      schemat ustawień, presety, dziedziczenie, stos nadpisań, formuły
-  cli         slicer-cli
-app/          aplikacja desktopowa (Tauri 2 + SvelteKit/Svelte 5 + Three.js)
-profiles/     presety systemowe (drukarki, filamenty, procesy)
-```
+![Sliced part with gyroid infill, cut at mid-height](docs/images/hero.png)
 
-## Wymagania
+<sub>A sliced part rendered from the slicer's own G-code by [`docs/tools`](docs/tools): walls,
+gyroid infill and skirt, cut at mid-height.</sub>
 
-- Rust 1.85+ (edycja 2024)
-- Node.js 20+ i npm
-- Windows: WebView2 (jest w Windows 10/11) i Build Tools for Visual Studio (MSVC)
-- Linux: zależności Tauri, patrz <https://v2.tauri.app/start/prerequisites/>
+## Features
 
-## Uruchomienie
+- **Slicing engine** – walls with selectable order, variable-width thin walls and gap fill,
+  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random), seven sparse
+  infill patterns including gyroid, cubic and lightning, monotonic top surfaces, anchored bridges
+  with automatic direction, ironing, spiral vase mode, adaptive layer height, XY contour / hole
+  compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
+  → [Slicing](docs/slicing.md)
+- **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps
+  and a "from build plate only" option. → [Supports](docs/supports.md)
+- **Per-object settings and height ranges** – different walls, infill or layer height for one
+  object or for a slice of it. → [Using the app](docs/getting-started.md#object-modifiers-and-height-ranges)
+- **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
+  per object and per feature. → [Multi-material printing](docs/multi-material.md)
+- **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
+  line width, layer height, layer time or filament, time and filament per feature.
+  → [Preview](docs/preview.md)
+- **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
+  `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
+- **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
+  compatible start/end G-code templates (`{if}`, expressions, variables); PNG/QOI thumbnails;
+  PrusaSlicer-style metadata; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; the full
+  configuration embedded at the end of the file. → [G-code](docs/gcode.md)
+- **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
+  conditions and per-filament overrides; import of printers, filaments and processes from
+  **OrcaSlicer** and **PrusaSlicer**. → [Presets](docs/presets.md)
+- **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS
+  and Marlin over USB: network discovery, upload with progress, live status, cameras, console,
+  files, macros, filament slots and Klipper machine limits. → [Printers](docs/printers.md)
+- **Print farm** – a dashboard of all printers, a job queue that only sends to idle printers with a
+  confirmed clear bed, print history and system notifications. → [Print farm](docs/farm.md)
+- **Calibration** – temperature, flow, pressure advance and retraction tests, plus caliper
+  wizards for shrinkage, holes, horizontal holes, elephant foot and flow.
+  → [Calibration](docs/calibration.md)
+- **Command-line tool** – `plyline-cli` slices, generates calibration models, inspects and validates
+  presets and imports profiles. → [CLI](docs/cli.md)
+- **English and Polish interface**, automatic system-language selection, additional languages as
+  plain JSON files. → [Translations](docs/translations.md)
+- **3MF projects** – models, positions, presets and unsaved setting changes in one file that
+  PrusaSlicer, OrcaSlicer and Bambu Studio can also open (geometry).
 
-Polecenia działają w PowerShell, cmd i bash. W Windows PowerShell 5.1 nie ma `&&`: każde polecenie wpisz w osobnej linii albo rozdziel je znakiem `;`.
+<table>
+<tr>
+<td width="50%"><img src="docs/images/infill-patterns.png" alt="Infill patterns"></td>
+<td width="50%"><img src="docs/images/supports.png" alt="Normal and tree supports"></td>
+</tr>
+<tr>
+<td><img src="docs/images/brick-layers.png" alt="Brick layers cross-section"></td>
+<td><img src="docs/images/adaptive-layers.png" alt="Adaptive layer height"></td>
+</tr>
+</table>
 
-```powershell
-# testy rdzenia
+## Screenshots
+
+<!-- UI screenshots of the desktop app go to docs/images/ui-*.png (e.g. ui-prepare.png,
+     ui-preview.png, ui-device.png) and are referenced here once they exist. -->
+
+The images in this README and in [`docs/`](docs) are rendered from G-code and meshes produced by the
+slicer itself ([`docs/tools/make_images.py`](docs/tools/make_images.py)); they use the same feature
+colours as the app's preview.
+
+## Documentation
+
+| Page | Contents |
+|---|---|
+| [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
+| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations |
+| [Supports](docs/supports.md) | Normal and tree supports and their settings |
+| [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, AMS/CFS slots |
+| [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
+| [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, import from OrcaSlicer and PrusaSlicer |
+| [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |
+| [Print farm](docs/farm.md) | Dashboard, job queue, history, notifications |
+| [Calibration](docs/calibration.md) | Calibration tests and measurement wizards |
+| [G-code](docs/gcode.md) | Flavors, templates, thumbnails, metadata, embedded config, time estimation |
+| [Command line](docs/cli.md) | `plyline-cli` reference |
+| [Translations](docs/translations.md) | Language files and adding a new language |
+| [Building](docs/building.md) | Requirements, building, tests, repository layout |
+
+## Building from source
+
+Requirements:
+
+- [Rust](https://rustup.rs) 1.85 or newer (edition 2024)
+- [Node.js](https://nodejs.org) 20 or newer with npm
+- **Windows:** WebView2 (included in Windows 10/11) and Build Tools for Visual Studio (MSVC, "Desktop development with C++")
+- **Linux:** the Tauri system dependencies (WebKitGTK etc.) – see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+
+```sh
+# tests of all Rust crates
 cargo test --workspace
 
-# CLI (binarka `slicer-cli`, pakiet `cli`)
-cargo run -p cli -- presets list
-cargo run -p cli -- presets validate
-cargo run -p cli -- presets compatible --printer prusa.mk4s.0.4
-cargo run -p cli -- config --printer creality.k1.0.4 --filament generic.filament.petg --process generic.process.0.20.0.4 --set layer_height=0.24
-cargo run -p cli -- mesh model.stl
-
-# cięcie STL do G-code (model ustawiany na środku stołu)
-cargo run --release -p cli -- slice model.stl --printer prusa.mk4s.0.4 --filament generic.filament.pla --process generic.process.0.20.0.4 -o model.gcode
-cargo run --release -p cli -- slice model.stl --printer creality.k1.0.4 --filament generic.filament.petg --process generic.process.0.20.0.4 --set sparse_infill_density=20 --set brim_type=outer
-
-# aplikacja desktopowa, tryb deweloperski (wymaga Node.js)
+# desktop app in development mode (hot reload of the frontend)
 cd app
 npm install
 npx tauri dev
 
-# aplikacja desktopowa, wydanie: exe w target\release\slicer-app.exe (bez instalatora)
+# release build without an installer
 cd app
 npx tauri build --no-bundle
+# -> target/release/plyline.exe (Windows) or target/release/plyline (Linux)
 ```
 
-Pakiet nazywa się `slicer-app`, a nie `slicer`, bo `slicer` to crate silnika cięcia. Samo `cargo run` nie zadziała, bo workspace ma dwie binarki. Aplikację uruchamiaj przez `npx tauri dev` albo `npx tauri build`, które budują też frontend. `cargo run --bin slicer-app` w trybie debug oczekuje działającego serwera Vite.
+On Windows PowerShell 5.1 there is no `&&`; run the commands on separate lines. Plain `cargo run`
+does not work from the repository root (the workspace has two binaries) – start the app with
+`npx tauri dev` / `npx tauri build`, which also build the frontend. More details, including the
+command-line tool and where the app keeps its data, are in [docs/building.md](docs/building.md).
 
-W trybie deweloperskim aplikacja czyta presety bezpośrednio z `profiles/`. Presety użytkownika zapisuje w katalogu danych aplikacji (`%APPDATA%\dev.slicer.app\profiles` na Windows).
+## Command-line usage
 
-## Presety
+`plyline-cli` is the `cli` package of the workspace. Run it from the repository root, where it finds
+the system presets in `profiles/`:
 
-Każdy preset to jeden plik JSON z polami `id`, `type` (`printer_model` | `printer` | `filament` | `process`) i `name`. Opcjonalnie dochodzą:
-- `inherits`: dziedziczenie po jednym rodzicu,
-- `instantiable: false`: preset bazowy, którego nie ma na listach wyboru,
-- `tags`: tagi drukarki, np. `vendor:prusa`, `nozzle:0.4`,
-- `compatible`: warunek kompatybilności filamentu lub procesu z drukarką,
-- `settings`: wartości ustawień,
-- `overrides`: nadpisania z poziomu filamentu, np. retrakcja.
-
-```json
-{
-  "schema": 1,
-  "id": "generic.process.0.20.0.4",
-  "type": "process",
-  "name": "0.20mm Standard @0.4",
-  "inherits": "fdm.process.common",
-  "compatible": "nozzle_diameter[0] == 0.4",
-  "settings": { "layer_height": 0.2, "top_shell_layers": 5 }
-}
+```sh
+cargo run --release -p cli -- presets list
+cargo run --release -p cli -- presets compatible --printer prusa.mk4s.0.4
+cargo run --release -p cli -- slice model.stl --printer prusa.mk4s.0.4 \
+    --filament generic.filament.pla --process generic.process.0.20.0.4 -o model.gcode
+cargo run --release -p cli -- slice model.stl --printer creality.k1.0.4 \
+    --filament generic.filament.petg --process generic.process.0.20.0.4 \
+    --set sparse_infill_density=20 --set brim_type=outer
+cargo run --release -p cli -- calib temperature --start 190 --end 230 --step 5 \
+    --printer creality.k1.0.4 --filament generic.filament.pla -o temp-tower.gcode
 ```
 
-Wartości liczbowe mogą być formułami, np. `"line_width": "=nozzle_diameter[0] * 1.125"`. Wszystkie klucze, typy, zakresy i wartości domyślne są opisane w [`crates/config/schema/settings.json`](crates/config/schema/settings.json).
+Subcommands: `slice`, `calib`, `presets list|validate|compatible|show`, `config`, `mesh`, `schema`
+and `import orca|prusa`. See [docs/cli.md](docs/cli.md) for all options.
 
-Kolejność rozwiązywania wartości, od najważniejszej: zmiany użytkownika → proces → `overrides` filamentu → filament → drukarka → wartości domyślne ze schematu.
+## Repository structure
 
-Obecne presety startowe mają **wartości orientacyjne** (`verified: false`). W fazie 2 zastąpi je import z profili producentów.
+```
+crates/
+  core-geom     2D/3D geometry, integer (nanometre) coordinates for layers, polygon clipping (Clipper2)
+  mesh          triangle meshes, STL / OBJ / 3MF reading and writing, watertightness checks
+  config        settings schema, presets, inheritance, override stack, formula language
+  slicer        slicing engine: layers, walls, infill, supports, calibration models
+  gcode         G-code generator, templates, thumbnails, object labels, time estimation
+  printer-link  printer connections (Moonraker, OctoPrint, PrusaLink, Bambu Lab, Creality, Marlin USB)
+  profiles-io   import of OrcaSlicer and PrusaSlicer profiles
+  i18n          translation of backend messages (engine, printers, CLI)
+  cli           plyline-cli
+app/
+  src/          Svelte 5 frontend (SvelteKit SPA) with the Three.js viewport
+  src-tauri/    Tauri 2 backend (commands, projects, printers, print farm)
+profiles/       system presets (printers, filaments, processes)
+lang/           interface translations (en.json, pl.json, example.json template)
+docs/           documentation, images and the scripts that render them
+```
 
-## Licencja
+[`SPIS-SYSTEMU.md`](SPIS-SYSTEMU.md) is a (Polish) map of all modules and
+[`PLAN.md`](PLAN.md) the (Polish) development plan.
 
-[AGPL-3.0-or-later](LICENSE). Informacje o wykorzystanych materiałach stron trzecich są w [NOTICE](NOTICE).
+## Translations
+
+The interface is available in English and Polish and follows the system language automatically
+(it can also be chosen in the header). Every text is keyed by its English original, so a new
+language is a single JSON file: copy [`lang/example.json`](lang/example.json), set the language code
+and name in the header, translate the values and put the file in the `lang` folder of the app data
+directory (or next to the program). See [docs/translations.md](docs/translations.md).
+
+## License
+
+Plyline Slicer is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE)
+(AGPL-3.0-or-later). Third-party notices are in [NOTICE](NOTICE).

@@ -1,0 +1,146 @@
+# Presets
+
+[← README](../README.md)
+
+All settings live in **presets** – small JSON files. A slicing job combines one **printer** preset,
+one **filament** preset per filament and one **process** preset, plus your unsaved changes.
+
+| Preset type | Contains | Examples of settings |
+|---|---|---|
+| `printer_model` | A printer model (vendor, model name, available nozzles). Not selectable on its own. | – |
+| `printer` | Machine and G-code: bed, kinematics, flavor, nozzle, retraction, limits, start/end G-code | `bed_size_x`, `gcode_flavor`, `nozzle_diameter`, `start_gcode` |
+| `filament` | Material: diameter, density, flow, temperatures, cooling, shrinkage, pressure advance | `nozzle_temperature`, `filament_flow_ratio`, `pressure_advance` |
+| `process` | Print quality: layers, walls, infill, speeds, supports, adhesion | `layer_height`, `wall_loops`, `enable_support` |
+
+Every setting belongs to exactly one type ("owner"). The full list – type, unit, range, default value
+or formula, level and English/Polish labels – is in
+[`crates/config/schema/settings.json`](../crates/config/schema/settings.json); `plyline-cli schema`
+prints it as JSON.
+
+## How a value is resolved
+
+From the most important to the least important:
+
+1. **your unsaved changes** (in the app, or `--set` on the command line), including object settings
+   and height ranges,
+2. the **process** preset,
+3. the filament's **`overrides`** (filament-specific values of printer settings, e.g. retraction or
+   z-hop for PETG),
+4. the **filament** preset,
+5. the **printer** preset,
+6. the **default** from the schema.
+
+Settings marked *per extruder* (nozzle diameter, retraction, temperatures…) are lists with one value
+per extruder/filament; with a single-nozzle multi-material printer each filament has its own value.
+The app shows the source of every value next to it; `plyline-cli config` prints the same table.
+
+## Formulas
+
+A value starting with `=` is a formula computed from other settings:
+
+```json
+"line_width": "=nozzle_diameter[0] * 1.125",
+"nozzle_temperature_initial_layer": "=nozzle_temperature - 5",
+"support_top_z_distance": "=layer_height"
+```
+
+Formulas use the same expression language as compatibility conditions and G-code templates:
+arithmetic, comparisons, `&&`, `||`, `!`, `cond ? a : b`, list indexing `x[0]`, regular-expression
+matching `=~ /…/` and `!~`, and the functions `min`, `max`, `abs`, `round`, `floor`, `ceil`, `len`,
+`contains`, `has_tag` and `interpolate_table`. Cycles between formulas are detected and reported.
+
+## Preset files
+
+```json
+{
+  "schema": 1,
+  "id": "generic.process.0.20.0.4",
+  "type": "process",
+  "name": "0.20mm Standard @0.4",
+  "inherits": "fdm.process.common",
+  "compatible": "nozzle_diameter[0] == 0.4",
+  "settings": { "layer_height": 0.2, "top_shell_layers": 5 }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `type`, `name` | Unique id, preset type, display name. |
+| `inherits` | Parent preset; only the differences are stored. Chains are expanded (`plyline-cli presets show <id>`). |
+| `instantiable: false` | A base preset that is not offered in the lists (e.g. `fdm.process.common`). |
+| `tags` | Printer tags such as `vendor:prusa`, `model:k1`, `nozzle:0.4`, used by `has_tag(…)` in conditions. |
+| `printer_model` | (printer) the `printer_model` preset the printer belongs to. |
+| `compatible` | (filament, process) a condition evaluated against the printer, e.g. `nozzle_diameter[0] == 0.4`. |
+| `settings` | Values of settings owned by this preset type. |
+| `overrides` | (filament) values of printer settings that this filament changes, e.g. `"z_hop": 0.4`. |
+| `verified` | `true` for presets checked on a real printer; absent/`false` means approximate values (shown as *unverified* in the app). |
+| `source`, `maintainer` | Where the values come from and who maintains them (informational). |
+
+## Compatibility
+
+When you choose a printer, the filament and process lists show only presets whose `compatible`
+condition is true for that printer (or that have no condition). `plyline-cli presets compatible
+--printer <id>` lists them. Imported presets use tags such as `orca:<printer>` / `prusa:<printer>`
+so that they match the printer they were imported with.
+
+## Bundled system presets
+
+The `profiles/` directory contains starter presets: common bases (`fdm.*.common`), printers
+**Original Prusa MK4S**, **Bambu Lab A1**, **Creality K1** and **K1 Max** (0.4 mm nozzle), generic
+**PLA, PETG, ABS, ASA, TPU** filaments and processes **0.12 / 0.16 / 0.20 / 0.28 mm** for 0.4 mm nozzles.
+They contain approximate values (not `verified`). For real-world use import your printer's vendor
+profile from OrcaSlicer or PrusaSlicer (below). `plyline-cli presets validate` checks all presets.
+
+## Saving your own presets
+
+Changing a value in the settings panel or a preset dialog creates an *unsaved* change that is used
+immediately. **Save as new** stores it as a user preset that inherits from the current one and
+contains only the values that differ (only keys owned by that preset type). Its id is
+`user.<type>.<name>`. **Discard changes** drops the unsaved changes. The app remembers the selected
+presets between sessions.
+
+User presets are plain JSON files in the app data directory:
+
+| System | Location |
+|---|---|
+| Windows | `%APPDATA%\dev.plyline.app\profiles` |
+| Linux | `~/.local/share/dev.plyline.app/profiles` |
+
+The lists group presets into **Custom** (your own), **Imported** and **System**.
+
+## Importing from OrcaSlicer and PrusaSlicer
+
+The **⇩** button on the *Printer* card opens the import dialog. It finds installed copies of
+OrcaSlicer and PrusaSlicer automatically: their vendor profiles (well over a thousand printers each)
+and your own presets.
+
+- **Printers** – select your printer (your own printers are pre-selected and shown in bold). It is
+  imported with the vendor's matching filaments and processes; from OrcaSlicer also the filaments
+  you have enabled there.
+- **Your filaments and processes** – presets you created in the other program, e.g. "PLA Hyper".
+  All are imported by default; untick the ones you do not want.
+- **From file…** – presets exported from OrcaSlicer (`.json`, `.orca_printer`, `.orca_filament`,
+  `.zip`) or PrusaSlicer (`.ini`: a single preset, a config bundle from *Export Config Bundle* or a
+  full config from *Export Config*).
+- **Choose folder…** – another copy of the program (portable version, data directory, a directory
+  with vendor profiles).
+
+What the importer handles:
+
+- OrcaSlicer system profiles in the binary `.opc` format (Orca 2.3+) and the older per-vendor JSON
+  directories, user presets, `inherits`, `include` and renamed presets (`renamed_from`),
+  `compatible_printers` and `compatible_printers_condition`;
+- PrusaSlicer vendor bundles (`.ini` from the installation, from `vendor/` in the data directory, or
+  a `<vendor>/<version>.ini` repository – the newest version is used), user presets, multiple
+  inheritance (`inherits = a; b`) and abstract `*name*` sections;
+- mapping of keys, enumerations, percentages and `[placeholder]` G-code variables to this program's
+  schema; the bed size from `printable_area`;
+- start/end G-code with `{if}…{endif}` blocks, `cond ? a : b`, `=~ /…/` patterns and PrusaSlicer/Orca
+  variables.
+
+Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
+without an equivalent are skipped (the report lists them) and missing values are taken from the
+generic presets. Importing the same printer again updates its presets.
+
+The same import is available from the command line: `plyline-cli import orca|prusa` (see
+[CLI](cli.md#import)).
