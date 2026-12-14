@@ -433,7 +433,6 @@
   "next to the print": "przy wydruku",
   "No changes": "Bez zmian",
   "no compensation – spread 1st layer": "bez kompensacji – rozlana 1. warstwa",
-  "No connection": "Brak połączenia",
   "No description.": "Brak opisu.",
   "No G-code files on the printer.": "Brak plików G-code na drukarce.",
   "No macros.": "Brak makr.",
@@ -1130,5 +1129,8 @@
   "Color mode": "Tryb kolorowania",
   "Untitled project": "Projekt bez nazwy",
   "Plate sliced in {secs} s": "Płyta pocięta w {secs} s",
-  "{n} layer|{n} layers": "{n} warstwa|{n} warstwy|{n} warstw|{n} warstwy"
+  "{n} layer|{n} layers": "{n} warstwa|{n} warstwy|{n} warstw|{n} warstwy",
+  "No connection to the printer": "Brak połączenia z drukarką",
+  "Check that the printer is on and connected to the same network.": "Sprawdź, czy drukarka jest włączona i podłączona do tej samej sieci.",
+  "the printer is not responding": "drukarka nie odpowiada"
 }

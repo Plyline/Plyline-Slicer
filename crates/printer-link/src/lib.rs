@@ -348,7 +348,26 @@ pub(crate) fn client(timeout: Duration) -> reqwest::Client {
 }
 
 pub(crate) fn map_send_err(url: &str, e: reqwest::Error) -> Error {
-    Error::Connect(url.to_string(), if e.is_timeout() { i18n::tr!("timed out") } else { e.to_string() })
+    let reason = if e.is_timeout() {
+        i18n::tr!("timed out")
+    } else if e.is_connect() {
+        i18n::tr!("the printer is not responding")
+    } else {
+        e.without_url().to_string()
+    };
+    Error::Connect(short_host(url), reason)
+}
+
+/// Sam adres drukarki (host i port) zamiast pełnego adresu zapytania – czytelny komunikat.
+pub(crate) fn short_host(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => match (u.host_str(), u.port()) {
+            (Some(h), Some(p)) => format!("{h}:{p}"),
+            (Some(h), None) => h.to_string(),
+            _ => url.to_string(),
+        },
+        Err(_) => url.to_string(),
+    }
 }
 
 /// Sprawdza kod odpowiedzi; przy błędzie zwraca treść (skróconą) w komunikacie.
@@ -679,6 +698,13 @@ pub(crate) fn text(v: &serde_json::Value, path: &[&str]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn connection_errors_name_only_the_host() {
+        assert_eq!(super::short_host("http://192.168.88.74/printer/objects/query?print_stats&fan=speed"), "192.168.88.74");
+        assert_eq!(super::short_host("http://10.0.0.5:7125/server/info"), "10.0.0.5:7125");
+        assert_eq!(super::short_host("ws://k1.local:9999"), "k1.local:9999");
+    }
+
     use super::*;
 
     #[test]

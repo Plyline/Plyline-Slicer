@@ -287,9 +287,9 @@
             {#if failure}
               <div class="offline">
                 <span class="offline-icon"><Icon name="warning" size={18} /></span>
-                <div>
-                  <b>{t("No connection")}</b>
-                  <span>{failure}</span>
+                <div title={failure}>
+                  <b>{t("No connection to the printer")}</b>
+                  <span>{t("Check that the printer is on and connected to the same network.")}</span>
                 </div>
               </div>
             {:else if !status}
@@ -369,9 +369,9 @@
           {/if}
         </div>
 
-        {#if camError}<p class="muted cam-note"><Icon name="camera" size={13} /> {t("Camera:")} {camError}</p>{/if}
+        {#if camError && !failure}<p class="muted cam-note"><Icon name="camera" size={13} /> {t("Camera:")} {camError}</p>{/if}
 
-        {#if caps.filaments && (slots?.length || slotsError)}
+        {#if caps.filaments && !failure && (slots?.length || slotsError)}
           <div class="card slots rise" style:animation-delay="120ms">
             <div class="slots-head">
               <h4><Icon name="spool" size={13} /> {t("Filaments in the printer")}</h4>

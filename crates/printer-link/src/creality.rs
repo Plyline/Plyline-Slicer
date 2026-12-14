@@ -110,7 +110,7 @@ async fn connection(
     changed: &Arc<Notify>,
     rx: &mut mpsc::UnboundedReceiver<String>,
 ) -> Result<()> {
-    let err = |e: String| Error::Connect(url.to_string(), e);
+    let err = |e: String| Error::Connect(crate::short_host(url), e);
     let (ws, _) = tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(url))
         .await
         .map_err(|_| err(i18n::tr!("timed out")))?

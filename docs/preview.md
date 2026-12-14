@@ -68,8 +68,9 @@ The same numbers are written into the G-code header, so printers and hosts show 
 
 ## Tips
 
-- After changing a setting the preview stays visible but the header shows that settings have
-  changed – slice again to update it.
+- The plate is sliced automatically when you open the *Preview* tab and again after every change
+  made while the preview is open (settings, presets, objects). A quick series of changes produces
+  a single slice; after a slicing error the app waits for the next change.
 - Use the *Layer time* mode to find layers that will be slowed down by **Slow down if layer time
   below** (`slow_down_layer_time`).
 - Use *Volumetric flow* to check that fast moves stay under the filament's

@@ -257,6 +257,18 @@
   $effect(() => {
     void [printer, JSON.stringify(filaments), JSON.stringify(slotChanges), process, JSON.stringify(changes), plateKey];
     sliced = null;
+    autoFailed = false;
+    sliceGen++;
+  });
+
+  // W podglądzie płyta jest cięta automatycznie po każdej zmianie (z krótką zwłoką,
+  // żeby seria zmian dała jedno cięcie). Po błędzie czeka na następną zmianę.
+  let autoFailed = $state(false);
+  let sliceGen = 0;
+  $effect(() => {
+    if (tab !== "preview" || sliced || !canSlice || autoFailed) return;
+    const timer = setTimeout(() => untrack(() => slice()), 450);
+    return () => clearTimeout(timer);
   });
 
   // Geometria podglądu.
@@ -674,6 +686,7 @@
     slicing = true;
     notice = "";
     const started = performance.now();
+    const gen = sliceGen;
     try {
       const placed = objects.map((o) => ({
         id: o.id,
@@ -683,6 +696,8 @@
         ranges: $state.snapshot(o.ranges) ?? [],
       }));
       const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
+      // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
+      if (gen !== sliceGen) return;
       sliced = s;
       slicedPrinter = printer;
       layerLo = 0;
@@ -700,6 +715,7 @@
       toastTimer = setTimeout(() => (toast = null), 4500);
     } catch (e) {
       notice = t("Slicing failed: {error}", { error: String(e) });
+      autoFailed = true;
     } finally {
       busy = "";
       slicing = false;
