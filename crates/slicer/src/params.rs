@@ -134,6 +134,8 @@ pub struct Params {
     pub tools: Tools,
     /// Wieża czyszcząca przy zmianach filamentu (None = wyłączona).
     pub tower: Option<TowerParams>,
+    /// Struktura zazębiająca między filamentami (None = wyłączona).
+    pub interlock: Option<crate::interlock::InterlockParams>,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
 }
@@ -426,6 +428,13 @@ impl Params {
                     y: pos("wipe_tower_y"),
                     volume: num(cfg, "prime_volume").max(0.0),
                 }
+            }),
+            interlock: flag(cfg, "interlocking_beam").then(|| crate::interlock::InterlockParams {
+                beam_width: num(cfg, "interlocking_beam_width").max(0.1),
+                orientation: num(cfg, "interlocking_orientation"),
+                beam_layers: (num(cfg, "interlocking_beam_layer_count").round() as i64).max(1) as usize,
+                depth: (num(cfg, "interlocking_depth").round() as i64).max(1) as usize,
+                avoidance: (num(cfg, "interlocking_boundary_avoidance").round() as i64).max(0) as usize,
             }),
             unsupported,
         }

@@ -30,7 +30,7 @@ gyroid infill and skirt, cut at mid-height.</sub>
 - **Per-object settings and height ranges** – different walls, infill or layer height for one
   object or for a slice of it. → [Using the app](docs/getting-started.md#object-modifiers-and-height-ranges)
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
-  per object and per feature. → [Multi-material printing](docs/multi-material.md)
+  per object and per feature, optional interlocking structure between touching materials. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature.
   → [Preview](docs/preview.md)
@@ -87,7 +87,7 @@ colours as the app's preview.
 | [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
 | [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, infill, surfaces, bridges, ironing, adaptive layers, compensations |
 | [Supports](docs/supports.md) | Normal and tree supports and their settings |
-| [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, AMS/CFS slots |
+| [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
 | [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, import from OrcaSlicer and PrusaSlicer |
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |
