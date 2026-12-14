@@ -100,11 +100,18 @@ const HANDLED: &[&str] = &[
     "default_filament_profile",
     "default_print_profile",
     "gap_fill_target",
+    "perimeter_extruder",
+    "infill_extruder",
+    "solid_infill_extruder",
     // PrusaSlicer
     "ironing",
     "printer_technology",
     "support_material_auto",
 ];
+
+/// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
+/// filament przypisany obiektowi.
+const SKIPPED: &[&str] = &["wall_filament", "sparse_infill_filament", "solid_infill_filament"];
 
 /// Wartości, które PrusaSlicer może podać jako procent innej (nasze klucze: ta → podstawa).
 const PERCENT_SPEEDS: &[(&str, &str)] = &[
@@ -265,6 +272,9 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
 /// Przenosi wszystkie ustawienia, które mają odpowiednik dla danego typu presetu.
 fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, report: &mut ImportReport) {
     for (okey, raw) in flat {
+        if SKIPPED.contains(&okey.as_str()) {
+            continue;
+        }
         let key = RENAMES.iter().find(|(o, _)| o == okey).map(|(_, k)| *k).unwrap_or(okey.as_str());
         let def = match ctx.schema.get(key) {
             Some(d) if d.owner == ctx.owner => d,

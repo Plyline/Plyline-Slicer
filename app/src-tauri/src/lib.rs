@@ -102,9 +102,11 @@ fn resolve_config(
     filaments: Vec<String>,
     process: Option<String>,
     changes: IndexMap<String, serde_json::Value>,
+    slot_changes: SlotChanges,
 ) -> CmdResult<ResolvedConfig> {
     let lib = state.library.read().map_err(|e| e.to_string())?;
-    resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes)).map_err(|e| e.to_string())
+    resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
+        .map_err(|e| e.to_string())
 }
 
 /// Zapisuje zmiany jako nowy preset użytkownika dziedziczący po `parent`.
@@ -142,15 +144,37 @@ fn save_user_preset(
     Ok(id)
 }
 
+/// Zmiany ustawień filamentów 2., 3.… (indeks 0 = filament 2); zmiany filamentu 1 są w zmianach płyty.
+type SlotChanges = Option<Vec<IndexMap<String, serde_json::Value>>>;
+
 fn selection(
     printer: String,
     filaments: Vec<String>,
     process: Option<String>,
     changes: IndexMap<String, serde_json::Value>,
+    slots: &SlotChanges,
 ) -> Selection {
+    let multi = filaments.len() > 1;
     let mut sel = Selection { printer, filaments, process, user_layers: Vec::new() };
-    if !changes.is_empty() {
-        sel.user_layers.push(UserLayer { label: "niezapisane zmiany".into(), values: changes });
+    // Przy kilku filamentach zmiany ustawień filamentu dotyczą tylko pierwszego.
+    let schema = Schema::builtin();
+    let (first, plate): (IndexMap<_, _>, IndexMap<_, _>) = changes
+        .into_iter()
+        .partition(|(k, _)| multi && schema.get(k).is_some_and(|d| d.per_extruder && d.owner == PresetType::Filament));
+    if !plate.is_empty() {
+        sel.user_layers.push(UserLayer { label: "niezapisane zmiany".into(), values: plate, extruder: None });
+    }
+    if !first.is_empty() {
+        sel.user_layers.push(UserLayer { label: "zmiany filamentu 1".into(), values: first, extruder: Some(0) });
+    }
+    for (i, ch) in slots.iter().flatten().enumerate() {
+        if !ch.is_empty() && i + 1 < sel.filaments.len() {
+            sel.user_layers.push(UserLayer {
+                label: format!("zmiany filamentu {}", i + 2),
+                values: ch.clone(),
+                extruder: Some(i + 1),
+            });
+        }
     }
     sel
 }
@@ -343,6 +367,8 @@ struct PreviewPath {
     /// x,y punktów pośrednich przejazdu do tej ścieżki [mm] (objazd wewnątrz modelu).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     via: Vec<f32>,
+    /// Filament (od 0).
+    extruder: usize,
 }
 
 #[derive(Serialize)]
@@ -391,6 +417,7 @@ async fn slice_model(
     process: Option<String>,
     changes: IndexMap<String, serde_json::Value>,
     objects: Vec<PlacedObject>,
+    slot_changes: SlotChanges,
 ) -> CmdResult<SliceSummary> {
     // Konfiguracje obiektów i zakresów: ustawienia płyty + obiektu (+ zakresu).
     struct ObjCfg {
@@ -404,9 +431,12 @@ async fn slice_model(
             for e in extra {
                 ch.extend(e.iter().map(|(k, v)| (k.clone(), v.clone())));
             }
-            let c =
-                resolve(&lib, Schema::builtin(), &selection(printer.clone(), filaments.clone(), process.clone(), ch))
-                    .map_err(|e| e.to_string())?;
+            let c = resolve(
+                &lib,
+                Schema::builtin(),
+                &selection(printer.clone(), filaments.clone(), process.clone(), ch, &slot_changes),
+            )
+            .map_err(|e| e.to_string())?;
             if c.has_errors() {
                 let msgs: Vec<String> = c.diagnostics.iter().map(|d| d.to_string()).collect();
                 return Err(format!("ustawienia obiektu zawierają błędy: {}", msgs.join("; ")));
@@ -427,11 +457,11 @@ async fn slice_model(
         let name = |id: Option<&String>| id.and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default();
         let job = gcode::JobInfo {
             printer: name(Some(&printer)),
-            filament: name(filaments.first()),
+            filament: filaments.iter().map(|f| name(Some(f))).collect::<Vec<_>>().join(";"),
             process: name(process.as_ref()),
             ..Default::default()
         };
-        let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes))
+        let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
             .map_err(|e| e.to_string())?;
         (cfg, job, obj_cfgs)
     };
@@ -504,7 +534,14 @@ async fn slice_model(
                             .iter()
                             .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
                             .collect();
-                        PreviewPath { role: p.role, width: p.width as f32, speed: speed as f32, points: pts, via }
+                        PreviewPath {
+                            role: p.role,
+                            width: p.width as f32,
+                            speed: speed as f32,
+                            points: pts,
+                            via,
+                            extruder: p.extruder,
+                        }
                     })
                     .collect(),
             })

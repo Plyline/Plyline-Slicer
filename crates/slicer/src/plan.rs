@@ -23,6 +23,41 @@ pub struct IslandPlan {
     pub travel: Option<crate::travel::TravelArea>,
     /// Mnożnik przepływu ścieżek wyspy (`None` = 1).
     pub flow: Option<f64>,
+    /// Filament wyspy (`None` = dowolny, drukowana bieżącym bez zmiany narzędzia).
+    pub extruder: Option<usize>,
+}
+
+impl IslandPlan {
+    /// Dzieli wyspę na części drukowane różnymi filamentami (`tool` – filament typu linii);
+    /// kolejność typów w każdej części zostaje zachowana.
+    pub fn split_by(self, tool: impl Fn(Role) -> Option<usize>) -> Vec<IslandPlan> {
+        let mut parts: Vec<IslandPlan> = Vec::new();
+        let (anchor, flow, travel) = (self.anchor, self.flow, self.travel);
+        let part = |parts: &mut Vec<IslandPlan>, e: Option<usize>| -> usize {
+            if let Some(i) = parts.iter().position(|p| p.extruder == e) {
+                return i;
+            }
+            parts.push(IslandPlan { anchor, flow, travel: travel.clone(), extruder: e, ..Default::default() });
+            parts.len() - 1
+        };
+        for l in self.loops {
+            let i = part(&mut parts, tool(l.0));
+            parts[i].loops.push(l);
+        }
+        for l in self.var_lines {
+            let i = part(&mut parts, tool(l.0));
+            parts[i].var_lines.push(l);
+        }
+        for l in self.ordered_lines {
+            let i = part(&mut parts, tool(l.role));
+            parts[i].ordered_lines.push(l);
+        }
+        for l in self.free_lines {
+            let i = part(&mut parts, tool(l.0));
+            parts[i].free_lines.push(l);
+        }
+        parts
+    }
 }
 
 /// Grupa równoległych linii wypełnienia.

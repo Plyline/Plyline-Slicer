@@ -17,7 +17,7 @@ use std::collections::BinaryHeap;
 const MAX_EDGES: usize = 4000;
 const MAX_NODES: usize = 400;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TravelArea {
     area: Vec<ExPolygon>,
     edges: Vec<(Point, Point)>,

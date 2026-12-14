@@ -22,6 +22,7 @@ export const CATEGORY: Record<string, string> = {
   "process.support": "Podpory",
   "process.adhesion": "Przyczepność",
   "process.advanced": "Zaawansowane",
+  "process.multimaterial": "Wiele filamentów",
 };
 
 export interface HelpTopic {
@@ -185,7 +186,7 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 - **Klipper (Moonraker)** – pełna obsługa: status, kamera, sterowanie ruchem i temperaturami, konsola z odpowiedziami drukarki, pliki z miniaturami, historia, makra, awaryjny STOP.
 - **OctoPrint** – status, kamera, sterowanie, konsola (bez odpowiedzi), pliki.
 - **PrusaLink** – status, wysyłka, pauza, wznowienie, anulowanie.
-- **Bambu Lab (LAN)** – status (z warstwami, temperaturą komory i komunikatami HMS), kamera P1/A1 (X1 i H2D nadają RTSPS – program podaje adres do otwarcia np. w VLC), wysyłka ze startem druku, pauza, wznowienie, anulowanie, konsola G-code i sterowanie. Potrzebny numer seryjny i kod dostępu z ekranu drukarki; nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim. G-code jest wysyłany jako \`.gcode.3mf\` przez FTPS i uruchamiany bez AMS (z zewnętrznej szpuli), więc profil drukarki musi mieć start G-code przeznaczony dla Bambu.
+- **Bambu Lab (LAN)** – status (z warstwami, temperaturą komory i komunikatami HMS), kamera P1/A1 (X1 i H2D nadają RTSPS – program podaje adres do otwarcia np. w VLC), wysyłka ze startem druku, pauza, wznowienie, anulowanie, konsola G-code i sterowanie. Potrzebny numer seryjny i kod dostępu z ekranu drukarki; nowsze firmware wymagają trybu LAN z włączonym trybem deweloperskim. G-code jest wysyłany jako \`.gcode.3mf\` przez FTPS i uruchamiany bez AMS (z zewnętrznej szpuli), a przy wydruku z kilkoma filamentami z AMS (filament 1 → slot 1, 2 → slot 2…), więc profil drukarki musi mieć start G-code przeznaczony dla Bambu.
 - **Creality (fabryczne oprogramowanie)** – K1/K2/Ender-3 V3/Hi bez roota: status, wysyłka ze startem, pauza, wznowienie, anulowanie, konsola G-code, kamera (MJPEG, port 8080). Bez hasła – jak Creality Print w sieci lokalnej. Drukarkę z rootem i Moonrakerem dodaj jako Klipper.
 - **Marlin przez USB** – drukarka na kablu: G-code jest wysyłany linia po linii z numerami i sumami kontrolnymi (powtórzenia przy błędach transmisji), status z temperaturami, warstwą i postępem, konsola z odpowiedziami, pauza (wstrzymanie wysyłania), anulowanie (wyłącza grzanie), awaryjny STOP. Program musi być otwarty do końca wydruku; nie zmieniaj ustawień tej drukarki w trakcie druku.
 
@@ -196,6 +197,22 @@ Opcja [[brick_layers]] robi z obwodów „mur z cegieł”: na co drugiej warstw
 **Wysyłka:** po pocięciu użyj „Wyślij do drukarki…”. Jeśli drukarka ma przypisany preset inny niż użyty do cięcia, program ostrzeże przed wysłaniem.
 
 **Bezpieczeństwo:** polecenia ruchu są zablokowane podczas druku. Przycisk **STOP** wysyła natychmiastowe zatrzymanie awaryjne (M112) bez pytania; potem trzeba zrestartować firmware.`,
+  },
+  {
+    id: "multimaterial",
+    title: "Druk wielokolorowy",
+    body: `Kilka filamentów w jednym wydruku (AMS w Bambu, CFS w Creality, MMU w Prusie, drukarki z kilkoma głowicami):
+
+- W karcie **Filament** kliknij **+ filament** – każdy filament ma numer, kolor (kliknij kwadrat) i preset.
+- Na liście **Obiekty** obok nazwy wybierz numer filamentu obiektu. Widok 3D pokazuje obiekty w kolorach filamentów.
+- W zakładce **Urządzenie** przycisk **Użyj wszystkich** ustawia filamenty 1, 2, 3… według slotów AMS/CFS (z kolorami).
+- Przy zmianie filamentu program wstawia G-code zmiany narzędzia z ustawień drukarki (albo samo \`T1\`, \`T2\`…) i drukuje **wieżę czyszczącą** ([[enable_prime_tower]], [[prime_volume]]).
+- Podgląd: tryb kolorów **Filament** pokazuje, co drukuje który filament, a podsumowanie – zużycie każdego i liczbę zmian.
+- Filament ścian, wypełnienia i podpór można ustawić osobno ([[wall_filament]], [[support_interface_filament]]).
+
+Zmiany ustawień filamentu w edytorze (✎) dotyczą filamentu 1; pozostałe mają ustawienia swoich presetów i kolor z listy.
+
+Drukarka musi obsługiwać polecenia \`T\`: Bambu z AMS i Creality z CFS robią to same; Klipper bez podajnika zgłosi nieznane polecenie – wtedy wpisz własny [[toolchange_gcode]].`,
   },
   {
     id: "farm",
@@ -221,6 +238,22 @@ Podgląd działa w **trybie adaptacyjnym**: program pobiera kolejne zdjęcia (\`
 
 /** Opisy ustawień (klucz → tekst w tej samej składni co tematy). */
 export const SETTING_HELP: Record<string, string> = {
+  // Wiele filamentów
+  extruder: "Którym filamentem z listy po lewej drukowany jest obiekt. Najwygodniej ustawić to na liście obiektów (pole z numerem obok nazwy). Patrz [[#multimaterial]].",
+  wall_filament: "Filament ścian (obwodów); 0 = filament obiektu. Pozwala np. drukować ściany jednym kolorem, a wnętrze tańszym filamentem.",
+  sparse_infill_filament: "Filament wypełnienia rzadkiego; 0 = filament obiektu.",
+  solid_infill_filament: "Filament wypełnienia pełnego, powierzchni górnych i dolnych; 0 = filament obiektu.",
+  support_filament: "Filament podpór; 0 = bieżący (podpory drukuje filament, który akurat jest w dyszy – bez dodatkowych zmian).",
+  support_interface_filament: "Filament warstwy styku podpór z modelem; 0 = bieżący. Filament rozpuszczalny lub „odklejający się” (np. PETG pod PLA) ułatwia usuwanie podpór.",
+  enable_prime_tower: "Wieża czyszcząca: po każdej zmianie filamentu nowy filament wypłukuje resztki poprzedniego w wieży obok modeli, zamiast w modelu. Bez niej pierwsze milimetry nowego koloru mogą mieć domieszkę starego.",
+  prime_volume: "Ile filamentu (mm³) wytłoczyć w wieży po każdej zmianie. Przy przejściu z ciemnego na jasny kolor potrzeba więcej (100–300 mm³). Drukarki Bambu same płuczą dyszę przy zmianie – wystarczy mniej.",
+  prime_tower_width: "Szerokość wieży (X). Głębokość wynika z objętości czyszczenia.",
+  prime_tower_brim_width: "Brim wokół wieży na pierwszej warstwie – wysoka, wąska wieża łatwo się odkleja.",
+  wipe_tower_x: "Położenie wieży (lewy dolny róg). -1 = automatycznie, najbliżej modeli w wolnym miejscu; wieżę nachodzącą na model program przesuwa.",
+  wipe_tower_y: "Położenie wieży (lewy dolny róg). -1 = automatycznie.",
+  single_extruder_multi_material: "Jedna dysza, do której podajnik (AMS, CFS, MMU) podaje kolejne filamenty. Liczba filamentów wynika wtedy z listy filamentów, a temperatura dyszy zmienia się razem z filamentem. Wyłącz dla drukarek z kilkoma głowicami (IDEX, zmieniacz narzędzi).",
+  machine_load_filament_time: "Czas ładowania filamentu przy zmianie – do szacowania czasu druku.",
+  machine_unload_filament_time: "Czas wyładowania filamentu przy zmianie – do szacowania czasu druku.",
   // Drukarka – ogólne
   bed_shape: "Kształt powierzchni roboczej: prostokątny albo okrągły (drukarki delta).",
   bed_size_x: "Szerokość stołu w osi X. Dla stołu okrągłego – jego średnica. Używana do sprawdzania, czy model mieści się na stole.",

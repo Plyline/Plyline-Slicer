@@ -20,11 +20,19 @@
     /** Presety filamentu zgodne z drukarką wybraną w slicerze (dobór do szpuli). */
     filamentPresets: { id: string; name: string }[];
     onusefilament: (preset: string, slot: FilamentSlot) => void;
+    /** Wszystkie załadowane sloty jako kolejne filamenty (druk wielokolorowy). */
+    onuseall?: (list: { preset: string; slot: FilamentSlot }[]) => void;
   }
-  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved, filamentPresets, onusefilament }: Props =
+  let { printers, selected = $bindable(), presetNames, onadd, onedit, onremoved, filamentPresets, onusefilament, onuseall }: Props =
     $props();
 
   let slots = $state<FilamentSlot[] | null>(null);
+  /** Załadowane sloty (AMS, CFS) z pasującymi presetami – do „Użyj wszystkich”. */
+  const loaded = $derived(
+    (slots ?? [])
+      .filter((s) => s.material && s.unit !== "Spoolman")
+      .map((s) => ({ preset: matchFilament(s, filamentPresets), slot: s })),
+  );
   let slotsError = $state("");
 
   const POLL_MS = 2000;
@@ -306,7 +314,21 @@
 
         {#if caps.filaments && (slots?.length || slotsError)}
           <div class="card slots">
-            <h4>Filamenty w drukarce</h4>
+            <div class="slots-head">
+              <h4>Filamenty w drukarce</h4>
+              {#if onuseall && loaded.length > 1}
+                <button
+                  class="small"
+                  disabled={loaded.some((l) => !l.preset)}
+                  title={loaded.some((l) => !l.preset)
+                    ? "Nie dla każdego slotu jest pasujący preset filamentu"
+                    : "Ustaw w slicerze filamenty 1…" + loaded.length + " według slotów (z kolorami) – do druku wielokolorowego"}
+                  onclick={() => onuseall(loaded.map((l) => ({ preset: l.preset!, slot: l.slot })))}
+                >
+                  Użyj wszystkich ({loaded.length})
+                </button>
+              {/if}
+            </div>
             {#if slotsError}<div class="message err">{slotsError}</div>{/if}
             {#each slots ?? [] as s (s.unit + s.slot)}
               {@const match = s.material ? matchFilament(s, filamentPresets) : null}
@@ -349,6 +371,15 @@
 {/if}
 
 <style>
+  .slots-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .slots-head h4 {
+    margin: 0;
+  }
   .empty {
     margin: auto;
     max-width: 460px;

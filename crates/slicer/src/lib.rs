@@ -15,6 +15,7 @@ pub mod regions;
 pub mod slice;
 pub mod support;
 pub mod toolpath;
+pub mod tower;
 pub mod travel;
 pub mod tree;
 
@@ -407,9 +408,11 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
-    let p = Params::from_config(cfg);
+    let mut p = Params::from_config(cfg);
     check_params(&p)?;
     let mut warnings: Vec<String> = p.unsupported.iter().map(|u| format!("nieobsługiwane: {u}")).collect();
+    let extruders = p.extruders;
+    let mut bad_tool = p.tools.clamp(extruders);
 
     // Cała płyta: dół na z = 0, kontrola stołu i szczelności.
     let mut plate = TriangleMesh::default();
@@ -455,15 +458,22 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             plain.push(m);
             continue;
         }
-        let base = o.config.map(Params::from_config).unwrap_or_else(|| p.clone());
+        let mut base = o.config.map(Params::from_config).unwrap_or_else(|| p.clone());
         check_params(&base)?;
+        bad_tool |= base.tools.clamp(extruders);
         let mut ranges = Vec::new();
         for r in &o.ranges {
-            let rp = Params::from_config(r.config);
+            let mut rp = Params::from_config(r.config);
             check_params(&rp)?;
+            bad_tool |= rp.tools.clamp(extruders);
             ranges.push((r.from_z + dz, r.to_z + dz, rp));
         }
         groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges } });
+    }
+    if bad_tool {
+        warnings.push(format!(
+            "obiekt lub podpory używają filamentu o numerze większym niż liczba filamentów ({extruders}) – użyto ostatniego"
+        ));
     }
     if !plain.is_empty() {
         groups.insert(0, Group { meshes: plain, params: RegionParams { base: p.clone(), ranges: Vec::new() } });
@@ -603,7 +613,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                     .iter()
                     .zip(&surfaces[li])
                     .filter(|(w, _)| !w.too_thin)
-                    .map(|(w, s)| {
+                    .flat_map(|(w, s)| {
                         let ctx = LayerCtx {
                             li,
                             z: specs[li].z,
@@ -618,7 +628,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                         if base > 0.0 && (pp.gcode.flow_ratio - base).abs() > 1e-9 {
                             ip.flow = Some(pp.gcode.flow_ratio / base);
                         }
-                        ip
+                        ip.split_by(|r| pp.tools.for_role(r))
                     })
                     .collect()
             })
@@ -637,25 +647,129 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
     }
     for (li, l) in plans.iter_mut().enumerate() {
-        l.extend(support::plan_layer(&supports[li], &p, li, specs[li].height));
+        if let Some(sp) = support::plan_layer(&supports[li], &p, li, specs[li].height) {
+            l.extend(sp.split_by(|r| p.tools.for_role(r)));
+        }
     }
+
+    // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
+    let mut by_tool: Vec<Vec<(usize, Vec<IslandPlan>)>> = Vec::with_capacity(n);
+    let mut changes = vec![0usize; n];
+    let mut cur: Option<usize> = None;
+    for (li, layer) in plans.into_iter().enumerate() {
+        let mut any = Vec::new();
+        let mut tools: Vec<(usize, Vec<IslandPlan>)> = Vec::new();
+        for ip in layer {
+            match ip.extruder {
+                None => any.push(ip),
+                Some(e) => match tools.iter_mut().find(|(t, _)| *t == e) {
+                    Some(g) => g.1.push(ip),
+                    None => tools.push((e, vec![ip])),
+                },
+            }
+        }
+        tools.sort_by_key(|(t, _)| (Some(*t) != cur, *t));
+        if tools.is_empty() {
+            tools.push((cur.unwrap_or(p.tools.object), Vec::new()));
+        }
+        tools[0].1.extend(any);
+        let mut prev = cur.unwrap_or(tools[0].0);
+        for (t, _) in &tools {
+            if *t != prev {
+                changes[li] += 1;
+            }
+            prev = *t;
+        }
+        cur = Some(prev);
+        by_tool.push(tools);
+    }
+
+    // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu.
+    let tower = match (p.tower, changes.iter().rposition(|&c| c > 0)) {
+        (Some(tp), Some(last)) if !p.spiral => {
+            let lw = p.infill_width;
+            let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
+            let depth = tower::Tower::depth_for(&tp, lw, &changes[..=last], &heights[..=last]);
+            let (bx0, by0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
+            let bed = if p.bed_circle {
+                // Kwadrat wpisany w okrągły stół.
+                let r = p.bed_x / 2.0 / std::f64::consts::SQRT_2;
+                let (cx, cy) = if p.bed_center_origin { (0.0, 0.0) } else { (p.bed_x / 2.0, p.bed_x / 2.0) };
+                [cx - r, cy - r, cx + r, cy + r]
+            } else {
+                [bx0, by0, bx0 + p.bed_x, by0 + p.bed_y]
+            };
+            let obstacles: Vec<tower::Rect> =
+                meshes.iter().filter_map(|m| m.bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).collect();
+            let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + 3.0;
+            match tower::Tower::place(&tp, lw, depth, bed, &obstacles, margin, last) {
+                (Some(t), moved) => {
+                    if moved {
+                        warnings.push(format!(
+                            "wieża czyszcząca nachodziła na obiekty lub wystawała poza stół – przesunięta na X {:.1}, Y {:.1}",
+                            t.x0, t.y0
+                        ));
+                    }
+                    Some(t)
+                }
+                (None, _) => {
+                    warnings.push(format!(
+                        "brak miejsca na stole na wieżę czyszczącą {:.0} × {:.0} mm – zmiany filamentu bez wieży",
+                        tp.width, depth
+                    ));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
 
     let mut pos = Point::new(0, 0);
     // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
     let seam_mode = if p.spiral { params::Seam::Aligned } else { p.seam };
     let mut seam = SeamState { mode: seam_mode, previous: None, current: None, layer: 0 };
     let mut layers = Vec::with_capacity(n);
-    for (li, (plan, spec)) in plans.into_iter().zip(&specs).enumerate() {
-        let pre = if li == 0 {
-            // Skirt obejmuje także podpory na stole.
+    for (li, (tools, spec)) in by_tool.into_iter().zip(&specs).enumerate() {
+        let mut pre = if li == 0 {
+            // Skirt obejmuje także podpory na stole i wieżę czyszczącą.
             let mut base = slices[0].clone();
             base.extend(supports[0].footprint());
+            if let Some(t) = &tower {
+                let [x0, y0, x1, y1] = t.footprint();
+                let pt = |x: f64, y: f64| Point::new(scaled(x), scaled(y));
+                base.push(ExPolygon {
+                    contour: Polygon::new(vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)]),
+                    holes: Vec::new(),
+                });
+            }
             skirt_and_brim(&clip::union(&base), &p, spec.height, &mut warnings)
         } else {
             Vec::new()
         };
         seam.layer = li;
-        let paths = plan::order_layer(plan, pre, spec.height, &mut pos, &mut seam, p.travel);
+        let in_tower = tower.as_ref().filter(|t| li <= t.last_layer);
+        let mut paths: Vec<ExtrusionPath> = Vec::new();
+        let mut visit = 0;
+        let mut prev = layers.last().and_then(|l: &LayerToolpaths| l.paths.last()).map(|p| p.extruder);
+        for (k, (tool, plan)) in tools.into_iter().enumerate() {
+            let mut lead = std::mem::take(&mut pre);
+            let changed = prev.is_some_and(|e| e != tool);
+            if let Some(t) = in_tower
+                && (changed || (k == 0 && changes[li] == 0))
+            {
+                lead.extend(t.visit(li, spec.height, changes[li], visit, tool));
+                visit += 1;
+            }
+            for l in &mut lead {
+                l.extruder = tool;
+            }
+            let mut part = plan::order_layer(plan, lead, spec.height, &mut pos, &mut seam, p.travel);
+            for path in &mut part {
+                path.extruder = tool;
+            }
+            paths.extend(part);
+            prev = Some(tool);
+        }
         if seam.current.is_some() {
             seam.previous = seam.current.take();
         }

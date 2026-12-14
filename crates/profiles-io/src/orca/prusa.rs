@@ -62,6 +62,12 @@ const KEYS: &[(&str, &str)] = &[
     ("support_tree_tip_diameter", "tree_support_tip_diameter"),
     ("support_tree_branch_diameter", "tree_support_branch_diameter"),
     ("support_tree_branch_diameter_angle", "tree_support_branch_diameter_angle"),
+    // wiele filamentów
+    ("wipe_tower", "enable_prime_tower"),
+    ("wipe_tower_width", "prime_tower_width"),
+    ("wipe_tower_brim_width", "prime_tower_brim_width"),
+    ("support_material_extruder", "support_filament"),
+    ("support_material_interface_extruder", "support_interface_filament"),
     // filament
     ("temperature", "nozzle_temperature"),
     ("first_layer_temperature", "nozzle_temperature_initial_layer"),

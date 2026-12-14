@@ -23,7 +23,7 @@ fn lib() -> PresetLibrary {
         json!({"id": "acme.x1.0.6", "type": "printer", "name": "ACME X1 0.6", "inherits": "acme.common",
                "printer_model": "acme.model.x1", "tags": ["nozzle:0.6"], "settings": {"nozzle_diameter": 0.6}}),
         json!({"id": "acme.idex", "type": "printer", "name": "ACME IDEX", "inherits": "acme.common",
-               "settings": {"extruder_count": 2, "nozzle_diameter": [0.4, 0.6]}}),
+               "settings": {"extruder_count": 2, "nozzle_diameter": [0.4, 0.6], "single_extruder_multi_material": false}}),
         json!({"id": "generic.pla", "type": "filament", "name": "Generic PLA",
                "settings": {"filament_type": "PLA", "nozzle_temperature": 215, "bed_temperature": 60}}),
         json!({"id": "acme.pla", "type": "filament", "name": "ACME PLA", "inherits": "generic.pla",
@@ -123,8 +123,14 @@ fn per_extruder_values() {
 #[test]
 fn too_many_filaments() {
     let lib = lib();
-    let err = resolve(&lib, schema(), &Selection::new("acme.x1.0.4", &["acme.pla", "generic.petg"], None));
+    // Osobne dysze: filamentów nie może być więcej niż ekstruderów.
+    let err = resolve(&lib, schema(), &Selection::new("acme.idex", &["acme.pla", "generic.petg", "generic.pla"], None));
     assert!(matches!(err, Err(ConfigError::TooManyFilaments { .. })));
+    // Jedna dysza z podajnikiem (domyślnie): każdy filament to kolejny „ekstruder”.
+    let cfg = resolve(&lib, schema(), &Selection::new("acme.x1.0.4", &["acme.pla", "generic.petg"], None)).unwrap();
+    assert_eq!(cfg.extruders, 2);
+    assert_eq!(cfg.get("nozzle_temperature").unwrap(), Value::List(vec![Value::Int(220), Value::Int(240)]));
+    assert_eq!(cfg.get("nozzle_diameter").unwrap(), Value::List(vec![Value::Float(0.4), Value::Float(0.4)]));
 }
 
 #[test]
@@ -134,7 +140,7 @@ fn user_layers_win_and_formula_cycles_are_reported() {
     let mut values = IndexMap::new();
     values.insert("layer_height".to_string(), json!(0.12));
     values.insert("line_width".to_string(), json!("=outer_wall_line_width"));
-    sel.user_layers.push(UserLayer { label: "zmiany".into(), values });
+    sel.user_layers.push(UserLayer { label: "zmiany".into(), values, extruder: None });
     let cfg = resolve(&lib, schema(), &sel).unwrap();
     assert_eq!(cfg.get_for("layer_height", 0).unwrap().source.layer, Layer::User(0));
     assert!(cfg.has_errors(), "cykl line_width ↔ outer_wall_line_width powinien dać błąd");

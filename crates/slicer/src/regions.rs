@@ -311,6 +311,9 @@ pub(crate) mod tests {
             thin_walls: true,
             gap_fill: true,
             ironing: None,
+            extruders: 1,
+            tools: Default::default(),
+            tower: None,
             unsupported: vec![],
         }
     }

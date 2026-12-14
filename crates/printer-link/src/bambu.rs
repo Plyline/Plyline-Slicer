@@ -623,11 +623,30 @@ pub fn gcode_3mf(gcode: &[u8]) -> Vec<u8> {
     buf.into_inner()
 }
 
+/// Liczba filamentów G-code (najwyższe polecenie `T<n>` + 1; 1 bez zmian narzędzia).
+pub(crate) fn tools_used(gcode: &[u8]) -> usize {
+    let mut max = 0usize;
+    for line in gcode.split(|&b| b == b'\n') {
+        let l = line.split(|&b| b == b';').next().unwrap_or(&[]);
+        let l = l.trim_ascii();
+        if let Some(rest) = l.strip_prefix(b"T")
+            && !rest.is_empty()
+            && rest.iter().all(u8::is_ascii_digit)
+            && let Some(n) = std::str::from_utf8(rest).ok().and_then(|s| s.parse::<usize>().ok())
+        {
+            max = max.max(n);
+        }
+    }
+    max + 1
+}
+
 pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bool) -> Result<()> {
     // Sama nazwa pliku – drukarka zapisuje w katalogu głównym karty.
     let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
     let stem = base.strip_suffix(".gcode").unwrap_or(base);
     let name = format!("{stem}.gcode.3mf");
+    // Kilka filamentów: z AMS, filament n → slot n (kolejność jak „Użyj wszystkich”).
+    let tools = tools_used(&data);
     let pkg = gcode_3mf(&data);
     let code = p.conn.secret.clone().unwrap_or_default();
     let (host, _) = split_host(&p.conn.host, MQTT_PORT);
@@ -650,8 +669,8 @@ pub async fn upload(p: &crate::Printer, filename: &str, data: Vec<u8>, start: bo
             "flow_cali": false,
             "vibration_cali": false,
             "layer_inspect": false,
-            "use_ams": false,
-            "ams_mapping": [],
+            "use_ams": tools > 1,
+            "ams_mapping": if tools > 1 { (0..tools).collect::<Vec<_>>() } else { Vec::new() },
         }}))?;
     }
     Ok(())
@@ -771,6 +790,12 @@ pub(crate) async fn ftps_store(host: &str, port: u16, code: &str, name: &str, da
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_count() {
+        assert_eq!(tools_used(b"G1 X1\nM104 S200\n"), 1);
+        assert_eq!(tools_used(b"T0\nG1 X1\nT2 ; zmiana\nTEMP\nT1\n"), 3);
+    }
 
     #[test]
     fn mqtt_packets() {

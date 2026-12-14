@@ -60,6 +60,17 @@ pub struct ProjectSettings {
     /// Niezapisane zmiany ustawień (klucz → wartość).
     #[serde(default)]
     pub changes: IndexMap<String, serde_json::Value>,
+    /// Filamenty 2., 3.… (wydruk wielokolorowy).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_filaments: Vec<ExtraFilament>,
+}
+
+/// Kolejny filament płyty: preset i kolor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExtraFilament {
+    pub preset: String,
+    #[serde(default)]
+    pub colour: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -217,6 +228,7 @@ mod tests {
             process: "generic.process.0.20.0.4".into(),
             preset_names: IndexMap::new(),
             changes,
+            extra_filaments: vec![ExtraFilament { preset: "generic.filament.petg".into(), colour: "#E53935".into() }],
         };
         let pl = ObjectPlacement { x: 120.0, y: 80.0, rot: [0.0, 0.0, 45.0], scale: [1.0, 1.0, 2.0] };
         let mut mat = [0.0; 16];
@@ -239,6 +251,8 @@ mod tests {
         let (s, objs) = read_project(&archive).unwrap().unwrap();
         assert_eq!(s.printer, "creality.k1.0.4");
         assert_eq!(s.changes["sparse_infill_density"], serde_json::json!(35));
+        assert_eq!(s.extra_filaments[0].preset, "generic.filament.petg");
+        assert_eq!(s.extra_filaments[0].colour, "#E53935");
         assert_eq!(objs[0].state, state);
         assert_eq!(objs[0].name, "kostka");
         assert_eq!(archive.items[0].transform[9], 120.0);

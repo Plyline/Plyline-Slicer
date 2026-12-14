@@ -226,7 +226,7 @@ fn selection(
             let v = serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
             values.insert(k.to_string(), v);
         }
-        sel.user_layers.push(UserLayer { label: "--set".into(), values });
+        sel.user_layers.push(UserLayer { label: "--set".into(), values, extruder: None });
     }
     Ok(sel)
 }
@@ -409,6 +409,12 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 s.filament_g,
                 s.filament_cm3
             );
+            for (i, e) in s.extruders.iter().enumerate() {
+                println!("  filament {}:   {:.2} m, {:.1} g", i + 1, e.filament_mm / 1000.0, e.filament_g);
+            }
+            if s.tool_changes > 0 {
+                println!("zmiany filam.: {}", s.tool_changes);
+            }
             if s.cost > 0.0 {
                 println!("koszt:         {:.2}", s.cost);
             }
@@ -431,7 +437,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     for (i, e) in extra.iter().enumerate() {
                         if !e.is_empty() {
                             let values = e.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-                            sel.user_layers.push(UserLayer { label: format!("kalibracja {i}"), values });
+                            sel.user_layers.push(UserLayer {
+                                label: format!("kalibracja {i}"),
+                                values,
+                                extruder: None,
+                            });
                         }
                     }
                     let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;

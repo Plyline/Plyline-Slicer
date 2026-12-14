@@ -110,6 +110,13 @@ export interface ProjectSettings {
   process: string;
   preset_names: Record<string, string>;
   changes: Changes;
+  /** Filamenty 2., 3.… */
+  extra_filaments?: ExtraFilament[];
+}
+
+export interface ExtraFilament {
+  preset: string;
+  colour: string;
 }
 
 export interface LoadedModel {
@@ -151,7 +158,7 @@ export type Role =
   | "top_solid_infill"
   | "bridge_infill"
   | "support"
-  | "support_interface" | "ironing";
+  | "support_interface" | "ironing" | "wipe_tower";
 
 export interface PreviewPath {
   role: Role;
@@ -160,6 +167,8 @@ export interface PreviewPath {
   points: number[];
   /** Punkty pośrednie przejazdu do tej ścieżki (x,y…), gdy omija ścianę. */
   via?: number[];
+  /** Filament (od 0). */
+  extruder: number;
 }
 
 export interface PreviewLayer {
@@ -185,6 +194,9 @@ export interface PrintStats {
   layer_times: number[];
   roles: RoleStat[];
   travel_s: number;
+  /** Zużycie każdego filamentu (puste przy jednym). */
+  extruders: { filament_mm: number; filament_g: number; cost: number }[];
+  tool_changes: number;
 }
 
 export interface SliceSummary {
@@ -214,6 +226,7 @@ export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   ironing: { label: "Prasowanie", color: "#ff9a9a" },
   skirt: { label: "Skirt", color: "#5ac878" },
   brim: { label: "Brim", color: "#3ca064" },
+  wipe_tower: { label: "Wieża czyszcząca", color: "#9aa4b0" },
 };
 
 export function formatTime(s: number): string {
@@ -271,8 +284,8 @@ export const api = {
   presets: () => invoke<LibraryInfo>("list_presets"),
   compatible: (printer: string) =>
     invoke<{ filaments: string[]; processes: string[] }>("compatible_presets", { printer }),
-  resolve: (printer: string, filaments: string[], process: string | null, changes: Changes) =>
-    invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes }),
+  resolve: (printer: string, filaments: string[], process: string | null, changes: Changes, slotChanges: Changes[] = []) =>
+    invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes, slotChanges }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
   startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean; help: string | null }>("startup_args"),
@@ -283,8 +296,14 @@ export const api = {
   createCalibration: (request: { kind: CalibKind; start: number; end: number; step: number }) =>
     invoke<CalibModel>("create_calibration", { request }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
-  slice: (printer: string, filaments: string[], process: string | null, changes: Changes, objects: PlacedObject[]) =>
-    invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects }),
+  slice: (
+    printer: string,
+    filaments: string[],
+    process: string | null,
+    changes: Changes,
+    objects: PlacedObject[],
+    slotChanges: Changes[] = [],
+  ) => invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects, slotChanges }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
   // ---------- import z innych slicerów ----------
   orcaScan: (dir: string | null, files: string[]) => invoke<OrcaScan>("orca_scan", { dir, files }),
@@ -568,4 +587,10 @@ export type PrinterCommand = "pause" | "resume" | "cancel" | "emergency_stop" | 
 export function first(entry: Entry | undefined): Resolved | undefined {
   if (!entry) return undefined;
   return entry.scope === "global" ? entry.values : entry.values[0];
+}
+
+/** Wartość dla ekstrudera `i` (lub wartość globalna). */
+export function at(entry: Entry | undefined, i: number): Resolved | undefined {
+  if (!entry) return undefined;
+  return entry.scope === "global" ? entry.values : (entry.values[i] ?? entry.values[entry.values.length - 1]);
 }

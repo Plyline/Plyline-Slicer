@@ -18,7 +18,7 @@
   import HelpDialog from "$lib/HelpDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
-  import { api, first, formatTime, ROLE_INFO } from "$lib/api";
+  import { api, at, first, formatTime, ROLE_INFO } from "$lib/api";
   import type {
     Changes,
     LibraryInfo,
@@ -26,6 +26,7 @@
     PresetType,
     PrinterView,
     ProjectSettings,
+    ExtraFilament,
     ResolvedConfig,
     CalibModel,
     CalibStep,
@@ -44,6 +45,7 @@
     { id: "strength", label: "Wytrzymałość", categories: ["process.walls", "process.infill"] },
     { id: "speed", label: "Prędkość", categories: ["process.speed", "process.acceleration"] },
     { id: "support", label: "Podpory", categories: ["process.support"] },
+    { id: "multi", label: "Filamenty", categories: ["process.multimaterial"] },
     { id: "other", label: "Inne", categories: ["process.adhesion", "process.advanced"] },
   ];
 
@@ -52,6 +54,8 @@
   let library = $state<LibraryInfo | null>(null);
   let printer = $state("");
   let filament = $state("");
+  /** Filamenty 2., 3.… (druk wielokolorowy). */
+  let extra = $state<ExtraFilament[]>([]);
   let process = $state("");
   let compatible = $state<{ filaments: string[]; processes: string[] }>({ filaments: [], processes: [] });
   let changes = $state<Changes>({});
@@ -74,6 +78,16 @@
     process: () => process,
   };
   const value = (key: string) => first(config?.entries[key])?.value;
+  const filaments = $derived(filament ? [filament, ...extra.map((e) => e.preset)] : []);
+  const slotChanges = $derived(extra.map((e) => (e.colour ? { filament_colour: e.colour } : {})));
+  /** Kolor każdego filamentu (#RRGGBB). */
+  const filamentColors = $derived(
+    filaments.map((_, i) => {
+      const c = String(at(config?.entries["filament_colour"], i)?.value ?? "");
+      const m = /^#?([0-9a-fA-F]{6})/.exec(c.trim());
+      return m ? `#${m[1]}` : "#f2efe9";
+    }),
+  );
   const bed = $derived<Bed>({
     shape: String(value("bed_shape") ?? "rectangle"),
     x: Number(value("bed_size_x") ?? 220),
@@ -189,18 +203,19 @@
       if (p !== printer) return;
       compatible = c;
       if (!c.filaments.includes(filament)) filament = c.filaments[0] ?? "";
+      extra = extra.map((e) => (c.filaments.includes(e.preset) ? e : { ...e, preset: c.filaments[0] ?? "" }));
       if (!c.processes.includes(process)) process = c.processes[0] ?? "";
     });
   });
 
   let request = 0;
   $effect(() => {
-    const p = printer, f = filament, pr = process;
+    const p = printer, fs = filaments, pr = process, sc = slotChanges;
     const ch = $state.snapshot(changes);
     if (!p) return;
     const id = ++request;
     api
-      .resolve(p, f ? [f] : [], pr || null, ch)
+      .resolve(p, fs, pr || null, ch, sc)
       .then((c) => {
         if (id !== request) return;
         config = c;
@@ -214,14 +229,14 @@
   // Każda zmiana ustawień albo płyty unieważnia wynik cięcia.
   const plateKey = $derived(objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale}`).join("|"));
   $effect(() => {
-    void [printer, filament, process, JSON.stringify(changes), plateKey];
+    void [printer, JSON.stringify(filaments), JSON.stringify(slotChanges), process, JSON.stringify(changes), plateKey];
     sliced = null;
   });
 
   // Geometria podglądu.
   $effect(() => {
     const s = sliced, mode = colorMode, r = $state.snapshot(roles);
-    const g = s ? buildPreview(s.layers, mode, r) : null;
+    const g = s ? buildPreview(s.layers, mode, r, filamentColors) : null;
     const old = untrack(() => previewGeom);
     previewGeom = g;
     old?.mesh.dispose();
@@ -325,6 +340,7 @@
       objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? []]),
       printer,
       filament,
+      extra,
       process,
       changes,
     ]),
@@ -366,7 +382,14 @@
     }
     busy = "Zapisywanie projektu…";
     try {
-      const settings: ProjectSettings = { printer, filament, process, preset_names: {}, changes: $state.snapshot(changes) };
+      const settings: ProjectSettings = {
+        printer,
+        filament,
+        process,
+        preset_names: {},
+        changes: $state.snapshot(changes),
+        extra_filaments: $state.snapshot(extra),
+      };
       const objs = objects.map((o) => ({
         id: o.id,
         name: o.name,
@@ -414,6 +437,11 @@
     else if (s.filament) missing.push(`filament „${label(s.filament)}”`);
     if (s.process && compatible.processes.includes(s.process)) process = s.process;
     else if (s.process) missing.push(`proces „${label(s.process)}”`);
+    extra = (s.extra_filaments ?? []).map((e) => {
+      if (compatible.filaments.includes(e.preset)) return e;
+      missing.push(`filament „${label(e.preset)}”`);
+      return { ...e, preset: filament };
+    });
     // Zmiany tylko dla znanych ustawień.
     const known = new Set(schema.map((d) => d.key));
     changes = Object.fromEntries(Object.entries(s.changes ?? {}).filter(([k]) => known.has(k)));
@@ -528,6 +556,41 @@
     if (paths.length) await addFiles(paths);
   }
 
+  // ---------- wiele filamentów ----------
+  const PALETTE = ["#E53935", "#1E88E5", "#43A047", "#FDD835", "#8E24AA", "#212121", "#FFFFFF", "#FB8C00"];
+  /** Czytelny kolor tekstu na tle `c`. */
+  function ink(c: string | undefined): string {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? "");
+    if (!m) return "#1b1206";
+    const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16));
+    return 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "#1b1206" : "#ffffff";
+  }
+  function addExtra() {
+    const used = new Set(filamentColors.map((c) => c.toUpperCase()));
+    const colour = PALETTE.find((c) => !used.has(c)) ?? PALETTE[extra.length % PALETTE.length];
+    extra = [...extra, { preset: filament, colour }];
+  }
+  function setExtra(i: number, ch: Partial<ExtraFilament>) {
+    extra = extra.map((e, k) => (k === i ? { ...e, ...ch } : e));
+  }
+  /** Usuwa filament i+2; obiekty z nim wracają do filamentu 1, dalsze numery się przesuwają. */
+  function removeExtra(i: number) {
+    const gone = i + 2;
+    extra = extra.filter((_, k) => k !== i);
+    objects = objects.map((o) => {
+      const n = Math.round(Number(o.changes?.extruder ?? 1));
+      if (n < gone) return o;
+      return { ...o, changes: withExtruder(o.changes ?? {}, n === gone ? 1 : n - 1) };
+    });
+  }
+  function withExtruder(ch: Changes, n: number): Changes {
+    const { extruder: _, ...rest } = ch;
+    return n > 1 ? { ...rest, extruder: n } : rest;
+  }
+  function setObjectFilament(id: number, n: number) {
+    objects = objects.map((o) => (o.id === id ? { ...o, changes: withExtruder(o.changes ?? {}, n) } : o));
+  }
+
   function changeObject(id: number, ch: ObjectChange) {
     objects = objects.map((o) => (o.id === id ? { ...o, ...ch } : o));
   }
@@ -591,7 +654,7 @@
         changes: $state.snapshot(o.changes) ?? {},
         ranges: $state.snapshot(o.ranges) ?? [],
       }));
-      const s = await api.slice(printer, filament ? [filament] : [], process || null, $state.snapshot(changes), placed);
+      const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
       sliced = s;
       slicedPrinter = printer;
       layerLo = 0;
@@ -762,6 +825,14 @@
           }
           notice = `Filament: ${names[id] ?? id} (${s.unit}${s.unit === "zewnętrzna" ? "" : ` · ${s.slot}`}${s.name ? ` – ${s.name}` : ""})`;
         }}
+        onuseall={(list) => {
+          const [head, ...rest] = list;
+          filament = head.preset;
+          extra = rest.map((l) => ({ preset: l.preset, colour: (l.slot.color ?? "").toUpperCase() }));
+          const c = head.slot.color;
+          if (c) setTimeout(() => setValue("filament_colour", c.toUpperCase()), 0);
+          notice = `Filamenty 1–${list.length} według slotów drukarki. Filament każdego obiektu wybierz na liście obiektów.`;
+        }}
       />
     </div>
   {/if}
@@ -792,15 +863,31 @@
           <button class="icon" title="Edytuj ustawienia filamentu" onclick={() => (dialog = "filament")}>✎</button>
         </div>
         <div class="filament-row">
-          <span class="swatch">1</span>
+          <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title="Kolor filamentu 1">
+            1<input type="color" value={filamentColors[0] ?? "#f2efe9"} onchange={(e) => setValue("filament_colour", e.currentTarget.value.toUpperCase())} />
+          </label>
           <select bind:value={filament}>
             {#each grouped(compatible.filaments) as [group, items] (group)}
               <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
             {/each}
           </select>
         </div>
-        <div class="sub">
-          dysza {String(value("nozzle_temperature") ?? "")} °C · stół {String(value("bed_temperature") ?? "")} °C · {String(value("filament_type") ?? "")}
+        {#each extra as e, i (i)}
+          <div class="filament-row">
+            <label class="swatch" style:background={filamentColors[i + 1]} style:color={ink(filamentColors[i + 1])} title={`Kolor filamentu ${i + 2}`}>
+              {i + 2}<input type="color" value={filamentColors[i + 1] ?? "#f2efe9"} onchange={(ev) => setExtra(i, { colour: ev.currentTarget.value.toUpperCase() })} />
+            </label>
+            <select value={e.preset} onchange={(ev) => setExtra(i, { preset: ev.currentTarget.value, colour: "" })}>
+              {#each grouped(compatible.filaments) as [group, items] (group)}
+                <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+              {/each}
+            </select>
+            <button class="icon" title={`Usuń filament ${i + 2}`} onclick={() => removeExtra(i)}>×</button>
+          </div>
+        {/each}
+        <div class="sub fil-sub">
+          <span>dysza {String(value("nozzle_temperature") ?? "")} °C · stół {String(value("bed_temperature") ?? "")} °C · {String(value("filament_type") ?? "")}</span>
+          <button class="link" title="Druk wielokolorowy: kolejny filament (AMS, CFS, MMU). Filament obiektu wybierasz na liście obiektów." onclick={addExtra}>+ filament</button>
         </div>
       </section>
 
@@ -820,6 +907,18 @@
                   <span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title="Obiekt ma własne ustawienia lub zakresy wysokości"> ⚙</b>{/if}</span>
                   <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
                 </button>
+                {#if filaments.length > 1}
+                  {@const k = Math.round(Number(o.changes?.extruder ?? 1))}
+                  <select
+                    class="obj-fil"
+                    title="Filament obiektu"
+                    style:border-left-color={filamentColors[k - 1] ?? filamentColors[0]}
+                    value={k}
+                    onchange={(e) => setObjectFilament(o.id, Number(e.currentTarget.value))}
+                  >
+                    {#each filaments as _, n (n)}<option value={n + 1}>{n + 1}</option>{/each}
+                  </select>
+                {/if}
                 <button class="icon" title="Usuń" onclick={() => { selected = [o.id]; removeSelected(); }}>🗑</button>
               </li>
             {/each}
@@ -889,7 +988,7 @@
         {showTravel}
         {onselect}
         onchange={changeObject}
-        modelColor={String(value("filament_colour") ?? "")}
+        modelColors={filamentColors}
       />
 
       {#if tab === "prepare"}
@@ -940,6 +1039,8 @@
           bind:layerHi
           bind:move
           filamentDensity={Number(value("filament_density") ?? 0)}
+          {filamentColors}
+          filamentNames={filaments.map((id) => names[id] ?? id)}
           nozzle={nozzleAt(previewGeom, layerHi, move)}
         />
       {:else if !busy}
@@ -1247,8 +1348,42 @@
   }
   .filament-row select {
     flex: 1;
+    min-width: 0;
+  }
+  .filament-row + .filament-row {
+    margin-top: 4px;
+  }
+  .swatch input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .fil-sub {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: inherit;
+    white-space: nowrap;
+  }
+  .obj-fil {
+    width: 44px;
+    padding: 1px 2px;
+    border-left: 5px solid;
+    flex: none;
   }
   .swatch {
+    position: relative;
+    flex: none;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
     width: 24px;
     height: 24px;
     border-radius: 5px;

@@ -31,6 +31,7 @@ fn config(printer: &str, set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
     sel.user_layers.push(UserLayer {
         label: "test".into(),
         values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        extruder: None,
     });
     let cfg = resolve(&lib, Schema::builtin(), &sel).unwrap();
     assert!(!cfg.has_errors(), "{:?}", cfg.diagnostics);
@@ -560,4 +561,65 @@ fn calibration_models_change_gcode() {
     let (lo, hi) = (used(&c.objects[0]), used(&c.objects[1]));
     let ratio = hi / lo;
     assert!((ratio - 1.1 / 0.9).abs() < 0.02, "{lo} {hi} {ratio}");
+}
+
+fn config_fils(printer: &str, filaments: &[&str], set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
+    let mut lib = PresetLibrary::new();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    let mut sel = Selection::new(printer, filaments, Some("generic.process.0.20.0.4"));
+    sel.user_layers.push(UserLayer {
+        label: "test".into(),
+        values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        extruder: None,
+    });
+    let cfg = resolve(&lib, Schema::builtin(), &sel).unwrap();
+    assert!(!cfg.has_errors(), "{:?}", cfg.diagnostics);
+    cfg
+}
+
+#[test]
+fn two_filaments_with_prime_tower() {
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config_fils("creality.k1.0.4", &fils, &[]);
+    assert_eq!(cfg.extruders, 2);
+    let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![] },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![] },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    assert_eq!(r.used_extruders(), vec![0, 1]);
+    // Każda warstwa: oba filamenty, zmiana co warstwę; wieża do ostatniej warstwy.
+    for l in &r.layers {
+        let tools: Vec<usize> = l.paths.iter().map(|p| p.extruder).collect();
+        let switches = tools.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(switches, 1, "warstwa {}: {tools:?}", l.index);
+        assert!(l.paths.iter().any(|p| p.role == slicer::Role::WipeTower), "wieża na warstwie {}", l.index);
+    }
+    // Wieża nie nachodzi na kostki.
+    let tower: Vec<_> = r.layers[3].paths.iter().filter(|p| p.role == slicer::Role::WipeTower).collect();
+    for p in tower.iter().flat_map(|p| &p.points) {
+        let (x, y) = (core_geom::unscaled(p.x), core_geom::unscaled(p.y));
+        assert!(!((97.0..143.0).contains(&x) && (97.0..113.0).contains(&y)), "wieża w {x},{y}");
+    }
+    let out = gcode::generate(&r, &cfg, &job());
+    let t = &out.text;
+    let changes = t.lines().filter(|l| *l == "T0" || *l == "T1").count();
+    // Jedna zmiana na warstwę (każda zaczyna bieżącym filamentem).
+    assert_eq!(out.stats.tool_changes, r.layers.len());
+    std::fs::write(std::env::temp_dir().join("two_filaments.gcode"), t).unwrap();
+    assert!(changes >= out.stats.tool_changes, "T w G-code: {changes}");
+    // PETG drukowany w swojej temperaturze.
+    let petg = cfg.get_for("nozzle_temperature", 1).unwrap().value.as_f64().unwrap() as i64;
+    assert!(t.contains(&format!("M109 S{petg}")), "temperatura PETG");
+    assert_eq!(out.stats.extruders.len(), 2);
+    assert!(out.stats.extruders.iter().all(|e| e.filament_mm > 100.0));
+    assert!(t.contains("; filament used [mm] = ") && t.contains(", "));
+    assert!(out.warnings.iter().any(|w| w.contains("zmian filamentu")), "{:?}", out.warnings);
+    // Wyłączona wieża: zmiany bez wieży.
+    let off = config_fils("creality.k1.0.4", &fils, &[("enable_prime_tower", serde_json::json!(false))]);
+    let r2 = slicer::slice_objects(&objs, &off).unwrap();
+    assert!(r2.layers.iter().all(|l| l.paths.iter().all(|p| p.role != slicer::Role::WipeTower)));
 }

@@ -155,7 +155,7 @@ pub fn exclude_define(o: &ObjectInfo) -> String {
 /// Obiekt, do którego należy ścieżka zaczynająca się w (x, y). Skirt i brim są wspólne;
 /// podpory poza obrysem obiektów też (drukują się zawsze).
 pub fn object_of(objects: &[ObjectInfo], role: Role, x: f64, y: f64) -> Option<usize> {
-    if matches!(role, Role::Skirt | Role::Brim) {
+    if matches!(role, Role::Skirt | Role::Brim | Role::WipeTower) {
         return None;
     }
     if let Some(i) = objects.iter().position(|o| o.contains(x, y)) {

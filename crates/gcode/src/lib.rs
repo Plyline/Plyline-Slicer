@@ -50,6 +50,17 @@ pub struct PrintStats {
     pub roles: Vec<RoleStat>,
     /// Czas ruchów jałowych, retrakcji i zmian Z [s].
     pub travel_s: f64,
+    /// Zużycie każdego filamentu (indeks = numer filamentu od 0); puste przy jednym filamencie.
+    pub extruders: Vec<ExtruderStat>,
+    /// Liczba zmian filamentu.
+    pub tool_changes: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ExtruderStat {
+    pub filament_mm: f64,
+    pub filament_g: f64,
+    pub cost: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,13 +95,6 @@ pub fn format_time(s: f64) -> String {
 struct S {
     flavor: String,
     relative_e: bool,
-    fil_area: f64,
-    flow: f64,
-    density: f64,
-    cost_kg: f64,
-    mvs: f64,
-    t_nozzle: i64,
-    t_nozzle0: i64,
     t_bed: i64,
     t_bed0: i64,
     fan_min: f64,
@@ -99,11 +103,6 @@ struct S {
     fan_off_layers: usize,
     slow_time: f64,
     slow_min: f64,
-    retract_len: f64,
-    retract_speed: f64,
-    deretract_speed: f64,
-    /// Pressure advance (0 = nie ustawiamy).
-    pa: f64,
     z_hop: f64,
     retract_min_travel: f64,
     retract_layer_change: bool,
@@ -123,11 +122,58 @@ struct S {
     end: String,
     before_layer: String,
     after_layer: String,
-    filament_start: String,
-    filament_end: String,
     label_objects: bool,
     /// Przepływ prasowania (ułamek zwykłego).
     ironing_flow: f64,
+    /// Ustawienia każdego filamentu (ekstrudera).
+    tools: Vec<Tool>,
+    /// Jedna dysza dla wszystkich filamentów (AMS, MMU, CFS).
+    single_nozzle: bool,
+    toolchange: String,
+    /// Czas zmiany filamentu [s] (wyładowanie + ładowanie).
+    toolchange_time: f64,
+}
+
+/// Ustawienia jednego filamentu.
+#[derive(Debug, Clone)]
+struct Tool {
+    fil_area: f64,
+    flow: f64,
+    density: f64,
+    cost_kg: f64,
+    mvs: f64,
+    t_nozzle: i64,
+    t_nozzle0: i64,
+    pa: f64,
+    retract_len: f64,
+    retract_speed: f64,
+    deretract_speed: f64,
+    filament_start: String,
+    filament_end: String,
+}
+
+impl Tool {
+    fn new(cfg: &ResolvedConfig, e: usize) -> Tool {
+        let f = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+        let s = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+        let d = f("filament_diameter");
+        let retract_speed = f("retraction_speed");
+        Tool {
+            fil_area: PI * (d / 2.0).powi(2),
+            flow: f("filament_flow_ratio"),
+            density: f("filament_density"),
+            cost_kg: f("filament_cost"),
+            mvs: f("filament_max_volumetric_speed"),
+            t_nozzle: f("nozzle_temperature").round() as i64,
+            t_nozzle0: f("nozzle_temperature_initial_layer").round() as i64,
+            pa: f("pressure_advance"),
+            retract_len: f("retraction_length"),
+            retract_speed,
+            deretract_speed: if f("deretraction_speed") > 0.0 { f("deretraction_speed") } else { retract_speed },
+            filament_start: s("filament_start_gcode"),
+            filament_end: s("filament_end_gcode"),
+        }
+    }
 }
 
 impl S {
@@ -136,7 +182,6 @@ impl S {
         let i = |k: &str| f(k).round() as i64;
         let b = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_bool()).unwrap_or(false);
         let s = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
-        let d = f("filament_diameter");
         let speed = HashMap::from([
             (Role::Skirt, f("initial_layer_speed")),
             (Role::Brim, f("initial_layer_speed")),
@@ -150,18 +195,11 @@ impl S {
             (Role::Support, f("support_speed")),
             (Role::SupportInterface, f("support_interface_speed")),
             (Role::Ironing, f("ironing_speed")),
+            (Role::WipeTower, f("sparse_infill_speed")),
         ]);
-        let retract_speed = f("retraction_speed");
         S {
             flavor: s("gcode_flavor"),
             relative_e: b("use_relative_e"),
-            fil_area: PI * (d / 2.0).powi(2),
-            flow: f("filament_flow_ratio"),
-            density: f("filament_density"),
-            cost_kg: f("filament_cost"),
-            mvs: f("filament_max_volumetric_speed"),
-            t_nozzle: i("nozzle_temperature"),
-            t_nozzle0: i("nozzle_temperature_initial_layer"),
             t_bed: i("bed_temperature"),
             t_bed0: i("bed_temperature_initial_layer"),
             fan_min: f("fan_min_speed"),
@@ -170,10 +208,6 @@ impl S {
             fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
             slow_time: f("slow_down_layer_time"),
             slow_min: f("slow_down_min_speed"),
-            retract_len: f("retraction_length"),
-            retract_speed,
-            deretract_speed: if f("deretraction_speed") > 0.0 { f("deretraction_speed") } else { retract_speed },
-            pa: f("pressure_advance"),
             z_hop: f("z_hop"),
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
@@ -212,10 +246,12 @@ impl S {
             end: s("end_gcode"),
             before_layer: s("before_layer_change_gcode"),
             after_layer: s("layer_change_gcode"),
-            filament_start: s("filament_start_gcode"),
-            filament_end: s("filament_end_gcode"),
             label_objects: b("label_objects"),
             ironing_flow: f("ironing_flow") / 100.0,
+            tools: (0..cfg.extruders.max(1)).map(|e| Tool::new(cfg, e)).collect(),
+            single_nozzle: b("single_extruder_multi_material"),
+            toolchange: s("toolchange_gcode"),
+            toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
         }
     }
 
@@ -249,6 +285,12 @@ struct State {
     width: f64,
     known_xy: bool,
     filament_mm: f64,
+    /// Bieżący filament (ekstruder) i zużycie każdego [mm].
+    tool: usize,
+    tool_mm: Vec<f64>,
+    tool_changes: usize,
+    /// Czas zmian filamentu [s] (nie wynika z ruchów).
+    extra_s: f64,
     /// Obiekt, którego ścieżki są właśnie drukowane (indeks w `Emitter::objects`).
     object: Option<usize>,
 }
@@ -272,7 +314,80 @@ struct Emitter<'a> {
     force_pa: bool,
 }
 
+/// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
+type RenderTpl<'a> = dyn Fn(&str, usize, f64, f64, &[(&str, Value)]) -> String + 'a;
+
 impl Emitter<'_> {
+    fn tool(&self) -> &Tool {
+        &self.s.tools[self.st.tool.min(self.s.tools.len() - 1)]
+    }
+
+    /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`.
+    fn tool_change(&mut self, next: usize, li: usize, z: f64, render_tpl: &RenderTpl) {
+        let prev = self.st.tool;
+        self.retract();
+        self.set_object(None);
+        let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
+        if !fend.trim().is_empty() {
+            self.line(fend.trim_end());
+        }
+        let next_tool = self.s.tools[next.min(self.s.tools.len() - 1)].clone();
+        let new_temp = if li == 0 { next_tool.t_nozzle0 } else { next_tool.t_nozzle };
+        let old_temp = self.st.nozzle;
+        let vars: [(&str, Value); 8] = [
+            ("previous_extruder", Value::Int(prev as i64)),
+            ("next_extruder", Value::Int(next as i64)),
+            ("current_extruder", Value::Int(next as i64)),
+            ("toolchange_z", Value::Float(z)),
+            ("new_filament_temp", Value::Int(new_temp)),
+            ("old_filament_temp", Value::Int(old_temp)),
+            ("flush_length", Value::Float(0.0)),
+            ("max_layer_z", Value::Float(z)),
+        ];
+        let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
+        let has_t = tc.lines().any(|l| {
+            let w = l.split(';').next().unwrap_or("").trim();
+            w.strip_prefix('T').is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
+        });
+        if !tc.trim().is_empty() {
+            self.line(tc.trim_end());
+        }
+        if !has_t {
+            self.line(&format!("T{next}"));
+        }
+        self.st.tool = next;
+        self.st.tool_changes += 1;
+        self.st.extra_s += self.s.toolchange_time;
+        // Po zmianie filament jest załadowany, położenie głowicy nieznane.
+        self.st.retracted = false;
+        self.st.known_xy = false;
+        if !self.s.relative_e {
+            self.line("G92 E0");
+            self.st.e = 0.0;
+        }
+        if new_temp != self.st.nozzle {
+            if self.s.single_nozzle && new_temp < self.st.nozzle {
+                self.line(&format!("M104 S{new_temp}"));
+            } else {
+                self.line(&format!("M109 S{new_temp}"));
+            }
+            self.st.nozzle = new_temp;
+        }
+        let fstart = render_tpl(&next_tool.filament_start, li, z, self.st.filament_mm, &[]);
+        if !fstart.trim().is_empty() {
+            self.line(fstart.trim_end());
+        }
+        if next_tool.pa > 0.0 || self.st.pa.is_some() {
+            self.set_pa(next_tool.pa);
+        }
+        self.st.retract_len = next_tool.retract_len;
+        self.st.retract_speed = next_tool.retract_speed;
+        if self.st.z.is_finite() {
+            let zz = self.st.z;
+            self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
+        }
+    }
+
     fn line(&mut self, l: &str) {
         self.out.push_str(l);
         self.out.push('\n');
@@ -364,7 +479,7 @@ impl Emitter<'_> {
         }
         let len = self.st.retracted_len;
         let e = self.e_word(len);
-        let f = self.s.deretract_speed;
+        let f = self.tool().deretract_speed;
         self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, 0.0, len, f, false);
@@ -444,6 +559,7 @@ impl Emitter<'_> {
         let de = len * mm_per_mm;
         let e = self.e_word(de);
         self.st.filament_mm += de;
+        self.st.tool_mm[self.st.tool] += de;
         let mut l = format!("G1 X{} Y{} E{e}", num(x, 3), num(y, 3));
         if (speed - self.st.f).abs() > 1e-3 {
             let _ = write!(l, " F{}", num(speed * 60.0, 0));
@@ -464,6 +580,7 @@ impl Emitter<'_> {
         let de = len * mm_per_mm;
         let e = self.e_word(de);
         self.st.filament_mm += de;
+        self.st.tool_mm[self.st.tool] += de;
         let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), num(z, 3));
         if (speed - self.st.f).abs() > 1e-3 {
             let _ = write!(l, " F{}", num(speed * 60.0, 0));
@@ -478,13 +595,7 @@ impl Emitter<'_> {
     }
 
     /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `fan` w %.
-    fn layer(
-        &mut self,
-        layer: &LayerToolpaths,
-        factor: f64,
-        fan: f64,
-        render_tpl: &dyn Fn(&str, usize, f64, f64) -> String,
-    ) {
+    fn layer(&mut self, layer: &LayerToolpaths, factor: f64, fan: f64, render_tpl: &RenderTpl) {
         let s = self.s;
         let li = layer.index;
         // Jak PrusaSlicer: starsze Moonrakery liczą z tego wysokość obiektu (bez z-hopu).
@@ -493,7 +604,7 @@ impl Emitter<'_> {
         self.line(";LAYER_CHANGE");
         self.line(&format!(";Z:{}", num(layer.z, 3)));
         self.line(&format!(";HEIGHT:{}", num(layer.height, 3)));
-        let before = render_tpl(&s.before_layer, li, layer.z, self.st.filament_mm);
+        let before = render_tpl(&s.before_layer, li, layer.z, self.st.filament_mm, &[]);
         if !before.trim().is_empty() {
             self.line(before.trim_end());
         }
@@ -513,14 +624,14 @@ impl Emitter<'_> {
         if s.flavor == "klipper" {
             self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
         }
-        let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm);
+        let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &[]);
         if !after.trim().is_empty() {
             self.line(after.trim_end());
         }
         // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
         let ov = &layer.overrides;
         if li >= 1 {
-            let target = ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(s.t_nozzle);
+            let target = ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(self.tool().t_nozzle);
             if target != self.st.nozzle {
                 self.line(&format!("M104 S{target}"));
                 self.st.nozzle = target;
@@ -529,12 +640,12 @@ impl Emitter<'_> {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
         }
-        let pa = ov.pressure_advance.unwrap_or(s.pa);
+        let pa = ov.pressure_advance.unwrap_or(self.tool().pa);
         if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
             self.set_pa(pa);
         }
-        self.st.retract_len = ov.retraction_length.unwrap_or(s.retract_len);
-        self.st.retract_speed = ov.retraction_speed.unwrap_or(s.retract_speed);
+        self.st.retract_len = ov.retraction_length.unwrap_or(self.tool().retract_len);
+        self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
 
@@ -544,6 +655,16 @@ impl Emitter<'_> {
                 continue;
             }
             let p0 = path.first();
+            if path.extruder != self.st.tool {
+                self.tool_change(path.extruder, li, layer.z, render_tpl);
+                // Zakresy wysokości nadpisują retrakcję także po zmianie.
+                if let Some(r) = ov.retraction_length {
+                    self.st.retract_len = r;
+                }
+                if let Some(r) = ov.retraction_speed {
+                    self.st.retract_speed = r;
+                }
+            }
             self.no_retract = spiral;
             if !self.objects.is_empty() {
                 let obj = objects::object_of(self.objects, path.role, unscaled(p0.x), unscaled(p0.y));
@@ -581,16 +702,18 @@ impl Emitter<'_> {
             if factor < 1.0 {
                 speed = (speed * factor).max(s.slow_min.min(speed));
             }
-            if s.mvs > 0.0 {
-                speed = speed.min(s.mvs / area);
+            let tool = self.tool();
+            let (mvs, tflow, fil_area) = (tool.mvs, tool.flow, tool.fil_area);
+            if mvs > 0.0 {
+                speed = speed.min(mvs / area);
             }
             let flow = path.flow
                 * match path.role {
-                    Role::BridgeInfill => s.flow * s.bridge_flow,
-                    Role::Ironing => s.flow * s.ironing_flow,
-                    _ => s.flow,
+                    Role::BridgeInfill => tflow * s.bridge_flow,
+                    Role::Ironing => tflow * s.ironing_flow,
+                    _ => tflow,
                 };
-            let mm_per_mm = area / s.fil_area * flow;
+            let mm_per_mm = area / fil_area * flow;
             self.path_speeds.push(speed);
 
             let pts: Box<dyn Iterator<Item = &Point>> = if path.closed {
@@ -716,13 +839,22 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     let base_extra = orca_variables(result, cfg);
     let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
-    let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64| -> String {
+    let first_tool = result.initial_extruder().min(s.tools.len() - 1);
+    let used = result.used_extruders();
+    let t0 = s.tools[first_tool].clone();
+    let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64, vars: &[(&str, Value)]| -> String {
         if tpl.is_empty() {
             return String::new();
         }
         let mut extra = base_extra.clone();
+        extra.insert("initial_extruder".to_string(), Value::Int(first_tool as i64));
+        extra.insert("initial_tool".to_string(), Value::Int(first_tool as i64));
+        extra.insert("current_extruder".to_string(), Value::Int(first_tool as i64));
+        for (k, v) in vars {
+            extra.insert((*k).to_string(), v.clone());
+        }
         // PrusaSlicer: masa wytłoczonego dotąd filamentu [g] (np. w `interpolate_table`).
-        let grams = filament_mm * s.fil_area * s.density / 1000.0;
+        let grams = filament_mm * t0.fil_area * t0.density / 1000.0;
         extra.insert("extruded_weight_total".to_string(), Value::Float(grams));
         extra.insert("layer_num".to_string(), Value::Int(layer as i64));
         extra.insert("layer_z".to_string(), Value::Float(z));
@@ -743,9 +875,9 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             f: 0.0,
             retracted: false,
             retracted_len: 0.0,
-            retract_len: s.retract_len,
-            retract_speed: s.retract_speed,
-            nozzle: s.t_nozzle0,
+            retract_len: t0.retract_len,
+            retract_speed: t0.retract_speed,
+            nozzle: t0.t_nozzle0,
             pa: None,
             fan: -1,
             accel: -1.0,
@@ -753,6 +885,10 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             width: 0.0,
             known_xy: false,
             filament_mm: 0.0,
+            tool: first_tool,
+            tool_mm: vec![0.0; s.tools.len()],
+            tool_changes: 0,
+            extra_s: 0.0,
             object: None,
         },
         objects: &labels,
@@ -797,18 +933,31 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             em.line(&format!("M140 S{}", s.t_bed0));
         }
         if hot {
-            em.line(&format!("M104 S{}", s.t_nozzle0));
+            em.line(&format!("M104 S{}", t0.t_nozzle0));
+            // Osobne dysze: rozgrzewamy wszystkie używane.
+            if !s.single_nozzle {
+                for &e in used.iter().filter(|&&e| e != first_tool && e < s.tools.len()) {
+                    em.line(&format!("M104 T{e} S{}", s.tools[e].t_nozzle0));
+                }
+            }
         }
         if bed {
             em.line(&format!("M190 S{}", s.t_bed0));
         }
         if hot {
-            em.line(&format!("M109 S{}", s.t_nozzle0));
+            em.line(&format!("M109 S{}", t0.t_nozzle0));
         }
     }
-    let start = render_tpl(&s.start, 0, 0.0, 0.0);
+    let start = render_tpl(&s.start, 0, 0.0, 0.0, &[]);
     em.line(start.trim_end());
-    let fstart = render_tpl(&s.filament_start, 0, 0.0, 0.0);
+    // Pierwszy filament, jeśli wydruk używa kilku albo zaczyna od innego niż pierwszy.
+    if used.len() > 1 || first_tool != 0 {
+        let want = format!("T{first_tool}");
+        if !start.lines().any(|l| l.split(';').next().unwrap_or("").trim() == want) {
+            em.line(&want);
+        }
+    }
+    let fstart = render_tpl(&t0.filament_start, 0, 0.0, 0.0, &[]);
     if !fstart.trim().is_empty() {
         em.line(fstart.trim_end());
     }
@@ -821,6 +970,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let mut path_speeds = Vec::with_capacity(total_layers);
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
+    let mut layer_extra: Vec<f64> = Vec::with_capacity(total_layers);
     for layer in &result.layers {
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
@@ -835,9 +985,9 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             no_retract: false,
             force_pa,
         };
-        trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _| String::new());
+        trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
-        let total: f64 = times.iter().sum();
+        let total: f64 = times.iter().sum::<f64>() + trial.st.extra_s - em.st.extra_s;
         let extrude: f64 = times.iter().zip(&trial.extruding).filter(|(_, e)| **e).map(|(t, _)| t).sum();
         let (factor, fan) = if s.slow_time > 0.0 && total < s.slow_time && extrude > 0.0 {
             let target = extrude + (s.slow_time - total);
@@ -846,8 +996,10 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             (1.0, s.fan_min)
         };
         let start = em.blocks.len();
+        let extra0 = em.st.extra_s;
         em.layer(layer, factor, fan, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
+        layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
     }
 
@@ -855,18 +1007,19 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     em.set_fan(0.0);
     // Zakresy zmieniały PA (kalibracja) – przywróć wartość presetu, żeby nie została
     // na następne wydruki. PA 0 w presecie = wartość z firmware, nieznana slicerowi.
-    if force_pa && s.pa > 0.0 {
-        em.set_pa(s.pa);
+    let last_tool = em.tool().clone();
+    if force_pa && last_tool.pa > 0.0 {
+        em.set_pa(last_tool.pa);
     }
-    let fend = render_tpl(&s.filament_end, total_layers, em.st.z, em.st.filament_mm);
+    let fend = render_tpl(&last_tool.filament_end, total_layers, em.st.z, em.st.filament_mm, &[]);
     if !fend.trim().is_empty() {
         em.line(fend.trim_end());
     }
-    let end = render_tpl(&s.end, total_layers, em.st.z, em.st.filament_mm);
+    let end = render_tpl(&s.end, total_layers, em.st.z, em.st.filament_mm, &[]);
     em.line(end.trim_end());
 
     let times = block_times(&em.blocks, &s.limits);
-    let time_s: f64 = times.iter().sum();
+    let time_s: f64 = times.iter().sum::<f64>() + em.st.extra_s;
     let mut by_role: HashMap<Role, (f64, f64)> = HashMap::new();
     let mut travel_s = 0.0;
     for ((t, role), b) in times.iter().zip(&em.block_roles).zip(&em.blocks) {
@@ -882,23 +1035,52 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let mut roles: Vec<RoleStat> =
         by_role.into_iter().map(|(role, (time_s, filament_mm))| RoleStat { role, time_s, filament_mm }).collect();
     roles.sort_by(|a, b| b.time_s.total_cmp(&a.time_s));
-    let layer_times = layer_ranges.iter().map(|r| times[r.clone()].iter().sum()).collect();
+    let layer_times =
+        layer_ranges.iter().zip(&layer_extra).map(|(r, x)| times[r.clone()].iter().sum::<f64>() + x).collect();
+    let per: Vec<ExtruderStat> = em
+        .st
+        .tool_mm
+        .iter()
+        .zip(&s.tools)
+        .map(|(&mm, t)| {
+            let g = mm * t.fil_area / 1000.0 * t.density;
+            ExtruderStat { filament_mm: mm, filament_g: g, cost: g / 1000.0 * t.cost_kg }
+        })
+        .collect();
     let filament_mm = em.st.filament_mm;
-    let filament_cm3 = filament_mm * s.fil_area / 1000.0;
-    let filament_g = filament_cm3 * s.density;
+    let filament_cm3: f64 = em.st.tool_mm.iter().zip(&s.tools).map(|(mm, t)| mm * t.fil_area / 1000.0).sum();
+    let filament_g: f64 = per.iter().map(|p| p.filament_g).sum();
+    let multi = used.len() > 1;
     let stats = PrintStats {
         time_s,
         filament_mm,
         filament_cm3,
         filament_g,
-        cost: filament_g / 1000.0 * s.cost_kg,
+        cost: per.iter().map(|p| p.cost).sum(),
         layers: total_layers,
         layer_times,
         roles,
         travel_s,
+        extruders: if multi { per.clone() } else { Vec::new() },
+        tool_changes: em.st.tool_changes,
     };
+    if em.st.tool_changes > 0 && s.toolchange.trim().is_empty() {
+        warnings.push(format!(
+            "{} zmian filamentu poleceniem T – drukarka musi je obsługiwać (AMS, MMU, CFS albo makra T0…T{}); \
+             przy innym podajniku wpisz G-code zmiany narzędzia w ustawieniach drukarki",
+            em.st.tool_changes,
+            s.tools.len() - 1
+        ));
+    }
 
     let txt = |k: &str| cfg.get_for(k, 0).map(|r| value_text(&r.value)).unwrap_or_default();
+    // Wartości wszystkich filamentów rozdzielone „;” (jak w PrusaSlicerze).
+    let txt_all = |k: &str| -> String {
+        (0..s.tools.len())
+            .map(|e| cfg.get_for(k, e).map(|r| value_text(&r.value)).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(";")
+    };
     let max_z = result.layers.last().map(|l| l.z).unwrap_or(0.0);
     let mut header = String::new();
     // Format pierwszej linii jak w PrusaSlicerze: po nim Moonraker, OctoPrint i drukarki
@@ -920,8 +1102,25 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let _ = writeln!(header, "; filament: {}", job.filament);
     let _ = writeln!(header, "; process: {}", job.process);
     let _ = writeln!(header, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
-    let _ = writeln!(header, "; filament used [mm] = {}", num(stats.filament_mm, 2));
-    let _ = writeln!(header, "; filament used [g] = {}", num(stats.filament_g, 2));
+    // Przy kilku filamentach listy jak w PrusaSlicerze („a, b”).
+    let list = |f: &dyn Fn(&ExtruderStat) -> f64, total: f64| -> String {
+        if multi { per.iter().map(|p| num(f(p), 2)).collect::<Vec<_>>().join(", ") } else { num(total, 2) }
+    };
+    let used_mm = list(&|p| p.filament_mm, stats.filament_mm);
+    let used_g = list(&|p| p.filament_g, stats.filament_g);
+    let used_cm3 = list(&|p| p.filament_mm, stats.filament_cm3);
+    let used_cm3 = if multi {
+        per.iter()
+            .zip(&s.tools)
+            .map(|(p, t)| num(p.filament_mm * t.fil_area / 1000.0, 2))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        used_cm3
+    };
+    let used_cost = list(&|p| p.cost, stats.cost);
+    let _ = writeln!(header, "; filament used [mm] = {used_mm}");
+    let _ = writeln!(header, "; filament used [g] = {used_g}");
     let _ = writeln!(header, "; total layers count = {total_layers}");
     let _ = writeln!(header, "; max_z_height: {}", num(max_z, 3));
     if !labels.is_empty() {
@@ -932,11 +1131,14 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     // Stopka w formacie bloku konfiguracji PrusaSlicera (Moonraker czyta ją z końca pliku).
     let mut footer = String::new();
-    let _ = writeln!(footer, "\n; filament used [mm] = {}", num(stats.filament_mm, 2));
-    let _ = writeln!(footer, "; filament used [cm3] = {}", num(stats.filament_cm3, 2));
-    let _ = writeln!(footer, "; filament used [g] = {}", num(stats.filament_g, 2));
+    let _ = writeln!(footer, "\n; filament used [mm] = {used_mm}");
+    let _ = writeln!(footer, "; filament used [cm3] = {used_cm3}");
+    let _ = writeln!(footer, "; filament used [g] = {used_g}");
     let _ = writeln!(footer, "; total filament used [g] = {}", num(stats.filament_g, 2));
-    let _ = writeln!(footer, "; filament cost = {}", num(stats.cost, 2));
+    let _ = writeln!(footer, "; filament cost = {used_cost}");
+    if stats.tool_changes > 0 {
+        let _ = writeln!(footer, "; total toolchanges = {}", stats.tool_changes);
+    }
     let _ = writeln!(footer, "; total filament cost = {}", num(stats.cost, 2));
     let _ = writeln!(footer, "; total layers count = {total_layers}");
     let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
@@ -944,21 +1146,21 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let pairs: [(&str, String); 17] = [
         ("bed_temperature", txt("bed_temperature")),
         ("chamber_temperature", txt("chamber_temperature")),
-        ("filament_colour", txt("filament_colour")),
-        ("filament_density", txt("filament_density")),
-        ("filament_diameter", txt("filament_diameter")),
+        ("filament_colour", txt_all("filament_colour")),
+        ("filament_density", txt_all("filament_density")),
+        ("filament_diameter", txt_all("filament_diameter")),
         ("filament_settings_id", job.filament.clone()),
-        ("filament_type", txt("filament_type")),
-        ("filament_vendor", txt("filament_vendor")),
-        ("extruder_colour", txt("filament_colour")),
+        ("filament_type", txt_all("filament_type")),
+        ("filament_vendor", txt_all("filament_vendor")),
+        ("extruder_colour", txt_all("filament_colour")),
         ("first_layer_bed_temperature", txt("bed_temperature_initial_layer")),
         ("first_layer_height", txt("initial_layer_height")),
-        ("first_layer_temperature", txt("nozzle_temperature_initial_layer")),
+        ("first_layer_temperature", txt_all("nozzle_temperature_initial_layer")),
         ("layer_height", txt("layer_height")),
         ("nozzle_diameter", txt("nozzle_diameter")),
         ("print_settings_id", job.process.clone()),
         ("printer_settings_id", job.printer.clone()),
-        ("temperature", txt("nozzle_temperature")),
+        ("temperature", txt_all("nozzle_temperature")),
     ];
     for (k, v) in pairs {
         let _ = writeln!(footer, "; {k} = {v}");

@@ -17,6 +17,8 @@
     layerHi: number;
     move: number;
     filamentDensity: number;
+    filamentColors: string[];
+    filamentNames: string[];
     /** Pozycja dyszy i bieżąca ścieżka (null = przed pierwszą ścieżką warstwy). */
     nozzle: PathMeta | null;
   }
@@ -30,6 +32,8 @@
     layerHi = $bindable(),
     move = $bindable(),
     filamentDensity,
+    filamentColors,
+    filamentNames,
     nozzle,
   }: Props = $props();
 
@@ -69,7 +73,23 @@
     {#each COLOR_MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
   </select>
 
-  {#if colorMode === "role"}
+  {#if colorMode === "filament"}
+    <table>
+      <thead><tr><th></th><th>Filament</th><th>m</th><th>g</th></tr></thead>
+      <tbody>
+        {#each filamentNames as name, i (i)}
+          {@const s = sliced.stats.extruders[i]}
+          <tr>
+            <td></td>
+            <td><i style:background={filamentColors[i]}></i>{i + 1}. {name}</td>
+            <td>{s ? (s.filament_mm / 1000).toFixed(2) : i === 0 && !sliced.stats.extruders.length ? (sliced.stats.filament_mm / 1000).toFixed(2) : "—"}</td>
+            <td>{s ? s.filament_g.toFixed(1) : i === 0 && !sliced.stats.extruders.length ? sliced.stats.filament_g.toFixed(1) : "—"}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    <label class="check"><input type="checkbox" bind:checked={showTravel} /> przejazdy jałowe</label>
+  {:else if colorMode === "role"}
     <table>
       <thead><tr><th></th><th>Typ linii</th><th>Czas</th><th>%</th><th>Filament</th></tr></thead>
       <tbody>
@@ -107,6 +127,7 @@
   <div class="summary">
     <div><span>Czas druku</span><b>{formatTime(sliced.stats.time_s)}</b></div>
     <div><span>Filament</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
+    {#if sliced.stats.tool_changes > 0}<div><span>Zmiany filamentu</span><b>{sliced.stats.tool_changes}</b></div>{/if}
     {#if sliced.stats.cost > 0}<div><span>Koszt</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
     <div><span>Warstwy</span><b>{n}</b></div>
     {#if filamentDensity > 0}<div><span>Gęstość</span><b>{filamentDensity} g/cm³</b></div>{/if}

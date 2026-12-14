@@ -19,6 +19,8 @@ pub enum Role {
     Support,
     SupportInterface,
     Ironing,
+    /// Wieża czyszcząca (zmiany filamentu).
+    WipeTower,
 }
 
 impl Role {
@@ -36,6 +38,7 @@ impl Role {
             Role::Support => "Support material",
             Role::SupportInterface => "Support material interface",
             Role::Ironing => "Ironing",
+            Role::WipeTower => "Wipe tower",
         }
     }
 }
@@ -56,11 +59,23 @@ pub struct ExtrusionPath {
     pub retract: bool,
     /// Mnożnik przepływu (ustawienia obiektu lub zakresu wysokości względem płyty).
     pub flow: f64,
+    /// Filament (ekstruder, od 0), którym drukowana jest ścieżka.
+    pub extruder: usize,
 }
 
 impl ExtrusionPath {
     pub fn new(role: Role, points: Vec<Point>, closed: bool, width: f64, height: f64) -> Self {
-        ExtrusionPath { role, points, closed, width, height, travel_via: Vec::new(), retract: true, flow: 1.0 }
+        ExtrusionPath {
+            role,
+            points,
+            closed,
+            width,
+            height,
+            travel_via: Vec::new(),
+            retract: true,
+            flow: 1.0,
+            extruder: 0,
+        }
     }
 
     pub fn first(&self) -> Point {
@@ -108,4 +123,19 @@ pub struct LayerOverrides {
 pub struct SliceResult {
     pub layers: Vec<LayerToolpaths>,
     pub warnings: Vec<String>,
+}
+
+impl SliceResult {
+    /// Filament pierwszej ścieżki wydruku.
+    pub fn initial_extruder(&self) -> usize {
+        self.layers.iter().flat_map(|l| &l.paths).next().map(|p| p.extruder).unwrap_or(0)
+    }
+
+    /// Filamenty użyte w wydruku (rosnąco).
+    pub fn used_extruders(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = self.layers.iter().flat_map(|l| &l.paths).map(|p| p.extruder).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
 }

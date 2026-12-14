@@ -115,8 +115,74 @@ pub struct Params {
     /// Zmienna wysokość warstw (dla całej płyty, z ustawień globalnych).
     pub adaptive: Option<crate::adaptive::AdaptiveParams>,
     pub ironing: Option<IroningParams>,
+    /// Liczba filamentów (ekstruderów) płyty.
+    pub extruders: usize,
+    /// Filamenty typów linii obiektu i podpór.
+    pub tools: Tools,
+    /// Wieża czyszcząca przy zmianach filamentu (None = wyłączona).
+    pub tower: Option<TowerParams>,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
+}
+
+/// Filamenty (indeksy od 0) poszczególnych typów linii.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tools {
+    /// Filament obiektu (ustawienie `extruder`).
+    pub object: usize,
+    pub wall: usize,
+    pub sparse: usize,
+    pub solid: usize,
+    /// Podpory i ich warstwa styku (None = bieżący filament, bez zmiany).
+    pub support: Option<usize>,
+    pub support_interface: Option<usize>,
+}
+
+impl Tools {
+    /// Filament typu linii (None = dowolny, bez zmiany narzędzia).
+    pub fn for_role(&self, role: crate::toolpath::Role) -> Option<usize> {
+        use crate::toolpath::Role::*;
+        match role {
+            OuterWall | InnerWall | GapFill => Some(self.wall),
+            SparseInfill => Some(self.sparse),
+            SolidInfill | TopSolidInfill | BridgeInfill | Ironing => Some(self.solid),
+            Support => self.support,
+            SupportInterface => self.support_interface,
+            Skirt | Brim | WipeTower => None,
+        }
+    }
+
+    /// Indeksy ograniczone do liczby filamentów płyty; zwraca `true`, gdy trzeba było poprawić.
+    pub fn clamp(&mut self, extruders: usize) -> bool {
+        let last = extruders.max(1) - 1;
+        let mut fixed = false;
+        for t in [&mut self.object, &mut self.wall, &mut self.sparse, &mut self.solid] {
+            if *t > last {
+                *t = last;
+                fixed = true;
+            }
+        }
+        for t in [&mut self.support, &mut self.support_interface].into_iter().flatten() {
+            if *t > last {
+                *t = last;
+                fixed = true;
+            }
+        }
+        fixed
+    }
+}
+
+/// Wieża czyszcząca.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TowerParams {
+    /// Szerokość (X), mm.
+    pub width: f64,
+    pub brim: f64,
+    /// Położenie lewego dolnego rogu (None = automatycznie).
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    /// Objętość czyszczenia przy jednej zmianie, mm³.
+    pub volume: f64,
 }
 
 /// Ustawienia podpór (None = wyłączone).
@@ -255,9 +321,6 @@ impl Params {
             _ => None,
         }
         .map(|kind| IroningParams { kind, spacing: num(cfg, "ironing_spacing").max(0.02) });
-        if cfg.extruders > 1 {
-            unsupported.push("wiele ekstruderów (drukowane tylko pierwszym)".into());
-        }
         if text(cfg, "print_sequence") == "by_object" {
             unsupported.push("druk obiekt po obiekcie".into());
         }
@@ -308,6 +371,36 @@ impl Params {
                 max_height: num(cfg, "max_layer_height"),
             }),
             ironing,
+            extruders: cfg.extruders.max(1),
+            tools: {
+                let object = (num(cfg, "extruder").round() as i64 - 1).max(0) as usize;
+                let pick = |k: &str| match num(cfg, k).round() as i64 {
+                    n if n >= 1 => (n - 1) as usize,
+                    _ => object,
+                };
+                let opt = |k: &str| match num(cfg, k).round() as i64 {
+                    n if n >= 1 => Some((n - 1) as usize),
+                    _ => None,
+                };
+                Tools {
+                    object,
+                    wall: pick("wall_filament"),
+                    sparse: pick("sparse_infill_filament"),
+                    solid: pick("solid_infill_filament"),
+                    support: opt("support_filament"),
+                    support_interface: opt("support_interface_filament"),
+                }
+            },
+            tower: flag(cfg, "enable_prime_tower").then(|| {
+                let pos = |k: &str| Some(num(cfg, k)).filter(|v| *v >= 0.0);
+                TowerParams {
+                    width: num(cfg, "prime_tower_width").max(5.0),
+                    brim: num(cfg, "prime_tower_brim_width").max(0.0),
+                    x: pos("wipe_tower_x"),
+                    y: pos("wipe_tower_y"),
+                    volume: num(cfg, "prime_volume").max(0.0),
+                }
+            }),
             unsupported,
         }
     }

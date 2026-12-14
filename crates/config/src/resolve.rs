@@ -61,6 +61,8 @@ pub enum Entry {
 pub struct UserLayer {
     pub label: String,
     pub values: IndexMap<String, serde_json::Value>,
+    /// Tylko dla tego ekstrudera (filamentu); `None` – dla wszystkich.
+    pub extruder: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -169,6 +171,19 @@ pub fn resolve(lib: &PresetLibrary, schema: &Schema, sel: &Selection) -> Result<
             }
         })
         .unwrap_or(1);
+    // Jedna dysza z podajnikiem wielu filamentów (AMS, MMU, CFS): liczba „ekstruderów”
+    // to liczba wybranych filamentów, jak w OrcaSlicerze.
+    let single_nozzle = schema
+        .get("single_extruder_multi_material")
+        .and_then(|def| {
+            let raw = printer.settings.get(&def.key).map(|d| &d.raw).unwrap_or(&def.default);
+            match schema.coerce(def, raw) {
+                Ok(SettingValue::Literal(Value::Bool(b))) => Some(b),
+                _ => None,
+            }
+        })
+        .unwrap_or(false);
+    let extruders = if single_nozzle { extruders.max(filaments.len()) } else { extruders };
     if filaments.len() > extruders {
         return Err(ConfigError::TooManyFilaments { filaments: filaments.len(), extruders });
     }
@@ -238,6 +253,9 @@ fn pick(
     // Kandydaci od najwyższego priorytetu: (warstwa, preset definiujący, surowy JSON).
     let mut candidates: Vec<(Layer, Option<&str>, &serde_json::Value)> = Vec::new();
     for (idx, layer) in user_layers.iter().enumerate().rev() {
+        if layer.extruder.is_some_and(|e| e != extruder) {
+            continue;
+        }
         if let Some(raw) = layer.values.get(key) {
             candidates.push((Layer::User(idx), None, raw));
         }

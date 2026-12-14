@@ -5,10 +5,11 @@ import * as THREE from "three";
 import type { PreviewLayer, PreviewPath, Role } from "./api";
 import { ROLE_INFO } from "./api";
 
-export type ColorMode = "role" | "speed" | "width" | "height" | "flow" | "layer_time";
+export type ColorMode = "role" | "filament" | "speed" | "width" | "height" | "flow" | "layer_time";
 
 export const COLOR_MODES: { id: ColorMode; label: string; unit: string }[] = [
   { id: "role", label: "Typ linii", unit: "" },
+  { id: "filament", label: "Filament", unit: "" },
   { id: "speed", label: "Prędkość", unit: "mm/s" },
   { id: "flow", label: "Przepływ objętościowy", unit: "mm³/s" },
   { id: "width", label: "Szerokość linii", unit: "mm" },
@@ -79,10 +80,15 @@ const BOTTOM_N = [0.5, -0.87];
 const EDGE_SHADE = 0.78;
 const BOTTOM_SHADE = 0.5;
 
-export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Record<Role, boolean>): PreviewGeometry {
+export function buildPreview(
+  layers: PreviewLayer[],
+  mode: ColorMode,
+  roles: Record<Role, boolean>,
+  filamentColors: string[] = [],
+): PreviewGeometry {
   // Zakres wartości (tylko widoczne typy linii).
   let lo = Infinity, hi = -Infinity;
-  if (mode !== "role") {
+  if (mode !== "role" && mode !== "filament") {
     for (const l of layers)
       for (const p of l.paths) {
         if (!roles[p.role] || p.points.length < 4) continue;
@@ -151,6 +157,7 @@ export function buildPreview(layers: PreviewLayer[], mode: ColorMode, roles: Rec
       if (!roles[p.role]) continue;
       const pts = p.points;
       if (mode === "role") c.set(ROLE_INFO[p.role].color);
+      else if (mode === "filament") c.set(filamentColors[p.extruder] ?? filamentColors[0] ?? "#f2efe9");
       else gradientColor((metric(mode, p, l) - lo) / span, c);
       if (last && pts.length >= 2) {
         // Przejazd (z objazdem przez punkty pośrednie) jako ciąg odcinków.
