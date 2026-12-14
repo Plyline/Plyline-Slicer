@@ -17,6 +17,9 @@ struct Node {
     alive: bool,
 }
 
+/// tg kąta pochylania gałęzi w dół (40°, jak domyślnie w Curze).
+const STRAIGHTEN_TAN: f64 = 0.839;
+
 /// Deterministyczny skrót dwóch liczb całkowitych.
 fn hash2(a: i64, b: i64) -> u64 {
     let mut h = (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
@@ -121,6 +124,71 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
                     }
                 }
                 None => nodes[i].alive = false,
+            }
+        }
+        // Prostowanie w dół (jak w Curze): węzeł w środku gałęzi przesuwa się o wysokość warstwy ·
+        // tg(kąta) w stronę prostej między rodzicem a średnią dzieci – załamania gałęzi wygładzają
+        // się warstwa po warstwie, więc gałęzie opadają ukośnie („skrzydła”). Węzeł, który dojdzie
+        // do rodzica, łączy się z nim, a jego gałęzie przepinają się do rodzica – stąd rozwidlenia.
+        let shift_s = scaled(specs[li].height * STRAIGHTEN_TAN) as f64;
+        let before: Vec<Point> = nodes.iter().map(|n| n.pos).collect();
+        let mut kids: Vec<(i64, i64, i64)> = vec![(0, 0, 0); nodes.len()];
+        for (i, n) in nodes.iter().enumerate() {
+            if let Some(p) = n.parent
+                && n.alive
+            {
+                let k = &mut kids[p];
+                *k = (k.0 + before[i].x, k.1 + before[i].y, k.2 + 1);
+            }
+        }
+        let mut merged = vec![false; nodes.len()];
+        for i in 0..nodes.len() {
+            let Some(p) = nodes[i].parent else { continue };
+            let (sx, sy, cnt) = kids[i];
+            if !nodes[i].alive || !nodes[p].alive || cnt == 0 {
+                continue;
+            }
+            let (a, par) = (before[i], before[p]);
+            let child = Point::new(sx / cnt, sy / cnt);
+            // Rzut na odcinek rodzic–dzieci: cel prostowania.
+            let (dx, dy) = ((child.x - par.x) as f64, (child.y - par.y) as f64);
+            let l2 = dx * dx + dy * dy;
+            let tt = if l2 > 0.0 {
+                (((a.x - par.x) as f64 * dx + (a.y - par.y) as f64 * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let target = Point::new(par.x + (dx * tt) as i64, par.y + (dy * tt) as i64);
+            let d = dist(a, target);
+            if d > 1.0 {
+                let k = (shift_s / d).min(1.0);
+                nodes[i].pos =
+                    Point::new(a.x + ((target.x - a.x) as f64 * k) as i64, a.y + ((target.y - a.y) as f64 * k) as i64);
+            }
+            if dist(nodes[i].pos, par) < step {
+                merged[i] = true;
+            }
+        }
+        // Scalone węzły: ich dzieci przechodzą do najbliższego niescalonego przodka.
+        let up = |mut k: usize, nodes: &[Node], merged: &[bool]| {
+            while merged[k] {
+                match nodes[k].parent {
+                    Some(p) => k = p,
+                    None => break,
+                }
+            }
+            k
+        };
+        for i in 0..nodes.len() {
+            if let Some(p) = nodes[i].parent
+                && merged[p]
+            {
+                nodes[i].parent = Some(up(p, &nodes, &merged));
+            }
+        }
+        for (i, m) in merged.iter().enumerate() {
+            if *m {
+                nodes[i].alive = false;
             }
         }
         for i in 0..nodes.len() {
