@@ -165,7 +165,14 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
             continue;
         }
         let link_area = clip::offset(&region, scaled(s / 4.0), Join::Miter);
-        plan.ordered_lines.push(LineGroup { role, width: w, lines, link_area, max_link_mm: (2.0 * gap).min(15.0) });
+        plan.ordered_lines.push(LineGroup {
+            monotonic: true,
+            role,
+            width: w,
+            lines,
+            link_area,
+            max_link_mm: (2.0 * gap).min(15.0),
+        });
     }
     plan.anchor = layer.footprint().first().and_then(|e| e.contour.points.first().copied()).unwrap_or_default();
     (!plan.ordered_lines.is_empty() || !plan.loops.is_empty()).then_some(plan)

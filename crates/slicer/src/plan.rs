@@ -68,8 +68,10 @@ pub struct LineGroup {
     pub lines: Vec<Polyline>,
     /// Obszar, w którym musi leżeć łącznik dwóch sąsiednich linii.
     pub link_area: Vec<ExPolygon>,
-    /// Najdłuższy łącznik [mm]; dłuższe przerwy to przejazdy jałowe.
+    /// Najdłuższy łącznik [mm]; dłuższe przerwy to przejazdy jałowe (0 – linie bez łączników).
     pub max_link_mm: f64,
+    /// Kolejność monotoniczna (rząd po rzędzie); inaczej – najbliższy koniec.
+    pub monotonic: bool,
 }
 
 /// Łącznik leży w obszarze (sprawdzane w kilku punktach na całej długości).
@@ -332,12 +334,12 @@ pub fn order_layer(
             }
         }
 
-        for LineGroup { role, width, lines, link_area, max_link_mm } in island.ordered_lines {
+        for LineGroup { role, width, lines, link_area, max_link_mm, monotonic } in island.ordered_lines {
             // Linie łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
             // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
             let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
             let todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
-            let order = match scan_rows(&todo, width) {
+            let order = match scan_rows(&todo, width).filter(|_| monotonic) {
                 Some(rows) => monotonic_order(&todo, &rows, *pos),
                 None => greedy_order(&todo, *pos),
             };
@@ -348,8 +350,10 @@ pub fn order_layer(
                     l.reverse();
                 }
                 let start = l.points[0];
-                let link =
-                    prev_end.is_some() && dist2(start, *pos) <= max_link && link_inside(*pos, start, &link_area, width);
+                let link = max_link_mm > 0.0
+                    && prev_end.is_some()
+                    && dist2(start, *pos) <= max_link
+                    && link_inside(*pos, start, &link_area, width);
                 *pos = *l.points.last().unwrap();
                 match prev_end {
                     Some(k) if link => out[k].points.extend(l.points),

@@ -700,7 +700,10 @@ pub(crate) fn text(v: &serde_json::Value, path: &[&str]) -> Option<String> {
 mod tests {
     #[test]
     fn connection_errors_name_only_the_host() {
-        assert_eq!(super::short_host("http://192.168.88.74/printer/objects/query?print_stats&fan=speed"), "192.168.88.74");
+        assert_eq!(
+            super::short_host("http://192.168.88.74/printer/objects/query?print_stats&fan=speed"),
+            "192.168.88.74"
+        );
         assert_eq!(super::short_host("http://10.0.0.5:7125/server/info"), "10.0.0.5:7125");
         assert_eq!(super::short_host("ws://k1.local:9999"), "k1.local:9999");
     }

@@ -53,7 +53,12 @@ pub struct IroningParams {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolidPattern {
+    /// Linie łączone w zygzak, kolejność monotoniczna (`monotonic`).
     Lines,
+    /// Kolejność monotoniczna, każda linia osobno – bez łączników (`monotonic_lines`).
+    MonotonicLines,
+    /// Zygzak w kolejności najbliższego końca (`rectilinear`).
+    Rectilinear,
     Concentric,
 }
 
@@ -287,6 +292,8 @@ impl Params {
         };
         let solid = |key: &str| match text(cfg, key).as_str() {
             "concentric" => SolidPattern::Concentric,
+            "monotonic_lines" => SolidPattern::MonotonicLines,
+            "rectilinear" | "alignedrectilinear" | "zig-zag" => SolidPattern::Rectilinear,
             _ => SolidPattern::Lines,
         };
         let seam = match text(cfg, "seam_position").as_str() {

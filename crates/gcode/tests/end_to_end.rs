@@ -837,3 +837,28 @@ fn sparse_links_follow_edges() {
     }
     assert!(bad.len() <= 8, "łączniki przez wnętrze ({}): {bad:?}", bad.len());
 }
+
+#[test]
+fn top_surface_patterns_differ() {
+    // Liczba ścieżek górnej powierzchni na ostatniej warstwie i kolejność ich początków.
+    let top = |pattern: &str| {
+        let cfg = config("creality.k1.0.4", &[("top_surface_pattern", serde_json::json!(pattern))]);
+        let r = slicer::slice(&cube(20.0, (100.0, 100.0)), &cfg).unwrap();
+        let last = r.layers.last().unwrap();
+        last.paths
+            .iter()
+            .filter(|p| p.role == slicer::Role::TopSolidInfill && p.points.len() > 5)
+            .map(|p| p.points.len())
+            .collect::<Vec<_>>()
+    };
+    let (mono, lines, rect) = (top("monotonic"), top("monotonic_lines"), top("rectilinear"));
+    // Zygzak: niewiele długich ścieżek; „monotonic_lines”: każda linia osobno.
+    assert!(!mono.is_empty() && mono.len() <= 3, "monotonic: {mono:?}");
+    let lines_count = {
+        let cfg = config("creality.k1.0.4", &[("top_surface_pattern", serde_json::json!("monotonic_lines"))]);
+        let r = slicer::slice(&cube(20.0, (100.0, 100.0)), &cfg).unwrap();
+        r.layers.last().unwrap().paths.iter().filter(|p| p.role == slicer::Role::TopSolidInfill).count()
+    };
+    assert!(lines_count > 20, "monotonic_lines: {lines_count} ścieżek, {lines:?}");
+    assert!(!rect.is_empty(), "rectilinear: {rect:?}");
+}

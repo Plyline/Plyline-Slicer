@@ -672,7 +672,7 @@
   "number": "number",
   "Number of copies": "Number of copies",
   "Number of dense interface layers directly under the model.": "Number of dense interface layers directly under the model.",
-  "Number of extruders (toolheads). Currently only the first one is used for printing.": "Number of extruders (toolheads). Currently only the first one is used for printing.",
+  "Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”.": "Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”.",
   "Number of perimeters (walls) around each layer. More walls = a stronger print. Typically 2–4.": "Number of perimeters (walls) around each layer. More walls = a stronger print. Typically 2–4.",
   "Number of skirt loops – an outline around the models that primes the nozzle before printing. 0 = no skirt.": "Number of skirt loops – an outline around the models that primes the nozzle before printing. 0 = no skirt.",
   "Number of solid layers at the bottom.": "Number of solid layers at the bottom.",

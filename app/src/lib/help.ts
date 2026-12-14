@@ -245,7 +245,7 @@ export const SETTING_HELP: Record<string, string> = {
   get max_print_height() { return t("Maximum print height. A model taller than this value will be rejected when slicing."); },
   get kinematics() { return t("The printer's motion system. Informational – affects time estimation and axis limits."); },
   get gcode_flavor() { return t("The firmware's G-code dialect. **klipper** adds `SET_PRINT_STATS_INFO` and `EXCLUDE_OBJECT` labels (KAMP, object cancelling); **marlin2**, **prusa** and **reprapfirmware** use `M486`. Also affects the acceleration syntax. See [[#metadata]]."); },
-  get extruder_count() { return t("Number of extruders (toolheads). Currently only the first one is used for printing."); },
+  get extruder_count() { return t("Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”."); },
   get use_relative_e() { return t("Extrusion in relative coordinates (`M83`). Recommended for Klipper and newer Marlin – lower risk of rounding errors in long prints."); },
   get binary_gcode() { return t("Binary G-code (.bgcode) for Prusa printers – smaller files and faster processing. Not supported yet."); },
   get thumbnails() { return t("Thumbnails stored in the G-code, in PrusaSlicer syntax: `WIDTHxHEIGHT/FORMAT`, separated by commas, e.g. `96x96/PNG, 300x300/PNG`. Formats: PNG and QOI (Prusa printers). An empty value disables thumbnails. See [[#metadata]]."); },

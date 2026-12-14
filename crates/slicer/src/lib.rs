@@ -240,7 +240,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
         let s = scaled(spacing(w, height));
         match pattern {
-            SolidPattern::Lines => {
+            SolidPattern::Lines | SolidPattern::MonotonicLines | SolidPattern::Rectilinear => {
                 let region = inset(area, w);
                 let angle = if role == Role::BridgeInfill {
                     bridge_angle(&region, below, s, base_angle + alt)
@@ -264,7 +264,14 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 let lines = infill::lines(&region, s, angle, 0);
                 // Łączniki mogą biec po krawędzi obszaru osi linii (z małym zapasem).
                 let link_area = clip::offset(&region, s / 4, Join::Miter);
-                plan.ordered_lines.push(LineGroup { role, width: w, lines, link_area, max_link_mm: 3.0 * w });
+                plan.ordered_lines.push(LineGroup {
+                    monotonic: pattern != SolidPattern::Rectilinear,
+                    role,
+                    width: w,
+                    lines,
+                    link_area,
+                    max_link_mm: if pattern == SolidPattern::MonotonicLines { 0.0 } else { 3.0 * w },
+                });
             }
             SolidPattern::Concentric => {
                 plan.loops.push((role, w, infill::concentric(area, s)));
@@ -292,6 +299,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 for angle in angles {
                     let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
                     plan.ordered_lines.push(LineGroup {
+                        monotonic: true,
                         role: Role::SparseInfill,
                         width: w,
                         lines,
@@ -322,6 +330,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 let link_area = edge_band(&region, s, w);
                 for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
                     plan.ordered_lines.push(LineGroup {
+                        monotonic: true,
                         role: Role::SparseInfill,
                         width: w,
                         lines,
@@ -343,6 +352,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 };
                 let link_area = edge_band(&region, s, w);
                 plan.ordered_lines.push(LineGroup {
+                    monotonic: true,
                     role: Role::SparseInfill,
                     width: w,
                     lines,
@@ -367,6 +377,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             let lines = infill::lines(&region, scaled(ir.spacing), angle, 0);
             let link_area = clip::offset(&region, scaled(ir.spacing), Join::Miter);
             plan.ordered_lines.push(LineGroup {
+                monotonic: true,
                 role: Role::Ironing,
                 width: p.top_width,
                 lines,

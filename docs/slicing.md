@@ -141,8 +141,14 @@ The interior of each layer is classified as **sparse infill** (it is also inside
 **bridge** (no support from below) or **internal solid infill**. Visible surfaces – top surfaces and
 the bottom on the bed – also get a loop along their edge for a clean border.
 
-> `monotonic`, `monotonic_lines` and `rectilinear` currently all produce monotonic straight lines;
-> `concentric` produces loops.
+Surface patterns:
+
+- `monotonic` – straight lines joined into a zigzag along the edge, printed row by row in one
+  direction (no seams between bands, even surface sheen);
+- `monotonic_lines` – the same row-by-row order, but every line is a separate extrusion with a short
+  travel between lines (no connectors at the edge);
+- `rectilinear` – a zigzag printed in nearest-end order (fewer travels, less uniform look);
+- `concentric` – loops following the outline.
 
 ### Bridges
 
