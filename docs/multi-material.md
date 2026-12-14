@@ -52,6 +52,36 @@ the models instead of in the model.
 
 Layers without a change get a sparse tower layer so the tower keeps growing.
 
+## Interlocking structure
+
+Materials that do not bond well to each other (PLA with TPU, PLA with PETG) can be locked together
+mechanically. Where two objects printed with different filaments touch, **Interlocking structure
+between filaments** (`interlocking_beam`) replaces a band on both sides of the shared boundary with
+interleaved beams of both materials, like Cura's *Interlocking structure* and OrcaSlicer's
+`interlocking_beam`.
+
+The band is covered by a grid of square cells, two beam widths wide and rotated by the orientation.
+Each cell gives one beam width to each filament; the beams run along one grid axis for
+*beam layers* layers and along the other for the next *beam layers*, so the materials hook into each
+other in all directions. The area only moves between the two materials – every layer keeps its
+total area – and the structure stays inside: cells closer to an outer surface (sides, bottom or top)
+than the boundary avoidance are left out.
+
+| Setting | Key | Notes |
+|---|---|---|
+| Interlocking structure between filaments | `interlocking_beam` | Off by default. |
+| Interlocking beam width | `interlocking_beam_width` | 0.8 mm; a cell is two beams wide. |
+| Interlocking direction | `interlocking_orientation` | 22.5° – an angle not parallel to the boundary makes the beams cross it. |
+| Interlocking beam layers | `interlocking_beam_layer_count` | 2; a cell is twice as many layers tall. |
+| Interlocking depth | `interlocking_depth` | 2 cells from the boundary on each side. |
+| Interlocking boundary avoidance | `interlocking_boundary_avoidance` | 2 cells from the outer surfaces, in XY and Z. |
+
+The structure needs enough room: with the defaults a cell is 1.6 mm, so the shared face must be
+larger than about 2 × 3.2 mm plus a cell in each direction, and the parts need at least 8 layers of
+material above and below. Only whole objects with different filaments are interlocked (the
+**Filament** of each object); the feature filaments (walls, infill) do not change that. The setting
+is plate-wide; spiral vase mode ignores it.
+
 ## Tool change G-code
 
 On a change the program inserts **Tool change G-code** (`toolchange_gcode`) from the printer preset,

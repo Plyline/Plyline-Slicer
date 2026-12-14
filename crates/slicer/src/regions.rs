@@ -361,6 +361,7 @@ pub(crate) mod tests {
             extruders: 1,
             tools: Default::default(),
             tower: None,
+            interlock: None,
             unsupported: vec![],
         }
     }

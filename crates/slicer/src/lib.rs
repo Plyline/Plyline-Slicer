@@ -7,6 +7,7 @@
 pub mod adaptive;
 pub mod calib;
 pub mod infill;
+pub mod interlock;
 pub mod lightning;
 pub mod medial;
 pub mod paint;
@@ -677,7 +678,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         if painted.is_empty() { Vec::new() } else { paint::layers(&painted, &specs, support_settings.width / 2.0) };
 
     // Kontury każdej grupy i suma płyty (mosty, podpory, skirt, prasowanie).
-    let group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
+    let mut group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
         .iter()
         .map(|g| {
             let mut gm = TriangleMesh::default();
@@ -704,6 +705,14 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             s
         })
         .collect();
+    // Struktura zazębiająca na styku regionów o różnych filamentach.
+    if let Some(ip) = &p.interlock
+        && groups.len() > 1
+        && !p.spiral
+    {
+        let tool = |gi: usize, li: usize| groups[gi].params.at(specs[li].slice_z).tools.object;
+        interlock::apply(&mut group_slices, &tool, ip);
+    }
     let slices: Vec<Vec<ExPolygon>> = if group_slices.len() == 1 {
         group_slices[0].clone()
     } else {
