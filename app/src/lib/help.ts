@@ -86,6 +86,18 @@ export const TOPICS: HelpTopic[] = [
     },
   },
   {
+    id: "paint",
+    get title() { return t("Painting seams and supports"); },
+    get body() {
+      return md(
+        t("The **Paint** tool (brush icon in the toolbar on the left of the view, key **P**) marks parts of the model surface. Choose a mode in the panel, then click or drag over the model; hold **Shift** to erase. Dragging off the model rotates the view as usual."),
+        t("- **Seam** – the outer wall starts and ends in the painted area wherever a layer crosses it (e.g. on a sharp edge at the back). Elsewhere the seam follows [[seam_position]].\n- **Support enforcer** – painted overhangs get support even when they are steeper than [[support_threshold_angle]]. Enforcers work even with [[enable_support]] off – then only the painted places get support.\n- **Support blocker** – no support under the painted area.\n- **Erase** – removes paint of every kind."),
+        t("The **Brush** slider sets the radius in mm: every triangle whose center lies within the radius of the pointer is painted (0 = only the triangle under the pointer). Painting works on whole triangles of the model – a coarse mesh gives coarse strokes. **Clear** removes the paint of the selected objects."),
+        t("Paint is saved in the 3MF project and is compatible with PrusaSlicer and OrcaSlicer / Bambu Studio (painted triangles are read from their projects as well; triangles they split into smaller pieces are taken whole)."),
+      );
+    },
+  },
+  {
     id: "modifiers",
     get title() { return t("Modifiers and height ranges"); },
     get body() {
@@ -364,6 +376,7 @@ export const SETTING_HELP: Record<string, string> = {
   get solid_infill_speed() { return t("Solid infill speed."); },
   get top_surface_speed() { return t("Top surface speed."); },
   get bridge_speed() { return t("Bridge speed (lines in the air). Slower = less sagging."); },
+  get internal_bridge_speed() { return t("Speed of internal bridges – the first solid layer printed over sparse infill (under top surfaces). The lines rest on infill, so they can be faster than bridges over air."); },
   get gap_fill_speed() { return t("Speed of filling narrow gaps."); },
   get reduce_infill_retraction() { return t("A travel move that doesn't leave the model outline (e.g. between infill lines or from a wall to the infill) is done **without retraction or z-hop** – any string stays inside the print. Retraction is done only for travel over empty space. A shorter print and less filament wear in the extruder. See [[#travel]]."); },
   get reduce_crossing_wall() { return t("When a straight travel move would cross an outer wall (e.g. in the letter U, around a hole), the nozzle goes around inside the model – along the shortest path past the concave corners – instead of moving over the surface and leaving a mark on it. Detours longer than about 3 × the straight line are replaced by a regular travel with retraction. See [[#travel]]."); },
@@ -372,6 +385,11 @@ export const SETTING_HELP: Record<string, string> = {
   get initial_layer_speed() { return t("Maximum speed on the first layer."); },
   get travel_speed() { return t("Speed of travel moves (without extrusion)."); },
   get bridge_flow() { return t("Flow multiplier on bridges. Slightly less than 1 gives thinner lines that sag less."); },
+  get internal_bridge_flow() { return t("Flow multiplier on internal bridges (the first solid layer over sparse infill)."); },
+  get bridge_anchor() { return t("How far bridge lines extend onto the supporting part on both sides of the gap [mm]. The anchor takes precedence over sparse infill underneath, so the lines rest firmly on the pillars or walls they span."); },
+  get bridge_angle() { return t("Direction of bridge lines in degrees. 0 = automatic: the direction in which the most lines are anchored on both ends, and among those the shortest lines – across the gap."); },
+  get bridge_density() { return t("Density of bridge lines over air. Below 100% the lines are spaced apart and cool better, but the surface is less closed."); },
+  get internal_bridge_density() { return t("Density of internal bridges – the first solid layer over sparse infill. Lower density uses less material; the next solid layers close the surface."); },
 
   // Przyspieszenia
   get default_acceleration() { return t("Acceleration set with the `M204` command during the print. 0 = don't set (firmware value)."); },

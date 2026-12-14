@@ -1,18 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Widok 3D: stół, obiekty z uchwytami (przesuń / obróć / skaluj / połóż na ścianie)
-     i podgląd ścieżek po cięciu. Z do góry, jednostki: mm. -->
+<!-- Widok 3D: stół, obiekty z uchwytami (przesuń / obróć / skaluj / połóż na ścianie),
+     malowanie szwu i podpór na modelu oraz podgląd ścieżek po cięciu. Z do góry, jednostki: mm. -->
 <script lang="ts">
   import * as THREE from "three";
   import { untrack } from "svelte";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
-  import type { Bed, PlateObject } from "./scene";
-  import { fitsBed, placement } from "./scene";
+  import type { Bed, ObjectPaint, PlateObject } from "./scene";
+  import { fitsBed, newPaint, placement, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
 
-  export type Tool = "select" | "move" | "rotate" | "scale" | "layflat";
-  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges">>;
+  export type Tool = "select" | "move" | "rotate" | "scale" | "layflat" | "paint";
+  /** Tryb pędzla: szew, wymuszenie podpór, blokada podpór, gumka. */
+  export type PaintMode = "seam" | "enforce" | "block" | "erase";
+  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint">>;
 
   interface Props {
     bed: Bed;
@@ -31,9 +33,27 @@
     /** Kolor filamentu (`#RRGGBB`, także z kanałem alfa); pusty = kolor motywu. */
     /** Kolor każdego filamentu (indeks = numer filamentu − 1). */
     modelColors?: string[];
+    /** Narzędzie „Maluj”: tryb i promień pędzla [mm] (0 = jeden trójkąt). */
+    paintMode?: PaintMode;
+    brush?: number;
   }
-  let { bed, objects, selected, mode, tool, preview, layerLo, layerHi, move, showTravel, onselect, onchange, modelColors = [] }: Props =
-    $props();
+  let {
+    bed,
+    objects,
+    selected,
+    mode,
+    tool,
+    preview,
+    layerLo,
+    layerHi,
+    move,
+    showTravel,
+    onselect,
+    onchange,
+    modelColors = [],
+    paintMode = "seam",
+    brush = 2,
+  }: Props = $props();
 
   /** `#RRGGBB` z wartości ustawienia albo null. */
   function filamentColor(c: string): string | null {
@@ -177,8 +197,132 @@
       mat.emissive.set(sel ? css("--model-selected") : "#000000");
       mat.emissiveIntensity = sel ? 0.35 : 0;
       m.visible = mode === "prepare";
+      if (stroke?.id !== o.id) syncOverlay(o, m);
     }
     attachGizmo();
+    if (renderer) renderer.domElement.style.cursor = tool === "paint" && mode === "prepare" ? "crosshair" : "";
+    if (ring && (tool !== "paint" || mode !== "prepare")) ring.visible = false;
+  }
+
+  // ---------- malowanie ----------
+  /** Środki trójkątów (x,y,z) w układzie obiektu – liczone raz dla siatki. */
+  const centroidCache = new WeakMap<Float32Array, Float32Array>();
+  function centroidsOf(p: Float32Array): Float32Array {
+    let c = centroidCache.get(p);
+    if (c) return c;
+    const n = p.length / 9;
+    c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++)
+      for (let k = 0; k < 3; k++) c[i * 3 + k] = (p[i * 9 + k] + p[i * 9 + 3 + k] + p[i * 9 + 6 + k]) / 3;
+    centroidCache.set(p, c);
+    return c;
+  }
+
+  /** Nakładka z pomalowanymi trójkątami jako dziecko siatki obiektu (dziedziczy położenie). */
+  function syncOverlay(o: PlateObject, m: THREE.Mesh, paint: { seam: Uint8Array; support: Uint8Array } | undefined = o.paint) {
+    const key = paint ? `${(paint as ObjectPaint).rev ?? "stroke"}:${paintMode === "seam"}` : "";
+    let ov = m.children.find((c) => c.userData.paintOverlay) as THREE.Mesh | undefined;
+    if (ov && ov.userData.key === key && key && !key.startsWith("stroke")) return;
+    if (ov) {
+      m.remove(ov);
+      dispose(ov);
+      ov = undefined;
+    }
+    if (!paint) return;
+    const { seam, support } = paint;
+    const n = Math.min(seam.length, o.positions.length / 9);
+    let count = 0;
+    for (let i = 0; i < n; i++) if (seam[i] || support[i]) count++;
+    if (!count) return;
+    const colors = {
+      seam: new THREE.Color(css("--paint-seam")),
+      on: new THREE.Color(css("--paint-enforce")),
+      off: new THREE.Color(css("--paint-block")),
+    };
+    // Szew na wierzchu w trybie szwu, w pozostałych – podpory.
+    const seamFirst = paintMode === "seam";
+    const pos = new Float32Array(count * 9);
+    const col = new Float32Array(count * 9);
+    let j = 0;
+    for (let i = 0; i < n; i++) {
+      if (!seam[i] && !support[i]) continue;
+      const useSeam = seam[i] === PAINT_ON && (seamFirst || !support[i]);
+      const c = useSeam ? colors.seam : support[i] === PAINT_OFF || (!support[i] && seam[i] === PAINT_OFF) ? colors.off : colors.on;
+      pos.set(o.positions.subarray(i * 9, i * 9 + 9), j * 9);
+      for (let k = 0; k < 3; k++) col.set([c.r, c.g, c.b], j * 9 + k * 3);
+      j++;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    geom.computeVertexNormals();
+    ov = new THREE.Mesh(
+      geom,
+      new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    );
+    ov.userData = { paintOverlay: true, key };
+    ov.raycast = () => {};
+    m.add(ov);
+  }
+
+  /** Pociągnięcie pędzlem: kopie tablic obiektu (zatwierdzane przy puszczeniu przycisku). */
+  let stroke: { id: number; seam: Uint8Array; support: Uint8Array; erase: boolean } | null = null;
+  let ring: THREE.Mesh | undefined;
+  let hoverFrame = 0;
+
+  function applyBrush(hit: THREE.Intersection) {
+    if (!stroke || hit.faceIndex == null) return;
+    const o = objects.find((x) => x.id === stroke!.id);
+    const m = meshes.get(stroke.id);
+    if (!o || !m) return;
+    const tris = [hit.faceIndex];
+    if (brush > 0) {
+      const c = centroidsOf(o.positions);
+      const local = hit.point.clone().applyMatrix4(m.matrixWorld.clone().invert());
+      const s = Math.max(1e-6, Math.min(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z)));
+      const rl2 = (brush / s) ** 2;
+      const w = new THREE.Vector3();
+      for (let i = 0; i < c.length / 3; i++) {
+        const dx = c[i * 3] - local.x, dy = c[i * 3 + 1] - local.y, dz = c[i * 3 + 2] - local.z;
+        if (dx * dx + dy * dy + dz * dz > rl2) continue;
+        // Dokładnie w mm stołu (skala może być różna w osiach).
+        w.set(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]).applyMatrix4(m.matrixWorld);
+        if (w.distanceToSquared(hit.point) <= brush * brush) tris.push(i);
+      }
+    }
+    for (const i of tris) {
+      if (stroke.erase) {
+        if (paintMode === "seam" || paintMode === "erase") stroke.seam[i] = PAINT_NONE;
+        if (paintMode !== "seam") stroke.support[i] = PAINT_NONE;
+      } else if (paintMode === "seam") stroke.seam[i] = PAINT_ON;
+      else if (paintMode === "enforce") stroke.support[i] = PAINT_ON;
+      else if (paintMode === "block") stroke.support[i] = PAINT_OFF;
+      else {
+        stroke.seam[i] = PAINT_NONE;
+        stroke.support[i] = PAINT_NONE;
+      }
+    }
+    syncOverlay(o, m, stroke);
+  }
+
+  /** Okrąg pędzla na powierzchni modelu pod kursorem. */
+  function showRing(hit: THREE.Intersection | undefined) {
+    if (!scene) return;
+    if (!ring) {
+      ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.88, 1, 48),
+        new THREE.MeshBasicMaterial({ color: css("--accent"), transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide }),
+      );
+      ring.renderOrder = 20;
+      ring.raycast = () => {};
+      scene.add(ring);
+    }
+    ring.visible = !!hit?.face;
+    if (!hit?.face) return;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+    ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    ring.position.copy(hit.point).addScaledVector(n, 0.05);
+    ring.scale.setScalar(Math.max(brush, 0.4));
   }
 
   function attachGizmo() {
@@ -274,9 +418,47 @@
 
   function onPointerDown(ev: PointerEvent) {
     downAt = ev.button === 0 ? [ev.clientX, ev.clientY] : null;
+    if (tool !== "paint" || mode !== "prepare" || ev.button !== 0) return;
+    const hit = pick(ev);
+    const id = hit ? (hit.object.userData.id as number) : null;
+    const o = id !== null ? objects.find((x) => x.id === id) : undefined;
+    if (!hit || !o) return;
+    // Pociągnięcie na modelu zamiast obracania widoku.
+    const n = o.positions.length / 9;
+    const copy = (a: Uint8Array | undefined) => {
+      const out = new Uint8Array(n);
+      if (a) out.set(a.subarray(0, n));
+      return out;
+    };
+    stroke = { id: o.id, seam: copy(o.paint?.seam), support: copy(o.paint?.support), erase: ev.shiftKey };
+    if (orbit) orbit.enabled = false;
+    renderer?.domElement.setPointerCapture(ev.pointerId);
+    applyBrush(hit);
+  }
+
+  function onPointerMove(ev: PointerEvent) {
+    if (tool !== "paint" || mode !== "prepare") return;
+    if (hoverFrame) return;
+    // Raz na klatkę – trafianie w dużą siatkę jest kosztowne.
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      const hit = pick(ev);
+      const onStroke = stroke && hit && hit.object.userData.id === stroke.id ? hit : undefined;
+      showRing(stroke ? onStroke : hit);
+      if (onStroke) applyBrush(onStroke);
+    });
   }
 
   function onPointerUp(ev: PointerEvent) {
+    if (stroke) {
+      const s = stroke;
+      stroke = null;
+      downAt = null;
+      if (orbit) orbit.enabled = true;
+      onselect(s.id, false);
+      onchange(s.id, { paint: newPaint(s.seam, s.support) });
+      return;
+    }
     if (!downAt || mode !== "prepare") return;
     const moved = Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]);
     downAt = null;
@@ -329,7 +511,9 @@
 
     const el = renderer.domElement;
     el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("pointermove", onPointerMove);
     el.addEventListener("pointerup", onPointerUp);
+    el.addEventListener("pointerleave", () => ring && (ring.visible = false));
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = host;
@@ -358,10 +542,13 @@
       cancelAnimationFrame(frame);
       ro.disconnect();
       el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointermove", onPointerMove);
       el.removeEventListener("pointerup", onPointerUp);
+      cancelAnimationFrame(hoverFrame);
       gizmo?.dispose();
       orbit?.dispose();
       for (const m of meshes.values()) dispose(m);
+      if (ring) dispose(ring);
       meshes.clear();
       renderer?.dispose();
       renderer?.domElement.remove();
@@ -377,7 +564,7 @@
   });
 
   $effect(() => {
-    void [objects, selected, mode, tool, bed];
+    void [objects, selected, mode, tool, bed, paintMode];
     syncObjects();
   });
 

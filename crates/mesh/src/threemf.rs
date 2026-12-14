@@ -3,6 +3,7 @@
 //! w projektach Bambu Studio / OrcaSlicer) i transformacje z sekcji `<build>`.
 
 use crate::TriangleMesh;
+use crate::paint::{self, FacetPaint};
 use core_geom::Vec3;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -50,6 +51,8 @@ struct Object {
     name: String,
     vertices: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
+    /// Malowanie trójkątów (podpory, szew); puste, gdy nic nie pomalowano.
+    paint: Vec<(u8, u8)>,
     /// (plik, id obiektu, transformacja)
     components: Vec<(String, String, Mat)>,
 }
@@ -115,6 +118,16 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
                         if let Some((_, o)) = current.as_mut() {
                             let i = |k| -> Result<u32, String> { Ok(num(&a, k)? as u32) };
                             o.triangles.push([i("v1")?, i("v2")?, i("v3")?]);
+                            // PrusaSlicer: `slic3rpe:custom_*`, Orca / Bambu: `paint_*` (przestrzeń nazw pominięta).
+                            let state = |keys: [&str; 2]| {
+                                keys.iter().filter_map(|k| a.get(*k)).map(|v| paint::decode(v)).find(|&s| s != 0)
+                            };
+                            let support = state(["custom_supports", "paint_supports"]).unwrap_or(0);
+                            let seam = state(["custom_seam", "paint_seam"]).unwrap_or(0);
+                            if support != 0 || seam != 0 {
+                                o.paint.resize(o.triangles.len() - 1, (0, 0));
+                                o.paint.push((support, seam));
+                            }
                         }
                     }
                     "component" => {
@@ -158,6 +171,7 @@ fn collect(
     id: &str,
     m: &Mat,
     out: &mut Vec<[Vec3; 3]>,
+    painted: &mut FacetPaint,
     depth: usize,
 ) -> Result<(), String> {
     if depth > 32 {
@@ -166,6 +180,10 @@ fn collect(
     let file = files.get(path).ok_or_else(|| i18n::tr!("file `{path}` missing from the archive", path = path))?;
     let obj = file.objects.get(id).ok_or_else(|| i18n::tr!("object {id} missing in `{path}`", id = id, path = path))?;
     let s = file.scale;
+    for (n, (&(support, seam), _)) in obj.paint.iter().zip(&obj.triangles).enumerate() {
+        FacetPaint::set(&mut painted.support, out.len() + n, support);
+        FacetPaint::set(&mut painted.seam, out.len() + n, seam);
+    }
     for t in &obj.triangles {
         let mut tri = [Vec3::new(0., 0., 0.); 3];
         for k in 0..3 {
@@ -183,17 +201,31 @@ fn collect(
         for v in cm.iter_mut().skip(9) {
             *v *= s;
         }
-        collect(files, p, cid, &mul(&cm, m), out, depth + 1)?;
+        collect(files, p, cid, &mul(&cm, m), out, painted, depth + 1)?;
     }
     Ok(())
 }
 
 /// Obiekt z sekcji `<build>`: nazwa, siatka we własnym układzie (komponenty już złożone)
 /// i transformacja elementu w mm (12 liczb 3MF, wiersz po wierszu).
+#[derive(Debug, Clone, Default)]
 pub struct BuildItem {
     pub name: String,
     pub mesh: TriangleMesh,
     pub transform: [f64; 12],
+    /// Malowanie trójkątów siatki (szew, podpory) – indeksy jak w `mesh.triangles`.
+    pub paint: FacetPaint,
+}
+
+impl BuildItem {
+    /// Siatka po nałożeniu transformacji elementu (kolejność trójkątów bez zmian).
+    pub fn placed_mesh(&self) -> TriangleMesh {
+        let mut m = self.mesh.clone();
+        for v in &mut m.vertices {
+            *v = apply(&self.transform, *v);
+        }
+        m
+    }
 }
 
 /// Pliki `.model` i pozostałe pliki archiwum (np. metadane projektu).
@@ -233,9 +265,10 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
     let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
         let mut tris = Vec::new();
+        let mut paint = FacetPaint::default();
         // Siatka w jednostkach pliku przeliczona na mm, bez transformacji elementu.
         let unit: Mat = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.];
-        collect(&files, &root, id, &unit, &mut tris, 0)?;
+        collect(&files, &root, id, &unit, &mut tris, &mut paint, 0)?;
         if tris.is_empty() {
             continue;
         }
@@ -249,7 +282,7 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
             .map(|o| o.name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| i18n::tr!("object {n}", n = n + 1));
-        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform });
+        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform, paint });
     }
     if items.is_empty() {
         return Err(i18n::tr!("3MF file contains no meshes"));
@@ -259,17 +292,7 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
 
 /// Obiekty z sekcji `<build>`: nazwa i siatka po transformacji.
 pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
-    Ok(read(bytes)?
-        .items
-        .into_iter()
-        .map(|it| {
-            let mut m = it.mesh;
-            for v in &mut m.vertices {
-                *v = apply(&it.transform, *v);
-            }
-            (it.name, m)
-        })
-        .collect())
+    Ok(read(bytes)?.items.into_iter().map(|it| (it.placed_mesh(), it.name)).map(|(m, name)| (name, m)).collect())
 }
 
 fn xml_escape(s: &str) -> String {
@@ -284,7 +307,8 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
     use std::io::Write as _;
     let mut model = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
-         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Application\">Plyline Slicer</metadata>\n<resources>\n",
+         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" \
+         xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n<metadata name=\"Application\">Plyline Slicer</metadata>\n<resources>\n",
     );
     for (i, it) in items.iter().enumerate() {
         let _ = writeln!(
@@ -297,8 +321,16 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
             let _ = writeln!(model, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v.x as f32, v.y as f32, v.z as f32);
         }
         model.push_str("</vertices><triangles>\n");
-        for t in &it.mesh.triangles {
-            let _ = writeln!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t[0], t[1], t[2]);
+        for (n, t) in it.mesh.triangles.iter().enumerate() {
+            let _ = write!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"", t[0], t[1], t[2]);
+            // Malowanie w atrybutach PrusaSlicera i Orca / Bambu Studio (każdy program czyta swoje).
+            if let Some(v) = paint::encode(it.paint.support(n)) {
+                let _ = write!(model, " slic3rpe:custom_supports=\"{v}\" paint_supports=\"{v}\"");
+            }
+            if let Some(v) = paint::encode(it.paint.seam(n)) {
+                let _ = write!(model, " slic3rpe:custom_seam=\"{v}\" paint_seam=\"{v}\"");
+            }
+            model.push_str("/>\n");
         }
         model.push_str("</triangles></mesh></object>\n");
     }
@@ -376,6 +408,18 @@ mod tests {
     }
 
     #[test]
+    fn prusa_and_orca_paint_attributes() {
+        let xml = r#"<model unit="millimeter" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"><resources><object id="1"><mesh>
+<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices>
+<triangles><triangle v1="0" v2="2" v3="1" slic3rpe:custom_supports="4"/><triangle v1="0" v2="1" v3="3" paint_seam="4"/>
+<triangle v1="1" v2="2" v3="3" paint_supports="8"/><triangle v1="0" v2="3" v3="2"/></triangles></mesh></object></resources>
+<build><item objectid="1"/></build></model>"#;
+        let a = super::read(&make(&[("3D/3dmodel.model", xml)])).unwrap();
+        assert_eq!(a.items[0].paint.support, vec![1, 0, 2]);
+        assert_eq!(a.items[0].paint.seam, vec![0, 1]);
+    }
+
+    #[test]
     fn components_in_separate_file_and_units() {
         let main = r#"<model unit="centimeter" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
 <resources><object id="5" name="Złożenie"><components><component p:path="/3D/Objects/o.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 1 0 0"/></components></object></resources>
@@ -404,11 +448,13 @@ mod tests {
                 name: "kostka & <A>".into(),
                 mesh: tetra.clone(),
                 transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 50., 60., 0.],
+                paint: Default::default(),
             },
             BuildItem {
                 name: "druga".into(),
                 mesh: tetra,
                 transform: [0., 1., 0., -1., 0., 0., 0., 0., 1., 10., 0., 0.],
+                paint: crate::paint::FacetPaint { seam: vec![0, 0, 1], support: vec![2, 1] },
             },
         ];
         let bytes = write(&items, &[("Metadata/slicer_project.json".into(), b"{\"v\":1}".to_vec())]).unwrap();
@@ -417,6 +463,10 @@ mod tests {
         assert_eq!(back.items[0].name, "kostka & <A>");
         assert_eq!(back.items[1].transform, items[1].transform);
         assert_eq!(back.items[0].mesh.triangles.len(), 4);
+        // Malowanie: szew i podpory wracają na te same trójkąty.
+        assert!(back.items[0].paint.is_empty());
+        assert_eq!(back.items[1].paint.support, vec![2, 1]);
+        assert_eq!(back.items[1].paint.seam, vec![0, 0, 1]);
         assert_eq!(back.extra["Metadata/slicer_project.json"], b"{\"v\":1}");
         assert!(back.extra.contains_key("[Content_Types].xml"));
         // Odczyt „płaski” nakłada transformację.

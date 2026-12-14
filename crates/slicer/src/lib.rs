@@ -9,6 +9,7 @@ pub mod calib;
 pub mod infill;
 pub mod lightning;
 pub mod medial;
+pub mod paint;
 pub mod params;
 pub mod plan;
 pub mod regions;
@@ -141,39 +142,85 @@ fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut
     out
 }
 
-/// Kierunek linii mostu: kąt (co 15°), przy którym najwięcej końców linii
-/// opiera się o materiał warstwy poniżej – linie przechodzą nad szczeliną.
+/// Kierunek linii mostu: ten, przy którym największa część długości linii jest zakotwiczona
+/// na obu końcach (koniec wysunięty o pół milimetra dalej leży na warstwie niżej), a przy
+/// podobnym zakotwieniu – najkrótsze linie (prostopadle do przerwy). Kandydaci: co 10°
+/// oraz prostopadle do dłuższych krawędzi części wiszącej w powietrzu (brzegi podparcia).
 fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64) -> f64 {
-    let reach = scaled(1.0) as f64;
-    let mut best = (fallback, -1.0f64);
-    for k in 0..12 {
-        let angle = (k as f64 * 15.0).to_radians();
-        let lines = infill::lines(region, s, angle, 0);
-        if lines.is_empty() {
-            continue;
-        }
-        let (dx, dy) = (angle.cos() * reach, angle.sin() * reach);
-        let mut anchored = 0usize;
-        let mut total = 0usize;
-        for l in &lines {
-            let (a, b) = (l.points[0], *l.points.last().unwrap());
-            // Kierunek od a do b (linie mogą być odwrócone przez zygzak).
-            let sign = if ((b.x - a.x) as f64) * dx + ((b.y - a.y) as f64) * dy >= 0.0 { 1.0 } else { -1.0 };
-            let out_a = Point::new(a.x - (sign * dx) as i64, a.y - (sign * dy) as i64);
-            let out_b = Point::new(b.x + (sign * dx) as i64, b.y + (sign * dy) as i64);
-            for q in [out_a, out_b] {
-                total += 1;
-                if below.iter().any(|e| e.contains(q)) {
-                    anchored += 1;
+    use std::f64::consts::PI;
+    let norm = |a: f64| a.rem_euclid(PI);
+    let mut cands: Vec<f64> = (0..18).map(|k| (k as f64 * 10.0).to_radians()).collect();
+    let air = clip::difference(region, below);
+    let mut edges: Vec<(f64, f64)> = Vec::new();
+    for e in &air {
+        for poly in std::iter::once(&e.contour).chain(&e.holes) {
+            let pts = &poly.points;
+            for k in 0..pts.len() {
+                let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+                let len = a.distance_to(b);
+                if len >= scaled(1.0) as f64 {
+                    edges.push((len, norm(((b.y - a.y) as f64).atan2((b.x - a.x) as f64) + PI / 2.0)));
                 }
             }
         }
-        let score = anchored as f64 / total as f64;
-        if score > best.1 + 1e-9 {
-            best = (angle, score);
+    }
+    edges.sort_by(|x, y| y.0.total_cmp(&x.0));
+    cands.extend(edges.iter().take(8).map(|e| e.1));
+    let mut uniq: Vec<f64> = Vec::new();
+    for c in cands.into_iter().map(norm) {
+        let close = |u: &f64| ((u - c).abs()).min(PI - (u - c).abs()) < 0.5f64.to_radians();
+        if !uniq.iter().any(close) {
+            uniq.push(c);
         }
     }
-    best.0
+
+    let reach = scaled(0.5) as f64;
+    let on_support = |q: Point| below.iter().any(|e| e.contains(q));
+    // (zakotwiczona część długości, średnia długość zakotwiczonych linii)
+    let mut best: Option<(f64, f64, f64)> = None;
+    for angle in uniq {
+        let lines = infill::lines(region, s, angle, 0);
+        let (dx, dy) = (angle.cos() * reach, angle.sin() * reach);
+        let (mut total, mut anchored, mut count) = (0.0, 0.0, 0usize);
+        for l in &lines {
+            let (a, b) = (l.points[0], *l.points.last().unwrap());
+            let len = a.distance_to(b);
+            total += len;
+            // Kierunek od a do b (linie mogą być odwrócone).
+            let sign = if ((b.x - a.x) as f64) * dx + ((b.y - a.y) as f64) * dy >= 0.0 { 1.0 } else { -1.0 };
+            let out_a = Point::new(a.x - (sign * dx) as i64, a.y - (sign * dy) as i64);
+            let out_b = Point::new(b.x + (sign * dx) as i64, b.y + (sign * dy) as i64);
+            if on_support(out_a) && on_support(out_b) {
+                anchored += len;
+                count += 1;
+            }
+        }
+        if total <= 0.0 {
+            continue;
+        }
+        let score = anchored / total;
+        let mean = if count > 0 { anchored / count as f64 } else { f64::INFINITY };
+        let better = match best {
+            None => true,
+            Some((_, bs, bm)) => score > bs + 0.02 || (score > bs - 0.02 && mean < bm * 0.98),
+        };
+        if better {
+            best = Some((angle, score, mean));
+        }
+    }
+    best.filter(|b| b.1 > 0.0).map(|b| b.0).unwrap_or(fallback)
+}
+
+/// Kierunek mostu wewnętrznego: w poprzek linii rzadkiego wypełnienia warstwy niżej.
+fn internal_bridge_angle(p: &Params, li: usize) -> f64 {
+    let base = p.infill_angle.to_radians();
+    match p.sparse_pattern {
+        // Linie zmieniają kierunek co warstwę – kierunek tej warstwy jest prostopadły do niższej.
+        SparsePattern::Lines if li % 2 == 1 => base + std::f64::consts::FRAC_PI_2,
+        SparsePattern::Lines => base,
+        // Siatka i wzory przestrzenne: ukośnie do obu kierunków.
+        _ => base + std::f64::consts::FRAC_PI_4,
+    }
 }
 
 /// Dane warstwy potrzebne przy planowaniu wyspy.
@@ -232,6 +279,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     let solids = [
         (Role::SolidInfill, solid_w, solid_pattern, &surf.solid),
         (Role::BridgeInfill, p.infill_width, SolidPattern::Lines, &surf.bridge),
+        (Role::InternalBridgeInfill, p.infill_width, SolidPattern::Lines, &surf.internal_bridge),
         (Role::TopSolidInfill, if first { p.first_layer_width } else { p.top_width }, p.top_pattern, &surf.top),
     ];
     for (role, w, pattern, area) in solids {
@@ -242,10 +290,19 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         match pattern {
             SolidPattern::Lines | SolidPattern::MonotonicLines | SolidPattern::Rectilinear => {
                 let region = inset(area, w);
-                let angle = if role == Role::BridgeInfill {
-                    bridge_angle(&region, below, s, base_angle + alt)
-                } else {
-                    base_angle + alt
+                // Mosty: własny kierunek i gęstość linii (rzadsze linie = szczeliny między nimi).
+                let (angle, s) = match role {
+                    Role::BridgeInfill => {
+                        let angle = match p.bridge.angle {
+                            Some(a) => a.to_radians(),
+                            None => bridge_angle(&region, below, s, base_angle + alt),
+                        };
+                        (angle, (s as f64 / p.bridge.density) as i64)
+                    }
+                    Role::InternalBridgeInfill => {
+                        (internal_bridge_angle(p, li), (s as f64 / p.bridge.internal_density) as i64)
+                    }
+                    _ => (base_angle + alt, s),
                 };
                 // Powierzchnie widoczne (góra, spód na stole) dostają pętlę wzdłuż krawędzi
                 // (jak „extra skin wall” w Curze): końce linii kończą się pod nią, więc
@@ -368,7 +425,9 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         let area: Vec<ExPolygon> = match ir.kind {
             Ironing::Top => surf.top.clone(),
             Ironing::Topmost => clip::difference(&surf.top, ctx.above),
-            Ironing::All => clip::union(&[surf.top.clone(), surf.solid.clone(), surf.bridge.clone()].concat()),
+            Ironing::All => clip::union(
+                &[surf.top.clone(), surf.solid.clone(), surf.bridge.clone(), surf.internal_bridge.clone()].concat(),
+            ),
         };
         // Pół linii od krawędzi – dysza nie zjeżdża z powierzchni.
         let region = clip::offset(&area, -scaled(p.top_width / 2.0), Join::Miter);
@@ -398,10 +457,12 @@ pub struct HeightRange<'a> {
 
 /// Obiekt płyty: siatka (we współrzędnych drukarki), opcjonalnie własne ustawienia
 /// i zakresy wysokości. Ustawienia całej płyty (warstwy, podpory, skirt, szew, stół) są wspólne.
+/// `paint` – malowanie szwu i podpór na trójkątach siatki (indeksy jak w `mesh.triangles`).
 pub struct SliceObject<'a> {
     pub mesh: &'a TriangleMesh,
     pub config: Option<&'a ResolvedConfig>,
     pub ranges: Vec<HeightRange<'a>>,
+    pub paint: Option<&'a mesh::paint::FacetPaint>,
 }
 
 /// Parametry regionu: bazowe i zakresy wysokości (późniejszy zakres wygrywa).
@@ -425,7 +486,7 @@ struct Group<'a> {
 
 /// Tnie jedną siatkę z jedną konfiguracją.
 pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
-    slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new() }], cfg)
+    slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new(), paint: None }], cfg)
 }
 
 /// Pas przy krawędzi obszaru linii wypełnienia rzadkiego: łączniki między końcami linii muszą
@@ -603,6 +664,16 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     });
     let n = specs.len();
 
+    // Malowanie na modelach przeniesione na warstwy (szew, podpory).
+    let support_settings = params::support_params(cfg);
+    let painted: Vec<(&TriangleMesh, &mesh::paint::FacetPaint)> = objects
+        .iter()
+        .zip(&meshes)
+        .filter_map(|(o, m)| o.paint.filter(|pt| !pt.is_empty()).map(|pt| (*m, pt)))
+        .collect();
+    let paint_layers =
+        if painted.is_empty() { Vec::new() } else { paint::layers(&painted, &specs, support_settings.width / 2.0) };
+
     // Kontury każdej grupy i suma płyty (mosty, podpory, skirt, prasowanie).
     let group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
         .iter()
@@ -751,7 +822,18 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         ));
     }
 
-    let supports = support::generate(&slices, &specs, &p);
+    // Pomalowane wymuszenia podpór działają także przy wyłączonych podporach
+    // (wtedy tylko one – bez wykrywania nawisów z kąta).
+    let enforced = paint_layers.iter().any(|l| !l.support_enforce.is_empty());
+    let sup_owned;
+    let sup_p: &Params = if p.support.is_none() && enforced {
+        sup_owned =
+            Params { support: Some(params::SupportParams { threshold_angle: 0.0, ..support_settings }), ..p.clone() };
+        &sup_owned
+    } else {
+        &p
+    };
+    let supports = support::generate(&slices, &specs, sup_p, &paint_layers);
     let mut plans: Vec<Vec<IslandPlan>> = (0..n).map(|_| Vec::new()).collect();
     for gp in group_plans {
         for (li, l) in gp.into_iter().enumerate() {
@@ -759,7 +841,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         }
     }
     for (li, l) in plans.iter_mut().enumerate() {
-        if let Some(sp) = support::plan_layer(&supports[li], &p, li, specs[li].height) {
+        if let Some(sp) = support::plan_layer(&supports[li], sup_p, li, specs[li].height) {
             l.extend(sp.split_by(|r| p.tools.for_role(r)));
         }
     }
@@ -841,7 +923,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     let mut pos = Point::new(0, 0);
     // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
     let seam_mode = if p.spiral { params::Seam::Aligned } else { p.seam };
-    let mut seam = SeamState { mode: seam_mode, previous: None, current: None, layer: 0 };
+    let mut seam = SeamState { mode: seam_mode, ..Default::default() };
     let mut layers = Vec::with_capacity(n);
     for (li, (tools, spec)) in by_tool.into_iter().zip(&specs).enumerate() {
         let mut pre = if li == 0 {
@@ -861,6 +943,10 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             Vec::new()
         };
         seam.layer = li;
+        if let Some(lp) = paint_layers.get(li) {
+            seam.enforce.clone_from(&lp.seam_enforce);
+            seam.block.clone_from(&lp.seam_block);
+        }
         let in_tower = tower.as_ref().filter(|t| li <= t.last_layer);
         let mut paths: Vec<ExtrusionPath> = Vec::new();
         let mut visit = 0;

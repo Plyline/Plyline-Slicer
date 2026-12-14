@@ -156,7 +156,7 @@ pub fn generate(surfaces: &[Vec<IslandSurfaces>], specs: &[LayerSpec], gap: f64,
         if li + 1 < n {
             let solid: Vec<ExPolygon> = surfaces[li + 1]
                 .iter()
-                .flat_map(|s| [s.solid.clone(), s.top.clone(), s.bridge.clone()].concat())
+                .flat_map(|s| [s.solid.clone(), s.top.clone(), s.bridge.clone(), s.internal_bridge.clone()].concat())
                 .collect();
             let need = clip::intersection(&clip::union(&solid), &sparse);
             let mut fresh: Vec<Point> = Vec::new();

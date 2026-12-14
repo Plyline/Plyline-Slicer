@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Obiekty na płycie: transformacje, obrysy i automatyczne rozmieszczanie.
 import * as THREE from "three";
-import type { Changes, RangeSettings } from "./api";
+import type { Changes, PaintSets, RangeSettings } from "./api";
 
 export interface PlateObject {
   id: number;
@@ -20,6 +20,68 @@ export interface PlateObject {
   /** Modyfikatory: własne ustawienia obiektu i zakresy wysokości. */
   changes?: Changes;
   ranges?: RangeSettings[];
+  /** Malowanie szwu i podpór (narzędzie „Maluj”). */
+  paint?: ObjectPaint;
+}
+
+/** Stan trójkąta: brak / wymuszone / zablokowane (jak w PrusaSlicerze). */
+export const PAINT_NONE = 0;
+export const PAINT_ON = 1;
+export const PAINT_OFF = 2;
+
+/**
+ * Malowanie obiektu: stan każdego trójkąta siatki. Obiekt jest niezmienny po zatwierdzeniu
+ * pociągnięcia – każda zmiana tworzy nowy (z nowym `rev`), więc kopie obiektu mogą go dzielić.
+ */
+export interface ObjectPaint {
+  seam: Uint8Array;
+  support: Uint8Array;
+  /** Numer wersji (do wykrywania zmian bez porównywania tablic). */
+  rev: number;
+}
+
+let paintRev = 0;
+
+export function newPaint(seam: Uint8Array, support: Uint8Array): ObjectPaint {
+  return { seam, support, rev: ++paintRev };
+}
+
+/** Malowanie z listy numerów trójkątów (z backendu). */
+export function paintFromSets(s: PaintSets | undefined, triangles: number): ObjectPaint | undefined {
+  if (!s) return undefined;
+  const seam = new Uint8Array(triangles);
+  const support = new Uint8Array(triangles);
+  const put = (a: Uint8Array, ids: number[] | undefined, v: number) => ids?.forEach((i) => i < triangles && (a[i] = v));
+  put(seam, s.seam, PAINT_ON);
+  put(seam, s.seam_block, PAINT_OFF);
+  put(support, s.enforce, PAINT_ON);
+  put(support, s.block, PAINT_OFF);
+  const p = newPaint(seam, support);
+  return paintCount(p) ? p : undefined;
+}
+
+/** Malowanie jako listy numerów trójkątów (do backendu); puste = undefined. */
+export function paintToSets(p: ObjectPaint | undefined): PaintSets | undefined {
+  if (!p || !paintCount(p)) return undefined;
+  const ids = (a: Uint8Array, v: number) => {
+    const out: number[] = [];
+    for (let i = 0; i < a.length; i++) if (a[i] === v) out.push(i);
+    return out;
+  };
+  return {
+    seam: ids(p.seam, PAINT_ON),
+    seam_block: ids(p.seam, PAINT_OFF),
+    enforce: ids(p.support, PAINT_ON),
+    block: ids(p.support, PAINT_OFF),
+  };
+}
+
+/** Liczba pomalowanych trójkątów (szew + podpory). */
+export function paintCount(p: ObjectPaint | undefined): number {
+  if (!p) return 0;
+  let n = 0;
+  for (let i = 0; i < p.seam.length; i++) if (p.seam[i] || p.support[i]) n++;
+  return n;
 }
 
 export interface Placement {

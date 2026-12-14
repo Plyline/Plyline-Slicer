@@ -208,7 +208,7 @@ pub fn slice_mesh(mesh: &TriangleMesh, layers: &[LayerSpec], resolution_mm: f64)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core_geom::Vec3;
 

@@ -46,6 +46,7 @@ Numeric modes use a blue → green → yellow → red gradient with the range sh
 | Solid infill | `Solid infill` | purple (`#a05adc`) |
 | Top surface | `Top solid infill` | pink (`#f050a0`) |
 | Bridge | `Bridge infill` | blue (`#50a0f0`) |
+| Internal bridge | `Internal bridge infill` | slate blue (`#7a8ce6`) |
 | Support | `Support material` | cyan (`#4fc3c8`) |
 | Support interface | `Support material interface` | dark blue (`#2878aa`) |
 | Ironing | `Ironing` | light red (`#ff9a9a`) |

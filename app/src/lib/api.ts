@@ -85,6 +85,16 @@ export interface LoadedObject {
   warnings: string[];
   /** Położenie i ustawienia zapisane w projekcie (tylko przy otwieraniu projektu). */
   state: ObjectState | null;
+  /** Malowanie szwu i podpór z pliku 3MF. */
+  paint?: PaintSets;
+}
+
+/** Malowanie obiektu: numery pomalowanych trójkątów siatki. */
+export interface PaintSets {
+  seam?: number[];
+  seam_block?: number[];
+  enforce?: number[];
+  block?: number[];
 }
 
 export interface RangeSettings {
@@ -158,6 +168,7 @@ export interface ProjectObjectSave extends ObjectState {
   id: number;
   name: string;
   matrix: number[];
+  paint?: PaintSets;
 }
 
 export type Role =
@@ -170,6 +181,7 @@ export type Role =
   | "solid_infill"
   | "top_solid_infill"
   | "bridge_infill"
+  | "internal_bridge_infill"
   | "support"
   | "support_interface" | "ironing" | "wipe_tower";
 
@@ -224,6 +236,7 @@ export interface PlacedObject {
   matrix: number[];
   changes?: Changes;
   ranges?: RangeSettings[];
+  paint?: PaintSets;
 }
 
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
@@ -234,6 +247,7 @@ export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   solid_infill: { get label() { return t("Solid infill"); }, color: "#a05adc" },
   top_solid_infill: { get label() { return t("Top surface"); }, color: "#f050a0" },
   bridge_infill: { get label() { return t("Bridge"); }, color: "#50a0f0" },
+  internal_bridge_infill: { get label() { return t("Internal bridge"); }, color: "#7a8ce6" },
   support: { get label() { return t("Support"); }, color: "#4fc3c8" },
   support_interface: { get label() { return t("Support interface"); }, color: "#2878aa" },
   ironing: { get label() { return t("Ironing"); }, color: "#ff9a9a" },

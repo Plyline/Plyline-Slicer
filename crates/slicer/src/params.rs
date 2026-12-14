@@ -13,8 +13,9 @@ pub enum WallSequence {
     InnerOuterInner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Seam {
+    #[default]
     Aligned,
     Nearest,
     Rear,
@@ -113,6 +114,8 @@ pub struct Params {
     pub bed_circle: bool,
     pub max_height: f64,
     pub support: Option<SupportParams>,
+    /// Mosty zewnętrzne (nad pustką) i wewnętrzne (pełne wypełnienie nad rzadkim).
+    pub bridge: BridgeParams,
     /// Warstwy cegiełkowe: na nieparzystych warstwach o jeden obwód mniej, szerszy.
     pub brick_layers: bool,
     /// Tryb wazy: nad warstwami dolnymi tylko jeden obwód zewnętrzny drukowany spiralnie.
@@ -158,7 +161,7 @@ impl Tools {
         match role {
             OuterWall | InnerWall | GapFill => Some(self.wall),
             SparseInfill => Some(self.sparse),
-            SolidInfill | TopSolidInfill | BridgeInfill | Ironing => Some(self.solid),
+            SolidInfill | TopSolidInfill | BridgeInfill | InternalBridgeInfill | Ironing => Some(self.solid),
             Support => self.support,
             SupportInterface => self.support_interface,
             Skirt | Brim | WipeTower => None,
@@ -196,6 +199,25 @@ pub struct TowerParams {
     pub y: Option<f64>,
     /// Objętość czyszczenia przy jednej zmianie, mm³.
     pub volume: f64,
+}
+
+/// Mosty.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BridgeParams {
+    /// Jak daleko linie mostu wchodzą na podparcie po obu stronach [mm].
+    pub anchor: f64,
+    /// Stały kierunek linii mostów [°] (None = wybierany automatycznie).
+    pub angle: Option<f64>,
+    /// Gęstość linii mostu zewnętrznego (0..1, 1 = linie stykają się).
+    pub density: f64,
+    /// Gęstość linii mostu wewnętrznego (nad rzadkim wypełnieniem).
+    pub internal_density: f64,
+}
+
+impl Default for BridgeParams {
+    fn default() -> Self {
+        BridgeParams { anchor: 2.0, angle: None, density: 1.0, internal_density: 1.0 }
+    }
 }
 
 /// Ustawienia podpór (None = wyłączone).
@@ -317,24 +339,7 @@ impl Params {
             "both" => Brim::Both,
             _ => Brim::None,
         };
-        let support = flag(cfg, "enable_support").then(|| SupportParams {
-            threshold_angle: num(cfg, "support_threshold_angle"),
-            plate_only: flag(cfg, "support_on_build_plate_only"),
-            top_z: num(cfg, "support_top_z_distance").max(0.0),
-            bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
-            xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
-            base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
-            interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
-            interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
-            width: num(cfg, "support_line_width"),
-            tree: (text(cfg, "support_type") == "tree").then(|| TreeParams {
-                branch_angle: num(cfg, "tree_support_branch_angle"),
-                tip_distance: num(cfg, "tree_support_branch_distance").max(0.5),
-                tip_diameter: num(cfg, "tree_support_tip_diameter").max(0.1),
-                max_diameter: num(cfg, "tree_support_branch_diameter"),
-                diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
-            }),
-        });
+        let support = flag(cfg, "enable_support").then(|| support_params(cfg));
         let ironing = match text(cfg, "ironing_type").as_str() {
             "top" => Some(Ironing::Top),
             "topmost" => Some(Ironing::Topmost),
@@ -345,6 +350,14 @@ impl Params {
         if text(cfg, "print_sequence") == "by_object" {
             unsupported.push(i18n::tr!("sequential printing (object by object)"));
         }
+        // Brak klucza w starszych presetach = wartości domyślne.
+        let pct = |key: &str, default: f64| cfg.f64(key).map(|v| (v / 100.0).clamp(0.05, 1.0)).unwrap_or(default);
+        let bridge = BridgeParams {
+            anchor: cfg.f64("bridge_anchor").unwrap_or(2.0).max(0.0),
+            angle: cfg.f64("bridge_angle").filter(|a| a.abs() > 1e-9),
+            density: pct("bridge_density", 1.0),
+            internal_density: pct("internal_bridge_density", 1.0),
+        };
 
         Params {
             layer_height: num(cfg, "layer_height"),
@@ -382,6 +395,7 @@ impl Params {
             bed_circle: text(cfg, "bed_shape") == "circle",
             max_height: num(cfg, "max_print_height"),
             support,
+            bridge,
             brick_layers: flag(cfg, "brick_layers"),
             spiral: flag(cfg, "spiral_mode"),
             gcode: GcodeParams::from_config(cfg),
@@ -429,5 +443,27 @@ impl Params {
             }),
             unsupported,
         }
+    }
+}
+
+/// Ustawienia podpór z konfiguracji (także gdy podpory są wyłączone – dla malowania).
+pub fn support_params(cfg: &ResolvedConfig) -> SupportParams {
+    SupportParams {
+        threshold_angle: num(cfg, "support_threshold_angle"),
+        plate_only: flag(cfg, "support_on_build_plate_only"),
+        top_z: num(cfg, "support_top_z_distance").max(0.0),
+        bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
+        xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
+        base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
+        interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
+        interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
+        width: num(cfg, "support_line_width"),
+        tree: (text(cfg, "support_type") == "tree").then(|| TreeParams {
+            branch_angle: num(cfg, "tree_support_branch_angle"),
+            tip_distance: num(cfg, "tree_support_branch_distance").max(0.5),
+            tip_diameter: num(cfg, "tree_support_tip_diameter").max(0.1),
+            max_diameter: num(cfg, "tree_support_branch_diameter"),
+            diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
+        }),
     }
 }

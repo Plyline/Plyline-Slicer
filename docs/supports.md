@@ -18,6 +18,29 @@ A part of a layer counts as an overhang when it sticks out beyond the layer belo
 `layer height / tan(threshold)`. **Overhang threshold** (`support_threshold_angle`) is measured from
 vertical: with 45° everything more horizontal than 45° gets support.
 
+## Painted enforcers and blockers
+
+With the **Paint** tool in the *Prepare* view (brush icon, key **P** – see
+[Using the app](getting-started.md#painting-seams-and-supports)) you can paint directly on the
+model:
+
+- **Support enforcer** – every part of a layer inside the painted area that sticks out beyond the
+  layer below gets support, regardless of **Overhang threshold**. Enforcers also work with
+  **Generate support** off: then *only* the painted places get support (automatic overhang detection
+  stays off), using the remaining support settings (type, gaps, interface…).
+- **Support blocker** – overhangs inside the painted area are dropped, so no support is generated
+  under it (useful for small overhangs that print fine on their own).
+
+For each layer the slicer takes the part of every painted triangle that lies within the layer's
+thickness, projects it onto the bed and widens it by half a support line; enforcers add that area to
+the layer's overhangs, blockers subtract it. Painting works per triangle of the mesh (no
+subdivision), so a coarse mesh gives coarse painted areas.
+
+Paint is saved in the 3MF project in the PrusaSlicer (`slic3rpe:custom_supports`) and
+OrcaSlicer / Bambu Studio (`paint_supports`) triangle attributes, and is read back from projects of
+those programs (triangles they subdivided are taken whole, with the state covering most of the
+painted part).
+
 ## Normal supports
 
 1. The support area grows downward from each overhang, starting **Top Z distance** below the model.
@@ -69,7 +92,8 @@ interface (see [Multi-material printing](multi-material.md)).
 
 ## Tips
 
-- Supports are a plate-wide setting; they cannot be switched on for only one object.
+- Supports are a plate-wide setting; to support only one object (or only one spot), leave
+  supports off and paint an enforcer there.
 - Use a top Z distance equal to the layer height for easy removal; reduce it (or add interface
   layers) when the underside surface matters.
 - Tree supports work best for organic shapes and models with few, localised overhangs; normal

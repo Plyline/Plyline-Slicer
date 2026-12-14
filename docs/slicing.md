@@ -103,6 +103,14 @@ joints of a brick wall. The walls are stronger and harder to delaminate.
 | `rear` | The back of the model (largest Y). |
 | `random` | A random point on each layer – scatters the seam. |
 
+**Painted seams.** With the **Paint** tool in *Seam* mode you can mark where the seam should be
+(e.g. a sharp edge at the back). On every layer the slicer intersects the painted triangles with the
+layer plane; the outer wall then starts at the point of its loop closest to a painted spot (within
+1 mm), choosing among painted spots the one nearest to where the selected `seam_position` would put
+it. Layers that do not cross the painted area use `seam_position` as usual. Seam *blockers* (read
+from PrusaSlicer / OrcaSlicer projects) move the seam off the blocked area. Seam paint is saved in
+3MF as `slic3rpe:custom_seam` / `paint_seam`.
+
 ## Infill
 
 ![Sparse infill patterns](images/infill-patterns.png)
@@ -152,13 +160,33 @@ Surface patterns:
 
 ### Bridges
 
-Areas without anything underneath (outside the first layer) are printed as **bridges**:
+Areas without anything underneath (outside the first layer) are printed as **external bridges**
+(*Bridge infill*):
 
-- The direction is chosen automatically (in 15° steps) so that the most line ends rest on the
-  material of the layer below – the lines span the gap.
-- Bridge lines are anchored about 2 mm into the supported area on each side.
-- **Bridges** speed (`bridge_speed`), **Bridge flow ratio** (`bridge_flow`; slightly below 1 gives
-  thinner lines that sag less) and **Overhang and bridge fan speed** (`overhang_fan_speed`).
+- **Direction** – chosen automatically: candidate directions every 10° plus the directions
+  perpendicular to the longest edges of the unsupported area are tried, and the one where the
+  largest share of line length is anchored on **both** ends wins; among similarly anchored
+  directions the one with the shortest lines (straight across the gap) is used. A bridge between
+  two pillars therefore runs pillar to pillar, perpendicular to the gap. **Bridge direction**
+  (`bridge_angle`, 0 = automatic) forces a fixed direction.
+- **Anchoring** – the bridge area is extended by **Bridge anchor length** (`bridge_anchor`, 2 mm)
+  into the supported area on each side; the anchor takes precedence over sparse infill there, so the
+  lines rest on the pillar or wall over their full anchor length.
+- **Small holes** – every unsupported area at least one line wide is bridged, so a small hole
+  covered by a layer gets bridge lines anchored around it; only slivers narrower than a line are
+  ignored.
+- **Density** – **Bridge density** (`bridge_density`, 100 %) spaces the lines apart when lower.
+- **Speed, flow, fan** – **Bridges** speed (`bridge_speed`), **Bridge flow ratio** (`bridge_flow`;
+  slightly below 1 gives thinner lines that sag less) and **Overhang and bridge fan speed**
+  (`overhang_fan_speed`, applied while bridge lines are printed).
+
+The first solid layer printed over sparse infill (under top shells) is an **internal bridge**
+(*Internal bridge infill*, `;TYPE:Internal bridge infill`): its lines run across the infill lines
+of the layer below (perpendicular to `lines` infill, diagonal to the other patterns) and it has its
+own **Internal bridge density** (`internal_bridge_density`), **Internal bridges** speed
+(`internal_bridge_speed`, default 1.5 × `bridge_speed`) and **Internal bridge flow ratio**
+(`internal_bridge_flow`); it uses the regular layer fan. With 0 % infill there is nothing below the
+solid layer, so it is printed as an external bridge anchored on the walls instead.
 
 ### Ironing
 
@@ -213,7 +241,8 @@ per extruder in the printer preset (`retraction_length`, `retraction_speed`, `de
 ## Speeds, flow and cooling
 
 - Speeds per feature: `outer_wall_speed`, `inner_wall_speed`, `sparse_infill_speed`,
-  `solid_infill_speed`, `top_surface_speed`, `bridge_speed`, `gap_fill_speed`, `support_speed`,
+  `solid_infill_speed`, `top_surface_speed`, `bridge_speed`, `internal_bridge_speed`,
+  `gap_fill_speed`, `support_speed`,
   `support_interface_speed`, `ironing_speed`, `initial_layer_speed`, `travel_speed`.
 - **Max volumetric speed** (`filament_max_volumetric_speed`) caps the speed of every line so the
   hotend is never asked for more mm³/s than it can melt.
