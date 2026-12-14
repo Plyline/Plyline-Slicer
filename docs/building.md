@@ -48,6 +48,74 @@ Notes:
 - Frontend checks: `npm run check` (svelte-check) in `app/`.
 - Translation files: `npm run lang` / `npm run lang:check` in `app/` (see [Translations](translations.md)).
 
+## Tests, golden G-code snapshots and benchmarks
+
+### Golden G-code regression tests
+
+`crates/gcode/tests/golden.rs` slices a fixed set of models generated in code
+(`mesh::primitives`: a 20 mm cube on the Creality K1, Prusa MK4S and Bambu Lab A1 presets, a cylinder
+with gyroid infill and a brim, a spiral vase, an overhang with normal and with tree supports, a bridge,
+thin walls with gap fill, three objects with per-object settings and object labels, two filaments
+with a prime tower) and checks every result in two ways:
+
+1. **Structural validator** (`crates/gcode/tests/support/mod.rs`, `validate`): every number in a
+   command is finite (no NaN/inf), the layer heights (`;Z:`) increase and their count matches the
+   sliced layers, the extrusion mode (M82/M83) is set before the first E move, absolute-E resets go
+   to `E0` only, there is no extrusion while retracted and no retraction longer than configured,
+   the nozzle (M109 or a start macro with `EXTRUDER_TEMP=`) and the bed temperature are set before
+   the first extrusion, and every move stays inside the printer's build volume.
+2. **Snapshot comparison**: instead of comparing the G-code byte for byte (which breaks on every
+   harmless change), a normalized summary is compared with `crates/gcode/tests/golden/<case>.json`:
+   per-layer Z, filament (E) and XY path length per feature type (`;TYPE:`), travel length, number
+   of retractions and tool changes, the bounding box of all extrusions, the estimated print time and
+   total filament (mm, g), and the number of slicing warnings. Numbers may differ by 0.5% (with a small
+   absolute floor, e.g. 0.002 mm for Z and the bounding box, 0.5 s for the time); added or removed
+   feature types and a different layer count always fail.
+
+```sh
+# run only the golden tests
+cargo test -p gcode --test golden
+
+# after an intended change of the slicing result: rewrite the snapshots, then review the diff
+PLYLINE_UPDATE_GOLDEN=1 cargo test -p gcode --test golden      # bash
+$env:PLYLINE_UPDATE_GOLDEN=1; cargo test -p gcode --test golden; Remove-Item Env:PLYLINE_UPDATE_GOLDEN   # PowerShell
+git diff crates/gcode/tests/golden
+```
+
+A failing test lists every field outside the tolerance with the old and new value and the relative
+change. New cases are added as `#[test]` functions in `golden.rs`; the first run with
+`PLYLINE_UPDATE_GOLDEN=1` creates their snapshot files, which are committed with the change.
+
+### Benchmarks
+
+`crates/gcode/benches/pipeline.rs` measures the slicing stages on a medium model – a UV sphere,
+Ø50 mm, 50 880 triangles, on the `creality.k1.0.4` preset at 0.20 mm. It uses a small built-in
+harness (no extra dependencies): one warm-up run, then up to 10 samples within about 5 seconds per
+benchmark, printing the median, minimum and maximum.
+
+```sh
+cargo bench -p gcode                    # all benchmarks (release profile)
+cargo bench -p gcode -- infill          # only benchmarks whose name contains "infill"
+cargo bench --workspace --no-run        # just check that the benchmarks compile
+```
+
+| Benchmark | What it measures |
+|---|---|
+| `mesh_slicing` | Cutting the mesh into layer outlines (`slicer::slice::slice_mesh`). |
+| `walls` | Perimeters of every island of every layer (`regions::make_walls`), single-threaded. |
+| `surfaces` | Classification into sparse / solid / top / bridge regions (`regions::classify`). |
+| `infill_lines` | Rectilinear lines (15% sparse, 100% solid and top) for all layers, single-threaded. |
+| `infill_gyroid` | Gyroid sparse infill (15%) for all layers, single-threaded. |
+| `slice_total` | The whole engine (`slicer::slice`), multi-threaded as in the app. |
+| `gcode_generate` | G-code generation with time estimation (`gcode::generate`) for the sliced sphere. |
+
+After the samples, the per-stage durations reported by the engine itself for one run
+(`SliceResult::timings`) are printed. The same breakdown is available for any model with
+`plyline-cli slice model.stl … --timings` (see [CLI](cli.md#slice)).
+
+Numbers depend on the machine: compare runs on the same computer (before and after a change) rather
+than absolute values.
+
 ## Where the app keeps its data
 
 | What | Location |
@@ -63,10 +131,10 @@ Notes:
 | Path | Contents |
 |---|---|
 | `crates/core-geom` | Geometry: 3D in `f64` mm, 2D in integer nanometres; polygons, ExPolygons, polylines, bounding boxes; offsets and boolean operations via Clipper2. |
-| `crates/mesh` | `TriangleMesh`, STL (binary/ASCII), OBJ, 3MF (components in separate `.model` files as in Bambu/Orca projects, transforms, units; writing), watertightness statistics. |
+| `crates/mesh` | `TriangleMesh`, STL (binary/ASCII), OBJ, 3MF (components in separate `.model` files as in Bambu/Orca projects, transforms, units; writing), watertightness statistics, generated primitives (cuboid, prism, cylinder, UV sphere) for tests and benchmarks. |
 | `crates/config` | Settings schema (`schema/settings.json`), preset files, library with inheritance and compatibility, the resolver (override stack with sources), expression language for formulas, conditions and templates. |
 | `crates/slicer` | Slicing engine: layers, adaptive layers, walls, brick layers, medial axis (thin walls, gap fill), region classification, infill patterns, lightning, supports and tree supports, prime tower, travel planning, path ordering and seams, calibration models. |
-| `crates/gcode` | G-code generator, templates, thumbnails (software renderer, PNG/QOI), object labels, metadata, time estimation. |
+| `crates/gcode` | G-code generator, templates, thumbnails (software renderer, PNG/QOI), object labels, metadata, time estimation; golden G-code regression tests (`tests/golden.rs`, `tests/golden/`) and benchmarks (`benches/pipeline.rs`). |
 | `crates/printer-link` | Printer protocols: Moonraker, OctoPrint, PrusaLink (Digest auth), Bambu Lab (MQTT over TLS, FTPS, camera), Creality OS (WebSocket), Marlin USB; discovery, machine limits, upload progress. |
 | `crates/profiles-io` | Import of OrcaSlicer (`.opc`, JSON, exports) and PrusaSlicer (`.ini` bundles and presets) profiles. |
 | `crates/i18n` | Backend message translation (`tr!`, `trn!`). |

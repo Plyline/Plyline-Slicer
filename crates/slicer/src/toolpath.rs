@@ -123,6 +123,42 @@ pub struct LayerOverrides {
 pub struct SliceResult {
     pub layers: Vec<LayerToolpaths>,
     pub warnings: Vec<String>,
+    /// Czas etapów cięcia w kolejności wykonania (diagnostyka: `plyline-cli slice --timings`).
+    pub timings: Vec<(Stage, std::time::Duration)>,
+}
+
+/// Etap silnika cięcia (pomiar czasu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stage {
+    /// Przygotowanie: skalowanie skurczu, złożenie płyty, kontrola stołu i szczelności, wysokości warstw.
+    Prepare,
+    /// Cięcie siatki płaszczyznami → kontury (z kompensacjami XY).
+    Slice,
+    /// Obwody (ściany, cienkie ściany).
+    Walls,
+    /// Podział wnętrza: rzadkie / pełne / górne / mosty.
+    Surfaces,
+    /// Wypełnienie i ścieżki wysp (także lightning, wypełnianie szczelin, prasowanie).
+    Infill,
+    /// Podpory.
+    Supports,
+    /// Skirt / brim, wieża czyszcząca, kolejność ścieżek, szew, przejazdy.
+    Ordering,
+}
+
+impl Stage {
+    /// Stały identyfikator (angielski, nietłumaczony).
+    pub fn id(self) -> &'static str {
+        match self {
+            Stage::Prepare => "prepare",
+            Stage::Slice => "slice",
+            Stage::Walls => "walls",
+            Stage::Surfaces => "surfaces",
+            Stage::Infill => "infill",
+            Stage::Supports => "supports",
+            Stage::Ordering => "ordering",
+        }
+    }
 }
 
 impl SliceResult {

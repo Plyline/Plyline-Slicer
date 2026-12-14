@@ -43,6 +43,7 @@ plyline-cli slice model.stl --printer creality.k1.0.4 --filament generic.filamen
 | `--set KEY=VALUE` | Override a setting; repeatable. The value is JSON (`0.2`, `true`, `"text"`) or a formula (`"=layer_height*2"`); anything that is not valid JSON is taken as a string. |
 | `-o, --output <FILE>` | Output file. Default: next to the model with the `.gcode` extension. |
 | `--keep-position` | Keep the model's coordinates instead of centring it on the bed. |
+| `--timings` | Also print how long each stage took: loading the model, the slicing engine broken down into its stages (preparation, mesh slicing, perimeters, surface classification, infill and paths, supports, skirt/prime tower/path order/travel), G-code generation and writing the file. |
 
 The tool prints the layer count, the estimated print time (and travel time), filament usage
 (m, g, cm³, per filament), the number of filament changes, the cost and the slicing time, plus any

@@ -72,6 +72,9 @@ enum Cmd {
         /// Do not center the model on the bed (use the coordinates from the file).
         #[arg(long)]
         keep_position: bool,
+        /// Print the duration of each slicing stage.
+        #[arg(long)]
+        timings: bool,
     },
     /// Calibration model sliced straight to G-code (height ranges as in the app).
     Calib {
@@ -224,6 +227,35 @@ fn set_language(code: &str) -> Result<(), String> {
         obj.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect();
     i18n::set_dictionary(Some(map));
     Ok(())
+}
+
+/// Czas etapów (`slice --timings`): przed silnikiem, etapy silnika (wcięte), po silniku.
+fn print_timings(
+    before: &[(String, std::time::Duration)],
+    engine: &[(slicer::Stage, std::time::Duration)],
+    after: &[(String, std::time::Duration)],
+) {
+    use slicer::Stage;
+    let stage = |s: Stage| match s {
+        Stage::Prepare => tr!("preparation"),
+        Stage::Slice => tr!("mesh slicing"),
+        Stage::Walls => tr!("perimeters"),
+        Stage::Surfaces => tr!("surface classification"),
+        Stage::Infill => tr!("infill and paths"),
+        Stage::Supports => tr!("supports"),
+        Stage::Ordering => tr!("skirt, prime tower, path order and travel"),
+    };
+    let mut rows: Vec<(String, std::time::Duration)> = before.to_vec();
+    rows.extend(engine.iter().map(|(s, d)| (format!("  {}", stage(*s)), *d)));
+    rows.extend(after.iter().cloned());
+    let total: std::time::Duration = before.iter().chain(after).map(|r| r.1).sum();
+    rows.push((tr!("total"), total));
+    let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0) + 2;
+    println!();
+    println!("{}", tr!("Stage timings:"));
+    for (label, d) in &rows {
+        row(&format!("  {label}"), w + 2, format!("{:>9.1} ms", d.as_secs_f64() * 1000.0));
+    }
 }
 
 /// Wiersz „etykieta: wartość” z wyrównaniem wartości do kolumny.
@@ -431,7 +463,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 );
             }
         }
-        Cmd::Slice { file, printer, filament, process, set, output, keep_position } => {
+        Cmd::Slice { file, printer, filament, process, set, output, keep_position, timings } => {
             let lib = load_library(&cli)?;
             let sel = selection(printer, filament, process, set)?;
             let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;
@@ -441,6 +473,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             if cfg.has_errors() {
                 return Err(tr!("configuration contains errors"));
             }
+            let t_load = std::time::Instant::now();
             let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let mut mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
             if !keep_position {
@@ -449,8 +482,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 let center = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
                 mesh.place_on_bed(if center { (0.0, 0.0) } else { (bx / 2.0, by / 2.0) });
             }
+            let load_time = t_load.elapsed();
             let t0 = std::time::Instant::now();
             let result = slicer::slice(&mesh, &cfg).map_err(|e| e.to_string())?;
+            let engine_time = t0.elapsed();
             let name = |id: &Option<String>| {
                 id.as_ref().and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default()
             };
@@ -464,10 +499,14 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 )],
                 mesh: Some(std::sync::Arc::new(mesh)),
             };
+            let t_gen = std::time::Instant::now();
             let out = gcode::generate(&result, &cfg, &job);
+            let gen_time = t_gen.elapsed();
             let elapsed = t0.elapsed();
             let path = output.clone().unwrap_or_else(|| file.with_extension("gcode"));
+            let t_write = std::time::Instant::now();
             std::fs::write(&path, &out.text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let write_time = t_write.elapsed();
             for w in result.warnings.iter().chain(&out.warnings) {
                 eprintln!("{}", tr!("warning: {msg}", msg = w));
             }
@@ -510,6 +549,13 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 row(&labels[5], w, format!("{:.2}", s.cost));
             }
             row(&labels[6], w, format!("{:.2} s", elapsed.as_secs_f64()));
+            if *timings {
+                print_timings(
+                    &[(tr!("loading the model"), load_time), (tr!("slicing engine"), engine_time)],
+                    &result.timings,
+                    &[(tr!("G-code generation"), gen_time), (tr!("writing the file"), write_time)],
+                );
+            }
         }
         Cmd::Calib { kind, start, end, step, printer, filament, process, set, output, stl } => {
             use slicer::calib::{CalibKind, CalibRequest};

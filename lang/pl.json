@@ -1230,5 +1230,18 @@
   "via “{name}”": "przez „{name}”",
   "Welcome": "Witaj",
   "Welcome to Plyline": "Witaj w Plyline",
-  "Which printers do you have?": "Jakie masz drukarki?"
+  "Which printers do you have?": "Jakie masz drukarki?",
+  "loading the model": "wczytanie modelu",
+  "slicing engine": "silnik cięcia",
+  "G-code generation": "generowanie G-code",
+  "writing the file": "zapis pliku",
+  "preparation": "przygotowanie",
+  "mesh slicing": "cięcie siatki",
+  "perimeters": "obwody",
+  "surface classification": "podział powierzchni",
+  "infill and paths": "wypełnienie i ścieżki",
+  "supports": "podpory",
+  "skirt, prime tower, path order and travel": "skirt, wieża czyszcząca, kolejność ścieżek i przejazdy",
+  "total": "razem",
+  "Stage timings:": "Czas etapów:"
 }
