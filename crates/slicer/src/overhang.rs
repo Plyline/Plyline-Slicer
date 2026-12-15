@@ -3,7 +3,7 @@
 //! z nawisem na parzystych warstwach, dodatkowe obwody nad nawisami i „nawisy drukowalne”
 //! (stożki pod nawisami jak `make_overhang_printable` w OrcaSlicerze).
 
-use crate::params::{Params, ScarfKind, spacing};
+use crate::params::{ScarfKind, WallFeatures, spacing};
 use crate::regions::IslandWalls;
 use crate::slice::LayerSpec;
 use crate::toolpath::{ExtrusionPath, PointAttr, Role};
@@ -244,46 +244,65 @@ pub fn reverse_overhanging(paths: &mut [ExtrusionPath], map: &OverhangMap, thres
 }
 
 /// Obróbka ścian warstwy po ustaleniu kolejności i szwu: odwracanie na parzystych warstwach,
-/// szew szalowy, podział według stopnia nawisu. `below` – kontury warstwy poniżej.
+/// szew szalowy, podział według stopnia nawisu. `below` – kontury warstwy poniżej;
+/// `features[g]` – funkcje ścian grupy obiektów `g` na tej warstwie (pole `group` ścieżki).
 pub fn post_process_walls(
     paths: Vec<ExtrusionPath>,
     below: &[ExPolygon],
     layer: usize,
     height: f64,
-    p: &Params,
+    features: &[&WallFeatures],
 ) -> Vec<ExtrusionPath> {
-    let f = &p.walls_ext;
-    if layer == 0 || (f.scarf.is_none() && !f.overhang_speed && f.overhang_reverse.is_none()) {
+    let active = |f: &WallFeatures| f.scarf.is_some() || f.overhang_speed.is_some() || f.overhang_reverse.is_some();
+    if layer == 0 || !features.iter().any(|f| active(f)) {
         return paths;
     }
-    let mut paths = paths;
     // Fuzzy skin przesuwa punkty ściany na zewnątrz – podparcie poszerzone o jego grubość,
     // inaczej każdy wypchnięty punkt liczyłby się jako nawis.
-    let grown;
-    let below = match f.fuzzy.filter(|z| z.thickness > 0.0) {
-        Some(z) => {
-            grown = clip::offset(below, scaled(z.thickness), Join::Miter);
-            &grown[..]
+    let grown: Vec<Option<Vec<ExPolygon>>> = features
+        .iter()
+        .map(|f| {
+            f.fuzzy
+                .filter(|z| z.thickness > 0.0 && active(f))
+                .map(|z| clip::offset(below, scaled(z.thickness), Join::Miter))
+        })
+        .collect();
+    let mut maps: Vec<OverhangMap> = grown.iter().map(|g| OverhangMap::new(g.as_deref().unwrap_or(below))).collect();
+    let mut out = Vec::with_capacity(paths.len());
+    for mut path in paths {
+        let g = path.group;
+        let Some(f) = features.get(g).filter(|f| active(f)) else {
+            out.push(path);
+            continue;
+        };
+        let map = &mut maps[g];
+        // Kontur czy otwór – z orientacji przed ewentualnym odwróceniem (kontury CCW).
+        let is_contour = !path.closed || Polygon::new(path.points.clone()).is_ccw();
+        if let Some(t) = f.overhang_reverse
+            && layer % 2 == 1
+        {
+            reverse_overhanging(std::slice::from_mut(&mut path), map, t);
         }
-        None => below,
-    };
-    let mut map = OverhangMap::new(below);
-    // Kontur czy otwór – z orientacji przed ewentualnym odwróceniem (kontury CCW).
-    let contour: Vec<bool> = paths.iter().map(|q| !q.closed || Polygon::new(q.points.clone()).is_ccw()).collect();
-    if let Some(t) = f.overhang_reverse
-        && layer % 2 == 1
-    {
-        reverse_overhanging(&mut paths, &map, t);
-    }
-    if let Some(sc) = f.scarf {
-        for (path, &is_contour) in paths.iter_mut().zip(&contour) {
+        if let Some(sc) = f.scarf {
             let wall = path.role == Role::OuterWall || (sc.inner_walls && path.role == Role::InnerWall);
             if wall && path.closed && (sc.kind == ScarfKind::All || is_contour) {
-                crate::scarf::apply(path, height, &sc);
+                crate::scarf::apply(&mut path, height, &sc);
             }
         }
+        match f.overhang_speed {
+            Some(levels) => {
+                let first = out.len();
+                out.extend(split_by_overhang(vec![path], map));
+                for q in &mut out[first..] {
+                    if q.overhang > 0 && matches!(q.role, Role::OuterWall | Role::InnerWall) {
+                        q.overhang_speed = Some(levels[(q.overhang as usize - 1).min(4)]);
+                    }
+                }
+            }
+            None => out.push(path),
+        }
     }
-    if f.overhang_speed { split_by_overhang(paths, &mut map) } else { paths }
+    out
 }
 
 /// Największy zasięg dodatkowych obwodów nad nawisem od krawędzi podparcia [mm].

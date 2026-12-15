@@ -891,11 +891,12 @@ impl Emitter<'_> {
 
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
-            if let Some(levels) = s.overhang_speed
-                && path.overhang > 0
-                && matches!(path.role, Role::OuterWall | Role::InnerWall)
-            {
-                let v = levels[(path.overhang as usize - 1).min(4)];
+            if path.overhang > 0 && matches!(path.role, Role::OuterWall | Role::InnerWall) {
+                // Prędkość nawisu z ustawień obiektu (slicer), inaczej z ustawień płyty.
+                let v = match path.overhang_speed {
+                    Some(v) => v,
+                    None => s.overhang_speed.map_or(0.0, |levels| levels[(path.overhang as usize - 1).min(4)]),
+                };
                 if v > 0.0 {
                     speed = v;
                 }
