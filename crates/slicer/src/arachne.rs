@@ -32,9 +32,9 @@ use crate::medial::{self, VarLine};
 use crate::params::{Params, spacing};
 use crate::regions::IslandWalls;
 use core_geom::clip::{self, Join};
-use core_geom::{ExPolygon, Point, Polygon, SCALE, scaled};
+use core_geom::{ExPolygon, Point, Polygon, Polyline, SCALE, scaled};
 use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
-use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+use spade::{ConstrainedDelaunayTriangulation, Point2, PositionInTriangulation, Triangulation};
 use std::collections::{BinaryHeap, HashSet};
 use std::f64::consts::PI;
 
@@ -546,7 +546,30 @@ fn island_lines(ex: &ExPolygon, st: &Strategy, ap: &ArachneParams, step: f64) ->
     // Grubość, centralność, sąsiedztwo.
     let cos_central = (PI - ap.transition_angle.to_radians()).cos();
     let cos_ignore = 20f64.to_radians().cos();
-    for nd in &mut sk.nodes {
+    // Węzeł poza materiałem: środek okręgu opisanego na trójkącie „drzazdze” (rzadkie próbki
+    // małej, poszarpanej wyspy) leży daleko za brzegiem – jego grubość nie ma sensu, a linie
+    // poprowadzone przez niego biegłyby w powietrzu.
+    let inside = |f: FixedFaceHandle<InnerTag>| node_of[f.index()] != u32::MAX;
+    let outside: Vec<bool> = sk
+        .nodes
+        .iter()
+        .map(|nd| {
+            let c = cdt.face(nd.face).circumcenter();
+            if !c.x.is_finite() || !c.y.is_finite() {
+                return true;
+            }
+            match cdt.locate(c) {
+                PositionInTriangulation::OnFace(f) => !inside(f),
+                PositionInTriangulation::OnEdge(e) => {
+                    let e = cdt.directed_edge(e);
+                    ![e.face(), e.rev().face()].iter().any(|f| f.as_inner().is_some_and(|f| inside(f.fix())))
+                }
+                PositionInTriangulation::OnVertex(_) => false,
+                _ => true,
+            }
+        })
+        .collect();
+    for (nd, out) in sk.nodes.iter_mut().zip(outside) {
         let feet: Vec<Foot> = nd.feet.iter().flatten().copied().collect();
         let (mut rmin, mut rmax) = (f64::MAX, f64::MIN);
         let mut min_cos = 1.0f64;
@@ -558,7 +581,7 @@ fn island_lines(ex: &ExPolygon, st: &Strategy, ap: &ArachneParams, step: f64) ->
             }
         }
         nd.t = (rmin + rmax).max(0.0);
-        nd.ignore = feet.len() < 2 || min_cos > cos_ignore;
+        nd.ignore = out || feet.len() < 2 || min_cos > cos_ignore || !nd.t.is_finite();
         nd.central = !nd.ignore && min_cos <= cos_central;
         if nd.ignore {
             nd.feet = [None; 3];
@@ -749,7 +772,9 @@ fn assign_beadings(sk: &Skeleton, npos: &[P2], ap: &ArachneParams) -> (Vec<Vec<E
 fn miter(p1: P2, g1: u32, p2: P2, g2: u32, segs: &[Seg]) -> Option<P2> {
     let (d1, d2) = (segs[g1 as usize].dir, segs[g2 as usize].dir);
     let c = cross(d1, d2);
-    if c.abs() < 0.035 {
+    // Tylko narożnik wypukły: przy wklęsłym (głębokie wcięcie) proste przecinają się po drugiej
+    // stronie materiału.
+    if c < 0.035 {
         return None;
     }
     // p1 + s·d1 = p2 + u·d2
@@ -1011,7 +1036,10 @@ fn trace_lines(sk: &Skeleton, walks: &[Vec<(u32, u32)>], entries: &[Vec<Entry>],
 // ---------------------------------------------------------------------------------------------
 // Wynik: linie w jednostkach całkowitych, szerokości linii, łączenie, uproszczenie.
 
+/// Punkt w jednostkach całkowitych; współrzędne muszą być skończone (`wall_lines` odrzuca
+/// linie z NaN wcześniej – rzutowanie zamieniłoby NaN na 0).
 fn to_point(p: P2) -> Point {
+    debug_assert!(p[0].is_finite() && p[1].is_finite());
     Point::new((p[0] * SCALE).round() as i64, (p[1] * SCALE).round() as i64)
 }
 
@@ -1101,50 +1129,140 @@ fn simplify_line(pts: &[P2], widths: &[f64], closed: bool, tol: f64, wtol: f64) 
 }
 
 /// Łączy linie otwartego obwodu, których końce się stykają (np. linia środkowa przechodząca
-/// w boczną w przejściu liczby linii).
+/// w boczną w przejściu liczby linii). Pary końców (tej samej głębokości, bliżej niż
+/// `threshold`) z siatki kubełków, łączone od najbliższych; linia nie łączy się sama ze sobą.
 fn stitch(lines: &mut Vec<WallLine>, threshold: f64) {
+    let open: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].closed && lines[i].line.points.len() >= 2).collect();
+    if open.len() < 2 || threshold <= 0.0 {
+        return;
+    }
+    let cell = (threshold * SCALE).max(1.0);
     let thr2 = (threshold * SCALE).powi(2);
+    // Koniec `e`: linia `open[e / 2]`, początek (parzyste) albo koniec (nieparzyste).
+    let end = |e: usize| {
+        let pts = &lines[open[e / 2]].line.points;
+        if e % 2 == 0 { pts[0] } else { *pts.last().unwrap() }
+    };
+    let key = |p: Point| ((p.x as f64 / cell).floor() as i64, (p.y as f64 / cell).floor() as i64);
+    let mut grid: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for e in 0..2 * open.len() {
+        grid.entry(key(end(e))).or_default().push(e);
+    }
     let d2 = |a: Point, b: Point| ((a.x - b.x) as f64).powi(2) + ((a.y - b.y) as f64).powi(2);
-    loop {
-        let open: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].closed).collect();
-        if open.len() < 2 || open.len() > 400 {
-            return;
-        }
-        let mut best: Option<(f64, usize, usize, bool, bool)> = None;
-        for (ai, &a) in open.iter().enumerate() {
-            for &b in &open[ai + 1..] {
-                if lines[a].inset != lines[b].inset {
-                    continue;
-                }
-                let (la, lb) = (&lines[a].line.points, &lines[b].line.points);
-                for (ra, pa) in [(false, *la.last().unwrap()), (true, la[0])] {
-                    for (rb, pb) in [(false, lb[0]), (true, *lb.last().unwrap())] {
-                        let d = d2(pa, pb);
-                        if d <= thr2 && best.is_none_or(|x| d < x.0) {
-                            best = Some((d, a, b, ra, rb));
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for e in 0..2 * open.len() {
+        let (p, (cx, cy)) = (end(e), key(end(e)));
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &f in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if f / 2 > e / 2 && lines[open[e / 2]].inset == lines[open[f / 2]].inset {
+                        let d = d2(p, end(f));
+                        if d <= thr2 {
+                            pairs.push((d, e, f));
                         }
                     }
                 }
             }
         }
-        let Some((_, a, b, ra, rb)) = best else { return };
-        let mut lb = lines.swap_remove(b).line;
-        let la = &mut lines[a].line;
-        if ra {
-            la.points.reverse();
-            la.widths.reverse();
-        }
-        if rb {
-            lb.points.reverse();
-            lb.widths.reverse();
-        }
-        let skip = usize::from(la.points.last() == lb.points.first());
-        la.points.extend_from_slice(&lb.points[skip..]);
-        la.widths.extend_from_slice(&lb.widths[skip..]);
     }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    // Łańcuchy (zbiory rozłączne) – bez pętli z samych linii otwartych.
+    let n = open.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let mut partner = vec![usize::MAX; 2 * n];
+    for (_, e, f) in pairs {
+        if partner[e] != usize::MAX || partner[f] != usize::MAX {
+            continue;
+        }
+        let (re, rf) = (root(&mut parent, e / 2), root(&mut parent, f / 2));
+        if re == rf {
+            continue;
+        }
+        parent[re] = rf;
+        partner[e] = f;
+        partner[f] = e;
+    }
+    if partner.iter().all(|&p| p == usize::MAX) {
+        return;
+    }
+    // Składanie łańcuchów od wolnego końca.
+    let mut used = vec![false; n];
+    let mut merged: Vec<VarLine> = Vec::new();
+    let mut insets = Vec::new();
+    for s in 0..n {
+        if used[s] {
+            continue;
+        }
+        let entry = if partner[2 * s] == usize::MAX {
+            2 * s
+        } else if partner[2 * s + 1] == usize::MAX {
+            2 * s + 1
+        } else {
+            continue; // środek łańcucha – złożony od jego końca
+        };
+        let mut line = VarLine { points: Vec::new(), widths: Vec::new() };
+        let mut e = entry;
+        loop {
+            let j = e / 2;
+            used[j] = true;
+            let src = &lines[open[j]].line;
+            let (mut pts, mut ws) = (src.points.clone(), src.widths.clone());
+            if e % 2 == 1 {
+                pts.reverse();
+                ws.reverse();
+            }
+            let skip = usize::from(line.points.last() == pts.first());
+            line.points.extend_from_slice(&pts[skip..]);
+            line.widths.extend_from_slice(&ws[skip..]);
+            let exit = e ^ 1;
+            match partner[exit] {
+                usize::MAX => break,
+                f => e = f,
+            }
+        }
+        insets.push(lines[open[s]].inset);
+        merged.push(line);
+    }
+    let mut out: Vec<WallLine> = lines.iter().filter(|l| l.closed || l.line.points.len() < 2).cloned().collect();
+    out.extend(insets.into_iter().zip(merged).map(|(inset, line)| WallLine { inset, line, closed: false }));
+    *lines = out;
 }
 
-/// Obwody Arachne wyspy. Szerokości linii – szerokości ekstruzji [mm].
+/// Czy linie są poprawne: skończone szerokości w granicach `(0, max_w]` i całe (punkty
+/// i odcinki) w wyspie powiększonej o `tol` mm.
+fn lines_valid(island: &ExPolygon, lines: &[WallLine], max_w: f64, tol: f64) -> bool {
+    if lines.iter().any(|l| l.line.widths.iter().any(|w| !w.is_finite() || *w <= 0.0 || *w > max_w)) {
+        return false;
+    }
+    let region = clip::offset(std::slice::from_ref(island), scaled(tol), Join::Miter);
+    let paths: Vec<Polyline> = lines
+        .iter()
+        .map(|l| {
+            let mut pts = l.line.points.clone();
+            if l.closed && !pts.is_empty() {
+                pts.push(pts[0]);
+            }
+            Polyline::new(pts)
+        })
+        .collect();
+    // Punkt startu każdej linii w wyspie (linia o zerowej długości nie ma odcinków).
+    if paths.iter().any(|p| p.points.first().is_none_or(|q| !region.iter().any(|e| e.contains(*q)))) {
+        return false;
+    }
+    let total: f64 = paths.iter().map(Polyline::length_mm).sum();
+    let inside: f64 = clip::clip_polylines(&paths, &region).iter().map(Polyline::length_mm).sum();
+    total - inside <= 1e-3 + 1e-6 * total
+}
+
+/// Obwody Arachne wyspy. Szerokości linii – szerokości ekstruzji [mm]. `None` – szkielet się
+/// nie udał albo dał niepoprawne linie (obwody klasyczne).
 pub fn wall_lines(
     island: &ExPolygon,
     outer_w: f64,
@@ -1156,16 +1274,22 @@ pub fn wall_lines(
 ) -> Option<(Vec<WallLine>, Vec<ExPolygon>)> {
     let k = height * (1.0 - PI / 4.0);
     let (s0, s1) = (spacing(outer_w, height), spacing(inner_w, height));
-    if s0 <= 0.0 || s1 <= 0.0 || walls == 0 {
+    if !(s0 > 0.0 && s1 > 0.0) || walls == 0 {
         return None;
     }
     let ap_layer = ArachneParams { min_bead_width: min_bead, ..*ap };
-    let st = Strategy::new(s0, s1, walls, (ap.min_feature_size - k).max(1e-3), (min_bead - k).max(1e-3), &ap_layer);
+    // `min_feature_size` = 0 drukowałby dowolnie cienkie drzazgi – wtedy pół odstępu linii.
+    let min_input = if ap.min_feature_size > 0.0 { (ap.min_feature_size - k).max(1e-3) } else { 0.5 * s0 };
+    let st = Strategy::new(s0, s1, walls, min_input, (min_bead - k).max(1e-3), &ap_layer);
     let shrunk = clip::offset(std::slice::from_ref(island), -scaled((outer_w - s0) / 2.0), Join::Miter);
     let step = (0.5 * s1).clamp(0.05, 0.25);
     let mut raw = Vec::new();
     for ex in &shrunk {
         raw.extend(island_lines(ex, &st, &ap_layer, step)?);
+    }
+    let finite = |p: &P2| p[0].is_finite() && p[1].is_finite();
+    if raw.iter().any(|r| !r.pts.iter().all(finite) || !r.widths.iter().all(|w| w.is_finite())) {
+        return None;
     }
     let mut lines: Vec<WallLine> = raw
         .into_iter()
@@ -1192,6 +1316,12 @@ pub fn wall_lines(
         })
         .collect();
     stitch(&mut lines, s1);
+    // Ostatnia kontrola: linia w powietrzu (poza wyspą) albo z absurdalną szerokością – obwody
+    // klasyczne zamiast błędnej ekstruzji.
+    let max_w = 2.0 * outer_w.max(inner_w).max(min_bead) + k;
+    if !lines_valid(island, &lines, max_w, outer_w / 2.0 + 0.01) {
+        return None;
+    }
     // Wypełnienie: tam, gdzie zostaje więcej niż obwody z obu stron (węższe paski pokrywają
     // poszerzone obwody).
     let max = 2 * walls;
@@ -1225,6 +1355,13 @@ pub fn needs_arachne(
     !clip::opening(&clip::difference(base, &opened), scaled(0.01)).is_empty()
 }
 
+/// Wynik wyspy bez linii: za cienka (pomijana) tylko wtedy, gdy nie ma też wnętrza. Wnętrze
+/// bez obwodów oznacza, że szkielet zgubił linie – `None`, obwody klasyczne zamiast znikającej
+/// wyspy.
+fn without_lines(island: &ExPolygon, fill: &[ExPolygon]) -> Option<IslandWalls> {
+    fill.is_empty().then(|| IslandWalls { island: island.clone(), too_thin: true, ..Default::default() })
+}
+
 /// Obwody wyspy generatorem Arachne; `None` – nie udało się (obwody klasyczne).
 pub fn make_walls(
     island: &ExPolygon,
@@ -1241,11 +1378,10 @@ pub fn make_walls(
         return None;
     }
     let (lines, fill) = wall_lines(island, outer_w, inner_w, height, n, min_bead, ap)?;
-    let mut out = IslandWalls { island: island.clone(), fill_area: fill, ..Default::default() };
     if lines.is_empty() {
-        out.too_thin = true;
-        return Some(out);
+        return without_lines(island, &fill);
     }
+    let mut out = IslandWalls { island: island.clone(), fill_area: fill, ..Default::default() };
     out.widths = (0..n).map(|d| if d == 0 { outer_w } else { inner_w }).collect();
     out.walls = vec![Vec::new(); n];
     for l in lines {
@@ -1562,5 +1698,221 @@ mod shape_tests {
                 assert!((r - want).abs() < 0.015, "{r} vs {want}");
             }
         }
+    }
+
+    /// Długość linii poza wyspą powiększoną o `seg_tol` mm; wszystkie punkty muszą leżeć
+    /// w wyspie powiększonej o `pt_tol` mm.
+    fn outside_len(ex: &ExPolygon, lines: &[WallLine], pt_tol: f64, seg_tol: f64) -> f64 {
+        let near = clip::offset(std::slice::from_ref(ex), scaled(pt_tol), Join::Miter);
+        let region = clip::offset(std::slice::from_ref(ex), scaled(seg_tol), Join::Miter);
+        let paths: Vec<Polyline> = lines
+            .iter()
+            .map(|l| {
+                let mut p = l.line.points.clone();
+                if l.closed {
+                    p.push(p[0]);
+                }
+                Polyline::new(p)
+            })
+            .collect();
+        for l in lines {
+            for q in &l.line.points {
+                assert!(near.iter().any(|e| e.contains(*q)), "punkt {q:?} poza wyspą");
+            }
+        }
+        let total: f64 = paths.iter().map(Polyline::length_mm).sum();
+        total - clip::clip_polylines(&paths, &region).iter().map(Polyline::length_mm).sum::<f64>()
+    }
+
+    #[test]
+    fn spiky_outlines_do_not_extrude_through_air() {
+        // Gwiazda 0,3 mm: trójkąty-drzazgi z odległymi środkami okręgów (linia 23 mm za wyspą).
+        let star = poly(&[
+            (0.246085, 0.0),
+            (0.00665, 0.004274),
+            (0.138285, 0.302803),
+            (-0.005729, 0.039843),
+            (-0.063247, 0.072991),
+            (-0.235622, 0.069185),
+            (-0.311704, -0.091525),
+            (-0.18263, -0.210766),
+            (-0.031419, -0.218521),
+            (0.019791, -0.043337),
+            (0.101276, -0.065086),
+        ]);
+        // Głębokie wcięcie: proste przesuniętych krawędzi przecinały się po drugiej stronie.
+        let notch = poly(&[
+            (0.021548, 0.0),
+            (0.935975, 0.935975),
+            (0.0, 2.766179),
+            (-2.215448, 2.215448),
+            (-0.7169, 0.0),
+            (-1.01231, -1.01231),
+            (0.0, -2.528745),
+            (1.844206, -1.844206),
+        ]);
+        for ex in [star, notch] {
+            if let Some((lines, _)) = wall_lines(&ex, W, W, H, 2, 0.34, &ArachneParams::default()) {
+                assert!(outside_len(&ex, &lines, 0.02, 0.02) < 1e-3);
+            }
+        }
+    }
+
+    /// Generator LCG (powtarzalny).
+    struct Lcg(u64);
+    impl Lcg {
+        fn f(&mut self) -> f64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as f64) / ((1u64 << 31) as f64)
+        }
+    }
+
+    /// Losowe kształty: gwiazdy (ostre i łagodne), pierścienie z poszarpanym otworem, cienkie
+    /// paski z zadziorami; skale 0,3–10 mm.
+    fn random_shape(r: &mut Lcg, i: usize) -> ExPolygon {
+        let scale = [0.3, 1.0, 3.0, 10.0][(i / 4) % 4];
+        let circle = |r: &mut Lcg, n: usize, lo: f64, amp: f64| -> Vec<(f64, f64)> {
+            (0..n)
+                .map(|k| {
+                    let a = k as f64 / n as f64 * 2.0 * PI;
+                    let rad = scale * (lo + amp * r.f());
+                    (rad * a.cos(), rad * a.sin())
+                })
+                .collect()
+        };
+        match i % 4 {
+            0 => {
+                let n = 5 + (r.f() * 80.0) as usize;
+                poly(&circle(r, n, 0.0, 1.2))
+            }
+            1 => {
+                let n = 5 + (r.f() * 80.0) as usize;
+                poly(&circle(r, n, 0.7, 0.36))
+            }
+            2 => {
+                let mut ex = poly(&circle(r, 40, 0.975, 0.05));
+                let mut hole = poly(&circle(r, 20, 0.7, 0.2)).contour;
+                hole.reverse();
+                ex.holes.push(hole);
+                ex
+            }
+            _ => {
+                let (w, l) = (0.05 + r.f() * scale * 0.3, scale * 3.0);
+                let mut j = || (r.f() - 0.5) * 0.1;
+                poly(&[
+                    (0.0, 0.0),
+                    (l / 3.0, j()),
+                    (2.0 * l / 3.0, j()),
+                    (l, 0.0),
+                    (l, w),
+                    (l / 2.0, w + j()),
+                    (0.0, w),
+                ])
+            }
+        }
+    }
+
+    fn fuzz(count: usize, seed: u64) {
+        let mut r = Lcg(seed);
+        let ap = ArachneParams::default();
+        for i in 0..count {
+            let ex = random_shape(&mut r, i);
+            let res = std::panic::catch_unwind(|| wall_lines(&ex, W, W, H, 2, 0.34, &ap));
+            let Ok(res) = res else { panic!("panika dla kształtu {i}: {:?}", ex) };
+            if let Some((lines, _)) = res {
+                for l in &lines {
+                    assert!(l.line.widths.iter().all(|w| w.is_finite() && *w > 0.0 && *w < 1.3), "{i}: {l:?}");
+                }
+                // Punkty przy wyspie; odcinki co najwyżej ścinają wcięcie w granicach kontroli
+                // `wall_lines` (pół szerokości linii).
+                let out = outside_len(&ex, &lines, 0.02, W / 2.0 + 0.01);
+                assert!(out < 1e-3, "kształt {i}: {out} mm poza wyspą: {ex:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn random_shapes_stay_inside_island() {
+        fuzz(1000, 777);
+    }
+
+    /// Pełny przebieg (kilkanaście sekund w trybie release): `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn random_shapes_stay_inside_island_large() {
+        fuzz(20_000, 777);
+        fuzz(5_000, 4242);
+    }
+
+    #[test]
+    fn guard_rejects_lines_outside_or_with_bad_widths() {
+        let ex = rect(10.0, 10.0);
+        let line = |pts: &[(f64, f64)], w: f64| WallLine {
+            inset: 0,
+            line: VarLine {
+                points: pts.iter().map(|&(x, y)| Point::from_mm(x, y)).collect(),
+                widths: vec![w; pts.len()],
+            },
+            closed: false,
+        };
+        let ok = line(&[(1.0, 1.0), (9.0, 9.0)], 0.45);
+        assert!(lines_valid(&ex, std::slice::from_ref(&ok), 1.0, 0.01));
+        // Odcinek przez powietrze (oba końce w wyspie, środek poza – wcięcie nie istnieje
+        // w prostokącie, więc koniec poza).
+        assert!(!lines_valid(&ex, &[line(&[(1.0, 1.0), (30.0, 9.0)], 0.45)], 1.0, 0.01));
+        assert!(!lines_valid(&ex, &[ok.clone(), line(&[(1.0, 1.0), (2.0, 2.0)], f64::NAN)], 1.0, 0.01));
+        assert!(!lines_valid(&ex, &[line(&[(1.0, 1.0), (2.0, 2.0)], 5.0)], 1.0, 0.01));
+        // Litera U: odcinek łączący ramiona przechodzi nad wcięciem.
+        let u = poly(&[(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (4.0, 6.0), (4.0, 2.0), (2.0, 2.0), (2.0, 6.0), (0.0, 6.0)]);
+        assert!(!lines_valid(&u, &[line(&[(1.0, 5.0), (5.0, 5.0)], 0.45)], 1.0, 0.01));
+        assert!(lines_valid(&u, &[line(&[(1.0, 5.0), (1.0, 1.0), (5.0, 1.0), (5.0, 5.0)], 0.45)], 1.0, 0.01));
+    }
+
+    #[test]
+    fn empty_lines_with_interior_fall_back_to_classic() {
+        let ex = rect(10.0, 10.0);
+        assert!(without_lines(&ex, &[]).is_some_and(|w| w.too_thin));
+        assert!(without_lines(&ex, &[rect(5.0, 5.0)]).is_none());
+    }
+
+    #[test]
+    fn stitch_joins_many_pieces_into_one_chain() {
+        // 1000 kawałków jednej linii (pomieszane, część odwrócona) – ponad dawny limit 400.
+        let n = 1000;
+        let mut lines: Vec<WallLine> = (0..n)
+            .map(|i| {
+                let (a, b) = (Point::from_mm(i as f64 * 0.5, 0.0), Point::from_mm((i + 1) as f64 * 0.5, 0.0));
+                let pts = if i % 3 == 0 { vec![b, a] } else { vec![a, b] };
+                WallLine { inset: 1, line: VarLine { points: pts, widths: vec![0.45, 0.45] }, closed: false }
+            })
+            .collect();
+        let mut r = Lcg(1);
+        for i in (1..n).rev() {
+            lines.swap(i, (r.f() * (i + 1) as f64) as usize % (i + 1));
+        }
+        // Linia innej głębokości i pętla zostają bez zmian.
+        lines.push(WallLine {
+            inset: 0,
+            line: VarLine { points: vec![Point::from_mm(0.0, 0.0), Point::from_mm(0.0, 5.0)], widths: vec![0.45; 2] },
+            closed: false,
+        });
+        lines.push(WallLine { inset: 1, line: lines[0].line.clone(), closed: true });
+        let t = std::time::Instant::now();
+        stitch(&mut lines, 0.4);
+        assert!(t.elapsed().as_secs_f64() < 2.0);
+        assert_eq!(lines.len(), 3);
+        let chain = lines.iter().find(|l| l.inset == 1 && !l.closed).unwrap();
+        assert_eq!(chain.line.points.len(), n + 1);
+        assert!((chain.line.length_mm() - n as f64 * 0.5).abs() < 1e-6);
+        assert_eq!(chain.line.widths.len(), chain.line.points.len());
+    }
+
+    #[test]
+    fn zero_min_feature_size_skips_slivers() {
+        let ap = ArachneParams { min_feature_size: 0.0, ..ArachneParams::default() };
+        let (lines, _) = wall_lines(&rect(10.0, 0.1), W, W, H, 2, 0.34, &ap).unwrap();
+        assert!(lines.is_empty());
+        let (lines, _) = wall_lines(&rect(10.0, 0.5), W, W, H, 2, 0.34, &ap).unwrap();
+        assert_eq!(lines.len(), 1);
     }
 }

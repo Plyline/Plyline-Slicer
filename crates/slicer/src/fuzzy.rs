@@ -3,6 +3,7 @@
 //! (chropowata, matowa powierzchnia). Losowość deterministyczna – ziarno z numeru warstwy
 //! i pętli, więc ten sam model daje ten sam G-code.
 
+use crate::medial::VarLine;
 use crate::params::FuzzyParams;
 use core_geom::{Point, Polygon, scaled};
 
@@ -28,9 +29,33 @@ pub fn seed(layer: usize, loop_no: usize) -> u64 {
 /// Pętla z punktami co ¾…1¼ `point_distance`, każdy przesunięty prostopadle do krawędzi
 /// o losową wartość z [−`thickness`, +`thickness`] (jak w PrusaSlicerze/Orca).
 pub fn fuzz(poly: &Polygon, f: &FuzzyParams, seed: u64) -> Polygon {
-    let n = poly.points.len();
+    match fuzz_points(&poly.points, f, seed) {
+        Some(pts) => Polygon::new(pts.into_iter().map(|(p, _, _)| p).collect()),
+        None => poly.clone(),
+    }
+}
+
+/// Jak [`fuzz`] dla pętli o zmiennej szerokości (Arachne): szerokości w punktach
+/// interpolowane wzdłuż krawędzi.
+pub fn fuzz_var(line: &VarLine, f: &FuzzyParams, seed: u64) -> VarLine {
+    let n = line.points.len();
+    match fuzz_points(&line.points, f, seed).filter(|_| line.widths.len() == n) {
+        Some(pts) => {
+            let (points, widths) = pts
+                .into_iter()
+                .map(|(p, i, t)| (p, line.widths[i] + (line.widths[(i + 1) % n] - line.widths[i]) * t))
+                .unzip();
+            VarLine { points, widths }
+        }
+        None => line.clone(),
+    }
+}
+
+/// Punkty pętli fuzzy skin: (punkt, krawędź, położenie na krawędzi 0…1); `None` – bez zmian.
+fn fuzz_points(points: &[Point], f: &FuzzyParams, seed: u64) -> Option<Vec<(Point, usize, f64)>> {
+    let n = points.len();
     if n < 3 || f.thickness <= 0.0 {
-        return poly.clone();
+        return None;
     }
     let mut rng = Rng(seed);
     let min_dist = scaled(f.point_distance * 0.75) as f64;
@@ -39,7 +64,7 @@ pub fn fuzz(poly: &Polygon, f: &FuzzyParams, seed: u64) -> Polygon {
     let mut out = Vec::new();
     let mut left = rng.next() * min_dist / 2.0;
     for i in 0..n {
-        let (a, b) = (poly.points[i], poly.points[(i + 1) % n]);
+        let (a, b) = (points[i], points[(i + 1) % n]);
         let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
         let len = dx.hypot(dy);
         if len <= 0.0 {
@@ -50,15 +75,19 @@ pub fn fuzz(poly: &Polygon, f: &FuzzyParams, seed: u64) -> Polygon {
         while d < len {
             let r = (rng.next() * 2.0 - 1.0) * thick;
             let t = d / len;
-            out.push(Point::new(
-                (a.x as f64 + dx * t + nx * r).round() as i64,
-                (a.y as f64 + dy * t + ny * r).round() as i64,
+            out.push((
+                Point::new(
+                    (a.x as f64 + dx * t + nx * r).round() as i64,
+                    (a.y as f64 + dy * t + ny * r).round() as i64,
+                ),
+                i,
+                t,
             ));
             d += min_dist + rng.next() * range;
         }
         left = d - len;
     }
-    if out.len() < 3 { poly.clone() } else { Polygon::new(out) }
+    (out.len() >= 3).then_some(out)
 }
 
 #[cfg(test)]
@@ -99,5 +128,19 @@ mod tests {
     fn zero_thickness_keeps_polygon() {
         let f = FuzzyParams { kind: FuzzyKind::All, thickness: 0.0, point_distance: 0.8 };
         assert_eq!(fuzz(&square(), &f, 1), square());
+    }
+
+    #[test]
+    fn variable_width_loop_interpolates_widths() {
+        let f = FuzzyParams { kind: FuzzyKind::External, thickness: 0.3, point_distance: 0.8 };
+        let sq = square();
+        let line = VarLine { points: sq.points.clone(), widths: vec![0.4, 0.6, 0.6, 0.4] };
+        let out = fuzz_var(&line, &f, 7);
+        assert_eq!(out.points.len(), out.widths.len());
+        assert!(out.points.len() > 30);
+        // Te same punkty co zwykły fuzzy skin pętli; szerokości w zakresie wejścia.
+        assert_eq!(out.points, fuzz(&sq, &f, 7).points);
+        assert!(out.widths.iter().all(|&w| (0.4 - 1e-9..=0.6 + 1e-9).contains(&w)));
+        assert!(out.widths.iter().any(|&w| w > 0.45 && w < 0.55));
     }
 }

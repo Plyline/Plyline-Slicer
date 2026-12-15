@@ -62,17 +62,22 @@ impl<'a> OverhangMap<'a> {
     }
 }
 
-/// Polilinia otwarta z punktami ścieżki (dla zamkniętej – z powrotem do początku) i atrybutami.
-fn open_points(path: &ExtrusionPath) -> (Vec<Point>, Vec<PointAttr>) {
+/// Polilinia otwarta z punktami ścieżki (dla zamkniętej – z powrotem do początku),
+/// atrybutami i szerokościami odcinków.
+fn open_points(path: &ExtrusionPath) -> (Vec<Point>, Vec<PointAttr>, Vec<f64>) {
     let mut pts = path.points.clone();
     let mut attrs = path.attrs.clone();
+    let mut widths = path.widths.clone();
     if path.closed && pts.len() > 1 {
         pts.push(pts[0]);
         if !attrs.is_empty() {
             attrs.push(attrs[0]);
         }
+        if !widths.is_empty() {
+            widths.push(widths[0]);
+        }
     }
-    (pts, attrs)
+    (pts, attrs, widths)
 }
 
 /// Długości narastające wzdłuż polilinii [jednostki całkowite].
@@ -102,8 +107,8 @@ fn locate(pts: &[Point], cum: &[f64], q: Point) -> f64 {
     best.1
 }
 
-/// Punkt i atrybut na długości `s` polilinii (interpolacja liniowa).
-fn point_at(pts: &[Point], attrs: &[PointAttr], cum: &[f64], s: f64) -> (Point, Option<PointAttr>) {
+/// Punkt i atrybut na długości `s` polilinii (interpolacja liniowa); indeks odcinka.
+fn point_at(pts: &[Point], attrs: &[PointAttr], cum: &[f64], s: f64) -> (Point, Option<PointAttr>, usize) {
     let i = cum.partition_point(|&c| c < s).clamp(1, pts.len() - 1);
     let (a, b) = (pts[i - 1], pts[i]);
     let len = cum[i] - cum[i - 1];
@@ -114,26 +119,39 @@ fn point_at(pts: &[Point], attrs: &[PointAttr], cum: &[f64], s: f64) -> (Point, 
         // Odcinek przecięty w środku zachowuje przepływ.
         flow: attrs[i].flow,
     });
-    (p, attr)
+    (p, attr, i)
 }
 
-/// Fragment polilinii od długości `a` do `b` (z punktami pośrednimi).
-fn sub_path(pts: &[Point], attrs: &[PointAttr], cum: &[f64], a: f64, b: f64) -> (Vec<Point>, Vec<PointAttr>) {
-    let (p0, a0) = point_at(pts, attrs, cum, a);
+/// Fragment polilinii od długości `a` do `b` (z punktami pośrednimi): punkty, atrybuty
+/// i szerokości odcinków (puste, gdy `widths` puste).
+fn sub_path(
+    pts: &[Point],
+    attrs: &[PointAttr],
+    widths: &[f64],
+    cum: &[f64],
+    a: f64,
+    b: f64,
+) -> (Vec<Point>, Vec<PointAttr>, Vec<f64>) {
+    let (p0, a0, i0) = point_at(pts, attrs, cum, a);
     let mut out = vec![p0];
     let mut out_a: Vec<PointAttr> = a0.into_iter().collect();
+    let mut out_w: Vec<f64> = widths.get(i0).copied().into_iter().collect();
     for i in 0..pts.len() {
         if cum[i] > a + 1.0 && cum[i] < b - 1.0 {
             out.push(pts[i]);
             if !attrs.is_empty() {
                 out_a.push(attrs[i]);
             }
+            if !widths.is_empty() {
+                out_w.push(widths[i]);
+            }
         }
     }
-    let (p1, a1) = point_at(pts, attrs, cum, b);
+    let (p1, a1, i1) = point_at(pts, attrs, cum, b);
     out.push(p1);
     out_a.extend(a1);
-    (out, out_a)
+    out_w.extend(widths.get(i1).copied());
+    (out, out_a, out_w)
 }
 
 /// Dzieli ścieżki ścian na odcinki o jednakowym stopniu nawisu (pole `overhang`).
@@ -158,7 +176,7 @@ pub fn split_by_overhang(paths: Vec<ExtrusionPath>, map: &mut OverhangMap) -> Ve
 }
 
 fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<ExtrusionPath>> {
-    let (pts, attrs) = open_points(path);
+    let (pts, attrs, widths) = open_points(path);
     let line = Polyline::new(pts.clone());
     let total = line.length_mm();
     if total < 1e-3 {
@@ -200,7 +218,7 @@ fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<Extrusio
         if b - a < 1.0 {
             continue;
         }
-        let (mid, _) = point_at(&pts, &attrs, &cum, (a + b) / 2.0);
+        let (mid, _, _) = point_at(&pts, &attrs, &cum, (a + b) / 2.0);
         let lvl = map.level_at(mid, width);
         match spans.last_mut() {
             Some(last) if last.2 == lvl => last.1 = b,
@@ -212,8 +230,8 @@ fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<Extrusio
     }
     let mut parts = Vec::with_capacity(spans.len());
     for (k, (a, b, lvl)) in spans.into_iter().enumerate() {
-        let (p, at) = sub_path(&pts, &attrs, &cum, a, b);
-        let mut part = ExtrusionPath { points: p, attrs: at, closed: false, overhang: lvl, ..path.clone() };
+        let (p, at, ws) = sub_path(&pts, &attrs, &widths, &cum, a, b);
+        let mut part = ExtrusionPath { points: p, attrs: at, widths: ws, closed: false, overhang: lvl, ..path.clone() };
         if k > 0 {
             part.travel_via.clear();
             part.travel_inside = false;
@@ -232,13 +250,19 @@ pub fn reverse_overhanging(paths: &mut [ExtrusionPath], map: &OverhangMap, thres
             continue;
         }
         let reverse = threshold <= 0.0 || {
-            let (pts, _) = open_points(path);
+            let (pts, _, _) = open_points(path);
             map.sticks_out(&Polyline::new(pts), path.width, threshold * path.width)
         };
         if reverse {
             path.points[1..].reverse();
             if !path.attrs.is_empty() {
                 path.attrs[1..].reverse();
+            }
+            if path.widths.len() == path.points.len() {
+                // Odcinek kończący się w punkcie: p₀→p₁ staje się zamykającym, pᵢ→pᵢ₊₁ kończy
+                // się teraz w pᵢ.
+                path.widths.rotate_left(1);
+                path.widths[1..].reverse();
             }
         }
     }
@@ -493,6 +517,40 @@ mod tests {
         let mut paths = vec![inside.clone()];
         reverse_overhanging(&mut paths, &map, 0.0);
         assert_eq!(paths[0].points[1], inside.points[3]);
+    }
+
+    #[test]
+    fn var_width_loop_keeps_segment_widths_when_reversed_and_split() {
+        // Szerokości odcinków kończących się w punkcie: zamykający 0.6, p0→p1 0.5, p1→p2 0.4,
+        // p2→p3 0.3.
+        let below = vec![rect(0.0, 0.0, 10.0, 10.0)];
+        let mut map = OverhangMap::new(&below);
+        let mut p = line(&[(1.0, 1.0), (14.0, 1.0), (14.0, 9.0), (1.0, 9.0)]);
+        p.closed = true;
+        p.widths = vec![0.6, 0.5, 0.4, 0.3];
+        let mut rev = vec![p.clone()];
+        reverse_overhanging(&mut rev, &map, 0.0);
+        // p0, p3, p2, p1: p1→p0 (0.5) zamyka, p0→p3 (0.6), p3→p2 (0.3), p2→p1 (0.4).
+        assert_eq!(rev[0].widths, vec![0.5, 0.6, 0.3, 0.4]);
+        // Podział według nawisu: każdy punkt ma szerokość swojego odcinka.
+        let parts = split_by_overhang(vec![p], &mut map);
+        assert!(parts.len() > 1);
+        for q in &parts {
+            assert_eq!(q.widths.len(), q.points.len());
+            for i in 1..q.points.len() {
+                let (a, b) = (q.points[i - 1], q.points[i]);
+                let want = if a.y == b.y && a.y == Point::from_mm(0.0, 1.0).y {
+                    0.5
+                } else if a.x == b.x && a.x == Point::from_mm(14.0, 0.0).x {
+                    0.4
+                } else if a.y == b.y {
+                    0.3
+                } else {
+                    0.6
+                };
+                assert_eq!(q.widths[i], want, "{a:?} → {b:?}");
+            }
+        }
     }
 
     #[test]

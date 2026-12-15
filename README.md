@@ -19,7 +19,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 
 ## Features
 
-- **Slicing engine** – Arachne variable-width walls (or classic walls) with selectable order,
+- **Slicing engine** – Arachne variable-width walls (the default; `wall_generator = classic` keeps
+  the previous constant-width walls) with selectable order,
   variable-width thin walls and gap fill,
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
   seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,

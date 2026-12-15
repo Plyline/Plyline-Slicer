@@ -285,8 +285,23 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         if walls.var_walls.is_empty() {
             plan.loops.push((role, width, loops));
         } else {
-            // Arachne: pętle stałej szerokości i linie o zmiennej szerokości tej głębokości razem.
-            let lines = walls.var_walls.iter().filter(|l| l.inset == d).map(|l| (l.line.clone(), l.closed)).collect();
+            // Arachne: pętle stałej szerokości i linie o zmiennej szerokości tej głębokości razem;
+            // pętle o zmiennej szerokości też z fuzzy skin (numeracja po pętlach stałych).
+            let first = walls.walls.get(d).map_or(0, Vec::len);
+            let lines = walls
+                .var_walls
+                .iter()
+                .filter(|l| l.inset == d)
+                .enumerate()
+                .map(|(k, l)| {
+                    let line = if l.closed {
+                        fuzzy_var_wall(&l.line, d, first + k, p, ctx.li, plan.anchor)
+                    } else {
+                        l.line.clone()
+                    };
+                    (line, l.closed)
+                })
+                .collect();
             plan.wall_groups.push(plan::WallGroup { role, width, loops, lines });
         }
     }
@@ -565,25 +580,54 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
     }
 }
 
+/// Czy pętla obwodu o głębokości `depth` dostaje fuzzy skin (`ccw` – kontur, nie otwór).
+fn fuzzy_on(f: &params::FuzzyParams, depth: usize, ccw: bool) -> bool {
+    use params::FuzzyKind;
+    match f.kind {
+        FuzzyKind::External => depth == 0 && ccw,
+        FuzzyKind::All => depth == 0,
+        FuzzyKind::AllWalls => true,
+    }
+}
+
+fn fuzzy_seed(li: usize, depth: usize, k: usize, anchor: Point) -> u64 {
+    let island_seed = (anchor.x as u64).wrapping_mul(31) ^ (anchor.y as u64);
+    fuzzy::seed(li, depth * 1000 + k) ^ island_seed
+}
+
 /// Fuzzy skin pętli obwodu o głębokości `depth` (0 = zewnętrzny); bez zmian na pierwszej warstwie.
 fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, li: usize, anchor: Point) -> Vec<Polygon> {
-    use params::FuzzyKind;
     let Some(f) = p.walls_ext.fuzzy.filter(|_| li > 0) else {
         return loops.to_vec();
     };
-    let island_seed = (anchor.x as u64).wrapping_mul(31) ^ (anchor.y as u64);
     loops
         .iter()
         .enumerate()
         .map(|(k, poly)| {
-            let on = match f.kind {
-                FuzzyKind::External => depth == 0 && poly.is_ccw(),
-                FuzzyKind::All => depth == 0,
-                FuzzyKind::AllWalls => true,
-            };
-            if on { fuzzy::fuzz(poly, &f, fuzzy::seed(li, depth * 1000 + k) ^ island_seed) } else { poly.clone() }
+            if fuzzy_on(&f, depth, poly.is_ccw()) {
+                fuzzy::fuzz(poly, &f, fuzzy_seed(li, depth, k, anchor))
+            } else {
+                poly.clone()
+            }
         })
         .collect()
+}
+
+/// Fuzzy skin pętli Arachne o zmiennej szerokości (`k` – numer pętli na tej głębokości).
+fn fuzzy_var_wall(
+    line: &medial::VarLine,
+    depth: usize,
+    k: usize,
+    p: &Params,
+    li: usize,
+    anchor: Point,
+) -> medial::VarLine {
+    match p.walls_ext.fuzzy.filter(|_| li > 0) {
+        Some(f) if fuzzy_on(&f, depth, Polygon::new(line.points.clone()).is_ccw()) => {
+            fuzzy::fuzz_var(line, &f, fuzzy_seed(li, depth, k, anchor))
+        }
+        _ => line.clone(),
+    }
 }
 
 /// Zakres wysokości obiektu z innymi ustawieniami (od `from_z` do `to_z` nad stołem, mm).
@@ -1285,6 +1329,12 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             (0..groups.len()).map(|gi| &params_at(gi, l.index).walls_ext).collect();
         let paths = std::mem::take(&mut l.paths);
         l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &features);
+    });
+    // Pętle Arachne o zmiennej szerokości → ścieżki o stałej szerokości (po szwie szalowym
+    // i odwracaniu nawisów, które potrzebowały całej pętli).
+    layers.par_iter_mut().for_each(|l| {
+        let paths = std::mem::take(&mut l.paths);
+        l.paths = toolpath::split_var_widths(paths, 0.025);
     });
     timer.lap(Stage::Ordering);
     Ok(SliceResult { layers, warnings, timings: timer.stages })
