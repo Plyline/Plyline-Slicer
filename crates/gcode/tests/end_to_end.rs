@@ -322,8 +322,8 @@ fn per_object_settings() {
         &[("sparse_infill_density", serde_json::json!(100)), ("wall_loops", serde_json::json!(4))],
     );
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&dense), ranges: vec![], paint: None, layer_profile: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     let l = &result.layers[50];
@@ -348,7 +348,7 @@ fn per_object_settings() {
     // 100% → pełne linie (rzadkie przy gęstości 100% liczone jak pełne) – dużo więcej materiału.
     assert!(fill_b + solid_b > 4.0 * fill_a, "a={fill_a:.0} b={:.0}", fill_b + solid_b);
     // Bez zmian ustawień wynik identyczny jak z `slice`.
-    let plain = [slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None }];
+    let plain = [slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None }];
     let r1 = slicer::slice_objects(&plain, &cfg).unwrap();
     let r2 = slicer::slice(&a, &cfg).unwrap();
     assert_eq!(
@@ -371,6 +371,7 @@ fn height_range_changes_layer_height_and_infill() {
         config: None,
         ranges: vec![slicer::HeightRange { from_z: 10.0, to_z: 20.0, config: &range }],
         paint: None,
+        layer_profile: None,
     }];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     // 0–10 mm po 0.2 (50 warstw), 10–20 mm po 0.1 (100 warstw).
@@ -396,8 +397,8 @@ fn per_object_scarf_seam() {
     let cfg = config("creality.k1.0.4", &[]);
     let scarf = config("creality.k1.0.4", &[("seam_slope_type", json!("external"))]);
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&scarf), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&scarf), ranges: vec![], paint: None, layer_profile: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     let l = &result.layers[10];
@@ -412,12 +413,13 @@ fn per_object_scarf_seam() {
     let cfg = config("creality.k1.0.4", &[("seam_slope_type", json!("external"))]);
     let off = config("creality.k1.0.4", &[("seam_slope_type", json!("none"))]);
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
         slicer::SliceObject {
             mesh: &b,
             config: Some(&off),
             ranges: vec![slicer::HeightRange { from_z: 10.0, to_z: 20.0, config: &cfg }],
             paint: None,
+            layer_profile: None,
         },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
@@ -447,8 +449,8 @@ fn per_object_overhang_settings() {
         ],
     );
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&slow), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&slow), ranges: vec![], paint: None, layer_profile: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     let out = gcode::generate(&result, &cfg, &job());
@@ -470,8 +472,8 @@ fn per_object_overhang_settings() {
     let b = cube(20.0, (140.0, 100.0));
     let rev = config("creality.k1.0.4", &[("overhang_reverse", json!(true)), ("overhang_reverse_threshold", json!(0))]);
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&rev), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&rev), ranges: vec![], paint: None, layer_profile: None },
     ];
     let result = slicer::slice_objects(&objs, &cfg).unwrap();
     let ccw = |li: usize, right: bool| {
@@ -520,6 +522,62 @@ fn adaptive_layers_follow_slope() {
     let g = gcode::generate(&r, &on, &job());
     // Do jakości 80% warstwy grubieją aż do max_layer_height drukarki.
     assert!(g.text.contains(";HEIGHT:0.3\n"));
+}
+
+/// Ręczny profil wysokości warstw: warstwy idą za profilem (interpolacja), w granicach
+/// drukarki, przed automatyczną wysokością i zakresem z inną wysokością warstwy.
+#[test]
+fn manual_layer_profile_drives_layers() {
+    use serde_json::json;
+    let a = cube(20.0, (100.0, 100.0));
+    let set = [
+        ("adaptive_layer_height", json!(true)),
+        ("min_layer_height", json!(0.08)),
+        ("max_layer_height", json!(0.28)),
+        ("initial_layer_height", json!(0.2)),
+    ];
+    let cfg = config("creality.k1.0.4", &set);
+    let range = config("creality.k1.0.4", &[("layer_height", json!(0.12))]);
+    let profile = [0.0, 0.05, 10.0, 0.2, 20.0, 0.5];
+    let objs = [slicer::SliceObject {
+        mesh: &a,
+        config: None,
+        ranges: vec![slicer::HeightRange { from_z: 15.0, to_z: 20.0, config: &range }],
+        paint: None,
+        layer_profile: Some(&profile),
+    }];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    let l = &r.layers;
+    assert!((l[0].height - 0.2).abs() < 1e-9, "first layer keeps its height");
+    for w in l.windows(2) {
+        assert!(w[1].z > w[0].z, "z monotonic");
+        assert!(w[1].height >= 0.08 - 1e-6 && w[1].height <= 0.28 + 1e-6, "{}", w[1].height);
+        assert!((w[1].z - w[0].z - w[1].height).abs() < 1e-6);
+    }
+    let at = |z: f64| l.iter().find(|x| x.z >= z).unwrap().height;
+    assert!((at(2.0) - 0.08).abs() < 1e-6, "clamped to min: {}", at(2.0));
+    assert!((at(10.0) - 0.2).abs() < 0.02, "interpolated: {}", at(10.0));
+    assert!((at(18.0) - 0.28).abs() < 1e-6, "profile wins over the range: {}", at(18.0));
+    assert!((l.last().unwrap().z - 20.0).abs() < 0.3);
+    // Ten sam obiekt bez profilu: zakres i automat działają jak dotąd.
+    let objs = [slicer::SliceObject { layer_profile: None, ..objs.into_iter().next().unwrap() }];
+    let plain = slicer::slice_objects(&objs, &cfg).unwrap();
+    assert!((plain.layers.iter().find(|x| x.z >= 18.0).unwrap().height - 0.12).abs() < 1e-6);
+}
+
+/// Profil automatyczny (przycisk „Adaptive” edytora) daje warstwy jak automatyczna wysokość warstw.
+#[test]
+fn adaptive_profile_matches_adaptive_slicing() {
+    let pyr = pyramid((100.0, 100.0));
+    // Jakość 75: przy 50 skos 45° dostaje prawie bazowe 0.2 mm (schodek 0.7 · lh).
+    let p = slicer::adaptive::AdaptiveParams { quality: 0.75, min_height: 0.08, max_height: 0.3 };
+    let profile = slicer::layer_profile::adaptive_profile(&pyr, 0.2, 0.2, &p);
+    assert!(profile.len() >= 4 && profile.len() % 2 == 0);
+    assert_eq!(profile[0], 0.0);
+    assert!(profile.chunks(2).zip(profile.chunks(2).skip(1)).all(|(a, b)| b[0] > a[0]));
+    assert!(profile.chunks(2).all(|c| c[1] >= 0.08 - 1e-9 && c[1] <= 0.3 + 1e-9));
+    // Skos 45° – cieńsze niż bazowe 0.2 mm w połowie wysokości.
+    assert!(slicer::layer_profile::height_at(&profile, 5.0).unwrap() < 0.19);
 }
 
 fn prism(points: &[(f64, f64)], height: f64) -> TriangleMesh {
@@ -618,6 +676,7 @@ fn slice_calib(o: &slicer::calib::CalibObject, printer: &str, at: (f64, f64)) ->
             .map(|(r, c)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: c })
             .collect(),
         paint: None,
+        layer_profile: None,
     }];
     let r = slicer::slice_objects(&objs, &base).unwrap();
     let g = gcode::generate(&r, &base, &job()).text;
@@ -693,8 +752,8 @@ fn two_filaments_with_prime_tower() {
     let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
     let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     assert_eq!(r.used_extruders(), vec![0, 1]);
@@ -986,8 +1045,8 @@ fn preview_temperatures_follow_gcode() {
     let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
     let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     let out = gcode::generate(&r, &cfg, &job());
@@ -1060,8 +1119,9 @@ fn range_temperature_survives_a_tool_change_mid_layer() {
             config: None,
             ranges: vec![slicer::HeightRange { from_z: 5.0, to_z: 10.0, config: &range }],
             paint: None,
+            layer_profile: None,
         },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     let t = gcode::generate(&r, &cfg, &job()).text;
@@ -1084,8 +1144,8 @@ fn z_hop_follows_the_active_filament() {
     let a = mesh::primitives::merge([&cube(10.0, (100.0, 100.0)), &cube(10.0, (100.0, 130.0))]);
     let b = mesh::primitives::merge([&cube(10.0, (130.0, 100.0)), &cube(10.0, (130.0, 130.0))]);
     let objs = [
-        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
     ];
     let r = slicer::slice_objects(&objs, &cfg).unwrap();
     let t = gcode::generate(&r, &cfg, &job()).text;

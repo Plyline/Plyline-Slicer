@@ -42,12 +42,53 @@ transitions between layer heights.
   0.24 mm layers, so a 45° slope gets ~0.24 mm layers); up to 80 % the layers on vertical walls go
   up to `max_layer_height`.
 - Small details do not thin the whole plate: at each height a slope counts only if it makes up at
-  least 10 % of the cross-section's outline, so a small chamfer, fillet or embossed text next to
+  least 10 % of the outline of that object's cross-section, so a small chamfer, fillet or embossed text next to
   large walls is printed with the thick layers of the rest of the model.
 - The height profile is smoothed (Gaussian, a radius of about five layers), so the layers thin out
   gradually before a slope; on the slope itself they stay at most 10 % above what it needs.
-- It applies to the whole plate. A `layer_height` set in an object's height range takes precedence.
+- It applies to the whole plate. A `layer_height` set in an object's height range and a manual
+  layer height profile (below) take precedence.
 - In the [preview](preview.md) choose the *Layer height* colour mode to see the result.
+
+### Variable layer height (manual)
+
+Like the *Variable layer height* tool of PrusaSlicer and OrcaSlicer, an object can carry its own
+**layer height profile**: the layer height drawn along the object's height. In the **Prepare** tab
+select one object and click **Variable layer height** in the object panel. A side panel opens next
+to the 3D view (the view stays usable) and the object is coloured by layer height – blue thin,
+green medium, orange thick:
+
+- The **chart** shows the layer height (horizontal axis, from `min_layer_height` to
+  `max_layer_height` of the printer; the dashed line is `layer_height`) against Z (vertical axis,
+  aligned with the object's height). The shaded strip at the bottom is the first layer.
+- **Brush**: hold the **left** mouse button over the chart for thicker layers, the **right** button
+  or **Shift** for thinner ones; move the mouse up and down while holding. The mouse wheel (or the
+  *Brush* slider) changes the brush radius in mm; the change fades out towards the edge of the brush.
+- **Adaptive** computes the automatic profile from the slope of the surface of this object only
+  (same algorithm as *Adaptive layer height*); the slider next to it sets its quality (higher =
+  thinner layers).
+- **Smooth** blurs the profile with a Gaussian filter of the given radius. With **keep minimum** the
+  smoothing never makes a layer thicker, so thin areas with details stay thin.
+- **Reset** removes the profile (the object uses `layer_height` again). **Ctrl+Z / Ctrl+Y** (or the
+  arrows in the panel) undo and redo edits while the panel is open.
+- The panel shows the resulting number of layers and the number with a uniform layer height.
+
+How the profile is used when slicing:
+
+- The profile is a list of points (Z from the bottom of the object, layer height); the height between
+  points is interpolated linearly, like PrusaSlicer's `layer_height_profile`. It is evaluated in the
+  middle of each layer.
+- **Precedence**: the first layer always has `initial_layer_height`; within the object's height the
+  profile wins over a `layer_height` of a height range, over *Adaptive layer height* and over
+  `layer_height`. The result is always clamped to the printer's `min_layer_height` / `max_layer_height`.
+- Layers are shared by the whole plate, so at the heights of an object with a profile the other
+  objects are printed with the same layers. If several objects have a profile, the thinnest layer
+  wins at each height.
+- Scaling or rotating the object stretches the profile to the new height.
+- The profile is saved in the project and in the 3MF as
+  `Metadata/Slic3r_PE_layer_heights_profile.txt` (PrusaSlicer) and `Metadata/layer_heights_profile.txt`
+  (OrcaSlicer / Bambu Studio), so the profile made in those programs is loaded with their 3MF files
+  and theirs read ours.
 
 ## Walls
 

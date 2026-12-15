@@ -702,7 +702,6 @@
   "The most mm³ of material per second the hotend can melt. The program lowers speeds so as not to exceed it. Typical: PLA 12–20 (fast hotends up to 30+), PETG 8–15, TPU 3–5.": "Najwięcej mm³ materiału na sekundę, jakie hotend jest w stanie stopić. Program obniża prędkości tak, żeby go nie przekroczyć. Typowo: PLA 12–20 (szybkie hotendy do 30+), PETG 8–15, TPU 3–5.",
   "The new values go to the settings changes – save the filament preset (shrinkage, flow) or process preset (compensations) to keep them. Ideally print the test again and check the result.": "Nowe wartości trafią do zmian ustawień – zapisz preset filamentu (skurcz, przepływ) lub procesu (kompensacje), żeby je zachować. Najlepiej wydrukować test ponownie i sprawdzić wynik.",
   "The object always rests on the bed": "Obiekt zawsze stoi na stole",
-  "The object has its own settings or height ranges": "Obiekt ma własne ustawienia lub zakresy wysokości",
   "The plate is empty.": "Płyta jest pusta.",
   "The presets are in the lists in the “Imported” group and inherit missing settings from the generic presets.": "Presety są na listach w grupie „Importowane” i dziedziczą brakujące ustawienia po presetach ogólnych.",
   "The preview works in **adaptive mode**: the program downloads successive snapshots (`?action=snapshot`) and shows each one only after it is fully downloaded. So there is no stuttering and no gray or black bands from incomplete frames of the MJPEG stream. The counter in the corner shows the actual frame rate. When the camera doesn't provide snapshots, the regular stream is used.": "Podgląd działa w **trybie adaptacyjnym**: program pobiera kolejne zdjęcia (`?action=snapshot`) i pokazuje każde dopiero po pobraniu w całości. Nie ma więc szarpania ani szarych lub czarnych pasów z niedokończonych klatek strumienia MJPEG. Licznik w rogu pokazuje rzeczywistą liczbę klatek na sekundę. Gdy kamera nie udostępnia zdjęć, używany jest zwykły strumień.",
@@ -1420,5 +1419,19 @@
   "the STEP file is incomplete (missing end of the DATA section)": "plik STEP jest niekompletny (brak końca sekcji DATA)",
   "unsupported format `.{ext}` (supported: STL, OBJ, 3MF, STEP)": "nieobsługiwany format `.{ext}` (obsługiwane: STL, OBJ, 3MF, STEP)",
   "animation": "animacja",
-  "Layers build up one by one when you enter the preview": "Warstwy układają się jedna po drugiej po wejściu w podgląd"
+  "Layers build up one by one when you enter the preview": "Warstwy układają się jedna po drugiej po wejściu w podgląd",
+  "Variable layer height": "Zmienna wysokość warstw",
+  "Edit the layer height along the object height (variable layer height)": "Edytuj wysokość warstw wzdłuż wysokości obiektu (zmienna wysokość warstw)",
+  "uniform: {n}": "stałe: {n}",
+  "Layer height along the object height": "Wysokość warstwy wzdłuż wysokości obiektu",
+  "Hold the left button over the chart for thicker layers, the right button or Shift for thinner. The wheel changes the brush size.": "Przytrzymaj lewy przycisk nad wykresem, aby pogrubić warstwy, prawy albo Shift – aby je pocienić. Kółko zmienia rozmiar pędzla.",
+  "Adaptive": "Adaptacyjnie",
+  "Layer heights computed from the slope of the model surface": "Wysokości warstw obliczone z nachylenia powierzchni modelu",
+  "Quality: higher = thinner layers": "Jakość: wyższa = cieńsze warstwy",
+  "Smooth": "Wygładź",
+  "Smoothing radius": "Promień wygładzania",
+  "Smoothing never makes a layer thicker, thin areas with details stay thin": "Wygładzanie nigdy nie pogrubia warstwy – cienkie miejsca z detalami zostają cienkie",
+  "keep minimum": "zachowaj minimum",
+  "Reset": "Resetuj",
+  "The object has its own settings, height ranges or layer height profile": "Obiekt ma własne ustawienia, zakresy wysokości lub profil wysokości warstw"
 }

@@ -11,6 +11,9 @@
   import SettingsPanel from "$lib/SettingsPanel.svelte";
   import ObjectPanel from "$lib/ObjectPanel.svelte";
   import ObjectSettings from "$lib/ObjectSettings.svelte";
+  import LayerHeightPanel from "$lib/LayerHeightPanel.svelte";
+  import type { Samples } from "$lib/layerProfile";
+  import { resample, scaleProfile } from "$lib/layerProfile";
   import PreviewPanel from "$lib/PreviewPanel.svelte";
   import PresetDialog from "$lib/PresetDialog.svelte";
   import DevicePanel from "$lib/DevicePanel.svelte";
@@ -297,7 +300,9 @@
   });
 
   // Każda zmiana ustawień albo płyty unieważnia wynik cięcia.
-  const plateKey = $derived(objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0}`).join("|"));
+  const plateKey = $derived(
+    objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0},${o.layer_profile?.join(";") ?? ""}`).join("|"),
+  );
   $effect(() => {
     void [printer, JSON.stringify(filaments), JSON.stringify(slotChanges), process, JSON.stringify(changes), plateKey];
     sliced = null;
@@ -521,7 +526,7 @@
   let savedState = $state("[]");
   const projectState = $derived(
     JSON.stringify([
-      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? [], o.paint?.rev ?? 0]),
+      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? [], o.paint?.rev ?? 0, o.layer_profile ?? []]),
       printer,
       filament,
       extra,
@@ -597,6 +602,7 @@
         ranges: $state.snapshot(o.ranges) ?? [],
         matrix: Array.from(placement(o).matrix.elements),
         paint: paintToSets(o.paint),
+        layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
       }));
       await api.saveProject(path, settings, objs);
       projectPath = path;
@@ -701,6 +707,7 @@
               changes: l.state?.changes ?? {},
               ranges: l.state?.ranges ?? [],
               paint: paintFromSets(l.paint, l.triangles),
+              layer_profile: l.state?.layer_profile?.length ? l.state.layer_profile : undefined,
             });
           }
           projectPath = path;
@@ -720,6 +727,7 @@
             rot: [0, 0, 0],
             scale: [1, 1, 1],
             paint: paintFromSets(l.paint, l.triangles),
+            layer_profile: l.layer_profile?.length ? l.layer_profile : undefined,
           };
           Object.assign(o, freeSpot([...objects, ...added], o, bed));
           added.push(o);
@@ -795,7 +803,62 @@
   }
 
   function changeObject(id: number, ch: ObjectChange) {
-    objects = objects.map((o) => (o.id === id ? { ...o, ...ch } : o));
+    objects = objects.map((o) => {
+      if (o.id !== id) return o;
+      const next = { ...o, ...ch };
+      // Profil wysokości warstw idzie za wysokością obiektu (skala, obrót).
+      if (o.layer_profile?.length && !("layer_profile" in ch) && (ch.rot || ch.scale)) {
+        const h0 = placement(o).max.z;
+        const h1 = placement(next).max.z;
+        if (h0 > 0 && h1 > 0 && Math.abs(h1 - h0) > 1e-6) next.layer_profile = scaleProfile(o.layer_profile, h1 / h0);
+      }
+      return next;
+    });
+  }
+
+  // ---------- zmienna wysokość warstw (ręczna) ----------
+  /** Obiekt z otwartym edytorem wysokości warstw (null = zamknięty). */
+  let lhOpen = $state<number | null>(null);
+  /** Próbki profilu w trakcie przeciągania pędzlem (kolory modelu na żywo). */
+  let lhPreview = $state.raw<Samples | null>(null);
+  const lhObject = $derived(lhOpen !== null && selectedObject?.id === lhOpen ? selectedObject : undefined);
+  $effect(() => {
+    if (lhOpen !== null && selectedObject?.id !== lhOpen) untrack(() => (lhOpen = null));
+  });
+  const lhParams = $derived.by(() => {
+    const o = lhObject;
+    if (!o) return null;
+    const num = (key: string) => Number(o.changes?.[key] ?? value(key) ?? 0);
+    const base = num("layer_height") || 0.2;
+    const min = num("min_layer_height") || Math.min(0.05, base);
+    const max = Math.max(num("max_layer_height") || base, min);
+    return {
+      top: placement(o).max.z,
+      base,
+      first: num("initial_layer_height") || base,
+      min,
+      max,
+      quality: (num("adaptive_layer_quality") || 50) / 100,
+    };
+  });
+  const layerColors = $derived.by(() => {
+    const o = lhObject;
+    const p = lhParams;
+    if (!o || !p || tool === "paint") return null;
+    const s = lhPreview ?? resample(o.layer_profile, p.top, p.base);
+    return { id: o.id, step: s.step, h: s.h, min: p.min, max: p.max };
+  });
+  function adaptiveProfile(q: number): Promise<number[]> {
+    const o = lhObject;
+    const p = lhParams;
+    if (!o || !p) return Promise.resolve([]);
+    return api.adaptiveLayerProfile(o.id, Array.from(placement(o).matrix.elements), {
+      layerHeight: p.base,
+      firstLayerHeight: p.first,
+      minHeight: p.min,
+      maxHeight: p.max,
+      quality: q,
+    });
   }
 
   function removeSelected() {
@@ -864,6 +927,7 @@
         changes: $state.snapshot(o.changes) ?? {},
         ranges: $state.snapshot(o.ranges) ?? [],
         paint: paintToSets(o.paint),
+        layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
       }));
       const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
       // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
@@ -1273,7 +1337,7 @@
               {@const ok = fitsBed(pl, bed)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
-                  <span class="obj-ico"><Icon name="cube" size={16} stroke={1.7} /></span><span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length}<b class="mod" title={t("The object has its own settings or height ranges")}> •</b>{/if}</span>
+                  <span class="obj-ico"><Icon name="cube" size={16} stroke={1.7} /></span><span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length || o.layer_profile?.length}<b class="mod" title={t("The object has its own settings, height ranges or layer height profile")}> •</b>{/if}</span>
                   <span class="dims">{(pl.max.x - pl.min.x).toFixed(1)} × {(pl.max.y - pl.min.y).toFixed(1)} × {(pl.max.z - pl.min.z).toFixed(1)}</span>
                 </button>
                 {#if filaments.length > 1}
@@ -1366,6 +1430,7 @@
         modelColors={filamentColors}
         {paintMode}
         {brush}
+        {layerColors}
       />
 
       {#if tab === "prepare"}
@@ -1398,8 +1463,30 @@
           />
         {/if}
         {#if selectedObject}
-          {#if tool !== "paint"}
-            <ObjectPanel object={selectedObject} onchange={(ch) => changeObject(selectedObject.id, ch)} oncenter={centerSelected} />
+          {#if tool !== "paint" && lhObject && lhParams}
+            {#key lhObject.id}
+              <LayerHeightPanel
+                name={lhObject.name}
+                top={lhParams.top}
+                profile={lhObject.layer_profile}
+                base={lhParams.base}
+                first={lhParams.first}
+                min={lhParams.min}
+                max={lhParams.max}
+                quality={lhParams.quality}
+                onchange={(p) => changeObject(lhObject.id, { layer_profile: p?.length ? p : undefined })}
+                onpreview={(s) => (lhPreview = s)}
+                onadaptive={adaptiveProfile}
+                onclose={() => (lhOpen = null)}
+              />
+            {/key}
+          {:else if tool !== "paint"}
+            <ObjectPanel
+              object={selectedObject}
+              onchange={(ch) => changeObject(selectedObject.id, ch)}
+              oncenter={centerSelected}
+              onlayers={() => (lhOpen = selectedObject.id)}
+            />
           {/if}
           <ObjectSettings
             object={selectedObject}

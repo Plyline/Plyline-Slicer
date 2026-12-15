@@ -50,7 +50,8 @@ fn config(set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
 }
 
 fn slice_painted(mesh: &TriangleMesh, paint: Option<&FacetPaint>, cfg: &ResolvedConfig) -> SliceResult {
-    slicer::slice_objects(&[SliceObject { mesh, config: None, ranges: vec![], paint }], cfg).unwrap()
+    slicer::slice_objects(&[SliceObject { mesh, config: None, ranges: vec![], paint, layer_profile: None }], cfg)
+        .unwrap()
 }
 
 /// Trójkąty, których wszystkie wierzchołki spełniają warunek.

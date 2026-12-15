@@ -45,8 +45,8 @@ fn adjacent_boxes_interlock_only_when_enabled() {
             ("extruder", json!(second_tool)),
         ]);
         let objs = [
-            slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
-            slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+            slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+            slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
         ];
         slicer::slice_objects(&objs, &base).unwrap()
     };

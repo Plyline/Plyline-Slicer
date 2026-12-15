@@ -231,6 +231,46 @@ pub struct BuildItem {
     pub transform: [f64; 12],
     /// Malowanie trójkątów siatki (szew, podpory) – indeksy jak w `mesh.triangles`.
     pub paint: FacetPaint,
+    /// Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu), pusty = brak.
+    pub layer_profile: Vec<f64>,
+}
+
+/// Profil wysokości warstw w plikach PrusaSlicera i Orca / Bambu Studio: linie
+/// `object_id=N|z0;h0;z1;h1;…`. PrusaSlicer numeruje obiekty identyfikatorem zasobu
+/// `<object>`, Orca – kolejnym numerem obiektu (od 1).
+pub const PRUSA_LAYER_PROFILE: &str = "Metadata/Slic3r_PE_layer_heights_profile.txt";
+pub const ORCA_LAYER_PROFILE: &str = "Metadata/layer_heights_profile.txt";
+
+/// Profile z pliku `…layer_heights_profile.txt`: numer obiektu → `[z0, h0, …]`.
+/// Pomija linie z błędami i profile krótsze niż dwa punkty (jak PrusaSlicer).
+pub fn parse_layer_profiles(text: &str) -> HashMap<String, Vec<f64>> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let Some((head, values)) = line.trim().split_once('|') else { continue };
+        let Some(id) = head.trim().strip_prefix("object_id=") else { continue };
+        let v: Result<Vec<f64>, _> =
+            values.split(';').filter(|s| !s.trim().is_empty()).map(|s| s.trim().parse::<f64>()).collect();
+        if let Ok(v) = v
+            && v.len() >= 4
+            && v.len() % 2 == 0
+            && v.iter().all(|x| x.is_finite())
+        {
+            out.insert(id.trim().to_string(), v);
+        }
+    }
+    out
+}
+
+/// Tekst pliku profili dla obiektów zapisanych z identyfikatorami 1, 2, … (kolejność `items`).
+pub fn format_layer_profiles(items: &[BuildItem]) -> String {
+    let mut out = String::new();
+    for (i, it) in items.iter().enumerate() {
+        if it.layer_profile.len() >= 4 && it.layer_profile.len() % 2 == 0 {
+            let vals: Vec<String> = it.layer_profile.iter().map(|v| format!("{v:.6}")).collect();
+            out.push_str(&format!("object_id={}|{}\n", i + 1, vals.join(";")));
+        }
+    }
+    out
 }
 
 impl BuildItem {
@@ -277,6 +317,15 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
         .find(|(_, f)| !f.build.is_empty())
         .map(|(p, _)| p.clone())
         .ok_or_else(|| i18n::tr!("the 3MF file has no <build> section with objects"))?;
+    let profiles =
+        |path: &str| extra.get(path).map(|b| parse_layer_profiles(&String::from_utf8_lossy(b))).unwrap_or_default();
+    let (profiles_prusa, profiles_orca) = (profiles(PRUSA_LAYER_PROFILE), profiles(ORCA_LAYER_PROFILE));
+    let mut distinct: Vec<&String> = Vec::new();
+    for (id, _) in &files[&root].build {
+        if !distinct.contains(&id) {
+            distinct.push(id);
+        }
+    }
     let mut items = Vec::new();
     let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
@@ -298,7 +347,11 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
             .map(|o| o.name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| i18n::tr!("object {n}", n = n + 1));
-        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform, paint });
+        // Profil wysokości warstw: PrusaSlicer – id zasobu (albo kolejny numer obiektu),
+        // Orca – kolejny numer obiektu w <build> (kilka elementów tego samego obiektu = jeden numer).
+        let ordinal = (distinct.iter().position(|i| *i == id).unwrap_or(n) + 1).to_string();
+        let layer_profile = profiles_prusa.get(id).or_else(|| profiles_orca.get(&ordinal)).cloned().unwrap_or_default();
+        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform, paint, layer_profile });
     }
     if items.is_empty() {
         return Err(i18n::tr!("3MF file contains no meshes"));
@@ -387,6 +440,15 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
     put("3D/3dmodel.model", model.as_bytes())?;
     for (p, data) in extra {
         put(p, data)?;
+    }
+    // Profil wysokości warstw dla PrusaSlicera i Orca (ten sam format, różne nazwy plików).
+    let profiles = format_layer_profiles(items);
+    if !profiles.is_empty() {
+        for p in [PRUSA_LAYER_PROFILE, ORCA_LAYER_PROFILE] {
+            if !extra.iter().any(|(e, _)| e == p) {
+                put(p, profiles.as_bytes())?;
+            }
+        }
     }
     z.finish().map_err(|e| e.to_string())?;
     Ok(buf.into_inner())
@@ -486,6 +548,7 @@ mod tests {
                 mesh: tetra.clone(),
                 transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 50., 60., 0.],
                 paint: Default::default(),
+                layer_profile: Vec::new(),
             },
             BuildItem {
                 name: "druga".into(),
@@ -499,6 +562,7 @@ mod tests {
                     p.set_tree(Channel::Seam, 1, Tree::parse("800400A3").unwrap());
                     p
                 },
+                layer_profile: vec![0.0, 0.2, 5.0, 0.1, 10.0, 0.28],
             },
         ];
         let bytes = write(&items, &[("Metadata/slicer_project.json".into(), b"{\"v\":1}".to_vec())]).unwrap();
@@ -516,9 +580,37 @@ mod tests {
         assert_eq!(back.items[1].paint.seam_split[&1].encode(), "800400A3");
         assert_eq!(back.extra["Metadata/slicer_project.json"], b"{\"v\":1}");
         assert!(back.extra.contains_key("[Content_Types].xml"));
+        // Profil wysokości warstw w plikach PrusaSlicera i Orca.
+        assert!(back.items[0].layer_profile.is_empty());
+        assert_eq!(back.items[1].layer_profile, items[1].layer_profile);
+        let prusa = String::from_utf8_lossy(&back.extra[super::PRUSA_LAYER_PROFILE]).to_string();
+        assert_eq!(prusa, "object_id=2|0.000000;0.200000;5.000000;0.100000;10.000000;0.280000\n");
+        assert_eq!(back.extra[super::ORCA_LAYER_PROFILE], back.extra[super::PRUSA_LAYER_PROFILE]);
         // Odczyt „płaski” nakłada transformację.
         let flat = super::parse(&bytes).unwrap();
         let bb = flat[0].1.bounding_box().unwrap();
         assert!((bb.min.x - 50.0).abs() < 1e-6 && (bb.min.y - 60.0).abs() < 1e-6);
+    }
+
+    /// Profil z PrusaSlicera (id zasobu) i z Orca (kolejny numer obiektu w `<build>`).
+    #[test]
+    fn reads_layer_profiles_from_prusa_and_orca() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources><object id="3" name="a"><mesh>{TETRA}</mesh></object><object id="7" name="b"><mesh>{TETRA}</mesh></object></resources><build><item objectid="3"/><item objectid="7"/></build></model>"#
+        );
+        let prusa = make(&[
+            ("3D/3dmodel.model", &model),
+            (super::PRUSA_LAYER_PROFILE, "object_id=7|0;0.1;2;0.3\nobject_id=x|bad\n"),
+        ]);
+        let a = super::read(&prusa).unwrap();
+        assert!(a.items[0].layer_profile.is_empty());
+        assert_eq!(a.items[1].layer_profile, vec![0.0, 0.1, 2.0, 0.3]);
+        let orca =
+            make(&[("3D/3dmodel.model", &model), (super::ORCA_LAYER_PROFILE, "object_id=1|0.000000;0.08;1.5;0.2\n")]);
+        let a = super::read(&orca).unwrap();
+        assert_eq!(a.items[0].layer_profile, vec![0.0, 0.08, 1.5, 0.2]);
+        assert!(a.items[1].layer_profile.is_empty());
+        // Profil z jednym punktem PrusaSlicer odrzuca – my też.
+        assert!(super::parse_layer_profiles("object_id=1|0;0.2").is_empty());
     }
 }

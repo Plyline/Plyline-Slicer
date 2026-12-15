@@ -145,6 +145,8 @@ export interface LoadedObject {
   state: ObjectState | null;
   /** Malowanie szwu i podpór z pliku 3MF. */
   paint?: PaintSets;
+  /** Profil wysokości warstw z 3MF PrusaSlicera / Orca (projekt tej aplikacji ma go w `state`). */
+  layer_profile?: number[];
 }
 
 /**
@@ -169,6 +171,8 @@ export interface RangeSettings {
 export interface ObjectState extends ObjectPlacement {
   changes?: Changes;
   ranges?: RangeSettings[];
+  /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu). */
+  layer_profile?: number[];
 }
 
 export interface ObjectPlacement {
@@ -304,6 +308,7 @@ export interface PlacedObject {
   changes?: Changes;
   ranges?: RangeSettings[];
   paint?: PaintSets;
+  layer_profile?: number[];
 }
 
 export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
@@ -407,6 +412,12 @@ export const api = {
     objects: PlacedObject[],
     slotChanges: Changes[] = [],
   ) => invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects, slotChanges }),
+  /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
+  adaptiveLayerProfile: (
+    id: number,
+    matrix: number[],
+    p: { layerHeight: number; firstLayerHeight: number; minHeight: number; maxHeight: number; quality: number },
+  ) => invoke<number[]>("adaptive_layer_profile", { id, matrix, ...p }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
   postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),

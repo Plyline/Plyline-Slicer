@@ -9,13 +9,16 @@
   import type { Bed, ObjectPaint, PaintChannel, PlateObject } from "./scene";
   import { copyChannel, fitsBed, getNode, newPaint, paintCount, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
   import { forEachLeaf, paintSphere } from "./paint";
+  import { heightColor } from "./layerProfile";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
 
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat" | "paint";
   /** Tryb pędzla: szew, wymuszenie podpór, blokada podpór, gumka. */
   export type PaintMode = "seam" | "enforce" | "block" | "erase";
-  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint">>;
+  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint" | "layer_profile">>;
+  /** Kolorowanie obiektu wg wysokości warstwy (edytor zmiennej wysokości warstw): próbki co `step` mm od dołu. */
+  export type LayerColors = { id: number; step: number; h: Float64Array; min: number; max: number };
 
   interface Props {
     bed: Bed;
@@ -42,6 +45,8 @@
     /** Narzędzie „Maluj”: tryb i promień pędzla [mm] (0 = jeden trójkąt). */
     paintMode?: PaintMode;
     brush?: number;
+    /** Obiekt pokolorowany wg wysokości warstw (null = zwykły kolor). */
+    layerColors?: LayerColors | null;
   }
   let {
     bed,
@@ -62,6 +67,7 @@
     modelColors = [],
     paintMode = "seam",
     brush = 2,
+    layerColors = null,
   }: Props = $props();
 
   /** `#RRGGBB` z wartości ustawienia albo null. */
@@ -134,7 +140,10 @@
       m.geometry?.dispose();
       const mat = m.material as THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-      else mat?.dispose();
+      else {
+        (mat as THREE.ShaderMaterial | undefined)?.uniforms?.map?.value?.dispose?.();
+        mat?.dispose();
+      }
     });
   }
 
@@ -241,10 +250,72 @@
       mat.emissiveIntensity = sel ? 0.35 : 0;
       m.visible = mode === "prepare";
       if (stroke?.id !== o.id) syncOverlay(o, m);
+      syncHeightOverlay(o, m);
     }
     attachGizmo();
     if (renderer) renderer.domElement.style.cursor = tool === "paint" && mode === "prepare" ? "crosshair" : "";
     if (ring && (tool !== "paint" || mode !== "prepare")) ring.visible = false;
+  }
+
+  // ---------- kolory wysokości warstw ----------
+  const HEIGHT_VERT = `varying float vZ; varying vec3 vN;
+    void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vZ = wp.z; vN = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * viewMatrix * wp; }`;
+  const HEIGHT_FRAG = `uniform sampler2D map; uniform float scale; varying float vZ; varying vec3 vN;
+    void main() { vec3 c = texture2D(map, vec2(clamp(vZ * scale, 0.0, 1.0), 0.5)).rgb;
+      float l = 0.5 + 0.5 * abs(dot(normalize(vN), normalize(vec3(0.3, 0.45, 0.85))));
+      gl_FragColor = vec4(c * l, 1.0); }`;
+
+  /** Pasy koloru wg wysokości warstwy na obiekcie (nakładka dzieląca geometrię z obiektem). */
+  function syncHeightOverlay(o: PlateObject, m: THREE.Mesh) {
+    const lc = layerColors && layerColors.id === o.id && mode === "prepare" ? layerColors : null;
+    let ov = m.children.find((c) => c.userData.heightOverlay) as THREE.Mesh | undefined;
+    if (!lc) {
+      if (ov) {
+        m.remove(ov);
+        const mat = ov.material as THREE.ShaderMaterial;
+        mat.uniforms.map.value.dispose();
+        mat.dispose();
+      }
+      return;
+    }
+    const n = lc.h.length;
+    const data = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const c = heightColor(lc.h[i], lc.min, lc.max);
+      data.set([c[0] * 255, c[1] * 255, c[2] * 255, 255], i * 4);
+    }
+    const mat = ov?.material as THREE.ShaderMaterial | undefined;
+    const old = mat?.uniforms.map.value as THREE.DataTexture | undefined;
+    if (ov && mat && old && old.image.width === n) {
+      (old.image.data as Uint8Array).set(data);
+      old.needsUpdate = true;
+      mat.uniforms.scale.value = 1 / (n * lc.step);
+      return;
+    }
+    if (ov) {
+      m.remove(ov);
+      old?.dispose();
+      mat?.dispose();
+    }
+    const tex = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    ov = new THREE.Mesh(
+      m.geometry,
+      new THREE.ShaderMaterial({
+        uniforms: { map: { value: tex }, scale: { value: 1 / (n * lc.step) } },
+        vertexShader: HEIGHT_VERT,
+        fragmentShader: HEIGHT_FRAG,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    ov.raycast = () => {};
+    ov.userData = { heightOverlay: true };
+    m.add(ov);
   }
 
   // ---------- malowanie ----------
@@ -713,7 +784,7 @@
   });
 
   $effect(() => {
-    void [objects, selected, mode, tool, bed, paintMode];
+    void [objects, selected, mode, tool, bed, paintMode, layerColors];
     syncObjects();
   });
 
