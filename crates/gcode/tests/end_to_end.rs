@@ -926,3 +926,15 @@ fn combined_infill_every_second_layer_by_default() {
     let printed = has.iter().filter(|h| **h).count();
     assert!((13..=17).contains(&printed), "wypełnienie na {printed} z 30 warstw: {has:?}");
 }
+
+#[test]
+fn combined_infill_keeps_the_amount_of_material() {
+    // Łączenie zmienia liczbę i grubość linii, ale nie ilość materiału (ta sama gęstość).
+    let fil = |on: bool| {
+        let cfg = config("creality.k1.0.4", &[("infill_combination", serde_json::json!(on))]);
+        let r = slicer::slice(&cube(40.0, (100.0, 100.0)), &cfg).unwrap();
+        gcode::generate(&r, &cfg, &job()).stats.filament_mm
+    };
+    let (off, on) = (fil(false), fil(true));
+    assert!((on / off - 1.0).abs() < 0.02, "bez łączenia {off:.0} mm, z łączeniem {on:.0} mm");
+}

@@ -225,7 +225,7 @@ within the limit; the part of the sparse area that is sparse in *all* layers of 
 once, on the top layer of the group, with path height equal to the group height (the G-code extrudes
 the matching volume). The rest of each layer's sparse area is printed normally. With 0.2 mm layers
 and a 0.4 mm nozzle the default limit (0.4 mm) prints the infill every second layer with 0.4 mm
-tall lines; with 0.1 mm layers every fourth. The line width is `infill_line_width`. Line direction alternates per group instead of per layer.
+tall lines; with 0.1 mm layers every fourth. Combined lines are made slightly wider than `infill_line_width` (by (H − h)·(1 − π/4), e.g. 0.45 → 0.49 mm for two 0.2 mm layers) so that they carry as much material as the separate layers would. Line direction alternates per group instead of per layer.
 
 ## Top and bottom surfaces
 

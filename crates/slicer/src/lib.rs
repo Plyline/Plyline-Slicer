@@ -410,9 +410,14 @@ fn plan_combined(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &L
     }
     // Kierunek linii naprzemiennie co grupę łączonych warstw, a nie co warstwę.
     let alt = if surf.combined_group % 2 == 1 { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-    let ctx = LayerCtx { height: surf.combined_height, ..*ctx };
+    // Jedna linia wysokości H ma mniejszy przekrój niż n linii wysokości h tej samej szerokości
+    // (zaokrąglone boki): przekrój = h·(w − h·(1 − π/4)). Szerokość łączonej linii dobrana tak, żeby
+    // materiału było tyle, co w n zwykłych warstwach: w' = w + (H − h)·(1 − π/4).
+    let (h, big_h) = (ctx.height, surf.combined_height);
+    let w = p.infill_width + (big_h - h).max(0.0) * (1.0 - std::f64::consts::FRAC_PI_4);
+    let ctx = LayerCtx { height: big_h, ..*ctx };
     for (region, density) in density_parts(&surf.combined, &surf.density_levels, p.sparse_density) {
-        add_sparse(&mut plan, &region, density, p.infill_width, p.infill_angle.to_radians() + alt, &ctx, p);
+        add_sparse(&mut plan, &region, density, w, p.infill_angle.to_radians() + alt, &ctx, p);
     }
     Some(plan)
 }
