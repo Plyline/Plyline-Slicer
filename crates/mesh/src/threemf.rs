@@ -61,6 +61,8 @@ struct Object {
 struct ModelFile {
     scale: f64,
     objects: HashMap<String, Object>,
+    /// Identyfikatory `<object>` w kolejności w pliku.
+    order: Vec<String>,
     build: Vec<(String, Mat)>,
 }
 
@@ -163,11 +165,13 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
                     && local(e.name().into_inner()) == "object"
                     && let Some((id, o)) = current.take()
                 {
+                    file.order.push(id.clone());
                     file.objects.insert(id, o);
                 }
             }
             Event::End(ref e) if local(e.name().into_inner()) == "object" => {
                 if let Some((id, o)) = current.take() {
+                    file.order.push(id.clone());
                     file.objects.insert(id, o);
                 }
             }
@@ -236,8 +240,10 @@ pub struct BuildItem {
 }
 
 /// Profil wysokości warstw w plikach PrusaSlicera i Orca / Bambu Studio: linie
-/// `object_id=N|z0;h0;z1;h1;…`. PrusaSlicer numeruje obiekty identyfikatorem zasobu
-/// `<object>`, Orca – kolejnym numerem obiektu (od 1).
+/// `object_id=N|z0;h0;z1;h1;…`, gdzie `N` to numer obiektu modelu od 1 (`ModelObject`,
+/// nie identyfikator zasobu 3MF). PrusaSlicer tworzy obiekt modelu z każdego `<object>`
+/// z siatką w kolejności pliku (kolejne kopie zapisuje jako `<object>` z samym komponentem
+/// wskazującym na pierwszą), Orca – z każdego obiektu przy jego pierwszym elemencie `<build>`.
 pub const PRUSA_LAYER_PROFILE: &str = "Metadata/Slic3r_PE_layer_heights_profile.txt";
 pub const ORCA_LAYER_PROFILE: &str = "Metadata/layer_heights_profile.txt";
 
@@ -326,6 +332,14 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
             distinct.push(id);
         }
     }
+    let prusa_index = |id: &str| prusa_object_index(&files[&root], &root, id);
+    // Plik niezgodny z numeracją PrusaSlicera (numer bez obiektu modelu) – numeracja wg
+    // identyfikatora zasobu, a gdy go brak – kolejnego numeru obiektu.
+    let prusa_by_index = {
+        let known: Vec<String> =
+            files[&root].build.iter().filter_map(|(id, _)| prusa_index(id)).map(|i| i.to_string()).collect();
+        profiles_prusa.keys().all(|k| known.contains(k))
+    };
     let mut items = Vec::new();
     let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
@@ -347,16 +361,37 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
             .map(|o| o.name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| i18n::tr!("object {n}", n = n + 1));
-        // Profil wysokości warstw: PrusaSlicer – id zasobu (albo kolejny numer obiektu),
+        // Profil wysokości warstw: PrusaSlicer – numer obiektu modelu (`prusa_object_index`),
         // Orca – kolejny numer obiektu w <build> (kilka elementów tego samego obiektu = jeden numer).
         let ordinal = (distinct.iter().position(|i| *i == id).unwrap_or(n) + 1).to_string();
-        let layer_profile = profiles_prusa.get(id).or_else(|| profiles_orca.get(&ordinal)).cloned().unwrap_or_default();
+        let prusa_key = match prusa_index(id) {
+            Some(i) if prusa_by_index => i.to_string(),
+            _ if profiles_prusa.contains_key(id) => id.clone(),
+            _ => ordinal.clone(),
+        };
+        let layer_profile =
+            profiles_prusa.get(&prusa_key).or_else(|| profiles_orca.get(&ordinal)).cloned().unwrap_or_default();
         items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform, paint, layer_profile });
     }
     if items.is_empty() {
         return Err(i18n::tr!("3MF file contains no meshes"));
     }
     Ok(Archive { items, extra })
+}
+
+/// Numer obiektu modelu PrusaSlicera (od 1) dla elementu `<build>` wskazującego obiekt `id`:
+/// pozycja wśród `<object>` z siatką w kolejności pliku. Obiekt bez siatki z komponentem
+/// (kolejna kopia w zapisie PrusaSlicera) dostaje numer obiektu, na który wskazuje.
+fn prusa_object_index(file: &ModelFile, path: &str, id: &str) -> Option<usize> {
+    let has_mesh = |id: &str| file.objects.get(id).is_some_and(|o| !o.triangles.is_empty());
+    let target = if has_mesh(id) {
+        id
+    } else {
+        let o = file.objects.get(id)?;
+        let (cpath, cid, _) = o.components.first()?;
+        (cpath == path && has_mesh(cid)).then_some(cid.as_str())?
+    };
+    file.order.iter().filter(|i| has_mesh(i)).position(|i| i == target).map(|p| p + 1)
 }
 
 /// Obiekty z sekcji `<build>`: nazwa i siatka po transformacji.
@@ -592,7 +627,70 @@ mod tests {
         assert!((bb.min.x - 50.0).abs() < 1e-6 && (bb.min.y - 60.0).abs() < 1e-6);
     }
 
-    /// Profil z PrusaSlicera (id zasobu) i z Orca (kolejny numer obiektu w `<build>`).
+    /// PrusaSlicer numeruje profile numerem obiektu modelu (obiekty z siatką w kolejności
+    /// pliku), nie identyfikatorem zasobu; kolejne kopie to `<object>` z samym komponentem.
+    #[test]
+    fn prusa_layer_profiles_use_the_model_object_index() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>
+<object id="9" name="a"><mesh>{TETRA}</mesh></object>
+<object id="4" name="b"><mesh>{TETRA}</mesh></object>
+<object id="2" name="b2"><components><component objectid="4"/></components></object>
+</resources><build><item objectid="9"/><item objectid="4"/><item objectid="2"/></build></model>"#
+        );
+        let a = super::read(&make(&[
+            ("3D/3dmodel.model", &model),
+            (
+                super::PRUSA_LAYER_PROFILE,
+                "object_id=2|0;0.1;2;0.3
+",
+            ),
+        ]))
+        .unwrap();
+        assert!(a.items[0].layer_profile.is_empty(), "object_id=2 is not resource id 2");
+        assert_eq!(a.items[1].layer_profile, vec![0.0, 0.1, 2.0, 0.3]);
+        assert_eq!(a.items[2].layer_profile, vec![0.0, 0.1, 2.0, 0.3], "second instance of the same object");
+        // Orca: numer obiektu przy pierwszym elemencie <build> (tu 9 → 1, 4 → 2, 2 → 3).
+        let a = super::read(&make(&[
+            ("3D/3dmodel.model", &model),
+            (
+                super::ORCA_LAYER_PROFILE,
+                "object_id=3|0;0.12;2;0.2
+",
+            ),
+        ]))
+        .unwrap();
+        assert!(a.items[0].layer_profile.is_empty() && a.items[1].layer_profile.is_empty());
+        assert_eq!(a.items[2].layer_profile, vec![0.0, 0.12, 2.0, 0.2]);
+    }
+
+    /// Plik z numerami spoza numeracji PrusaSlicera: najpierw id zasobu, potem kolejny numer.
+    #[test]
+    fn prusa_layer_profiles_fall_back_to_resource_id_then_ordinal() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources><object id="12" name="a"><mesh>{TETRA}</mesh></object><object id="30" name="b"><components><component p:path="/3D/o.model" objectid="1"/></components></object></resources><build><item objectid="12"/><item objectid="30"/></build></model>"#
+        );
+        let part = format!(
+            r#"<model unit="millimeter"><resources><object id="1"><mesh>{TETRA}</mesh></object></resources></model>"#
+        );
+        // „2” nie jest numerem żadnego obiektu modelu (drugi obiekt ma siatkę w innym pliku),
+        // a „12” to id zasobu pierwszego.
+        let a = super::read(&make(&[
+            ("3D/3dmodel.model", &model),
+            ("3D/o.model", &part),
+            (
+                super::PRUSA_LAYER_PROFILE,
+                "object_id=12|0;0.1;2;0.3
+object_id=2|0;0.15;2;0.25
+",
+            ),
+        ]))
+        .unwrap();
+        assert_eq!(a.items[0].layer_profile, vec![0.0, 0.1, 2.0, 0.3]);
+        assert_eq!(a.items[1].layer_profile, vec![0.0, 0.15, 2.0, 0.25]);
+    }
+
+    /// Profil z PrusaSlicera z numerami zasobów (stare pliki / inne programy) i z Orca.
     #[test]
     fn reads_layer_profiles_from_prusa_and_orca() {
         let model = format!(

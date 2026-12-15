@@ -726,18 +726,19 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     // Zmienna wysokość warstw z nachylenia powierzchni całej płyty (zakresy mają pierwszeństwo).
     let adaptive = p.adaptive.as_ref().map(|a| adaptive::Adaptive::for_objects(&meshes, p.layer_height, a));
     // Ręczne profile wysokości warstw obiektów – pierwszeństwo przed zakresami i automatem.
+    // Granice grubości z ustawień obiektu (zmiany obiektu nałożone na płytę), jak w edytorze.
     let profiles = {
-        let (min, max) = layer_profile::limits(cfg, p.layer_height);
         let list = objects
             .iter()
             .zip(&meshes)
             .filter_map(|(o, m)| {
-                let pr = layer_profile::sanitize(o.layer_profile?);
+                let profile = layer_profile::sanitize(o.layer_profile?);
                 let bb = m.bounding_box()?;
-                Some((bb.min.z, bb.max.z, pr))
+                let (min, max) = layer_profile::limits(o.config.unwrap_or(cfg), p.layer_height);
+                Some(layer_profile::ObjectProfile { z0: bb.min.z, z1: bb.max.z, profile, min, max })
             })
             .collect();
-        layer_profile::Profiles::new(list, min, max)
+        layer_profile::Profiles::new(list)
     };
     let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
         if let Some(h) = profiles.at(z) {

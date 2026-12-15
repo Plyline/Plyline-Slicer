@@ -194,9 +194,18 @@ fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
 
 /// Buduje archiwum projektu.
 pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Result<Vec<u8>, String> {
+    // Profile wysokości warstw poprawione przed zapisem (JSON projektu i pliki PrusaSlicera / Orca).
+    let states: Vec<ObjectState> = meshes
+        .iter()
+        .map(|(_, _, _, state, _)| ObjectState {
+            layer_profile: slicer::layer_profile::sanitize(&state.layer_profile),
+            ..state.clone()
+        })
+        .collect();
     let items: Vec<mesh::threemf::BuildItem> = meshes
         .iter()
-        .map(|(name, m, mat, state, paint)| mesh::threemf::BuildItem {
+        .zip(&states)
+        .map(|((name, m, mat, _, paint), state)| mesh::threemf::BuildItem {
             name: name.clone(),
             mesh: m.clone(),
             transform: to_3mf(mat),
@@ -210,7 +219,8 @@ pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Resu
         settings: settings.clone(),
         objects: meshes
             .iter()
-            .map(|(name, _, _, state, _)| ProjectObject { name: name.clone(), state: state.clone() })
+            .zip(states)
+            .map(|((name, _, _, _, _), state)| ProjectObject { name: name.clone(), state })
             .collect(),
     };
     let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
@@ -370,5 +380,36 @@ mod tests {
         // Inny program widzi obiekt na stole w tym samym miejscu.
         let flat = mesh::threemf::parse(&bytes).unwrap();
         assert!(flat[0].1.bounding_box().unwrap().min.x >= 119.0);
+    }
+
+    /// Błędny profil (nieposortowany, ujemne wysokości, NaN) poprawiony przed zapisem:
+    /// w JSON projektu i w plikach profili PrusaSlicera / Orca.
+    #[test]
+    fn project_save_sanitizes_layer_profile() {
+        let settings = ProjectSettings {
+            printer: "p".into(),
+            filament: "f".into(),
+            process: "q".into(),
+            preset_names: IndexMap::new(),
+            changes: IndexMap::new(),
+            extra_filaments: Vec::new(),
+        };
+        let state = ObjectState {
+            placement: ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
+            changes: IndexMap::new(),
+            ranges: Vec::new(),
+            layer_profile: vec![8.0, 0.1, 0.0, 0.2, 4.0, -0.3, f64::NAN, 0.1, 9.0],
+        };
+        let mut mat = [0.0; 16];
+        mat[0] = 1.0;
+        mat[5] = 1.0;
+        mat[10] = 1.0;
+        mat[15] = 1.0;
+        let bytes = build_project(&[("k".into(), cube(), mat, state, Default::default())], &settings).unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        let clean = vec![0.0, 0.2, 8.0, 0.1];
+        assert_eq!(archive.items[0].layer_profile, clean);
+        let (_, objs) = read_project(&archive).unwrap().unwrap();
+        assert_eq!(objs[0].state.layer_profile, clean);
     }
 }

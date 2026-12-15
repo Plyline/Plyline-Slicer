@@ -59,18 +59,23 @@ to the 3D view (the view stays usable) and the object is coloured by layer heigh
 green medium, orange thick:
 
 - The **chart** shows the layer height (horizontal axis, from `min_layer_height` to
-  `max_layer_height` of the printer; the dashed line is `layer_height`) against Z (vertical axis,
-  aligned with the object's height). The shaded strip at the bottom is the first layer.
+  `max_layer_height` – the object's own values if it changes them, otherwise the plate's; the dashed
+  line is the plate's `layer_height`) against Z (vertical axis, aligned with the object's height).
+  The shaded strip at the bottom is the plate's first layer.
 - **Brush**: hold the **left** mouse button over the chart for thicker layers, the **right** button
   or **Shift** for thinner ones; move the mouse up and down while holding. The mouse wheel (or the
   *Brush* slider) changes the brush radius in mm; the change fades out towards the edge of the brush.
+  A click that changes nothing does not create a profile.
 - **Adaptive** computes the automatic profile from the slope of the surface of this object only
   (same algorithm as *Adaptive layer height*); the slider next to it sets its quality (higher =
-  thinner layers).
-- **Smooth** blurs the profile with a Gaussian filter of the given radius. With **keep minimum** the
+  thinner layers). If the object or its profile changes while it is being computed, the result is
+  discarded.
+- **Smooth** blurs the profile with a Gaussian filter of the given radius (only when the object
+  has a profile). With **keep minimum** the
   smoothing never makes a layer thicker, so thin areas with details stay thin.
 - **Reset** removes the profile (the object uses `layer_height` again). **Ctrl+Z / Ctrl+Y** (or the
-  arrows in the panel) undo and redo edits while the panel is open.
+  arrows in the panel) undo and redo edits while the panel is open (not while typing in a field, in
+  an open dialog or while drawing). Scaling the object clears this history.
 - The panel shows the resulting number of layers and the number with a uniform layer height.
 
 How the profile is used when slicing:
@@ -80,15 +85,21 @@ How the profile is used when slicing:
   middle of each layer.
 - **Precedence**: the first layer always has `initial_layer_height`; within the object's height the
   profile wins over a `layer_height` of a height range, over *Adaptive layer height* and over
-  `layer_height`. The result is always clamped to the printer's `min_layer_height` / `max_layer_height`.
+  `layer_height`. The result is always clamped to `min_layer_height` / `max_layer_height` of the
+  object (its own changes over the plate settings), never below 0.011 mm.
 - Layers are shared by the whole plate, so at the heights of an object with a profile the other
   objects are printed with the same layers. If several objects have a profile, the thinnest layer
   wins at each height.
-- Scaling or rotating the object stretches the profile to the new height.
+- Scaling the object stretches the profile to the new height. Rotating it about X or Y removes the
+  profile (the object's bottom and top change); rotating about Z keeps it.
 - The profile is saved in the project and in the 3MF as
   `Metadata/Slic3r_PE_layer_heights_profile.txt` (PrusaSlicer) and `Metadata/layer_heights_profile.txt`
   (OrcaSlicer / Bambu Studio), so the profile made in those programs is loaded with their 3MF files
-  and theirs read ours.
+  and theirs read ours. In both files `object_id=` is the 1-based model object number: in
+  PrusaSlicer's files the order of `<object>` resources with a mesh (further instances are
+  component-only objects pointing at the first one), in Orca's files the order of first appearance in
+  `<build>`. For files that do not follow PrusaSlicer's numbering the resource id is tried, then the
+  object's ordinal. Profiles are cleaned up (sorted, invalid points dropped) when loading and saving.
 
 ## Walls
 

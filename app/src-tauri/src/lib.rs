@@ -277,6 +277,11 @@ fn register_mesh(
     }
     m.place_on_bed((0.0, 0.0));
     let bb = m.bounding_box()?;
+    // Profil z naszego projektu też bywa zmieniony ręcznie albo przez inny program.
+    let obj_state = obj_state.map(|mut st| {
+        st.layer_profile = slicer::layer_profile::sanitize(&st.layer_profile);
+        st
+    });
     let stats = m.stats();
     let mut warnings = Vec::new();
     if !stats.is_watertight() {
