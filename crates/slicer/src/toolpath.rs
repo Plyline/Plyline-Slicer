@@ -67,6 +67,12 @@ pub struct ExtrusionPath {
     /// Stopień nawisu ściany względem warstwy poniżej (0 = podparta, 1–4 = ćwiartki
     /// niepodpartej szerokości linii, 5 = cała w powietrzu); prędkość wybiera generator G-code.
     pub overhang: u8,
+    /// Prędkość odcinka nawisu z ustawień obiektu / zakresu wysokości, z którego pochodzi
+    /// ścieżka (0 = bez zmiany); `None` = prędkość z ustawień płyty.
+    pub overhang_speed: Option<f64>,
+    /// Grupa obiektów (własne ustawienia), z której pochodzi ścieżka; 0 dla ścieżek
+    /// wspólnych płyty (skirt, podpory, wieża).
+    pub group: usize,
     /// Atrybuty punktów (puste = brak; inaczej tyle co `points`): przesunięcie Z i mnożnik
     /// przepływu odcinka kończącego się w punkcie (szew szalowy).
     pub attrs: Vec<PointAttr>,
@@ -100,6 +106,8 @@ impl ExtrusionPath {
             flow: 1.0,
             extruder: 0,
             overhang: 0,
+            overhang_speed: None,
+            group: 0,
             attrs: Vec::new(),
         }
     }

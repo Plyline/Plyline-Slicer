@@ -153,8 +153,10 @@ simplifications:
 - With fuzzy skin the support outline is grown by the fuzzy thickness, so the jitter is not seen as
   an overhang.
 - Overhang walls keep the normal wall flow and fan (no bridge flow or overhang fan).
-- Reversal and the overhang split are plate-wide settings; reversal decides per loop (Orca decides
-  per island).
+- Reversal decides per loop (Orca decides per island).
+- The overhang split and speeds, reversal and the scarf joint seam can differ per object and per
+  height range ([object modifiers](getting-started.md#object-modifiers-and-height-ranges)); a wall
+  completely in the air uses that object's `bridge_speed`.
 - Extra perimeters on overhangs is a simplified version of PrusaSlicer's: it fills the whole
   unsupported part of the infill area (up to 20 mm from the support), also where a bridge could be
   anchored on both sides.
@@ -381,5 +383,3 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
   layer by layer (the slicer reports it as an unsupported feature).
 - **Wipe while retracting** (`wipe`) and **Binary G-code** (`binary_gcode`) are not implemented yet.
 - Unknown pattern or wall-order values fall back to `grid` / `inner_outer` with a warning.
-- Scarf seam, overhang reversal and the overhang speed split use the plate settings; per-object and
-  height-range values of these keys are ignored.

@@ -31,9 +31,22 @@
     "adaptive_layer_quality",
     "ironing_flow",
   ]);
+  /** Ustawienia z innych kategorii, które też mogą się różnić między obiektami. */
+  const OBJECT_EXTRA = new Set([
+    "enable_overhang_speed",
+    "overhang_1_4_speed",
+    "overhang_2_4_speed",
+    "overhang_3_4_speed",
+    "overhang_4_4_speed",
+  ]);
+  /** Grupy listy dodawania ustawień. */
+  const GROUPS = [...CATEGORIES, "process.speed"];
   const allowed = (inRange: boolean) =>
     schema.filter(
-      (d) => CATEGORIES.includes(d.category) && !PLATE_ONLY.has(d.key) && (inRange || d.key !== "layer_height"),
+      (d) =>
+        (CATEGORIES.includes(d.category) || OBJECT_EXTRA.has(d.key)) &&
+        !PLATE_ONLY.has(d.key) &&
+        (inRange || d.key !== "layer_height"),
     );
   const defs = $derived(new Map(schema.map((d) => [d.key, d])));
   const changes = $derived(object.changes ?? {});
@@ -106,7 +119,7 @@
     }}
   >
     <option value="">{t("+ add setting…")}</option>
-    {#each CATEGORIES as c (c)}
+    {#each GROUPS as c (c)}
       <optgroup label={CATEGORY[c] ?? c}>
         {#each allowed(inRange).filter((d) => d.category === c && !(d.key in ch)) as d (d.key)}
           <option value={d.key}>{label(d.label)}</option>

@@ -169,8 +169,9 @@ pub struct InfillOpts {
 pub struct WallFeatures {
     /// Szew szalowy (`seam_slope_type`); None = wyłączony.
     pub scarf: Option<ScarfParams>,
-    /// Podział ścian według stopnia nawisu (`enable_overhang_speed`).
-    pub overhang_speed: bool,
+    /// Podział ścian według stopnia nawisu (`enable_overhang_speed`): prędkości stopni 1…5
+    /// (`overhang_1_4_speed` … `overhang_4_4_speed`, `bridge_speed`; 0 = bez zmiany).
+    pub overhang_speed: Option<[f64; 5]>,
     /// Dodatkowe obwody nad nawisami (`extra_perimeters_on_overhangs`).
     pub extra_perimeters_on_overhangs: bool,
     /// Odwracanie kierunku ścian z nawisem na parzystych warstwach – próg [ułamek szerokości linii].
@@ -250,7 +251,10 @@ impl WallFeatures {
                 steps: (num(cfg, "seam_slope_steps").round() as i64).max(1) as usize,
                 inner_walls: flag(cfg, "seam_slope_inner_walls"),
             }),
-            overhang_speed: flag(cfg, "enable_overhang_speed"),
+            overhang_speed: flag(cfg, "enable_overhang_speed").then(|| {
+                ["overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "bridge_speed"]
+                    .map(|k| num(cfg, k))
+            }),
             extra_perimeters_on_overhangs: flag(cfg, "extra_perimeters_on_overhangs"),
             overhang_reverse: flag(cfg, "overhang_reverse")
                 .then(|| (num(cfg, "overhang_reverse_threshold") / 100.0).max(0.0)),

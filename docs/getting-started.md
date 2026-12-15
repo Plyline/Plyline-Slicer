@@ -112,7 +112,8 @@ Select an object and the **Object modifiers** panel appears in the bottom-right 
 - **Object settings** – settings that replace the plate settings for this object only, e.g.
   4 walls and 40 % infill for one part. Available are quality, wall and infill settings
   (`wall_loops`, `sparse_infill_density`, `sparse_infill_pattern`, `top_shell_layers`, line widths,
-  `ironing_type`, …).
+  `ironing_type`, the scarf joint seam `seam_slope_*`, overhang reversal `overhang_reverse`, …) and
+  the overhang slowdown (`enable_overhang_speed`, `overhang_1_4_speed` … `overhang_4_4_speed`).
 - **Height ranges** – settings applied only between two heights of the object (mm from the bed),
   e.g. denser infill under a thread or thinner layers on a rounded top.
 
@@ -120,8 +121,8 @@ Notes:
 
 - Layers are shared by the whole plate, so a **Layer height** set in a range applies at that height
   to all objects.
-- Settings that concern the whole print – first layer, supports, skirt, seam, speeds,
-  temperatures – are always plate-wide. Temperature, pressure advance, retraction length/speed and
+- Settings that concern the whole print – first layer, supports, skirt, seam position, speeds
+  (except the overhang speeds), temperatures – are always plate-wide. Temperature, pressure advance, retraction length/speed and
   flow set in a range or in object settings *are* written to the G-code from that height on; the
   calibration tests use exactly this mechanism.
 - An object with modifiers is marked ⚙ in the object list. If objects with different settings

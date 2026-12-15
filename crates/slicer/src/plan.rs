@@ -30,6 +30,8 @@ pub struct IslandPlan {
     pub extruder: Option<usize>,
     /// Wysokość ścieżek inna niż warstwy (łączone wypełnienie kilku warstw).
     pub height: Option<f64>,
+    /// Grupa obiektów (ustawienia), z której pochodzi wyspa.
+    pub group: usize,
 }
 
 impl IslandPlan {
@@ -37,12 +39,20 @@ impl IslandPlan {
     /// kolejność typów w każdej części zostaje zachowana.
     pub fn split_by(self, tool: impl Fn(Role) -> Option<usize>) -> Vec<IslandPlan> {
         let mut parts: Vec<IslandPlan> = Vec::new();
-        let (anchor, flow, travel, height) = (self.anchor, self.flow, self.travel, self.height);
+        let (anchor, flow, travel, height, group) = (self.anchor, self.flow, self.travel, self.height, self.group);
         let part = |parts: &mut Vec<IslandPlan>, e: Option<usize>| -> usize {
             if let Some(i) = parts.iter().position(|p| p.extruder == e) {
                 return i;
             }
-            parts.push(IslandPlan { anchor, flow, travel: travel.clone(), extruder: e, height, ..Default::default() });
+            parts.push(IslandPlan {
+                anchor,
+                flow,
+                travel: travel.clone(),
+                extruder: e,
+                height,
+                group,
+                ..Default::default()
+            });
             parts.len() - 1
         };
         for l in self.loops {
@@ -360,6 +370,7 @@ pub fn order_layer(
         let entry = *pos;
         let area = island.travel;
         let flow = island.flow;
+        let group = island.group;
         let height = island.height.unwrap_or(height);
 
         for (role, width, loops) in island.loops {
@@ -475,6 +486,7 @@ pub fn order_layer(
         if let Some(f) = flow {
             out[first_path..].iter_mut().for_each(|p| p.flow = f);
         }
+        out[first_path..].iter_mut().for_each(|p| p.group = group);
         if let Some(area) = &area
             && (travel.reduce_retraction || travel.avoid_walls)
         {

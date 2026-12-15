@@ -382,6 +382,107 @@ fn height_range_changes_layer_height_and_infill() {
     assert_eq!(sparse(&result.layers[80]), 0);
 }
 
+/// Ścieżki ścian obiektu po lewej (x < 100) lub po prawej stronie płyty.
+fn side_walls(l: &slicer::LayerToolpaths, right: bool, role: slicer::Role) -> Vec<&slicer::ExtrusionPath> {
+    l.paths.iter().filter(|p| p.role == role && (core_geom::unscaled(p.points[0].x) > 100.0) == right).collect()
+}
+
+/// Szew szalowy z ustawień obiektu: tylko obiekt, który go ma; także w zakresie wysokości.
+#[test]
+fn per_object_scarf_seam() {
+    use serde_json::json;
+    let a = cube(20.0, (60.0, 100.0));
+    let b = cube(20.0, (140.0, 100.0));
+    let cfg = config("creality.k1.0.4", &[]);
+    let scarf = config("creality.k1.0.4", &[("seam_slope_type", json!("external"))]);
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&scarf), ranges: vec![], paint: None },
+    ];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    let l = &result.layers[10];
+    let (left, right) = (side_walls(l, false, slicer::Role::OuterWall), side_walls(l, true, slicer::Role::OuterWall));
+    assert!(!left.is_empty() && !right.is_empty());
+    assert!(left.iter().all(|p| p.attrs.is_empty() && p.closed), "no scarf on the plain object");
+    assert!(right.iter().all(|p| !p.attrs.is_empty()), "scarf on the object with the setting");
+    let out = gcode::generate(&result, &cfg, &job());
+    assert!(out.text.lines().any(|l| l.starts_with("G1 X") && l.contains(" Z") && l.contains(" E")));
+
+    // Odwrotnie: szew szalowy na płycie, obiekt go wyłącza; zakres wysokości włącza go od 10 mm.
+    let cfg = config("creality.k1.0.4", &[("seam_slope_type", json!("external"))]);
+    let off = config("creality.k1.0.4", &[("seam_slope_type", json!("none"))]);
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject {
+            mesh: &b,
+            config: Some(&off),
+            ranges: vec![slicer::HeightRange { from_z: 10.0, to_z: 20.0, config: &cfg }],
+            paint: None,
+        },
+    ];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    let has_scarf = |li: usize, right: bool| {
+        side_walls(&result.layers[li], right, slicer::Role::OuterWall).iter().all(|p| !p.attrs.is_empty())
+    };
+    assert!(has_scarf(10, false) && !has_scarf(10, true));
+    assert!(has_scarf(70, false) && has_scarf(70, true));
+}
+
+/// Prędkości nawisów i odwracanie ścian z ustawień obiektu.
+#[test]
+fn per_object_overhang_settings() {
+    use mesh::primitives::uv_sphere;
+    use serde_json::json;
+    let a = uv_sphere(Vec3::new(70.0, 100.0, 10.0), 10.0, 48, 96);
+    let b = uv_sphere(Vec3::new(130.0, 100.0, 10.0), 10.0, 48, 96);
+    let cfg = config("creality.k1.0.4", &[("slow_down_layer_time", json!(0))]);
+    let slow = config(
+        "creality.k1.0.4",
+        &[
+            ("slow_down_layer_time", json!(0)),
+            ("overhang_1_4_speed", json!(11)),
+            ("overhang_2_4_speed", json!(11)),
+            ("overhang_3_4_speed", json!(11)),
+            ("overhang_4_4_speed", json!(11)),
+        ],
+    );
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&slow), ranges: vec![], paint: None },
+    ];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    let out = gcode::generate(&result, &cfg, &job());
+    // Prędkości ścian ze stopniem nawisu 1–4 po każdej stronie.
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for (layer, speeds) in result.layers.iter().zip(&out.path_speeds) {
+        for (p, &v) in layer.paths.iter().zip(speeds) {
+            if matches!(p.role, slicer::Role::OuterWall | slicer::Role::InnerWall) && (1..=4).contains(&p.overhang) {
+                if core_geom::unscaled(p.points[0].x) > 100.0 { right.push(v) } else { left.push(v) }
+            }
+        }
+    }
+    assert!(!left.is_empty() && !right.is_empty());
+    assert!(right.iter().all(|&v| v <= 11.0 + 1e-9), "{right:?}");
+    assert!(left.iter().all(|&v| v > 11.0 + 1e-9), "plate setting: no change of the wall speed");
+
+    // Odwracanie (próg 0 = wszystkie ściany) tylko w obiekcie z ustawieniem.
+    let a = cube(20.0, (60.0, 100.0));
+    let b = cube(20.0, (140.0, 100.0));
+    let rev = config("creality.k1.0.4", &[("overhang_reverse", json!(true)), ("overhang_reverse_threshold", json!(0))]);
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&rev), ranges: vec![], paint: None },
+    ];
+    let result = slicer::slice_objects(&objs, &cfg).unwrap();
+    let ccw = |li: usize, right: bool| {
+        let w = side_walls(&result.layers[li], right, slicer::Role::OuterWall);
+        assert_eq!(w.len(), 1);
+        core_geom::Polygon::new(w[0].points.clone()).is_ccw()
+    };
+    assert!(ccw(21, false) && !ccw(21, true));
+    assert!(ccw(22, false) && ccw(22, true));
+}
+
 /// Ostrosłup 20×20 mm, wysokość 10 mm: ściany pochylone pod 45°.
 fn pyramid(at: (f64, f64)) -> TriangleMesh {
     let (x, y) = at;

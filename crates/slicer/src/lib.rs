@@ -907,7 +907,8 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                             .then(|| pp.gcode.flow_ratio / base);
                         let mut ip = plan_island(w, s, pp, &ctx);
                         ip.flow = flow;
-                        let combined = plan_combined(w, s, pp, &ctx).map(|c| IslandPlan { flow, ..c });
+                        ip.group = gi;
+                        let combined = plan_combined(w, s, pp, &ctx).map(|c| IslandPlan { flow, group: gi, ..c });
                         let mut parts = ip.split_by(|r| pp.tools.for_role(r));
                         parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role(r))));
                         parts
@@ -1102,10 +1103,13 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             overrides: ov,
         });
     }
-    // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu (warstwy niezależne).
+    // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu (warstwy niezależne)
+    // – z ustawień obiektu / zakresu wysokości, z którego pochodzi ścieżka.
     layers.par_iter_mut().filter(|l| l.index > 0 && l.index < spiral_from).for_each(|l| {
+        let features: Vec<&params::WallFeatures> =
+            (0..groups.len()).map(|gi| &params_at(gi, l.index).walls_ext).collect();
         let paths = std::mem::take(&mut l.paths);
-        l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &p);
+        l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &features);
     });
     timer.lap(Stage::Ordering);
     Ok(SliceResult { layers, warnings, timings: timer.stages })
