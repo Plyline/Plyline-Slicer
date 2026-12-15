@@ -3,7 +3,9 @@
 
 use printer_link::{Command, Connection, Error, Kind, Printer, State};
 use serde_json::json;
-use wiremock::matchers::{body_string_contains, header, header_exists, method, path, query_param};
+use wiremock::matchers::{
+    body_string_contains, header, header_exists, method, path, query_param, query_param_contains,
+};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 fn printer(kind: Kind, server: &MockServer, user: Option<&str>, secret: Option<&str>) -> Printer {
@@ -323,4 +325,309 @@ async fn moonraker_spoolman_active_spool() {
     let s2 = MockServer::start().await;
     let none = printer(Kind::Moonraker, &s2, None, None).filaments().await.unwrap();
     assert!(none.is_empty());
+}
+
+fn rr_model(key: &str, result: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"key": key, "flags": "d99", "result": result}))
+}
+
+/// Duet w trybie samodzielnym: sesja z kluczem, model obiektów, wysyłka z CRC, konsola.
+#[tokio::test]
+async fn duet_standalone_status_upload_and_console() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rr_connect"))
+        .and(query_param("password", "tajne"))
+        .and(query_param("sessionKey", "yes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "err": 0, "sessionTimeout": 8000, "boardType": "duet3", "sessionKey": 4321
+        })))
+        .expect(2)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_connect"))
+        .and(query_param("password", "zle"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"err": 1})))
+        .mount(&s)
+        .await;
+    // Pierwsze zapytanie o `state` – sesja wygasła (401): ponowne `rr_connect`.
+    Mock::given(method("GET"))
+        .and(path("/rr_model"))
+        .and(query_param("key", "state"))
+        .respond_with(ResponseTemplate::new(401))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&s)
+        .await;
+    for (key, result) in [
+        ("state", json!({"status": "processing"})),
+        (
+            "heat",
+            json!({"bedHeaters": [0], "chamberHeaters": [-1], "heaters": [
+                {"current": 60.2, "active": 60.0, "state": "active"},
+                {"current": 214.0, "active": 215.0, "state": "active"}
+            ]}),
+        ),
+        (
+            "job",
+            json!({"file": {"fileName": "0:/gcodes/kostka.gcode", "size": 2000}, "filePosition": 500,
+                   "duration": 300, "timesLeft": {"slicer": 900, "file": 1000}}),
+        ),
+        ("move", json!({"speedFactor": 1.0, "axes": []})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/rr_model"))
+            .and(query_param("key", key))
+            .and(header("X-Session-Key", "4321"))
+            .respond_with(rr_model(key, result))
+            .mount(&s)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/rr_upload"))
+        .and(query_param("name", "0:/gcodes/kostka 20mm.gcode"))
+        .and(query_param("crc32", format!("{:08x}", printer_link::duet::crc32(b"G28\n"))))
+        .and(body_string_contains("G28"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"err": 0})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_gcode"))
+        .and(query_param("gcode", "M32 \"0:/gcodes/kostka 20mm.gcode\""))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"buff": 200})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_gcode"))
+        .and(query_param("gcode", "M25"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"buff": 200})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_gcode"))
+        .and(query_param("gcode", "M115"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"buff": 200})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_reply"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("FIRMWARE_NAME: RepRapFirmware for Duet 3\n"))
+        .up_to_n_times(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rr_reply"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Duet, &s, None, Some("tajne"));
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Printing);
+    assert_eq!(st.file.as_deref(), Some("kostka.gcode"));
+    assert_eq!(st.progress, Some(0.25));
+    assert_eq!(st.remaining_s, Some(900.0));
+    assert_eq!(st.nozzle.unwrap().target, 215.0);
+    assert_eq!(st.bed.unwrap().actual, 60.2);
+    p.upload("kostka 20mm.gcode", b"G28\n".to_vec(), true).await.unwrap();
+    p.command(Command::Pause).await.unwrap();
+    p.gcode("M115").await.unwrap();
+    let log = p.console_log(0.0).await.unwrap();
+    assert!(log.iter().any(|l| l.command && l.text == "M115"));
+    let reply = log.iter().find(|l| !l.command).expect("odpowiedź drukarki");
+    assert!(reply.text.contains("RepRapFirmware"));
+    assert!(p.console_log(reply.time).await.unwrap().is_empty());
+
+    let wrong = printer(Kind::Duet, &s, None, Some("zle"));
+    assert!(matches!(wrong.info().await, Err(Error::Unauthorized)));
+}
+
+/// Duet z SBC (DSF): `rr_connect` nie istnieje → REST `/machine/*`.
+#[tokio::test]
+async fn duet_sbc_status_upload_and_files() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/machine/connect"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sessionKey": "abc"})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/machine/status"))
+        .and(header("X-Session-Key", "abc"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "boards": [{"firmwareName": "RepRapFirmware", "firmwareVersion": "3.5.2", "name": "Duet 3 MB6HC"}],
+            "state": {"status": "paused"},
+            "heat": {"bedHeaters": [0], "heaters": [{"current": 25.0, "active": 0.0, "state": "off"},
+                                                    {"current": 180.0, "active": 200.0, "state": "active"}]},
+            "job": {"file": {"fileName": "0:/gcodes/a.gcode", "size": 100}, "filePosition": 50},
+            "move": {"axes": [{"letter": "X", "userPosition": 1.0, "homed": true}]}
+        })))
+        .mount(&s)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/machine/file/0%3A%2Fgcodes%2Fa.gcode"))
+        .and(body_string_contains("G28"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/machine/code"))
+        .and(body_string_contains("M0"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/machine/directory/0%3A%2Fgcodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"type": "f", "name": "stary.gcode", "size": 10, "lastModified": "2024-01-01T10:00:00"},
+            {"type": "f", "name": "nowy.gcode", "size": 20, "lastModified": "2024-06-01T10:00:00"},
+            {"type": "f", "name": "notatka.txt", "size": 5, "lastModified": "2024-06-02T10:00:00"}
+        ])))
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Duet, &s, None, None);
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Paused);
+    assert_eq!(st.progress, Some(0.5));
+    assert_eq!(st.bed.unwrap().target, 0.0);
+    p.upload("a.gcode", b"G28\n".to_vec(), false).await.unwrap();
+    // Wstrzymany wydruk: anulowanie samym M0.
+    p.command(Command::Cancel).await.unwrap();
+    let files = p.files().await.unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["nowy.gcode", "stary.gcode"]);
+}
+
+#[tokio::test]
+async fn repetier_status_upload_and_control() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/printer/list"))
+        .and(header("x-api-key", "KLUCZ"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"slug": "Prusa_i3", "name": "Prusa i3", "online": 1}
+        ]})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/Prusa_i3"))
+        .and(query_param("a", "listPrinter"))
+        .and(header("x-api-key", "KLUCZ"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"slug": "Prusa_i3", "name": "Prusa i3", "online": 1, "job": "kostka.gcode", "done": 25.0,
+             "paused": false, "printTime": 2400.0, "printedTimeComp": 600.0}
+        ])))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/Prusa_i3"))
+        .and(query_param("a", "stateList"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Prusa_i3": {
+            "activeExtruder": 0, "extruder": [{"tempRead": 209.5, "tempSet": 210.0, "output": 80}],
+            "heatedBeds": [{"tempRead": 59.0, "tempSet": 60.0, "output": 30}],
+            "x": 10.0, "y": 20.0, "z": 1.2, "speedMultiply": 100, "flowMultiply": 95, "layer": 6,
+            "fanOn": true, "fanVoltage": 255, "hasXHome": true, "hasYHome": true, "hasZHome": false
+        }})))
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/printer/job/Prusa_i3"))
+        .and(query_param("a", "upload"))
+        .and(header("x-api-key", "KLUCZ"))
+        .and(body_string_contains("name=\"filename\""))
+        .and(body_string_contains("G28"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/Prusa_i3"))
+        .and(query_param("a", "send"))
+        .and(query_param("data", r#"{"cmd":"@pause"}"#))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/Prusa_i3"))
+        .and(query_param("a", "send"))
+        .and(query_param("data", r#"{"cmd":"G28"}"#))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/Prusa_i3"))
+        .and(query_param("a", "stopJob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Repetier, &s, None, Some("KLUCZ"));
+    let st = p.status().await.unwrap();
+    assert_eq!(st.state, State::Printing);
+    assert_eq!(st.file.as_deref(), Some("kostka.gcode"));
+    assert_eq!(st.progress, Some(0.25));
+    assert_eq!(st.remaining_s, Some(1800.0));
+    assert_eq!(st.nozzle.unwrap().target, 210.0);
+    assert_eq!(st.bed.unwrap().actual, 59.0);
+    assert_eq!(st.flow_factor, Some(0.95));
+    assert_eq!(st.homed.as_deref(), Some("xy"));
+    p.upload("kostka.gcode", b"G28\n".to_vec(), true).await.unwrap();
+    p.command(Command::Pause).await.unwrap();
+    p.gcode("G28\n").await.unwrap();
+    p.command(Command::Cancel).await.unwrap();
+}
+
+#[tokio::test]
+async fn repetier_explicit_slug_and_bad_key() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/drugi"))
+        .and(query_param("a", "listModels"))
+        .and(header("x-api-key", "KLUCZ"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 3, "name": "stary", "created": 1_600_000_000_000.0_f64, "length": 100, "printTime": 60.0},
+            {"id": 9, "name": "nowy", "created": 1_700_000_000_000.0_f64, "length": 200}
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/drugi"))
+        .and(query_param("a", "copyModel"))
+        .and(query_param_contains("data", r#""id":9"#))
+        .and(query_param_contains("data", r#""autostart":true"#))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"name": "Repetier-Server", "version": "1.4.0"})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/printer/api/drugi"))
+        .and(query_param("a", "listPrinter"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"error": "Authorization required"})))
+        .mount(&s)
+        .await;
+
+    let p = printer(Kind::Repetier, &s, Some("drugi"), Some("KLUCZ"));
+    let files = p.files().await.unwrap();
+    assert_eq!(files[0].path, "nowy");
+    assert_eq!(files[0].modified, 1_700_000_000.0);
+    assert_eq!(files[1].estimated_s, Some(60.0));
+    p.start_file("nowy").await.unwrap();
+    assert!(matches!(p.info().await, Err(Error::Unauthorized)));
 }

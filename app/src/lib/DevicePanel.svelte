@@ -158,7 +158,7 @@
     if (!current) return;
     if (cmd === "cancel" && !(await ask(t("Cancel the print on “{name}”?", { name: current.name }), { title: t("Cancel print"), kind: "warning" })))
       return;
-    if (cmd === "firmware_restart" && !(await ask(t("Restart the Klipper firmware?"), { title: t("Firmware restart") }))) return;
+    if (cmd === "firmware_restart" && !(await ask(current.kind === "duet" ? t("Restart the printer firmware (M999)?") : t("Restart the Klipper firmware?"), { title: t("Firmware restart") }))) return;
     busy = true;
     actionError = "";
     try {
@@ -214,7 +214,7 @@
     <div class="empty-icon"><Icon name="printer" size={30} stroke={1.5} /></div>
     <h2>{t("No printers")}</h2>
     <p>
-      {t("Add a printer on your local network to send G-code with one click, watch the print on camera and control it from the program: Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab, Creality or Marlin over USB.")}
+      {t("Add a printer on your local network to send G-code with one click, watch the print on camera and control it from the program: Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab, Creality, Duet (RepRapFirmware), Repetier-Server or Marlin over USB.")}
     </p>
     <button class="primary" onclick={onadd}>{t("Add printer…")}</button>
   </div>

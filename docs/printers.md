@@ -15,6 +15,8 @@ G-code with one click, watch the print on camera and control the printer from th
 | **Bambu Lab (LAN)** | ✓ | ✓ | ✓ | ✓ | – | – | – | ✓ | AMS + external spool | – |
 | **Creality OS** (stock K1/K2/Ender-3 V3/Hi) | ✓ | ✓ | ✓ | ✓ | – | – | – | ✓ (MJPEG) | CFS + external spool | – |
 | **Marlin over USB** | ✓ | streamed | ✓ | ✓ with responses | – | – | – | – | – | ✓ (M112) |
+| **Duet (RepRapFirmware 3)** | ✓ | ✓ | ✓ | ✓ with responses | ✓ | – | – | ✓ (from DWC settings) | – | ✓ (M112) |
+| **Repetier-Server** | ✓ | ✓ | ✓ | ✓ (no responses) | ✓ | – | – | ✓ | – | – |
 
 Motion and temperature controls are available for all connections except PrusaLink.
 
@@ -47,6 +49,23 @@ Connection details:
   `busy` and board resets are handled, temperatures are reported with `M155`/`M105`. Pause stops
   sending, cancel stops sending and turns off heating, STOP sends `M112`. The program must stay open
   until the print finishes; do not change this printer's settings during the print.
+- **Duet (RepRapFirmware 3)** – the HTTP API of Duet Web Control, in both modes, detected
+  automatically: **standalone** (Duet 2/3 with WiFi/Ethernet; `rr_connect`, `rr_model`, `rr_upload`,
+  `rr_gcode`, `rr_reply`) and **SBC** (Duet 3 with a Raspberry Pi running DuetSoftwareFramework;
+  `/machine/status`, `/machine/file`, `/machine/code`). The password is optional – only when one is
+  set with `M551`. Sessions use the `X-Session-Key` header (RRF 3.5+) and are re-established when they
+  time out. Status comes from the object model (state, heaters, job progress, layers, time left from
+  the slicer/file estimate, position, speed and flow factors). Uploads go to `0:/gcodes` with a CRC32
+  check and are started with `M32`; pause/resume/cancel use `M25`/`M24`/`M0`, STOP sends `M112` and
+  *Firmware restart* `M999`. The camera URL is read from the Duet Web Control settings
+  (`0:/sys/dwc-settings.json`), or set it in the printer dialog.
+- **Repetier-Server** – REST API (`/printer/api/<printer>`) with the API key in the `x-api-key`
+  header (Global Settings → Connectivity). The address usually includes port 3344. One server can
+  run several printers: enter the **printer slug** (as in the printer's URL in the Repetier-Server
+  interface) or leave it empty to use the first printer. Printing after upload adds the file to the
+  job queue (it starts as soon as the printer is free); without it the file is stored as a model.
+  Pause sends `@pause`, resume `continueJob`, cancel `stopJob`; the **Files** tab lists the stored
+  models. Cameras come from the printer configuration.
 
 ## Adding a printer
 
@@ -55,9 +74,11 @@ Connection details:
 1. **Find printers on the network** searches with mDNS, scans the local /24 subnet (Moonraker on
    port 7125, OctoPrint/PrusaLink `/api/version`, the Creality port 9999), listens for Bambu Lab SSDP
    announcements (with serial number) and lists USB serial ports (without opening them). Or enter the
-   address manually.
+   address manually. Duet and Repetier-Server printers are not discovered automatically – enter
+   their address.
 2. Choose the **connection type**, a **name**, and the credentials: API key, user/password (PrusaLink,
-   OctoPrint login), or serial number + access code (Bambu Lab).
+   OctoPrint login), serial number + access code (Bambu Lab), an optional password (Duet), or API
+   key + printer slug (Repetier-Server).
 3. Optional: a **camera** stream URL (only when the printer does not report one, e.g.
    `http://192.168.1.50:8080/?action=stream`) and the **printer preset** used for this machine.
 4. **Test connection**, then **Save**.
@@ -85,7 +106,7 @@ The left list shows all printers with their state; the first item is the
 
 - **Live status** – state, progress, current/total layer, elapsed and remaining time, estimated
   finish time, temperatures, fans, speed and flow factors.
-- **Pause / Resume / Cancel print**, **Firmware restart** (Klipper) and **STOP** – an immediate
+- **Pause / Resume / Cancel print**, **Firmware restart** (Klipper, Duet) and **STOP** – an immediate
   emergency stop (`M112`) without confirmation; the firmware must be restarted afterwards.
 - **Controls** – temperature targets with presets, sensors, axis jog and homing, extrude/retract,
   fan, speed and flow multipliers. Motion commands are blocked while printing.
@@ -100,7 +121,7 @@ The left list shows all printers with their state; the first item is the
 ## Cameras
 
 The camera address is taken from the printer (Moonraker webcam list, OctoPrint settings, Creality
-port 8080, Bambu Lab built-in camera) or from the printer dialog. The view runs in an **adaptive
+port 8080, Bambu Lab built-in camera, Duet Web Control settings, Repetier-Server printer configuration) or from the printer dialog. The view runs in an **adaptive
 mode**: it downloads successive snapshots (`?action=snapshot`) and shows each only after it is
 complete, so there is no stutter and no grey bands from half-received MJPEG frames. The counter in
 the corner shows the real frame rate; double-click or ⛶ enlarges the view. When a camera provides no

@@ -135,7 +135,7 @@ than absolute values.
 | `crates/config` | Settings schema (`schema/settings.json`), preset files, library with inheritance and compatibility, the resolver (override stack with sources), expression language for formulas, conditions and templates. |
 | `crates/slicer` | Slicing engine: layers, adaptive layers, walls, brick layers, medial axis (thin walls, gap fill), region classification, infill patterns, supports and tree supports, prime tower, travel planning, path ordering and seams, calibration models. |
 | `crates/gcode` | G-code generator, templates, thumbnails (software renderer, PNG/QOI), object labels, metadata, time estimation; golden G-code regression tests (`tests/golden.rs`, `tests/golden/`) and benchmarks (`benches/pipeline.rs`). |
-| `crates/printer-link` | Printer protocols: Moonraker, OctoPrint, PrusaLink (Digest auth), Bambu Lab (MQTT over TLS, FTPS, camera), Creality OS (WebSocket), Marlin USB; discovery, machine limits, upload progress. |
+| `crates/printer-link` | Printer protocols: Moonraker, OctoPrint, PrusaLink (Digest auth), Bambu Lab (MQTT over TLS, FTPS, camera), Creality OS (WebSocket), Marlin USB, Duet / RepRapFirmware (`rr_*` and DSF), Repetier-Server; discovery, machine limits, upload progress. |
 | `crates/profiles-io` | Import of OrcaSlicer (`.opc`, JSON, exports) and PrusaSlicer (`.ini` bundles and presets) profiles. |
 | `crates/i18n` | Backend message translation (`tr!`, `trn!`). |
 | `crates/cli` | `plyline-cli`. |

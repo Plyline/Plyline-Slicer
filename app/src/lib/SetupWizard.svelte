@@ -275,7 +275,7 @@
             {/if}
           {:else if step === 3}
             <h2>{t("Connect a printer on the network")}</h2>
-            <p class="lead">{t("Send prints and watch them from Plyline (Klipper, OctoPrint, PrusaLink, Bambu Lab, Creality). Optional.")}</p>
+            <p class="lead">{t("Send prints and watch them from Plyline (Klipper, OctoPrint, PrusaLink, Bambu Lab, Creality, Duet, Repetier-Server). Optional.")}</p>
             <div class="callout"><Icon name="info" size={15} /><span>{t("Nothing is contacted until you press “Find printers on the network” or “Test connection” yourself.")}</span></div>
             <div class="options">
               {#each physical as p (p.id)}

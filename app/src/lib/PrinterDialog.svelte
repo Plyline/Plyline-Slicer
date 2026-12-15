@@ -26,6 +26,8 @@
   let useDigest = $state(init ? !!init.user : true);
   let user = $state(init?.user ?? "maker");
   let serial = $state(init?.kind === "bambu" ? (init.user ?? "") : "");
+  /** Slug drukarki Repetier-Server (pusty = pierwsza drukarka serwera). */
+  let slug = $state(init?.kind === "repetier" ? (init.user ?? "") : "");
   let preset = $state(init?.preset ?? (init ? "" : (() => defaultPreset)()));
   /** Pusty przy edycji = zostaw zapisany sekret. */
   let secret = $state("");
@@ -57,7 +59,9 @@
   }
 
   const digest = $derived(kind === "prusalink" && useDigest);
-  const secretLabel = $derived(digest ? t("Password") : kind === "bambu" ? t("Access code") : t("API key"));
+  /** Duet: samo hasło (bez użytkownika). */
+  const password = $derived(digest || kind === "duet");
+  const secretLabel = $derived(password ? t("Password") : kind === "bambu" ? t("Access code") : t("API key"));
   const hasStored = $derived(!!init?.has_secret && !clearSecret);
 
   function entry(): PrinterEntry {
@@ -66,7 +70,7 @@
       name: name.trim() || host.trim(),
       kind,
       host: host.trim(),
-      user: digest ? user.trim() || "maker" : kind === "bambu" ? serial.trim() || null : null,
+      user: digest ? user.trim() || "maker" : kind === "bambu" ? serial.trim() || null : kind === "repetier" ? slug.trim() || null : null,
       preset: preset || null,
       camera_url: cameraUrl.trim() || null,
     };
@@ -140,7 +144,7 @@
 
     <label>
       <span>{t("Address")}</span>
-      <input type="text" bind:value={host} placeholder={kind === "moonraker" ? "192.168.1.50:7125" : kind === "marlin" ? "COM3" : "192.168.1.50"} />
+      <input type="text" bind:value={host} placeholder={kind === "moonraker" ? "192.168.1.50:7125" : kind === "repetier" ? "192.168.1.50:3344" : kind === "marlin" ? "COM3" : "192.168.1.50"} />
     </label>
     <label>
       <span>{t("Name")}</span>
@@ -151,6 +155,12 @@
       <label>
         <span>{t("Serial number")}</span>
         <input type="text" bind:value={serial} placeholder={t("e.g. {example}", { example: "01P00A123456789" })} />
+      </label>
+    {/if}
+    {#if kind === "repetier"}
+      <label>
+        <span>{t("Printer slug")}</span>
+        <input type="text" bind:value={slug} placeholder={t("empty = first printer on the server")} />
       </label>
     {/if}
     {#if kind === "prusalink"}
@@ -171,14 +181,14 @@
         <input
           type="password"
           bind:value={secret}
-          placeholder={hasStored ? t("saved – type to change") : kind === "moonraker" ? t("optional") : ""}
+          placeholder={hasStored ? t("saved – type to change") : kind === "moonraker" || kind === "duet" ? t("optional") : ""}
           autocomplete="off"
         />
       </label>
       {#if init?.has_secret}
         <label class="check">
           <input type="checkbox" bind:checked={clearSecret} />
-          <span>{digest ? t("Delete saved password") : kind === "bambu" ? t("Delete saved access code") : t("Delete saved API key")}</span>
+          <span>{password ? t("Delete saved password") : kind === "bambu" ? t("Delete saved access code") : t("Delete saved API key")}</span>
         </label>
       {/if}
       <p class="hint">{t("{label} is stored in the system credential store, not in the settings file.", { label: secretLabel })}</p>
