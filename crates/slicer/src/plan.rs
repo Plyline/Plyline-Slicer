@@ -10,6 +10,9 @@ use std::collections::HashMap;
 /// Ścieżki jednej wyspy przed ustaleniem kolejności.
 #[derive(Debug, Default)]
 pub struct IslandPlan {
+    /// Obwody generatora Arachne w kolejności druku (grupy według głębokości), drukowane
+    /// przed `loops`.
+    pub wall_groups: Vec<WallGroup>,
     /// Grupy pętli w kolejności druku (np. obwody od wewnętrznego).
     pub loops: Vec<(Role, f64, Vec<Polygon>)>,
     /// Linie w kolejności skanowania, drukowane zygzakiem.
@@ -56,6 +59,10 @@ impl IslandPlan {
             });
             parts.len() - 1
         };
+        for g in self.wall_groups {
+            let i = part(&mut parts, tool(g.role));
+            parts[i].wall_groups.push(g);
+        }
         for l in self.loops {
             let i = part(&mut parts, tool(l.0));
             parts[i].loops.push(l);
@@ -78,6 +85,17 @@ impl IslandPlan {
         }
         parts
     }
+}
+
+/// Obwody jednej głębokości z generatora Arachne: pętle stałej szerokości `width` i linie
+/// o zmiennej szerokości (zamknięte albo otwarte), drukowane od najbliższej.
+#[derive(Debug)]
+pub struct WallGroup {
+    pub role: Role,
+    pub width: f64,
+    pub loops: Vec<Polygon>,
+    /// (linia, czy zamknięta)
+    pub lines: Vec<(VarLine, bool)>,
 }
 
 /// Grupa równoległych linii wypełnienia.
@@ -633,6 +651,111 @@ fn greedy_order(lines: &[Polyline], from: Point) -> Vec<(usize, bool)> {
     order
 }
 
+/// Szew i ścieżka pętli stałej szerokości (wspólne dla obwodów klasycznych i Arachne).
+#[allow(clippy::too_many_arguments)]
+fn emit_loop(
+    out: &mut Vec<ExtrusionPath>,
+    role: Role,
+    width: f64,
+    height: f64,
+    mut poly: Polygon,
+    pos: &mut Point,
+    seam: &mut SeamState,
+    loop_no: &mut usize,
+) {
+    if poly.points.len() < 3 {
+        return;
+    }
+    let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
+        painted_seam(&mut poly, *pos, seam, *loop_no)
+    } else {
+        seam_index(&poly, *pos, seam, *loop_no)
+    };
+    *loop_no += 1;
+    if role == Role::OuterWall {
+        seam.current = Some(poly.points[start]);
+    }
+    push_loop(out, role, width, height, &poly, start);
+    *pos = poly.points[start];
+}
+
+/// Obwody Arachne jednej głębokości: pętle i linie od najbliższej. Pętla o zmiennej szerokości
+/// zaczyna się w szwie i jest drukowana jako kolejne ścieżki o stałej szerokości.
+fn order_wall_group(
+    out: &mut Vec<ExtrusionPath>,
+    g: WallGroup,
+    height: f64,
+    pos: &mut Point,
+    seam: &mut SeamState,
+    loop_no: &mut usize,
+) {
+    enum Todo {
+        Loop(Polygon),
+        Line(VarLine, bool),
+    }
+    let role = g.role;
+    let mut todo: Vec<Todo> = g.loops.into_iter().map(Todo::Loop).collect();
+    todo.extend(g.lines.into_iter().filter(|l| l.0.points.len() >= 2).map(|(l, c)| Todo::Line(l, c)));
+    while !todo.is_empty() {
+        let near = |t: &Todo| match t {
+            Todo::Loop(p) => p.points.iter().map(|q| dist2(*q, *pos)).min().unwrap_or(i128::MAX),
+            Todo::Line(l, true) => l.points.iter().map(|q| dist2(*q, *pos)).min().unwrap_or(i128::MAX),
+            Todo::Line(l, false) => dist2(l.points[0], *pos).min(dist2(*l.points.last().unwrap(), *pos)),
+        };
+        let j = (0..todo.len()).min_by_key(|&j| near(&todo[j])).unwrap();
+        match todo.swap_remove(j) {
+            Todo::Loop(poly) => emit_loop(out, role, g.width, height, poly, pos, seam, loop_no),
+            Todo::Line(l, true) => {
+                let (lo, hi) = l.widths.iter().fold((f64::MAX, f64::MIN), |a, &w| (a.0.min(w), a.1.max(w)));
+                if hi - lo <= crate::arachne::CONSTANT_WIDTH_TOL {
+                    let mut pts = l.points;
+                    pts.dedup();
+                    emit_loop(out, role, (lo + hi) / 2.0, height, Polygon::new(pts), pos, seam, loop_no);
+                    continue;
+                }
+                let mut poly = Polygon::new(l.points.clone());
+                let mut widths = l.widths;
+                if poly.points.len() < 3 {
+                    continue;
+                }
+                let n0 = poly.points.len();
+                let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
+                    painted_seam(&mut poly, *pos, seam, *loop_no)
+                } else {
+                    seam_index(&poly, *pos, seam, *loop_no)
+                };
+                if poly.points.len() > n0 {
+                    // Szew wstawiony w odcinek – szerokość jak na początku odcinka.
+                    widths.insert(start, widths[start - 1]);
+                }
+                *loop_no += 1;
+                if role == Role::OuterWall {
+                    seam.current = Some(poly.points[start]);
+                }
+                let mut pts = poly.points;
+                pts.rotate_left(start);
+                widths.rotate_left(start);
+                pts.push(pts[0]);
+                widths.push(widths[0]);
+                *pos = pts[0];
+                for (points, width) in medial::width_runs(&VarLine { points: pts, widths }, 0.025) {
+                    out.push(ExtrusionPath::new(role, points, false, width, height));
+                }
+            }
+            Todo::Line(mut l, false) => {
+                if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
+                    l.points.reverse();
+                    l.widths.reverse();
+                }
+                *pos = *l.points.last().unwrap();
+                for (points, width) in medial::width_runs(&l, 0.025) {
+                    out.push(ExtrusionPath::new(role, points, false, width, height));
+                }
+            }
+        }
+    }
+}
+
 /// Ustala kolejność: wyspy od najbliższej, w wyspie pętle → linie uporządkowane → pozostałe.
 pub fn order_layer(
     islands: Vec<IslandPlan>,
@@ -658,27 +781,18 @@ pub fn order_layer(
         let group = island.group;
         let height = island.height.unwrap_or(height);
 
+        for g in island.wall_groups {
+            order_wall_group(&mut out, g, height, pos, seam, &mut loop_no);
+        }
+
         for (role, width, loops) in island.loops {
             let mut todo = loops;
             while !todo.is_empty() {
                 let j = (0..todo.len())
                     .min_by_key(|&j| todo[j].points.iter().map(|p| dist2(*p, *pos)).min().unwrap_or(i128::MAX))
                     .unwrap();
-                let mut poly = todo.swap_remove(j);
-                if poly.points.len() < 3 {
-                    continue;
-                }
-                let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
-                    painted_seam(&mut poly, *pos, seam, loop_no)
-                } else {
-                    seam_index(&poly, *pos, seam, loop_no)
-                };
-                loop_no += 1;
-                if role == Role::OuterWall {
-                    seam.current = Some(poly.points[start]);
-                }
-                push_loop(&mut out, role, width, height, &poly, start);
-                *pos = poly.points[start];
+                let poly = todo.swap_remove(j);
+                emit_loop(&mut out, role, width, height, poly, pos, seam, &mut loop_no);
             }
         }
 

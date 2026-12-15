@@ -167,6 +167,8 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("seam_position", "aligned" | "aligned_back") => "aligned",
         ("seam_position", "nearest") => "nearest",
         ("seam_position", "random") => "random",
+        ("wall_generator" | "perimeter_generator", "classic") => "classic",
+        ("wall_generator" | "perimeter_generator", "arachne") => "arachne",
         ("wall_sequence", "inner wall/outer wall") => "inner_outer",
         ("wall_sequence", "outer wall/inner wall") => "outer_inner",
         ("wall_sequence", "inner-outer-inner wall") => "inner_outer_inner",
@@ -560,6 +562,7 @@ mod tests {
         assert_eq!(number("nil"), None);
         assert_eq!(enum_value("sparse_infill_pattern", "3dhoneycomb"), Some("honeycomb"));
         assert_eq!(enum_value("brim_type", "no_brim"), Some("none"));
+        assert_eq!(enum_value("wall_generator", "arachne"), Some("arachne"));
         assert_eq!(enum_value("support_type", "tree(manual)"), Some("tree"));
         assert_eq!(enum_value("z_hop_types", "Spiral Lift"), Some("spiral"));
         assert_eq!(enum_value("retract_lift_enforce", "Top Only"), Some("top_only"));

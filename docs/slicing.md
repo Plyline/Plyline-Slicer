@@ -107,6 +107,7 @@ How the profile is used when slicing:
 |---|---|---|
 | Wall loops | `wall_loops` | Number of perimeters. 2–4 is typical. |
 | Wall order | `wall_sequence` | `inner_outer`, `outer_inner` or `inner_outer_inner`. |
+| Wall generator | `wall_generator` | `arachne` (default, variable width) or `classic` – see below. |
 | Outer / inner wall line width | `outer_wall_line_width`, `inner_wall_line_width` | Formulas default to `=line_width`. |
 | Default line width | `line_width` | Default `=nozzle_diameter[0] * 1.125`. |
 | Infill/wall overlap | `infill_wall_overlap` | How far the infill reaches into the inner wall (% of the line width). |
@@ -118,11 +119,75 @@ Wall order:
 - **inner_outer_inner** – the walls from the third inwards first, then the outer wall, then the
   second one. The outer wall is supported and is not pushed outward by its neighbour (needs 3+ walls).
 
+### Wall generator: Arachne and classic
+
+![Classic and Arachne walls on the tip of a tapering wedge](images/arachne-vs-classic.png)
+
+**Arachne** (`wall_generator = arachne`, the default – as in Cura, PrusaSlicer 2.5+ and OrcaSlicer)
+lays out the walls of each island from its skeleton instead of offsetting the outline by a fixed
+width. The island is triangulated (constrained Delaunay), the centres of the triangles give the
+skeleton nodes with the local thickness, and a *beading strategy* decides how many walls fit at
+each point and how wide each one is:
+
+- up to the nominal wall count the walls keep their nominal widths (`outer_wall_line_width`,
+  `inner_wall_line_width`); the remainder is spread over the innermost
+  `wall_distribution_count` walls,
+- thinner parts get fewer, wider or narrower walls – one centre line below about two
+  `min_bead_width`, never thinner than `min_feature_size` (thinner parts are dropped),
+- where the bead count changes (a part getting thicker) the walls blend over
+  `wall_transition_length`; small thickness changes within `wall_transition_filter_deviation`
+  do not change the count, and corners sharper than `wall_transition_angle` get a wall that ends in
+  the corner,
+- the walls become closed loops (constant or variable width) and open lines (odd counts, wall
+  ends); a variable-width wall is printed as consecutive constant-width segments with matching
+  flow.
+
+Islands in which every wall fits at its nominal width (most of an ordinary print) are printed with
+the classic walls – exactly the same G-code in both modes. Only islands with thin or tapering parts
+go through the skeleton, which keeps the cost low.
+
+**Classic** (`wall_generator = classic`) offsets the outline by constant-width walls; parts that
+don't fit are printed with the thin-wall centre line and gap fill described in the next section.
+
+| Setting | Key | Default | Notes |
+|---|---|---|---|
+| Wall transitioning threshold angle | `wall_transition_angle` | 10° | Corners sharper than this get an odd/even transition. |
+| Wall transitioning filter margin | `wall_transition_filter_deviation` | 25 % | Of the nozzle diameter; hysteresis of the wall count. |
+| Wall transition length | `wall_transition_length` | 100 % | Of the nozzle diameter. |
+| Wall distribution count | `wall_distribution_count` | 1 | Walls (from the middle) that absorb the width difference. |
+| Minimum wall width | `min_bead_width` | 85 % | Of the nozzle diameter. |
+| First layer minimum wall width | `initial_layer_min_bead_width` | 85 % | As above, first layer. |
+| Minimum feature size | `min_feature_size` | 25 % | Of the nozzle diameter; thinner parts are not printed. |
+
+Comparison (Creality K1, generic PLA, 0.20 mm, 2 walls; *walls* = wall generation time of the
+whole model, release build):
+
+| Model | Generator | Walls | Gap fill | Filament | Print time |
+|---|---|---|---|---|---|
+| Battery holder (423 layers, mostly thick walls) | classic | 7.0 ms | 0.2 mm | 15.33 m | 2 h 53 m |
+| | arachne | 12.6 ms | 0 mm | 15.33 m | 2 h 53 m |
+| Grille of 30 fins 0.3–1.75 mm | classic | 494 ms | 404 mm | 15.07 m | 2 h 29 m |
+| | arachne | 163 ms | 0 mm | 13.69 m | 2 h 7 m |
+| Eight tapering blades | classic | 59 ms | 68.6 mm | 6.18 m | 1 h 27 m |
+| | arachne | 78 ms | 7.9 mm | 6.08 m | 1 h 16 m |
+| Wheel with 0.35–1.0 mm spokes | classic | 67 ms | 69.2 mm | 1.61 m | 20 m |
+| | arachne | 55 ms | 0 mm | 1.57 m | 19 m |
+
+Arachne's material use is closer to the real volume of thin parts: classic gap fill overlaps the
+walls around it (on a 0.2 → 1.2 mm wedge classic lays down 107 % of the cross-section, Arachne 95 %
+– the tip below `min_feature_size` is left out).
+
+Limitations: Arachne is not used for brick layers, spiral vase, layers with
+`only_one_wall_top` exposed tops, or islands whose outline can't be triangulated (they fall back to
+classic walls). PrusaSlicer `min_bead_width`/`min_feature_size`/`wall_transition_length` values
+given in mm (instead of %) are not imported.
+
 ### Thin walls and gap fill (variable-width lines)
 
 ![Thin walls and gap fill on a tapering wedge](images/thin-walls.png)
 
-Regular walls have a constant width, so a part that is not a multiple of the line width leaves
+With the classic wall generator (and for the gaps Arachne leaves inside the walls), the following
+applies. Regular walls have a constant width, so a part that is not a multiple of the line width leaves
 something over: a fragment that is too narrow disappears and a gap remains between walls. The
 engine computes the **medial axis** of narrow areas (from a Delaunay triangulation of the outline)
 together with the local width, and prints such areas with a line running along their middle whose

@@ -19,7 +19,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 
 ## Features
 
-- **Slicing engine** – walls with selectable order, variable-width thin walls and gap fill,
+- **Slicing engine** – Arachne variable-width walls (or classic walls) with selectable order,
+  variable-width thin walls and gap fill,
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
   seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, one wall on top surfaces, fuzzy skin, seven sparse
@@ -114,7 +115,7 @@ colours as the app's preview.
 | Page | Contents |
 |---|---|
 | [Using the app](docs/getting-started.md) | Tabs, plates, objects, modifiers, projects, keyboard shortcuts |
-| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive and manual variable layer height, compensations, polyholes |
+| [Slicing](docs/slicing.md) | Walls, Arachne wall generator, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive and manual variable layer height, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
