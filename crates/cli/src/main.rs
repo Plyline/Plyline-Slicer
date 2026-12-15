@@ -190,9 +190,77 @@ enum PresetsCmd {
         #[arg(long)]
         out: PathBuf,
         /// Absolute address prefix of the archives in the index (default: relative to the index).
+        /// Must be on the same host as the index.
         #[arg(long)]
         base_url: Option<String>,
+        /// Secret key file from `presets keygen`; writes `profiles-index.json.sig`. Without it the
+        /// key is read from the PLYLINE_UPDATE_KEY environment variable (the key file's text),
+        /// if set; otherwise the index is not signed.
+        #[arg(long)]
+        sign_key: Option<PathBuf>,
+        /// Index generation time (Unix seconds; default: SOURCE_DATE_EPOCH or now). Must grow
+        /// from release to release – the app rejects an index older than the last one it saw.
+        #[arg(long)]
+        generated: Option<u64>,
     },
+    /// Generate an Ed25519 key pair for signing preset updates: `plyline-update.key` (secret)
+    /// and `plyline-update.pub` (add its line to `profiles/update-keys.pub`).
+    Keygen {
+        /// Output folder – must not be inside a Git repository.
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn source_date_epoch() -> Option<u64> {
+    std::env::var("SOURCE_DATE_EPOCH").ok()?.trim().parse().ok()
+}
+
+fn read_secret_key(path: &Path) -> Result<config::signing::SecretKey, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    config::signing::SecretKey::parse(&text)
+}
+
+/// Najbliższy folder nadrzędny z repozytorium Git (`.git`), jeśli jest.
+fn git_repo_of(dir: &Path) -> Option<PathBuf> {
+    let abs = std::path::absolute(dir).ok()?;
+    abs.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
+}
+
+/// Tworzy parę kluczy w `out` (nie nadpisuje istniejących plików, nie w repozytorium Git).
+fn keygen(out: &Path) -> Result<(PathBuf, PathBuf), String> {
+    if let Some(repo) = git_repo_of(out) {
+        return Err(tr!(
+            "{dir} is inside the Git repository {repo} – keep the secret key outside any repository",
+            dir = out.display(),
+            repo = repo.display()
+        ));
+    }
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+    let key = config::signing::SecretKey::from_seed(&seed);
+    seed.fill(0);
+    let (secret, public) = (out.join("plyline-update.key"), out.join("plyline-update.pub"));
+    let write_new = |path: &Path, text: &str| -> Result<(), String> {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write_new(&secret, &key.to_file())?;
+    write_new(&public, &(key.public().to_line("plyline preset updates") + "\n"))?;
+    Ok((secret, public))
 }
 
 fn parse_kind(s: &str) -> Result<PresetType, String> {
@@ -759,7 +827,18 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 }
             }
         }
-        Cmd::Presets(PresetsCmd::Bundle { out, base_url }) => {
+        Cmd::Presets(PresetsCmd::Keygen { out }) => {
+            let (secret, public) = keygen(out)?;
+            println!("{}", tr!("secret key: {path}", path = secret.display()));
+            println!("{}", tr!("public key: {path}", path = public.display()));
+            println!(
+                "{}",
+                tr!(
+                    "Add the public key line to profiles/update-keys.pub and store the secret key file's text as the PLYLINE_UPDATE_KEY secret. Never commit the secret key."
+                )
+            );
+        }
+        Cmd::Presets(PresetsCmd::Bundle { out, base_url, sign_key, generated }) => {
             let lib = load_library(&cli)?;
             let errors: Vec<_> = lib.validate(schema).into_iter().filter(|d| d.severity == Severity::Error).collect();
             if !errors.is_empty() {
@@ -768,11 +847,26 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 }
                 return Ok(ExitCode::FAILURE);
             }
-            let index = config::bundles::build_bundles(&system_dir(&cli), out, base_url.as_deref(), None)?;
+            let key = match sign_key {
+                Some(path) => Some(read_secret_key(path)?),
+                None => match std::env::var("PLYLINE_UPDATE_KEY") {
+                    Ok(text) if !text.trim().is_empty() => Some(config::signing::SecretKey::parse(&text)?),
+                    _ => None,
+                },
+            };
+            let generated = generated.or_else(source_date_epoch).unwrap_or_else(now_secs);
+            let index = config::bundles::build_bundles(&system_dir(&cli), out, base_url.as_deref(), generated)?;
             for e in &index.vendors {
                 println!("{:<12} {:<10} {:>9} B  {}", e.id, e.version, e.size, e.url);
             }
             println!("{}", out.join(config::bundles::INDEX_FILE).display());
+            match key {
+                Some(key) => {
+                    let sig = config::bundles::sign_index_file(out, &key)?;
+                    println!("{}", tr!("signed with key {id}: {path}", id = key.public().id, path = sig.display()));
+                }
+                None => eprintln!("{}", tr!("warning: the index is not signed (no --sign-key or PLYLINE_UPDATE_KEY)")),
+            }
         }
         Cmd::Presets(PresetsCmd::Show { id }) => {
             let lib = load_library(&cli)?;

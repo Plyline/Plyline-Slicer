@@ -21,7 +21,7 @@ pub fn script_hash(text: &str) -> String {
 /// Czy znak jest niewidoczny albo sterujący (poza tabulatorem; końce wierszy są odcinane wcześniej): znaki C0/C1,
 /// formatujące Unicode (Cf: kierunek tekstu, znaki zerowej szerokości, BOM, znaczniki…)
 /// i separatory wierszy/akapitów Unicode.
-fn is_hidden_char(c: char) -> bool {
+pub(crate) fn is_hidden_char(c: char) -> bool {
     if c == '\t' {
         return false;
     }

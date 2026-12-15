@@ -8,9 +8,13 @@
 //! ([`load_system`]) pakiet z pamięci zastępuje wbudowany tylko wtedy, gdy ma nowszą wersję –
 //! wbudowane presety zostają rezerwą.
 //!
-//! Archiwum przed aktywacją jest sprawdzane: suma SHA-256 i rozmiar z indeksu, brak ścieżek
-//! wychodzących poza katalog, dowiązań i zbyt dużych plików, tylko pliki `.json`, każdy preset
-//! przechodzi walidację względem schematu. Katalog producenta jest podmieniany w całości.
+//! Indeks jest podpisany (Ed25519, [`crate::signing`]) i sprawdzany przed odczytaniem; zawiera
+//! czas wygenerowania ([`ProfilesIndex::generated`]), więc aplikacja odrzuca indeks starszy od
+//! ostatnio przyjętego ([`check_fresh`]). Archiwum przed aktywacją jest sprawdzane: suma SHA-256
+//! i rozmiar z indeksu, bezpieczne nazwy plików (bez wyjścia poza katalog, nazw urządzeń Windows,
+//! dowiązań i zbyt dużych plików), tylko pliki `.json`, każdy preset przechodzi walidację
+//! względem schematu. Katalog producenta jest podmieniany w całości, a obok zapisywany jest
+//! manifest ([`CacheManifest`]) sprawdzany przy każdym wczytaniu.
 
 use crate::diag::{Diagnostic, Severity};
 use crate::library::PresetLibrary;
@@ -19,7 +23,7 @@ use crate::schema::Schema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -29,8 +33,17 @@ pub const VENDOR_META: &str = "_vendor.json";
 pub const INDEX_FORMAT: &str = "plyline-profiles-index";
 /// Nazwa pliku indeksu w wydaniu.
 pub const INDEX_FILE: &str = "profiles-index.json";
-/// Obsługiwana wersja formatu indeksu.
-pub const INDEX_VERSION: u32 = 1;
+/// Obsługiwana wersja formatu indeksu (2: podpis i wymagany czas `generated`).
+pub const INDEX_VERSION: u32 = 2;
+/// Plik podpisu indeksu (obok indeksu).
+pub const SIG_SUFFIX: &str = ".sig";
+/// Przyrostek manifestu zainstalowanego pakietu w pamięci (`<vendor>.manifest.json`).
+pub const MANIFEST_SUFFIX: &str = ".manifest.json";
+/// Najwięcej części wersji i największa część.
+pub const MAX_VERSION_PARTS: usize = 4;
+pub const MAX_VERSION_PART: u64 = 9999;
+/// Największa głębokość ścieżki w archiwum.
+pub const MAX_DEPTH: usize = 8;
 /// Największy indeks.
 pub const MAX_INDEX_SIZE: u64 = 1024 * 1024;
 /// Największe archiwum pakietu.
@@ -62,9 +75,9 @@ pub struct VendorMeta {
 pub struct ProfilesIndex {
     pub format: String,
     pub version: u32,
-    /// Kiedy zbudowano indeks (informacyjnie).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generated: Option<String>,
+    /// Kiedy zbudowano indeks (sekundy od epoki Unix; podpisane razem z indeksem). Indeks
+    /// starszy od ostatnio przyjętego jest odrzucany (ochrona przed cofnięciem/zamrożeniem).
+    pub generated: u64,
     pub vendors: Vec<IndexEntry>,
 }
 
@@ -103,18 +116,33 @@ pub struct VendorSource {
     pub cached_version: Option<String>,
     /// Czy użyto pakietu z pamięci.
     pub from_cache: bool,
+    /// Pakiet w pamięci nie przeszedł sprawdzenia manifestu (używany jest wbudowany).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_error: Option<String>,
 }
 
 // ---------- wersje ----------
 
 /// „v1.2.3”, „1.2”, „1.2.3-beta” → [1, 2, 3] (końcowe zera pomijane, część po `-`/`+` też).
+/// Najwyżej [`MAX_VERSION_PARTS`] części, każda najwyżej [`MAX_VERSION_PART`] (same cyfry).
 pub fn parse_version(s: &str) -> Option<Vec<u64>> {
-    let s = s.trim().trim_start_matches(['v', 'V']);
-    let core = s.split(['-', '+']).next()?;
-    if core.is_empty() {
+    if s.len() > 64 {
         return None;
     }
-    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<_>>>()?;
+    let s = s.trim().trim_start_matches(['v', 'V']);
+    let core = s.split(['-', '+']).next()?;
+    if core.is_empty() || core.split('.').count() > MAX_VERSION_PARTS {
+        return None;
+    }
+    let mut parts = core
+        .split('.')
+        .map(|p| {
+            (!p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| p.parse::<u64>().ok())
+                .flatten()
+                .filter(|&n| n <= MAX_VERSION_PART)
+        })
+        .collect::<Option<Vec<_>>>()?;
     while parts.len() > 1 && parts.last() == Some(&0) {
         parts.pop();
     }
@@ -154,6 +182,9 @@ pub fn parse_index(text: &str) -> Result<ProfilesIndex, String> {
     if index.version != INDEX_VERSION {
         return Err(i18n::tr!("Unsupported preset update index version {version}", version = index.version));
     }
+    if index.generated == 0 {
+        return Err(i18n::tr!("The preset update index has no generation time"));
+    }
     let mut seen = HashSet::new();
     for e in &index.vendors {
         let bad = |what: &str| i18n::tr!("Preset update index, vendor `{id}`: {what}", id = e.id, what = what);
@@ -189,27 +220,91 @@ pub fn allowed_url(url: &str) -> bool {
     matches!(scheme(url).map(|s| s.to_ascii_lowercase()).as_deref(), Some("https" | "http" | "file"))
 }
 
-/// Adres archiwum: bezwzględny bez zmian, względny – obok indeksu. Indeks pobrany przez sieć
-/// nie może wskazywać `file://`.
+/// Część adresu po `scheme://` do pierwszego `/`, `?` albo `#` (host z portem), małymi literami.
+pub fn url_authority(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    Some(rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase())
+}
+
+/// Adres podpisu indeksu: `<ścieżka indeksu>.sig` (z zachowaniem zapytania).
+pub fn signature_url(index_url: &str) -> String {
+    match index_url.find(['?', '#']) {
+        Some(i) => format!("{}{SIG_SUFFIX}{}", &index_url[..i], &index_url[i..]),
+        None => format!("{index_url}{SIG_SUFFIX}"),
+    }
+}
+
+/// Adres archiwum: względny – obok indeksu; bezwzględny musi mieć ten sam schemat i host co
+/// indeks (bez obniżenia `https` → `http`, bez przekierowania na inny serwer, bez `file://`
+/// z indeksu pobranego przez sieć).
 pub fn resolve_url(index_url: &str, url: &str) -> Result<String, String> {
     let url = url.trim();
+    let not_allowed = |u: &str| i18n::tr!("Address not allowed: {url}", url = u.chars().take(200).collect::<String>());
     let full = if scheme(url).is_some() {
+        let same_scheme = scheme(url).map(str::to_ascii_lowercase) == scheme(index_url).map(str::to_ascii_lowercase);
+        if !same_scheme || url_authority(url) != url_authority(index_url) {
+            return Err(not_allowed(url));
+        }
         url.to_string()
     } else {
-        if url.starts_with('/') || url.contains("..") || url.contains('\\') || url.contains('?') {
-            return Err(i18n::tr!("Address not allowed: {url}", url = url));
+        if url.starts_with('/') || url.contains("..") || url.contains('\\') || url.contains(['?', '#', '@', '%']) {
+            return Err(not_allowed(url));
         }
         let base = index_url.split(['?', '#']).next().unwrap_or(index_url);
-        let dir =
-            base.rfind('/').map(|i| &base[..=i]).ok_or_else(|| i18n::tr!("Address not allowed: {url}", url = base))?;
+        let dir = base.rfind('/').map(|i| &base[..=i]).ok_or_else(|| not_allowed(base))?;
         format!("{dir}{url}")
     };
-    let is_file = |u: &str| scheme(u).is_some_and(|s| s.eq_ignore_ascii_case("file"));
-    // Indeks z sieci nie może wskazywać plików lokalnych.
-    if !allowed_url(&full) || (is_file(&full) && !is_file(index_url)) {
-        return Err(i18n::tr!("Address not allowed: {url}", url = full));
+    if !allowed_url(&full) || url_authority(&full).is_some_and(|a| a.contains('@')) {
+        return Err(not_allowed(&full));
     }
     Ok(full)
+}
+
+/// Ostatnio przyjęty indeks danego źródła: czas wygenerowania i wersje pakietów.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IndexSeen {
+    pub generated: u64,
+    #[serde(default)]
+    pub versions: BTreeMap<String, String>,
+}
+
+/// Odrzuca indeks starszy od ostatnio przyjętego albo z cofniętą wersją któregoś pakietu
+/// (atak przez podsunięcie starego, poprawnie podpisanego indeksu).
+pub fn check_fresh(index: &ProfilesIndex, seen: Option<&IndexSeen>) -> Result<(), String> {
+    let Some(seen) = seen else { return Ok(()) };
+    if index.generated < seen.generated {
+        return Err(i18n::tr!(
+            "The preset update index is older than the one already seen ({got} < {seen}) – possible rollback, ignored",
+            got = index.generated,
+            seen = seen.generated
+        ));
+    }
+    for e in &index.vendors {
+        if let Some(prev) = seen.versions.get(&e.id)
+            && compare_versions(&e.version, prev) == Some(Ordering::Less)
+        {
+            return Err(i18n::tr!(
+                "The preset update index lowers `{id}` from {seen} to {got} – possible rollback, ignored",
+                id = e.id,
+                seen = prev,
+                got = e.version
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Stan po przyjęciu indeksu `index` (najnowszy czas, najwyższe wersje).
+pub fn remember_index(index: &ProfilesIndex, seen: Option<&IndexSeen>) -> IndexSeen {
+    let mut out = seen.cloned().unwrap_or_default();
+    out.generated = out.generated.max(index.generated);
+    for e in &index.vendors {
+        let keep = out.versions.get(&e.id).is_some_and(|v| compare_versions(v, &e.version) == Some(Ordering::Greater));
+        if !keep {
+            out.versions.insert(e.id.clone(), e.version.clone());
+        }
+    }
+    out
 }
 
 /// Pakiety z indeksu nowsze od zainstalowanych, dla wersji aplikacji `app_version`.
@@ -235,13 +330,24 @@ pub fn available_updates<'a>(
 
 /// `_vendor.json` z katalogu (brak lub błąd – `None`).
 pub fn read_vendor_meta(dir: &Path) -> Option<VendorMeta> {
-    let path = dir.join(VENDOR_META);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_ENTRY_SIZE {
-        return None;
-    }
-    let text = std::fs::read_to_string(path).ok()?;
+    let bytes = read_limited(&dir.join(VENDOR_META), MAX_ENTRY_SIZE).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
+/// Czyta zwykły plik (nie dowiązanie, nie katalog) o rozmiarze najwyżej `max` bajtów.
+pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(i18n::tr!("{path}: not a regular file", path = path.display()));
+    }
+    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut data = Vec::new();
+    f.take(max + 1).read_to_end(&mut data).map_err(|e| format!("{}: {e}", path.display()))?;
+    if data.len() as u64 > max {
+        return Err(i18n::tr!("{path}: the file is too large", path = path.display()));
+    }
+    Ok(data)
 }
 
 fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
@@ -256,9 +362,97 @@ fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Katalogi producentów do wczytania: wbudowany albo z pamięci, gdy ta ma nowszą wersję.
-/// Katalogi w pamięci zaczynające się od `.` (tymczasowe) są pomijane.
+/// Manifest pakietu zainstalowanego w pamięci producentów (`<cache>/<vendor>.manifest.json`):
+/// skąd pochodzi i sumy wszystkich plików. Pakiet niezgodny z manifestem nie jest używany.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CacheManifest {
+    pub vendor: String,
+    pub version: String,
+    /// SHA-256 zainstalowanego archiwum (z podpisanego indeksu).
+    pub archive_sha256: String,
+    /// Ścieżka względna (z `/`) → SHA-256 pliku.
+    pub files: BTreeMap<String, String>,
+}
+
+pub fn manifest_path(cache: &Path, vendor: &str) -> PathBuf {
+    cache.join(format!("{vendor}{MANIFEST_SUFFIX}"))
+}
+
+/// Sumy SHA-256 wszystkich plików drzewa; dowiązania, zbyt wiele albo zbyt duże pliki – błąd.
+pub fn hash_tree(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, String>) -> Result<(), String> {
+        let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for e in rd {
+            let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let name = e.file_name().into_string().map_err(|n| format!("{}", n.to_string_lossy()))?;
+            let ty = e.file_type().map_err(|err| format!("{}: {err}", e.path().display()))?;
+            let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            if ty.is_dir() {
+                walk(&e.path(), &rel, out)?;
+            } else if ty.is_file() {
+                if out.len() >= MAX_ENTRIES {
+                    return Err(i18n::tr!("too many files"));
+                }
+                out.insert(rel, sha256_hex(&read_limited(&e.path(), MAX_ENTRY_SIZE)?));
+            } else {
+                return Err(i18n::tr!("{path}: links are not allowed", path = e.path().display()));
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, "", &mut out)?;
+    Ok(out)
+}
+
+/// Zapisuje manifest zainstalowanego pakietu (przez plik tymczasowy i zmianę nazwy).
+pub fn write_manifest(cache: &Path, vendor: &str, version: &str, archive_sha256: &str) -> Result<(), String> {
+    let files = hash_tree(&cache.join(vendor))?;
+    let m = CacheManifest {
+        vendor: vendor.into(),
+        version: version.into(),
+        archive_sha256: archive_sha256.to_ascii_lowercase(),
+        files,
+    };
+    let text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())? + "\n";
+    let tmp = unique_temp(cache, &format!("new-{vendor}-manifest"));
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let path = manifest_path(cache, vendor);
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
+}
+
+/// Sprawdza pakiet `cache/<vendor>` z jego manifestem; zwraca `_vendor.json`.
+pub fn verify_cached(cache: &Path, vendor: &str) -> Result<VendorMeta, String> {
+    let bad = |why: String| i18n::tr!("the installed package does not match its manifest ({why})", why = why);
+    let bytes = read_limited(&manifest_path(cache, vendor), MAX_INDEX_SIZE).map_err(bad)?;
+    let m: CacheManifest = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+    let meta = read_vendor_meta(&cache.join(vendor)).ok_or_else(|| bad(VENDOR_META.to_string()))?;
+    if m.vendor != vendor || meta.vendor != vendor {
+        return Err(bad(i18n::tr!("vendor")));
+    }
+    if parse_version(&meta.version).is_none() || compare_versions(&meta.version, &m.version) != Some(Ordering::Equal) {
+        return Err(bad(i18n::tr!("version")));
+    }
+    if hash_tree(&cache.join(vendor)).map_err(bad)? != m.files {
+        return Err(bad(i18n::tr!("files changed")));
+    }
+    Ok(meta)
+}
+
+/// Problem z pakietem w pamięci producentów: (producent, opis).
+pub type CacheProblem = (String, String);
+
+/// Katalogi producentów do wczytania: wbudowany albo z pamięci, gdy ta ma nowszą wersję
+/// i zgadza się z manifestem. Katalogi w pamięci zaczynające się od `.` (tymczasowe) są pomijane.
 pub fn system_sources(bundled: &Path, cache: Option<&Path>) -> Vec<VendorSource> {
+    system_sources_checked(bundled, cache).0
+}
+
+/// Jak [`system_sources`], razem z pakietami w pamięci odrzuconymi przy sprawdzaniu.
+pub fn system_sources_checked(bundled: &Path, cache: Option<&Path>) -> (Vec<VendorSource>, Vec<CacheProblem>) {
     let mut out: Vec<VendorSource> = subdirs(bundled)
         .into_iter()
         .map(|(vendor, dir)| {
@@ -271,17 +465,25 @@ pub fn system_sources(bundled: &Path, cache: Option<&Path>) -> Vec<VendorSource>
                 bundled_version: meta.map(|m| m.version),
                 cached_version: None,
                 from_cache: false,
+                cache_error: None,
             }
         })
         .collect();
-    let Some(cache) = cache else { return out };
+    let mut problems = Vec::new();
+    let Some(cache) = cache else { return (out, problems) };
     for (vendor, dir) in subdirs(cache) {
         if !valid_vendor_id(&vendor) {
             continue;
         }
-        let Some(meta) = read_vendor_meta(&dir).filter(|m| m.vendor == vendor && parse_version(&m.version).is_some())
-        else {
-            continue;
+        let meta = match verify_cached(cache, &vendor) {
+            Ok(m) => m,
+            Err(e) => {
+                if let Some(s) = out.iter_mut().find(|s| s.vendor == vendor) {
+                    s.cache_error = Some(e.clone());
+                }
+                problems.push((vendor, e));
+                continue;
+            }
         };
         match out.iter_mut().find(|s| s.vendor == vendor) {
             Some(s) => {
@@ -301,29 +503,17 @@ pub fn system_sources(bundled: &Path, cache: Option<&Path>) -> Vec<VendorSource>
                 bundled_version: None,
                 cached_version: Some(meta.version),
                 from_cache: true,
+                cache_error: None,
             }),
         }
     }
     out.sort_by(|a, b| a.vendor.cmp(&b.vendor));
-    out
+    (out, problems)
 }
 
-/// Wczytuje presety systemowe: pliki z głównego katalogu `bundled` i katalogi producentów
-/// według [`system_sources`].
-pub fn load_system(
-    lib: &mut PresetLibrary,
-    bundled: &Path,
-    cache: Option<&Path>,
-) -> (Vec<VendorSource>, Vec<Diagnostic>) {
+/// Wczytuje pliki z głównego katalogu `bundled` i katalogi producentów `sources`.
+pub fn load_sources(lib: &mut PresetLibrary, bundled: &Path, sources: &[VendorSource]) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    if let Err(e) = std::fs::read_dir(bundled) {
-        diags.push(Diagnostic::error(
-            None,
-            None,
-            i18n::tr!("Cannot read {path}: {err}", path = bundled.display(), err = e),
-        ));
-        return (Vec::new(), diags);
-    }
     let mut root: Vec<PathBuf> = std::fs::read_dir(bundled)
         .into_iter()
         .flatten()
@@ -338,10 +528,37 @@ pub fn load_system(
             diags.push(Diagnostic::error(None, None, e.to_string()));
         }
     }
-    let sources = system_sources(bundled, cache);
-    for s in &sources {
+    for s in sources {
         diags.extend(lib.load_dir(&s.dir, Origin::System));
     }
+    diags
+}
+
+/// Wczytuje presety systemowe: pliki z głównego katalogu `bundled` i katalogi producentów
+/// według [`system_sources`]. Pakiety w pamięci niezgodne z manifestem – ostrzeżenie.
+pub fn load_system(
+    lib: &mut PresetLibrary,
+    bundled: &Path,
+    cache: Option<&Path>,
+) -> (Vec<VendorSource>, Vec<Diagnostic>) {
+    let mut diags = Vec::new();
+    if let Err(e) = std::fs::read_dir(bundled) {
+        diags.push(Diagnostic::error(
+            None,
+            None,
+            i18n::tr!("Cannot read {path}: {err}", path = bundled.display(), err = e),
+        ));
+        return (Vec::new(), diags);
+    }
+    let (sources, problems) = system_sources_checked(bundled, cache);
+    for (vendor, err) in problems {
+        diags.push(Diagnostic::warning(
+            None,
+            None,
+            i18n::tr!("Installed preset update `{vendor}` is ignored: {err}", vendor = vendor, err = err),
+        ));
+    }
+    diags.extend(load_sources(lib, bundled, &sources));
     (sources, diags)
 }
 
@@ -351,24 +568,48 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Bezpieczna ścieżka względna wpisu archiwum (tylko zwykłe nazwy, `/` jako separator).
-fn safe_entry_path(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains('\0') || name.contains(':') {
+/// Nazwa zarezerwowana w Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`),
+/// także z rozszerzeniem (`nul.json`).
+fn reserved_windows_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ').to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0')
+}
+
+/// Bezpieczna część ścieżki: znaki `[A-Za-z0-9._ -]`, bez `.` na początku, bez `.`/spacji na
+/// końcu (Windows je obcina), bez nazw urządzeń Windows.
+fn safe_segment(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= 128
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ' ' | '-'))
+        && !part.starts_with(['.', ' ', '-'])
+        && !part.ends_with(['.', ' '])
+        && !reserved_windows_name(part)
+}
+
+/// Bezpieczna ścieżka względna wpisu archiwum (tylko zwykłe nazwy, `/` jako separator,
+/// najwyżej [`MAX_DEPTH`] poziomów).
+pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
+    let trimmed = name.strip_suffix('/').unwrap_or(name);
+    if trimmed.is_empty() || trimmed.split('/').count() > MAX_DEPTH {
         return None;
     }
     let mut out = PathBuf::new();
-    for part in name.trim_end_matches('/').split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
+    for part in trimmed.split('/') {
+        if !safe_segment(part) {
             return None;
         }
         out.push(part);
     }
-    (!out.as_os_str().is_empty()).then_some(out)
+    Some(out)
 }
 
 /// Rozpakowuje archiwum pakietu do pustego katalogu `dest` i zwraca liczbę plików.
-/// Odrzuca całe archiwum przy ścieżce wychodzącej poza katalog, dowiązaniu, pliku innym niż
-/// `.json`, zbyt dużym pliku lub zbyt wielu wpisach.
+/// Odrzuca całe archiwum przy niebezpiecznej nazwie, dowiązaniu, pliku innym niż `.json`,
+/// zbyt dużym pliku lub zbyt wielu wpisach.
 pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
     let err = |e: &dyn std::fmt::Display| i18n::tr!("Invalid preset archive: {err}", err = e);
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| err(&e))?;
@@ -381,27 +622,28 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| err(&e))?;
         let name = f.name().map_err(|e| err(&e))?.to_string();
-        let rel = safe_entry_path(&name).ok_or_else(|| err(&i18n::tr!("path not allowed: {name}", name = name)))?;
+        let shown: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
+        let rel = safe_entry_path(&name).ok_or_else(|| err(&i18n::tr!("path not allowed: {name}", name = shown)))?;
         if f.is_symlink() || f.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            return Err(err(&i18n::tr!("links are not allowed: {name}", name = name)));
+            return Err(err(&i18n::tr!("links are not allowed: {name}", name = shown)));
         }
         if f.is_dir() {
             continue;
         }
         if !rel.extension().is_some_and(|e| e == "json") {
-            return Err(err(&i18n::tr!("only .json files are allowed: {name}", name = name)));
+            return Err(err(&i18n::tr!("only .json files are allowed: {name}", name = shown)));
         }
         if f.size() > MAX_ENTRY_SIZE {
-            return Err(err(&i18n::tr!("file too large: {name}", name = name)));
+            return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
         }
         // Wielkość liter: dwa wpisy różniące się tylko nią nadpisałyby się na Windows.
         if !seen.insert(name.to_lowercase()) {
-            return Err(err(&i18n::tr!("duplicate file: {name}", name = name)));
+            return Err(err(&i18n::tr!("duplicate file: {name}", name = shown)));
         }
         let mut data = Vec::new();
         f.by_ref().take(MAX_ENTRY_SIZE + 1).read_to_end(&mut data).map_err(|e| err(&e))?;
         if data.len() as u64 > MAX_ENTRY_SIZE {
-            return Err(err(&i18n::tr!("file too large: {name}", name = name)));
+            return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
         }
         total += data.len() as u64;
         if total > MAX_UNPACKED_SIZE {
@@ -461,16 +703,30 @@ pub fn validate_bundle_dir(
     }
 }
 
-/// Instaluje pakiet z archiwum do `cache/<vendor>`: sprawdza rozmiar i SHA-256 z indeksu,
-/// rozpakowuje do katalogu tymczasowego, sprawdza `_vendor.json` i presety, po czym podmienia
-/// katalog producenta. Przy błędzie nic się nie zmienia.
-pub fn install_bundle(
+/// Pakiet rozpakowany i sprawdzony, jeszcze nieaktywny (katalog tymczasowy w pamięci).
+#[derive(Debug)]
+pub struct Staged {
+    pub dir: PathBuf,
+    pub meta: VendorMeta,
+    pub presets: usize,
+}
+
+impl Staged {
+    /// Usuwa katalog tymczasowy (pakiet nie jest instalowany).
+    pub fn discard(self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Sprawdza archiwum (rozmiar i SHA-256 z indeksu), rozpakowuje je do katalogu tymczasowego
+/// w `cache`, sprawdza `_vendor.json` i presety. Przy błędzie nic nie zostaje.
+pub fn stage_bundle(
     cache: &Path,
     bundled: &Path,
     entry: &IndexEntry,
     bytes: &[u8],
     schema: &Schema,
-) -> Result<VendorMeta, String> {
+) -> Result<Staged, String> {
     if !valid_vendor_id(&entry.id) {
         return Err(i18n::tr!("Invalid vendor identifier `{id}`", id = entry.id));
     }
@@ -500,14 +756,39 @@ pub fn install_bundle(
                 expected = entry.version
             ));
         }
-        validate_bundle_dir(&staging, &entry.id, bundled, Some(cache), schema)?;
-        activate(cache, &entry.id, &staging)?;
-        Ok(meta)
+        let presets = validate_bundle_dir(&staging, &entry.id, bundled, Some(cache), schema)?;
+        Ok((meta, presets))
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
+    match result {
+        Ok((meta, presets)) => Ok(Staged { dir: staging, meta, presets }),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            Err(e)
+        }
     }
-    result
+}
+
+/// Aktywuje sprawdzony pakiet: podmienia `cache/<vendor>` i zapisuje manifest.
+pub fn commit_staged(cache: &Path, entry: &IndexEntry, staged: Staged) -> Result<VendorMeta, String> {
+    if let Err(e) = activate(cache, &entry.id, &staged.dir) {
+        staged.discard();
+        return Err(e);
+    }
+    write_manifest(cache, &entry.id, &staged.meta.version, &entry.sha256)?;
+    Ok(staged.meta)
+}
+
+/// Instaluje pakiet z archiwum do `cache/<vendor>`: [`stage_bundle`], potem [`commit_staged`].
+/// Przy błędzie sprawdzania nic się nie zmienia.
+pub fn install_bundle(
+    cache: &Path,
+    bundled: &Path,
+    entry: &IndexEntry,
+    bytes: &[u8],
+    schema: &Schema,
+) -> Result<VendorMeta, String> {
+    let staged = stage_bundle(cache, bundled, entry, bytes, schema)?;
+    commit_staged(cache, entry, staged)
 }
 
 /// Podmienia `cache/<vendor>` na `staging` (dwie zmiany nazwy; przy błędzie przywraca stary).
@@ -530,21 +811,79 @@ fn activate(cache: &Path, vendor: &str, staging: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Usuwa pozostałości przerwanych instalacji (katalogi `.new-*`, `.old-*`).
+/// Usuwa pakiet producenta z pamięci (powrót do wersji wbudowanej). Zwraca `false`, gdy nie
+/// było czego usuwać.
+pub fn remove_cached(cache: &Path, vendor: &str) -> Result<bool, String> {
+    if !valid_vendor_id(vendor) {
+        return Err(i18n::tr!("Invalid vendor identifier `{id}`", id = vendor));
+    }
+    let target = cache.join(vendor);
+    let manifest = manifest_path(cache, vendor);
+    let had_dir = target.exists();
+    if had_dir {
+        let old = unique_temp(cache, &format!("old-{vendor}"));
+        std::fs::rename(&target, &old).map_err(|e| format!("{}: {e}", target.display()))?;
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    let had_manifest = manifest.exists();
+    if had_manifest {
+        std::fs::remove_file(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    }
+    Ok(had_dir || had_manifest)
+}
+
+/// Wiek, po którym pozostałości przerwanych operacji są usuwane (młodsze mogą należeć do
+/// operacji trwającej w innym oknie aplikacji).
+pub const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Czy wpis jest starszy niż [`STALE_TEMP_AGE`].
+pub fn is_stale(entry: &std::fs::DirEntry) -> bool {
+    entry
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age >= STALE_TEMP_AGE)
+}
+
+/// Usuwa stare pozostałości przerwanych instalacji (katalogi i pliki `.new-*`, `.old-*`).
 pub fn clean_cache(cache: &Path) {
     for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if (name.starts_with(".new-") || name.starts_with(".old-")) && e.file_type().is_ok_and(|t| t.is_dir()) {
-            let _ = std::fs::remove_dir_all(e.path());
+        if (name.starts_with(".new-") || name.starts_with(".old-")) && is_stale(&e) {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => drop(std::fs::remove_dir_all(e.path())),
+                Ok(t) if t.is_file() => drop(std::fs::remove_file(e.path())),
+                _ => {}
+            }
         }
     }
+}
+
+// ---------- indeks podpisany ----------
+
+/// Sprawdza podpis (gdy podany) bajtów indeksu kluczami `keys`, dopiero potem czyta indeks.
+/// `sig = None` – indeks niepodpisany (tylko za wyraźną zgodą użytkownika na własne źródło).
+pub fn verify_index(
+    bytes: &[u8],
+    sig: Option<&[u8]>,
+    keys: &[crate::signing::PublicKey],
+) -> Result<ProfilesIndex, String> {
+    if let Some(sig) = sig {
+        let sig =
+            std::str::from_utf8(sig).map_err(|_| i18n::tr!("The signature of the preset update index is invalid"))?;
+        crate::signing::verify(keys, bytes, sig)?;
+    }
+    let text = std::str::from_utf8(bytes).map_err(|e| i18n::tr!("Invalid preset update index: {err}", err = e))?;
+    parse_index(text)
 }
 
 // ---------- budowanie pakietów (wydanie) ----------
 
 fn collect_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for e in rd.flatten() {
+    for e in rd {
+        let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = e.path();
         let ty = e.file_type().map_err(|e| format!("{}: {e}", path.display()))?;
         if ty.is_symlink() {
@@ -555,6 +894,12 @@ fn collect_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> R
         } else if path.extension().is_some_and(|x| x == "json") {
             let rel = path.strip_prefix(base).map_err(|e| e.to_string())?;
             let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            if safe_entry_path(&name).is_none() {
+                return Err(i18n::tr!(
+                    "{path}: file name not allowed in a preset package (use A–Z, a–z, 0–9, `.`, `_`, `-`, space)",
+                    path = path.display()
+                ));
+            }
             out.push((name, path));
         }
     }
@@ -583,13 +928,17 @@ pub fn pack_vendor_dir(dir: &Path) -> Result<Vec<u8>, String> {
 
 /// Buduje archiwa wszystkich producentów z `profiles` i indeks w `out`. Każdy katalog
 /// producenta musi mieć `_vendor.json` z identyfikatorem równym nazwie katalogu. Adresy
-/// archiwów w indeksie są względne, chyba że podano `base_url`.
+/// archiwów w indeksie są względne, chyba że podano `base_url`. `generated` – czas wydania
+/// (sekundy od epoki Unix), musi rosnąć między kolejnymi wydaniami.
 pub fn build_bundles(
     profiles: &Path,
     out: &Path,
     base_url: Option<&str>,
-    generated: Option<String>,
+    generated: u64,
 ) -> Result<ProfilesIndex, String> {
+    if generated == 0 {
+        return Err(i18n::tr!("The preset update index has no generation time"));
+    }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut vendors = Vec::new();
     for (vendor, dir) in subdirs(profiles) {
@@ -628,4 +977,13 @@ pub fn build_bundles(
     let text = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(out.join(INDEX_FILE), text + "\n").map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(index)
+}
+
+/// Podpisuje `out/profiles-index.json` kluczem `key` i zapisuje `out/profiles-index.json.sig`.
+pub fn sign_index_file(out: &Path, key: &crate::signing::SecretKey) -> Result<PathBuf, String> {
+    let index = out.join(INDEX_FILE);
+    let bytes = std::fs::read(&index).map_err(|e| format!("{}: {e}", index.display()))?;
+    let path = out.join(format!("{INDEX_FILE}{SIG_SUFFIX}"));
+    std::fs::write(&path, key.sign(&bytes)).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }

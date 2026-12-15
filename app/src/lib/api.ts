@@ -489,14 +489,21 @@ export const api = {
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: (url: string, name: string) => invoke<string>("install_update", { url, name }),
   presetUpdatesInfo: () => invoke<PresetUpdatesInfo>("preset_updates_info"),
-  presetUpdatesSettings: (auto: boolean, url: string | null) => invoke<PresetUpdatesInfo>("preset_updates_settings", { auto, url }),
+  presetUpdatesSettings: (auto: boolean, url: string | null, allowUnsigned: boolean) =>
+    invoke<PresetUpdatesInfo>("preset_updates_settings", { auto, url, allowUnsigned }),
   checkPresetUpdates: (manual: boolean) => invoke<PresetUpdateCheck>("check_preset_updates", { manual }),
-  installPresetUpdates: (ids: string[], selection: PresetSelection) =>
-    invoke<PresetUpdateInstall>("install_preset_updates", { ids, selection }),
+  /** Pobiera i sprawdza wskazane pakiety, zwraca różnice presetów (nic nie instaluje). */
+  previewPresetUpdates: (updates: PresetUpdateRef[]) =>
+    invoke<PresetUpdatePreview[]>("preview_preset_updates", { updates }),
+  /** Instaluje dokładnie te pakiety (id, wersja, SHA-256), które użytkownik zatwierdził. */
+  installPresetUpdates: (updates: PresetUpdateRef[], selection: PresetSelection) =>
+    invoke<PresetUpdateInstall>("install_preset_updates", { updates, selection }),
+  resetVendorPresets: (vendor: string, selection: PresetSelection) =>
+    invoke<ConfigSnapshot>("reset_vendor_presets", { vendor, selection }),
   listSnapshots: () => invoke<ConfigSnapshot[]>("list_snapshots"),
   takeSnapshot: (selection: PresetSelection) => invoke<ConfigSnapshot>("take_snapshot", { selection }),
   restoreSnapshot: (id: string, selection: PresetSelection) =>
-    invoke<{ restored: ConfigSnapshot; backup: ConfigSnapshot }>("restore_snapshot", { id, selection }),
+    invoke<{ restored: ConfigSnapshot; backup: ConfigSnapshot; kept: string[] }>("restore_snapshot", { id, selection }),
   /** Wysyła G-code płyty `plate` (stan `key`). */
   sendToPrinter: (
     plate: number,
@@ -810,6 +817,8 @@ export interface VendorSource {
   bundled_version: string | null;
   cached_version: string | null;
   from_cache: boolean;
+  /** Zainstalowana aktualizacja nie zgadza się ze swoim manifestem (używany jest pakiet wbudowany). */
+  cache_error?: string | null;
 }
 
 export interface PresetUpdatesInfo {
@@ -819,6 +828,11 @@ export interface PresetUpdatesInfo {
   auto: boolean;
   last_check: number | null;
   vendors: VendorSource[];
+  /** Jest klucz do sprawdzania podpisu albo zgoda na niepodpisane własne źródło. */
+  configured: boolean;
+  /** Identyfikatory wbudowanych kluczy publicznych. */
+  keys: string[];
+  allow_unsigned: boolean;
 }
 
 /** Nowsza wersja pakietu presetów producenta z indeksu aktualizacji. */
@@ -829,6 +843,58 @@ export interface PresetUpdate {
   current: string | null;
   changelog: string;
   size: number;
+  sha256: string;
+  /** Indeks był podpisany zaufanym kluczem. */
+  signed: boolean;
+}
+
+/** Zgoda na konkretny pakiet: instalacja odmawia, gdy indeks się zmieni. */
+export interface PresetUpdateRef {
+  id: string;
+  version: string;
+  sha256: string;
+}
+
+export type PresetKeyCategory = "gcode" | "script" | "temperature" | "machine_limits";
+
+export interface PresetKeyChange {
+  key: string;
+  old: string | null;
+  new: string | null;
+  category: PresetKeyCategory | null;
+}
+
+export interface PresetDiffEntry {
+  id: string;
+  name: string;
+  kind: PresetType;
+  user: boolean;
+  keys: PresetKeyChange[];
+  error: string | null;
+}
+
+export interface FirmwareCommand {
+  preset: string;
+  key: string;
+  code: string;
+  line: string;
+}
+
+/** Różnice presetów przed instalacją pakietu. */
+export interface PresetPackageDiff {
+  added: PresetDiffEntry[];
+  removed: PresetDiffEntry[];
+  changed: PresetDiffEntry[];
+  /** Presety innych producentów i użytkownika zmienione przez dziedziczenie. */
+  affected: PresetDiffEntry[];
+  firmware: FirmwareCommand[];
+  truncated: boolean;
+}
+
+export interface PresetUpdatePreview {
+  update: PresetUpdate;
+  diff: PresetPackageDiff | null;
+  error: string | null;
 }
 
 export interface PresetUpdateCheck {
@@ -853,6 +919,8 @@ export interface ConfigSnapshot {
   selection: Partial<PresetSelection> | null;
   vendors: Record<string, string>;
   presets: number;
+  /** Pliki folderu presetów, które nie są presetami – nie zostaną przywrócone. */
+  not_included?: string[];
 }
 
 export interface PresetUpdateInstall {

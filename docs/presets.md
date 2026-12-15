@@ -198,47 +198,135 @@ Newer versions of a package can be installed without updating the app, similar t
 configuration updates.
 
 - **Where updates come from.** An index file, `profiles-index.json`, lists the packages with version,
-  SHA-256 checksum, size, change notes and the address of a `.zip` archive (relative addresses are
-  resolved next to the index). The default source is the latest release of this project
+  SHA-256 checksum, size, change notes and the address of a `.zip` archive. The default source is the
+  latest release of this project
   (`https://github.com/damian5602/plyline/releases/latest/download/profiles-index.json`); while no
   release publishes it, a check simply reports that nothing is published (HTTP 404). **Update
-  source** in the panel below accepts your own `https://`/`http://` server or a local folder
-  (`file:///C:/mirror/profiles-index.json`). The release workflow builds these files with
-  `plyline-cli presets bundle` (see [CLI](cli.md#presets)).
+  source** in the panel below accepts your own `https://` server or a local folder
+  (`file:///C:/mirror/profiles-index.json`; on Windows only drive-letter paths, no network shares).
+  The release workflow builds these files with `plyline-cli presets bundle` (see
+  [CLI](cli.md#presets)).
+- **Signed index.** The index is signed with Ed25519 (`profiles-index.json.sig` next to it) and the
+  app checks the signature **before reading the index**, with the public keys built into the app
+  (`profiles/update-keys.pub`). The archives are covered by the SHA-256 checksums inside the signed
+  index, so a compromised download server cannot slip in a different package. **A build without a
+  key has online updates disabled** – the panel says *not configured*. The index also carries the
+  time it was generated: the app remembers the newest index (and the highest package versions) seen
+  from each source and rejects an older index or one that lowers a package version, so an attacker
+  cannot replay an old, correctly signed index to roll presets back or freeze them.
+- **Own sources.** A custom source must be signed with a trusted key as well. For a mirror you control
+  you can tick **Allow an unsigned custom source** (shown with a red warning; packages are then marked
+  *unsigned*). Plain `http://` is accepted only together with that option (with a warning) – otherwise
+  only `https://` and `file://`.
+- **Network rules.** At most 3 redirects, never from `https` to `http`; archive addresses must be
+  relative to the index or on the same host with the same scheme; addresses on loopback, private,
+  link-local and similar networks are refused (also when a host name resolves to one), except the
+  host of a custom source you set yourself (a mirror in your LAN). Timeouts and size limits apply.
 - **When the app checks.** At startup at most once a day (the time of the last check is remembered,
   also after a failed check, so an unreachable server is not asked again and again), and whenever you
-  click **Check for updates**. Startup checks never show errors. The startup check can be turned off.
-  The request only downloads the index – nothing about you or your presets is sent.
-- **Nothing is installed without your consent.** When a newer package is available, a bar at the top
-  of the window lists the packages (with **What's new** showing their change notes); **Install…** asks
-  for confirmation, **Skip these versions** hides them until a newer version appears, × hides the bar
-  until the next check.
+  click **Check for updates**. Startup checks never show errors and are skipped when updates are not
+  configured or another update operation is running. The startup check can be turned off. The request
+  only downloads the index – nothing about you or your presets is sent.
+- **Nothing is installed without your consent – and you see what changes.** When a newer package is
+  available, a bar at the top of the window lists the packages (**What's new** shows their change
+  notes); **Review changes…** downloads and checks the packages and shows, per package:
+  - a **red warning** if new or changed G-code contains commands that change the printer's firmware
+    settings – `M500`–`M504` (EEPROM), `M502` (factory reset), `M997` (firmware update), `M92`,
+    `M205`, `M301`, `M303`, `M851`, `M906`, `M913` and Klipper's `SAVE_CONFIG` – with the preset,
+    the key and the line,
+  - a warning when post-processing scripts change (they still need your approval before they run –
+    see [Post-processing scripts](gcode.md#post-processing-scripts)),
+  - added, removed and changed presets with every changed value (old → new); start/end and other
+    G-code, post-processing, temperatures and machine limits are highlighted and listed first,
+  - **presets of other vendors and your own presets that change through inheritance** (for example
+    your filament based on a generic one whose temperature changed).
+
+  The comparison uses the effective values after `inherits` is expanded. Names, change notes and
+  values come from the network and are shown as plain text: control and bidirectional characters are
+  removed from names and notes (which are cut to 200 / 4,000 characters) and shown as visible
+  `\u{…}` codes in values. **Install reviewed updates** installs exactly the reviewed packages: the
+  app downloads the signed index again and refuses if any id, version or checksum differs. **Skip
+  these versions** hides them until a newer version appears, × hides the bar until the next check.
 - **Before installing**, a [snapshot](#configuration-snapshots) of your configuration is taken.
 - **Checks.** Every archive must match the size and SHA-256 checksum from the index and is rejected as
-  a whole if any entry has a path outside the package folder (absolute, `..`, drive letters,
-  backslashes, hidden names), is a symbolic link, is not a `.json` file, is larger than 2 MB, or if
-  the archive unpacks to more than 64 MB / 10,000 files. Its `_vendor.json` must name the same vendor
-  and version as the index, and every preset is validated against the schema together with the other
-  system presets (errors reject the package). Only then is the vendor's folder replaced (unpacked
-  next to it and renamed), so a failed update leaves the previous version untouched. An index
-  downloaded over the network may not point to `file://` archives.
+  a whole if any entry has an unsafe name – outside the package folder (absolute, `..`, drive
+  letters, backslashes), hidden, a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
+  `LPT1`–`LPT9`, also with an extension), ending in `.` or a space, characters other than
+  `A–Z a–z 0–9 . _ -` and space, deeper than 8 levels – is a symbolic link, is not a `.json` file, is
+  larger than 2 MB, or if the archive unpacks to more than 64 MB / 10,000 files. Versions have at most
+  4 numeric parts, each at most 9999. Its `_vendor.json` must name the same vendor and version as the
+  index, and every preset is validated against the schema together with the other system presets
+  (errors reject the package). Only then is the vendor's folder replaced (unpacked next to it and
+  renamed), so a failed update leaves the previous version untouched.
 - **Which version is used.** Installed packages are stored per user in the *vendor cache*
   (`%APPDATA%\dev.plyline.app\vendor-cache\<vendor>` on Windows,
-  `~/.local/share/dev.plyline.app/vendor-cache/<vendor>` on Linux). A cached package replaces the
-  bundled one of the same vendor **only while its version is newer**; after an app update that
-  bundles a newer version, the bundled one is used again. Packages of other vendors are not affected.
-  An index entry can require a minimum app version (`min_app_version`); older apps skip it.
+  `~/.local/share/dev.plyline.app/vendor-cache/<vendor>` on Linux) with a manifest
+  (`<vendor>.manifest.json`: version, archive checksum and the checksum of every file). Each time the
+  presets are loaded the package is compared with its manifest; a changed, added or missing file makes
+  the app ignore the installed package (marked *installed update ignored*) and use the bundled one. A
+  cached package replaces the bundled one of the same vendor **only while its version is newer**;
+  after an app update that bundles a newer version, the bundled one is used again. Packages of other
+  vendors are not affected. An index entry can require a minimum app version (`min_app_version`);
+  older apps skip it. **Reset to bundled** next to an updated vendor removes the installed package
+  (after a snapshot) and goes back to the presets shipped with the app.
 
 The **Updates & snapshots** button in the preset manager shows the package versions in use (marked
 *updated* when it comes from the vendor cache), **Check for updates**, the list of available updates
-with their change notes (tick the ones to install), the startup-check switch and the update source.
+(tick the ones to review), the change review and install, the startup-check switch and the update
+source. Installing, restoring, taking snapshots and the startup check never run at the same time.
+
+### Signing keys
+
+Updates from the default source work only in builds that contain the project's public key. One-time
+setup for the maintainer:
+
+1. **Generate a key pair outside the repository** (the command refuses a folder inside a Git
+   repository and never overwrites files):
+
+   ```sh
+   cargo run -q -p cli -- presets keygen --out ~/plyline-keys
+   ```
+
+   This writes `plyline-update.key` (secret) and `plyline-update.pub` (public).
+2. **Add the public key** – copy the `plyline-ed25519-pub …` line from `plyline-update.pub` into
+   `profiles/update-keys.pub` and commit it. The file may list several keys (one per line, `#`
+   comments).
+3. **Store the secret key in GitHub** – *Settings → Environments → New environment* `release`
+   (optionally with required reviewers / tag protection), then *Add environment secret*
+   `PLYLINE_UPDATE_KEY` with the **whole text** of `plyline-update.key`. With the GitHub CLI:
+
+   ```sh
+   gh secret set PLYLINE_UPDATE_KEY --env release < ~/plyline-keys/plyline-update.key
+   ```
+
+   A repository secret with the same name works too.
+4. **Keep an offline backup** of `plyline-update.key` (password manager / encrypted drive) and delete
+   other copies. Never commit it.
+
+The release workflow (`.github/workflows/release.yml`, on tags `v*`) validates the presets, builds
+the archives with absolute addresses for the tag, signs the index with `PLYLINE_UPDATE_KEY` and
+publishes the archives, `profiles-index.json` and `profiles-index.json.sig` (as a draft release, then
+published). Without the secret the archives are still built, but **the index is not published**. The
+index time is the tag commit's time (`SOURCE_DATE_EPOCH`), so it grows from release to release.
+
+**Key rotation:** generate a new pair, add the new public line to `profiles/update-keys.pub` next to
+the old one, release the app, then switch the secret to the new key. Remove the old public key once
+no supported app version needs it. If the secret key leaks, remove its public line and release a new
+app version immediately. To sign by hand: `plyline-cli presets bundle --out dist --sign-key
+~/plyline-keys/plyline-update.key`.
+
+Formats (text): public key `plyline-ed25519-pub <base64 32 bytes> [comment]`; signature
+`plyline-ed25519-sig <key id> <base64 64 bytes>` (one line per signing key; the key id is the first 8
+bytes of the SHA-256 of the public key, hex). Ed25519 is implemented with the pure-Rust
+`ed25519-dalek` crate in both the app (verification, `verify_strict`) and the CLI (signing).
 
 ### Index format
 
 ```json
 {
   "format": "plyline-profiles-index",
-  "version": 1,
+  "version": 2,
+  "generated": 1765800000,
   "vendors": [
     {
       "id": "prusa",
@@ -254,20 +342,27 @@ with their change notes (tick the ones to install), the startup-check switch and
 }
 ```
 
-The archive contains the vendor folder's files (`_vendor.json`, `printer/…json`, …) at its root.
-Versions are dotted numbers (`1.2.3`, a leading `v` and a `-suffix` are ignored).
+`generated` is the time the index was built (Unix seconds, required). The archive contains the vendor
+folder's files (`_vendor.json`, `printer/…json`, …) at its root. Versions are dotted numbers (`1.2.3`,
+a leading `v` and a `-suffix` are ignored).
 
 ## Configuration snapshots
 
-A snapshot stores your presets (the user preset folder), the installed vendor packages (the vendor
-cache) and the selected printer, filaments and process, with the time, the reason and the package
-versions. Snapshots are taken automatically before installing preset updates and before restoring
+A snapshot stores your presets (the `.json` files of the user preset folder), the installed vendor
+packages (the vendor cache, with their manifests) and the selected printer, filaments and process,
+with the time, the reason and the package versions. Snapshots are taken automatically before
+installing preset updates, before resetting a vendor to the bundled presets and before restoring
 another snapshot, and by hand with **Take snapshot** (preset manager → **Updates & snapshots**). The
-last **20** are kept, older ones are deleted.
+last **20** are kept, older ones are deleted. A snapshot fails (and nothing is saved) when a folder
+cannot be read or a preset file cannot be copied; other files in the preset folder (not presets,
+hidden files) are listed in the snapshot as *not included*.
 
 **Restore** replaces your presets and the vendor cache with the ones from the snapshot (the current
 state is saved as a new snapshot first, so a restore can be undone) and selects the presets that were
-selected then, if they are still available. Snapshots live in the `snapshots` folder of the app data
+selected then, if they are still available. Nothing is deleted: the current folders are renamed to
+`profiles.bak-<time>` and `vendor-cache.bak-<time>` next to them (the last 3 of each are kept), so
+files that were not part of the snapshot can be copied back; the confirmation lists them. A snapshot
+whose folders are missing is not restored. Snapshots live in the `snapshots` folder of the app data
 directory (`snapshots/<id>/snapshot.json`, `profiles/`, `vendor-cache/`).
 
 ## Importing from OrcaSlicer and PrusaSlicer

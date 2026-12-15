@@ -61,9 +61,11 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   printer definitions (`.def.json`); a **preset manager** (rename, duplicate, delete, export/import,
   **backup to a Git repository** with commit-on-change, push and restore – in an empty or
   Plyline-created folder, with repository hooks and unsafe Git settings blocked), **online updates of
-  the vendor presets** (opt-out daily check, install only after confirmation, SHA-256-verified and
-  validated packages, own update server possible) with **configuration snapshots** (taken before every
-  update and by hand, restore with one click) and a **first-start setup wizard** (language, printers,
+  the vendor presets** (Ed25519-signed index with rollback protection, opt-out daily check, a
+  per-preset change review before installing – G-code, temperatures, machine limits and firmware
+  commands highlighted –, SHA-256-verified and validated packages, reset to the bundled presets, own
+  update server possible) with **configuration snapshots** (taken before every update and by hand,
+  restore with one click, previous folders kept as backups) and a **first-start setup wizard** (language, printers,
   import, network printer).
   → [Presets](docs/presets.md)
 - **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS,
