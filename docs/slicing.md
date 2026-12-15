@@ -37,8 +37,15 @@ transitions between layer heights.
 
 - The range comes from the printer's `min_layer_height` / `max_layer_height`.
 - **Adaptive layer quality** (`adaptive_layer_quality`, 0–100 %): 0 % – fastest (layers up to the
-  maximum, moderately thinner on slopes), 100 % – smoothest (never thicker than `layer_height`,
-  thinnest on slopes). 50 % is a reasonable compromise.
+  maximum, slopes hardly get thinner), 100 % – smoothest (never thicker than `layer_height`,
+  thinnest on slopes). At 50 % the allowed stair step is 0.7 × `layer_height` (e.g. 0.17 mm for
+  0.24 mm layers, so a 45° slope gets ~0.24 mm layers); up to 80 % the layers on vertical walls go
+  up to `max_layer_height`.
+- Small details do not thin the whole plate: at each height a slope counts only if it makes up at
+  least 10 % of the cross-section's outline, so a small chamfer, fillet or embossed text next to
+  large walls is printed with the thick layers of the rest of the model.
+- The height profile is smoothed (Gaussian, a radius of about five layers), so the layers thin out
+  gradually before a slope; on the slope itself they stay at most 10 % above what it needs.
 - It applies to the whole plate. A `layer_height` set in an object's height range takes precedence.
 - In the [preview](preview.md) choose the *Layer height* colour mode to see the result.
 
