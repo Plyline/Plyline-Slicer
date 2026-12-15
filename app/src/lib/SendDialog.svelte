@@ -10,6 +10,9 @@
   import { confirmPostProcess } from "./postProcess";
 
   interface Props {
+    /** Płyta (aktywna) i klucz jej stanu w chwili cięcia – wysyłany jest jej G-code. */
+    plate: number;
+    plateKey: string;
     printers: PrinterView[];
     /** Proponowana nazwa pliku (bez rozszerzenia). */
     filename: string;
@@ -25,7 +28,7 @@
     onsent: (printer: PrinterView, started: boolean) => void;
     onqueued: (copies: number) => void;
   }
-  let { printers, filename, slicedPreset, presetNames, initial, estimatedS, filamentMm, onclose, onadd, onsent, onqueued }: Props =
+  let { plate, plateKey, printers, filename, slicedPreset, presetNames, initial, estimatedS, filamentMm, onclose, onadd, onsent, onqueued }: Props =
     $props();
 
   let mode = $state<"now" | "queue">("now");
@@ -47,8 +50,10 @@
     sending = true;
     error = "";
     try {
-      if (!(await confirmPostProcess())) return;
+      if (!(await confirmPostProcess(plate, plateKey))) return;
       await api.farmEnqueue({
+        plate,
+        key: plateKey,
         name,
         preset: slicedPreset || null,
         target: queueTarget || null,
@@ -83,8 +88,8 @@
       progress = { sent: e.payload.sent, total: e.payload.total, rate: dt > 0.2 ? e.payload.sent / dt : 0 };
     });
     try {
-      if (!(await confirmPostProcess())) return;
-      await api.sendToPrinter(id, name, start, estimatedS, filamentMm);
+      if (!(await confirmPostProcess(plate, plateKey))) return;
+      await api.sendToPrinter(plate, plateKey, id, name, start, estimatedS, filamentMm);
       onsent(printer, start);
     } catch (e) {
       error = String(e);

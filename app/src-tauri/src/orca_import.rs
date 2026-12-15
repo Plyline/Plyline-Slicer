@@ -135,6 +135,7 @@ pub async fn orca_import(
     }
     let schema = Schema::builtin();
     let mut library = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     let mut results = Vec::new();
     if want_orca {
         let existing: HashMap<String, Option<String>> = library

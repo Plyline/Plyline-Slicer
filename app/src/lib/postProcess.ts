@@ -5,11 +5,11 @@ import { api } from "./api";
 import { t } from "./i18n.svelte";
 import { MAX_LINES, scriptForDisplay } from "./scriptDisplay";
 
-/** Czy można zapisać / wysłać G-code: brak skryptów, skrypty już zatwierdzone albo
+/** Czy można zapisać / wysłać G-code płyty `plate` (stan `key`): brak skryptów, skrypty już zatwierdzone albo
  *  użytkownik właśnie je potwierdził (raz dla danego tekstu skryptów). Skryptów ze znakami
  *  niewidocznymi albo zbyt długich, by je przejrzeć w oknie, nie da się tu zatwierdzić. */
-export async function confirmPostProcess(): Promise<boolean> {
-  const check = await api.postProcessCheck();
+export async function confirmPostProcess(plate: number, key: string): Promise<boolean> {
+  const check = await api.postProcessCheck(plate, key);
   if (!check || check.approved) return true;
   const shown = scriptForDisplay(check.script);
   const title = t("Post-processing scripts");

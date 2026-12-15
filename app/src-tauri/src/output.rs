@@ -9,12 +9,19 @@ use tauri::State;
 
 use crate::{AppState, CmdResult};
 
-/// Rozszerzenia do okna zapisu dla ostatnio pociętej płyty – zalecane pierwsze
+/// Rozszerzenia do okna zapisu dla pociętej płyty `plate` (stan `key`) – zalecane pierwsze
 /// (Bambu: `gcode.3mf`, Prusa z binarnym G-code: `bgcode`), zawsze też `gcode`.
 #[tauri::command]
-pub fn export_formats(state: State<AppState>) -> CmdResult<Vec<String>> {
-    let meta = state.plate_meta.lock().map_err(|e| e.to_string())?;
-    Ok(formats(meta.as_ref()))
+pub fn export_formats(state: State<AppState>, plate: u32, key: String) -> CmdResult<Vec<String>> {
+    let r = crate::plates::result(&state, plate, &key)?;
+    Ok(formats(r.meta.as_ref()))
+}
+
+/// Rozszerzenia jak w `export_formats`, ale z ustawień drukarki (`gcode_flavor`,
+/// `binary_gcode`) – dla „Eksportuj wszystkie płyty”, zanim płyty zostaną pocięte.
+#[tauri::command]
+pub fn config_export_formats(flavor: String, binary_gcode: bool) -> Vec<String> {
+    formats(Some(&PlateMeta { flavor, binary_gcode, ..Default::default() }))
 }
 
 pub(crate) fn formats(meta: Option<&PlateMeta>) -> Vec<String> {

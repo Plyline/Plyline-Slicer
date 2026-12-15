@@ -85,6 +85,8 @@ export interface LibraryInfo {
   presets: PresetSummary[];
   diagnostics: Diagnostic[];
   user_dir: string;
+  /** Wersja biblioteki presetów (rośnie po każdej zmianie) – część klucza wyników cięcia. */
+  rev: number;
 }
 
 export type Kind = "bool" | "int" | "float" | "string" | "gcode" | "enum";
@@ -419,29 +421,35 @@ export const api = {
   createCalibration: (request: { kind: CalibKind; start: number; end: number; step: number }) =>
     invoke<CalibModel>("create_calibration", { request }),
   removeObjects: (ids: number[]) => invoke<void>("remove_objects", { ids }),
+  /** Tnie płytę `plate`; wynik zostaje w backendzie pod płytą i kluczem jej stanu `key`. */
   slice: (
+    plate: number,
+    key: string,
     printer: string,
     filaments: string[],
     process: string | null,
     changes: Changes,
     objects: PlacedObject[],
     slotChanges: Changes[] = [],
-  ) => invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects, slotChanges }),
+  ) => invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }),
   /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
   adaptiveLayerProfile: (
     id: number,
     matrix: number[],
     p: { layerHeight: number; firstLayerHeight: number; minHeight: number; maxHeight: number; quality: number },
   ) => invoke<number[]>("adaptive_layer_profile", { id, matrix, ...p }),
-  saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
-  /** Zapamiętuje ostatnio pocięty G-code jako wynik płyty. */
-  cachePlateGcode: (plate: number) => invoke<void>("cache_plate_gcode", { plate }),
-  /** Przywraca G-code płyty jako bieżący (eksport, wysyłka); false = płyty nie pocięto. */
-  usePlateGcode: (plate: number) => invoke<boolean>("use_plate_gcode", { plate }),
+  /** Zapisuje G-code płyty `plate` w stanie `key` (błąd, gdy płyta zmieniła się od cięcia). */
+  saveGcode: (plate: number, key: string, path: string) => invoke<void>("save_gcode", { plate, key, path }),
+  /** Czy backend ma aktualny wynik płyty dla stanu `key`. */
+  plateSliced: (plate: number, key: string) => invoke<boolean>("plate_sliced", { plate, key }),
   clearPlateGcode: () => invoke<void>("clear_plate_gcode"),
+  /** Które z plików już istnieją. */
+  existingFiles: (paths: string[]) => invoke<string[]>("existing_files", { paths }),
   /** Rozszerzenia zapisu dla pociętej płyty, zalecane pierwsze (`gcode.3mf`, `bgcode`, `gcode`). */
-  exportFormats: () => invoke<string[]>("export_formats"),
-  postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
+  exportFormats: (plate: number, key: string) => invoke<string[]>("export_formats", { plate, key }),
+  /** Rozszerzenia zapisu z ustawień drukarki (eksport wszystkich płyt przed cięciem). */
+  configExportFormats: (flavor: string, binaryGcode: boolean) => invoke<string[]>("config_export_formats", { flavor, binaryGcode }),
+  postProcessCheck: (plate: number, key: string) => invoke<PostProcessCheck | null>("post_process_check", { plate, key }),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
   /** Zatwierdza skrypt zmieniony w edytorze tylko, gdy poprzedni był pusty albo zatwierdzony. */
   approvePostProcessEdit: (previous: string, script: string) =>
@@ -489,10 +497,20 @@ export const api = {
   takeSnapshot: (selection: PresetSelection) => invoke<ConfigSnapshot>("take_snapshot", { selection }),
   restoreSnapshot: (id: string, selection: PresetSelection) =>
     invoke<{ restored: ConfigSnapshot; backup: ConfigSnapshot }>("restore_snapshot", { id, selection }),
-  sendToPrinter: (id: string, filename: string, start: boolean, estimatedS: number | null, filamentMm: number | null) =>
-    invoke<void>("send_to_printer", { id, filename, start, estimatedS, filamentMm }),
+  /** Wysyła G-code płyty `plate` (stan `key`). */
+  sendToPrinter: (
+    plate: number,
+    key: string,
+    id: string,
+    filename: string,
+    start: boolean,
+    estimatedS: number | null,
+    filamentMm: number | null,
+  ) => invoke<void>("send_to_printer", { plate, key, id, filename, start, estimatedS, filamentMm }),
   farmState: () => invoke<FarmView>("farm_state"),
   farmEnqueue: (job: {
+    plate: number;
+    key: string;
     name: string;
     preset: string | null;
     target: string | null;

@@ -4,8 +4,8 @@
 mod app_settings;
 mod farm;
 mod orca_import;
-mod plates;
 mod output;
+mod plates;
 mod post_process;
 mod preset_git;
 mod preset_manager;
@@ -46,13 +46,11 @@ pub(crate) struct AppState {
     lang_dir: PathBuf,
     load_diagnostics: RwLock<Vec<Diagnostic>>,
     objects: Mutex<ObjectStore>,
-    pub(crate) gcode: Mutex<Option<String>>,
-    /// Wyniki cięcia kolejnych płyt projektu.
+    /// Wyniki cięcia płyt projektu (G-code, skrypty, metadane paczek) – eksport, wysyłka
+    /// i kolejka biorą wynik płyty wskazanej przez interfejs.
     pub(crate) plate_gcode: plates::PlateGcode,
-    /// Metadane ostatnio pociętej płyty do paczek `.gcode.3mf` / `.bgcode`.
-    pub(crate) plate_meta: Mutex<Option<gcode::package::PlateMeta>>,
-    /// Skrypty przetwarzania końcowego z konfiguracji ostatnio pociętej płyty.
-    pub(crate) post_process: Mutex<gcode::post_process::PostProcess>,
+    /// Wersja biblioteki presetów: rośnie przy każdej zmianie, unieważnia wyniki płyt.
+    pub(crate) library_rev: std::sync::atomic::AtomicU64,
     pub(crate) settings: Mutex<app_settings::SettingsStore>,
     pub(crate) printers: printers::Store,
     pub(crate) farm: farm::Store,
@@ -74,6 +72,8 @@ struct LibraryInfo {
     presets: Vec<PresetSummary>,
     diagnostics: Vec<Diagnostic>,
     user_dir: String,
+    /// Wersja biblioteki (część klucza wyników cięcia płyt w interfejsie).
+    rev: u64,
 }
 
 #[derive(Serialize)]
@@ -110,6 +110,7 @@ fn list_presets(state: State<AppState>) -> CmdResult<LibraryInfo> {
         presets,
         diagnostics: state.load_diagnostics.read().map_err(|e| e.to_string())?.clone(),
         user_dir: state.user_dir.display().to_string(),
+        rev: plates::library_rev(&state),
     })
 }
 
@@ -167,6 +168,7 @@ fn save_user_preset(
     let file = lib.derive_user_preset(schema, &parent, &id, &name, &relevant)?;
     let path = write_preset(&state.user_dir, &file).map_err(|e| e.to_string())?;
     lib.add(file, Some(path)).map_err(|e| e.to_string())?;
+    state.library_changed();
     Ok(id)
 }
 
@@ -517,8 +519,11 @@ fn placed_mesh(m: &mesh::TriangleMesh, e: &[f64; 16]) -> mesh::TriangleMesh {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
 async fn slice_model(
     state: State<'_, AppState>,
+    plate: u32,
+    key: String,
     printer: String,
     filaments: Vec<String>,
     process: Option<String>,
@@ -531,8 +536,10 @@ async fn slice_model(
         config: Option<ResolvedConfig>,
         ranges: Vec<(f64, f64, ResolvedConfig)>,
     }
-    let (cfg, mut job, obj_cfgs) = {
+    let (cfg, mut job, obj_cfgs, rev) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
+        // Wersja biblioteki, z której powstanie wynik (odczytana pod blokadą biblioteki).
+        let rev = plates::library_rev(&state);
         let resolve_with = |extra: &[&IndexMap<String, serde_json::Value>]| -> CmdResult<ResolvedConfig> {
             let mut ch = changes.clone();
             for e in extra {
@@ -570,7 +577,7 @@ async fn slice_model(
         };
         let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
             .map_err(|e| e.to_string())?;
-        (cfg, job, obj_cfgs)
+        (cfg, job, obj_cfgs, rev)
     };
     if cfg.has_errors() {
         let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
@@ -674,9 +681,9 @@ async fn slice_model(
         })
         .await
         .map_err(|e| e.to_string())??;
-    *state.gcode.lock().map_err(|e| e.to_string())? = Some(text);
-    *state.plate_meta.lock().map_err(|e| e.to_string())? = Some(meta);
-    *state.post_process.lock().map_err(|e| e.to_string())? = post;
+    // Wynik od razu pod numerem płyty: przełączenie płyty w trakcie cięcia nie podmienia
+    // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
+    plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
     Ok(summary)
 }
 
@@ -707,14 +714,13 @@ async fn adaptive_layer_profile(
     .map_err(|e| e.to_string())
 }
 
-/// Zapisuje ostatni G-code (po skryptach przetwarzania końcowego, jeśli są) w formacie
-/// z rozszerzenia: `.gcode`, `.bgcode` (Prusa) albo `.gcode.3mf` (Bambu Lab).
+/// Zapisuje G-code płyty `plate` w stanie `key` (po skryptach przetwarzania końcowego, jeśli
+/// są) w formacie z rozszerzenia: `.gcode`, `.bgcode` (Prusa) albo `.gcode.3mf` (Bambu Lab).
 #[tauri::command]
-async fn save_gcode(state: State<'_, AppState>, path: String) -> CmdResult<()> {
-    let text =
-        state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
-    let meta = state.plate_meta.lock().map_err(|e| e.to_string())?.clone();
-    let pp = post_process::approved(&state)?;
+async fn save_gcode(state: State<'_, AppState>, plate: u32, key: String, path: String) -> CmdResult<()> {
+    let r = plates::result(&state, plate, &key)?;
+    let pp = post_process::approved(&state, r.post)?;
+    let (text, meta) = (r.gcode, r.meta);
     tauri::async_runtime::spawn_blocking(move || output::save(&text, meta, &pp, &path))
         .await
         .map_err(|e| e.to_string())?
@@ -752,6 +758,11 @@ fn startup_args() -> StartupArgs {
 }
 
 impl AppState {
+    /// Biblioteka presetów się zmieniła: wyniki cięcia sprzed zmiany są nieaktualne.
+    pub(crate) fn library_changed(&self) {
+        self.library_rev.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub(crate) fn snapshot_paths(&self) -> snapshots::Paths<'_> {
         snapshots::Paths { snapshots: &self.snapshots_dir, user_dir: &self.user_dir, vendor_cache: &self.vendor_cache }
     }
@@ -775,6 +786,7 @@ pub(crate) fn reload_library(state: &AppState) -> CmdResult<()> {
     *state.library.write().map_err(|e| e.to_string())? = lib;
     *state.vendors.write().map_err(|e| e.to_string())? = vendors;
     *state.load_diagnostics.write().map_err(|e| e.to_string())? = diags;
+    state.library_changed();
     Ok(())
 }
 
@@ -901,10 +913,8 @@ pub fn run() {
                 lang_dir,
                 load_diagnostics: RwLock::new(diags),
                 objects: Mutex::new(ObjectStore::default()),
-                gcode: Mutex::new(None),
                 plate_gcode: Default::default(),
-                plate_meta: Mutex::new(None),
-                post_process: Mutex::new(Default::default()),
+                library_rev: Default::default(),
                 settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
@@ -957,10 +967,11 @@ pub fn run() {
             slice_model,
             adaptive_layer_profile,
             save_gcode,
-            plates::cache_plate_gcode,
-            plates::use_plate_gcode,
+            plates::plate_sliced,
             plates::clear_plate_gcode,
+            plates::existing_files,
             output::export_formats,
+            output::config_export_formats,
             printers::list_printers,
             printers::save_printer,
             printers::remove_printer,

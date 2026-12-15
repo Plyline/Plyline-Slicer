@@ -82,8 +82,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **3MF projects** – models, positions, presets and unsaved setting changes in one file that
   PrusaSlicer, OrcaSlicer and Bambu Studio can also open (geometry).
 - **Multiple plates** – several plates in one project (Orca-style grid of beds), per-plate slicing,
-  preview, export and sending, per-plate slice cache, *Slice all* / *Export all plates* (one G-code per
-  plate), *Arrange all plates* that spreads objects over new plates; plates are read from and written
+  preview, export and sending, per-plate slice cache, *Slice all* / *Export all plates* (one file per
+  plate, also `.gcode.3mf` / `.bgcode`), *Arrange all plates* that spreads objects over new plates; plates are read from and written
   to OrcaSlicer / Bambu Studio 3MF projects. → [Using the app](docs/getting-started.md#plates)
 - **STEP import** – CAD files (`.step` / `.stp`, AP203 / AP214 / AP242) are tessellated on load,
   with units and assembly placements; each body becomes an object. Pure Rust, no CAD kernel needed.

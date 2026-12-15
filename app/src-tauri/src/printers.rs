@@ -204,24 +204,25 @@ pub async fn printer_limits(state: State<'_, AppState>, id: String) -> CmdResult
     p.machine_limits().await.map_err(|e| e.to_string())
 }
 
-/// Wysyła ostatnio wygenerowany G-code.
+/// Wysyła G-code płyty `plate` (stan `key`, zwykle płyta aktywna).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
 pub async fn send_to_printer(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    plate: u32,
+    key: String,
     id: String,
     filename: String,
     start: bool,
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
-    let data = {
-        let g = state.gcode.lock().map_err(|e| e.to_string())?;
-        g.as_ref().ok_or_else(|| i18n::tr!("slice the plate first"))?.clone().into_bytes()
-    };
+    let r = crate::plates::result(&state, plate, &key)?;
+    let (data, meta) = (r.gcode.into_bytes(), r.meta);
     let name = gcode_name(&filename);
     // Wysyłany jest G-code po skryptach przetwarzania końcowego (host = rodzaj drukarki).
-    let pp = crate::post_process::approved(&state)?;
+    let pp = crate::post_process::approved(&state, r.post)?;
     let data = if pp.is_empty() {
         data
     } else {
@@ -240,7 +241,6 @@ pub async fn send_to_printer(
             let store = state.printers.lock().map_err(|e| e.to_string())?;
             store.entries().iter().find(|e| e.id == id).map(|e| e.kind)
         };
-        let meta = state.plate_meta.lock().map_err(|e| e.to_string())?.clone();
         match kind {
             Some(kind) => {
                 let name = name.clone();

@@ -89,10 +89,10 @@ pub struct PostProcessCheck {
     approved: bool,
 }
 
-/// Skrypty ostatnio pociętej płyty i czy są zatwierdzone; `None` – brak skryptów.
+/// Skrypty pociętej płyty `plate` (stan `key`) i czy są zatwierdzone; `None` – brak skryptów.
 #[tauri::command]
-pub fn post_process_check(state: State<AppState>) -> CmdResult<Option<PostProcessCheck>> {
-    let pp = state.post_process.lock().map_err(|e| e.to_string())?.clone();
+pub fn post_process_check(state: State<AppState>, plate: u32, key: String) -> CmdResult<Option<PostProcessCheck>> {
+    let pp = crate::plates::result(&state, plate, &key)?.post;
     if pp.is_empty() {
         return Ok(None);
     }
@@ -129,9 +129,8 @@ pub fn approve_post_process_edit(state: State<AppState>, previous: String, scrip
     Ok(true)
 }
 
-/// Skrypty do uruchomienia przy zapisie / wysyłce; błąd, gdy nie są zatwierdzone.
-pub(crate) fn approved(state: &AppState) -> CmdResult<PostProcess> {
-    let pp = state.post_process.lock().map_err(|e| e.to_string())?.clone();
+/// Skrypty płyty `pp` do uruchomienia przy zapisie / wysyłce; błąd, gdy nie są zatwierdzone.
+pub(crate) fn approved(state: &AppState, pp: PostProcess) -> CmdResult<PostProcess> {
     if !pp.is_empty() {
         check_script_chars(&pp.script_text())?;
     }

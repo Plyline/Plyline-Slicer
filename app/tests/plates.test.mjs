@@ -3,13 +3,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAX_PLATES,
   dropOnPlate,
+  isBlankProject,
+  mergeImportedPlates,
+  packArea,
   packPlates,
   plateAfterRemove,
   plateAt,
   plateCenter,
   plateColumns,
   plateFileName,
+  plateOfImported,
   plateOrigin,
 } from "../src/lib/plates.ts";
 
@@ -97,4 +102,53 @@ test("plate G-code file names", () => {
   assert.equal(plateFileName("C:\\x\\part.gcode", 0), "C:\\x\\part_plate_1.gcode");
   assert.equal(plateFileName("part", 2), "part_plate_3.gcode");
   assert.equal(plateFileName("part.GCODE", 1), "part_plate_2.GCODE");
+});
+
+test("plate file names keep the package extension", () => {
+  assert.equal(plateFileName("C:\\x\\part.gcode.3mf", 0), "C:\\x\\part_plate_1.gcode.3mf");
+  assert.equal(plateFileName("part.3mf", 1), "part_plate_2.3mf");
+  assert.equal(plateFileName("part.bgcode", 2), "part_plate_3.bgcode");
+  assert.equal(plateFileName("part", 0, "gcode.3mf"), "part_plate_1.gcode.3mf");
+  assert.equal(plateFileName("part", 0, "bgcode"), "part_plate_1.bgcode");
+});
+
+test("packing on a circular bed stays inside the circle", () => {
+  const rect = [-100, -100, 100, 100];
+  assert.deepEqual(packArea(BED, false), BED);
+  const area = packArea(rect, true);
+  near(area[2] - area[0], 200 / Math.SQRT2);
+  const items = Array.from({ length: 12 }, () => ({ w: 40, d: 40 }));
+  const spots = packPlates(items, area, 6, [0], 1);
+  for (const s of spots) {
+    for (const [dx, dy] of [[-20, -20], [20, -20], [-20, 20], [20, 20]]) {
+      assert.ok(Math.hypot(s.x + dx, s.y + dy) <= 100 + 1e-9, `corner outside: ${JSON.stringify(s)}`);
+    }
+  }
+  // Without the inscribed square the corners of a full row land outside the circle.
+  const loose = packPlates(items, rect, 6, [0], 1);
+  assert.ok(loose.some((s) => Math.hypot(Math.abs(s.x) + 20, Math.abs(s.y) + 20) > 100));
+});
+
+test("imported plates replace only a blank project", () => {
+  const blank = [{ name: "", locked: false }];
+  assert.ok(isBlankProject(blank, 0));
+  assert.ok(!isBlankProject(blank, 1), "objects on the plate");
+  assert.ok(!isBlankProject([{ name: "Parts", locked: false }], 0), "named plate");
+  assert.ok(!isBlankProject([{ name: "", locked: true }], 0), "locked plate");
+  assert.ok(!isBlankProject([...blank, ...blank], 0), "several plates");
+  const incoming = [{ name: "A", locked: false }, { name: "B", locked: true }];
+  assert.deepEqual(mergeImportedPlates(blank, true, incoming), { plates: incoming, base: 0, dropped: 0 });
+  const kept = mergeImportedPlates([{ name: "Mine", locked: true }], false, incoming);
+  assert.equal(kept.base, 1);
+  assert.deepEqual(kept.plates.map((p) => p.name), ["Mine", "A", "B"]);
+});
+
+test("plates over the limit put their objects on the last plate", () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, locked: false }));
+  const m = mergeImportedPlates(many(30), false, many(10));
+  assert.equal(m.plates.length, MAX_PLATES);
+  assert.equal(m.dropped, 4);
+  assert.deepEqual(plateOfImported(m.base, 2, m.plates.length), { plate: 32, overflow: false });
+  assert.deepEqual(plateOfImported(m.base, 5, m.plates.length), { plate: 35, overflow: false });
+  assert.deepEqual(plateOfImported(m.base, 7, m.plates.length), { plate: 35, overflow: true });
 });

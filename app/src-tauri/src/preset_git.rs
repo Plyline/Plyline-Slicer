@@ -546,6 +546,7 @@ pub async fn git_push(state: State<'_, AppState>, dir: String) -> CmdResult<()> 
 pub fn git_restore(state: State<AppState>, dir: String) -> CmdResult<ImportResult> {
     let (files, errors) = read_backup(Path::new(&dir))?;
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     let mut result = import_presets(&mut lib, &state.user_dir, files)?;
     result.skipped.extend(errors);
     Ok(result)
