@@ -41,8 +41,8 @@
       "path_mm": 74.876
     },
     "Solid infill": {
-      "filament_mm": 1.785,
-      "path_mm": 101.241
+      "filament_mm": 1.73,
+      "path_mm": 99.972
     },
     "Top solid infill": {
       "filament_mm": 0.08,
@@ -64,8 +64,8 @@
       5.0
     ]
   },
-  "time_s": 169.5,
-  "filament_mm": 68.01,
+  "time_s": 169.7,
+  "filament_mm": 67.95,
   "filament_g": 0.203,
   "slice_warnings": 0
 }

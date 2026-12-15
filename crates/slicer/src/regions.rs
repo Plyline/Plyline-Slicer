@@ -297,8 +297,9 @@ fn shell_reach(specs: &[LayerSpec], li: usize, p: &Params) -> (usize, usize) {
     let n = specs.len();
     let eps = 1e-6;
     let (top_t, bottom_t) = (p.infill_opts.top_shell_thickness, p.infill_opts.bottom_shell_thickness);
+    // Jak w Orce: niezerowa grubość działa także przy zerowej liczbie warstw.
     let mut up = p.top_layers;
-    if top_t > 0.0 && up > 0 {
+    if top_t > 0.0 {
         // Warstwa li leży w powłoce powierzchni odsłoniętej nad warstwą t (brak modelu w t + 1),
         // gdy z(t) − z(li) < grubość (jak w Orce) – wtedy sprawdzamy też warstwę t + 1.
         while li + up < n && specs[li + up].z - specs[li].z < top_t - eps {
@@ -306,7 +307,7 @@ fn shell_reach(specs: &[LayerSpec], li: usize, p: &Params) -> (usize, usize) {
         }
     }
     let mut down = p.bottom_layers;
-    if bottom_t > 0.0 && down > 0 {
+    if bottom_t > 0.0 {
         // Dolna powierzchnia warstwy b (pod nią pustka): li w powłoce, gdy dół(li) − dół(b) < grubość.
         // Dla b = 0 kolejny krok wychodzi pod stół – warstwa jest pełna.
         let bottom = |i: usize| specs[i].z - specs[i].height;
@@ -356,11 +357,12 @@ pub fn classify_layers(walls: &[Vec<IslandWalls>], specs: &[LayerSpec], p: &Para
             let horizontal = intersect_all(fill[li].clone(), &nb_islands);
             let core = if vertical {
                 // Powłoki pionowe: także obwody sąsiednich warstw ograniczają rzadkie wypełnienie.
-                let nb_fill: Vec<&Vec<ExPolygon>> = range().flatten().map(|j| &fill[j]).collect();
+                // Pierwsza warstwa ma inne obwody (szersze linie, kompensacja stopy słonia) – nie jest
+                // skosem modelu, więc nie wyznacza pasa.
+                let nb_fill: Vec<&Vec<ExPolygon>> = range().flatten().filter(|&j| j > 0).map(|j| &fill[j]).collect();
                 let core_v = intersect_all(horizontal.clone(), &nb_fill);
                 // Pas pod / nad obwodami skosu lub stopnia (PrusaSlicer `discover_vertical_shells`):
-                // węższy niż 0,65 linii pomijamy – obwody go pokrywają (tak też znika pas od innych
-                // obwodów pierwszej warstwy: szersze linie, kompensacja stopy słonia); drobne okruchy też.
+                // węższy niż 0,65 linii pomijamy – obwody go pokrywają; drobne okruchy też.
                 let mut band = clip::opening(&clip::difference(&horizontal, &core_v), scaled(0.325 * s_mm));
                 band.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= 1.5 * s_mm);
                 if band.is_empty() { horizontal } else { clip::difference(&horizontal, &band) }
@@ -852,6 +854,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn first_layer_footprint_makes_no_solid_band_above() {
+        // Pierwsza warstwa: szersze linie i kompensacja stopy słonia (0,4 mm) – mniejszy obszar
+        // wypełnienia, ale to nie skos modelu: warstwy nad powłoką dolną bez pełnego pasa.
+        let p =
+            Params { elephant_foot: 0.4, ..opts(InfillOpts { ensure_vertical_shells: true, ..Default::default() }) };
+        let walls: Vec<Vec<IslandWalls>> = (0..12)
+            .map(|i| {
+                let isl = if i == 0 { centered(20.0 - 0.8, 10.0) } else { square(20.0) };
+                vec![make_walls(&isl, &p, 0.2, i == 0, false)]
+            })
+            .collect();
+        let s = classify(&walls, &p);
+        let reference = clip::area_mm2(&s[6][0].sparse);
+        for (li, l) in s.iter().enumerate().take(6).skip(p.bottom_layers) {
+            let solid = clip::area_mm2(&l[0].solid) + clip::area_mm2(&l[0].internal_bridge);
+            assert!(solid < 0.5, "warstwa {li}: pełne {solid:.2} mm²");
+            assert!((clip::area_mm2(&l[0].sparse) - reference).abs() < 0.5, "warstwa {li}");
+        }
+    }
+
+    #[test]
     fn small_sparse_regions_become_solid() {
         let layer = |p: &Params, i: usize| {
             vec![
@@ -946,6 +969,9 @@ pub(crate) mod tests {
         assert_eq!(count_solid(&thick, 0.1), (8, 5));
         // 0,3 mm: liczba warstw wystarcza (0,9 mm ≥ 0,8 mm) – bez zmian.
         assert_eq!(count_solid(&thick, 0.3), (3, 3));
+        // Jak w Orce: sama grubość (bez liczby warstw) też daje powłoki.
+        let only = Params { top_layers: 0, bottom_layers: 0, ..thick };
+        assert_eq!(count_solid(&only, 0.1), (8, 5));
     }
 
     #[test]

@@ -296,10 +296,14 @@ pub fn simplify(line: &VarLine, tol: f64, width_tol: f64) -> VarLine {
             stack.push((i, b));
         }
     }
-    // Szerokości: średnia ważona długością z usuniętych odcinków (ta sama objętość), w
-    // wierzchołku – średnia sąsiednich odcinków.
-    let kept: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
-    let means: Vec<f64> = kept
+    // Szerokość odcinka wynikowego: średnia ważona długością z odcinków, które zastępuje (ta sama
+    // objętość). Odcinek ma stałą szerokość – gdy sąsiednie odcinki różnią się szerokością,
+    // wierzchołek jest podwojony (odcinek zerowej długości, [`width_runs`] go pomija). Średnia
+    // w wierzchołku zmieniałaby objętość: długi wąski odcinek obok krótkiego szerokiego dostałby
+    // połowę skoku szerokości na całej długości.
+    let mut kept: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
+    // (objętość na jednostkę szerokości × długość, długość) każdego odcinka wynikowego.
+    let mut spans: Vec<(f64, f64)> = kept
         .windows(2)
         .map(|k| {
             let (mut sw, mut sl) = (0.0, 0.0);
@@ -308,18 +312,48 @@ pub fn simplify(line: &VarLine, tol: f64, width_tol: f64) -> VarLine {
                 sw += l * (line.widths[i] + line.widths[i + 1]) / 2.0;
                 sl += l;
             }
-            if sl > 0.0 { sw / sl } else { (line.widths[k[0]] + line.widths[k[1]]) / 2.0 }
+            (sw, sl)
         })
         .collect();
-    let m = means.len();
-    let widths = (0..kept.len())
-        .map(|j| match j {
-            0 => means[0],
-            j if j == m => means[m - 1],
-            j => (means[j - 1] + means[j]) / 2.0,
-        })
+    // Mikroodcinki (np. przejście między szerokościami) dołączamy do sąsiada o bliższej
+    // szerokości – objętość zostaje, a linia nie dostaje ścieżki krótszej niż `MICRO`.
+    const MICRO: f64 = 0.1 * SCALE;
+    let mean = |s: (f64, f64)| if s.1 > 0.0 { s.0 / s.1 } else { 0.0 };
+    while spans.len() > 1 {
+        let Some(j) =
+            (0..spans.len()).filter(|&j| spans[j].1 < MICRO).min_by(|&a, &b| spans[a].1.total_cmp(&spans[b].1))
+        else {
+            break;
+        };
+        let w = mean(spans[j]);
+        let into_prev = match (j.checked_sub(1), spans.get(j + 1)) {
+            (Some(p), Some(&next)) => (mean(spans[p]) - w).abs() <= (mean(next) - w).abs(),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let (k, gone) = if into_prev { (j - 1, j) } else { (j + 1, j + 1) };
+        let m = spans.remove(j);
+        let k = if k > j { k - 1 } else { k };
+        spans[k].0 += m.0;
+        spans[k].1 += m.1;
+        // Wspólny wierzchołek odcinków znika.
+        kept.remove(gone);
+    }
+    let means: Vec<f64> = spans
+        .iter()
+        .zip(kept.windows(2))
+        .map(|(&s, k)| if s.1 > 0.0 { mean(s) } else { (line.widths[k[0]] + line.widths[k[1]]) / 2.0 })
         .collect();
-    VarLine { points: kept.iter().map(|&i| line.points[i]).collect(), widths }
+    let mut out = VarLine { points: vec![line.points[kept[0]]], widths: vec![means[0]] };
+    for (j, &w) in means.iter().enumerate() {
+        if j > 0 && (w - means[j - 1]).abs() > 1e-9 {
+            out.points.push(line.points[kept[j]]);
+            out.widths.push(w);
+        }
+        out.points.push(line.points[kept[j + 1]]);
+        out.widths.push(w);
+    }
+    out
 }
 
 /// Dzieli linię na odcinki o szerokości z przedziału [`min`, ∞): węższe miejsca przerywają linię,
@@ -356,6 +390,10 @@ pub fn width_runs(line: &VarLine, tolerance: f64) -> Vec<(Vec<Point>, f64)> {
     for i in 1..line.points.len() {
         let w = (line.widths[i - 1] + line.widths[i]) / 2.0;
         let l = line.points[i - 1].distance_to(line.points[i]) / SCALE;
+        if l <= 0.0 {
+            // Podwojony wierzchołek (skok szerokości, [`simplify`]) – bez objętości.
+            continue;
+        }
         if !first_w.is_nan() && (w - first_w).abs() > tolerance {
             out.push((std::mem::replace(&mut pts, vec![line.points[i - 1]]), sum_w / sum_l.max(1e-9)));
             sum_w = 0.0;
@@ -398,7 +436,7 @@ mod tests {
         assert_eq!(s.points.first(), line.points.first());
         assert_eq!(s.points.last(), line.points.last());
         assert!(s.points.iter().any(|p| (p.x as f64 / SCALE - 5.0).abs() < 0.06), "łamanie zachowane");
-        let has = |x: f64| s.widths.iter().any(|&w| (w - x).abs() < 1e-6);
+        let has = |x: f64| s.widths.iter().any(|&w| (w - x).abs() < 0.005);
         assert!(has(0.4) && has(0.6), "{:?}", s.widths);
         // Ta sama objętość (długość × szerokość) co przed uproszczeniem.
         let volume = |l: &VarLine| -> f64 {
@@ -406,6 +444,33 @@ mod tests {
         };
         assert!((volume(&s) / volume(&line) - 1.0).abs() < 0.03, "{} vs {}", volume(&s), volume(&line));
         assert!((s.length_mm() - (5.0 + 5.0 * 2f64.sqrt())).abs() < 0.1, "{}", s.length_mm());
+    }
+
+    #[test]
+    fn simplify_keeps_volume_of_each_run_at_width_step() {
+        // 10 mm linii 0,45 mm, potem 1 mm linii 0,9 mm (próbki co 0,05 mm). Objętość liczona
+        // tak jak przy emisji: ścieżki z `width_runs` (długość × szerokość).
+        let mut line = VarLine { points: Vec::new(), widths: Vec::new() };
+        for i in 0..=220 {
+            let x = i as f64 * 0.05;
+            line.points.push(from_mm(x, 0.0));
+            line.widths.push(if x <= 10.0 { 0.45 } else { 0.9 });
+        }
+        let emitted = |l: &VarLine| -> (f64, f64) {
+            let runs = width_runs(l, 0.025);
+            let len = |pts: &[Point]| pts.windows(2).map(|w| w[0].distance_to(w[1]) / SCALE).sum::<f64>();
+            let narrow: f64 = runs.iter().filter(|r| r.1 < 0.6).map(|r| len(&r.0) * r.1).sum();
+            let total: f64 = runs.iter().map(|r| len(&r.0) * r.1).sum();
+            (narrow, total)
+        };
+        let s = simplify(&line, 0.02, 0.1);
+        assert!(s.points.len() <= 4, "{:?}", s.points.len());
+        let (n0, t0) = emitted(&line);
+        let (n1, t1) = emitted(&s);
+        assert!((t1 / t0 - 1.0).abs() < 0.01, "{t1} vs {t0}");
+        // Długi wąski odcinek nie dostaje połowy skoku szerokości.
+        assert!((n1 / n0 - 1.0).abs() < 0.01, "{n1} vs {n0}");
+        assert!(width_runs(&s, 0.025).iter().all(|r| r.0.len() >= 2 && r.0[0] != r.0[1]));
     }
 
     fn rect(w: f64, h: f64) -> ExPolygon {
