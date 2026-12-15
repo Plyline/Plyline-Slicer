@@ -527,6 +527,8 @@ export const SETTING_IMAGE: Record<string, string> = {
   wall_loops: "walls",
   top_shell_layers: "walls",
   bottom_shell_layers: "walls",
+  top_shell_thickness: "walls",
+  bottom_shell_thickness: "walls",
   sparse_infill_density: "infill",
   sparse_infill_pattern: "infill",
   seam_position: "seam",

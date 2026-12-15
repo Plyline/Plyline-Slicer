@@ -216,16 +216,26 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
 }
 
 /// Kierunek mostu wewnętrznego: w poprzek linii rzadkiego wypełnienia warstwy niżej.
-fn internal_bridge_angle(p: &Params, li: usize) -> f64 {
+/// Przy siatce i wzorach przestrzennych oba kierunki ukośne do linii wypełnienia są równie
+/// dobre – wybieramy ten, który daje mniej (dłuższych) linii, czyli wzdłuż obszaru.
+fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     let base = p.infill_angle.to_radians();
     match p.sparse_pattern {
         // Linie zmieniają kierunek co warstwę – kierunek tej warstwy jest prostopadły do niższej.
-        SparsePattern::Lines if li % 2 == 1 => base + std::f64::consts::FRAC_PI_2,
+        SparsePattern::Lines if li % 2 == 1 => base + FRAC_PI_2,
         SparsePattern::Lines => base,
-        // Siatka i wzory przestrzenne: ukośnie do obu kierunków.
-        _ => base + std::f64::consts::FRAC_PI_4,
+        _ => {
+            let (a, b) = (base + FRAC_PI_4, base + 3.0 * FRAC_PI_4);
+            let count = |angle: f64| infill::lines(region, s, angle, 0).len();
+            if count(b) < count(a) { b } else { a }
+        }
     }
 }
+
+/// Połowa szerokości, poniżej której obszar wewnętrznego pełnego wypełnienia jest wąski
+/// i dostaje linie wzdłuż (jak `NARROW_INFILL_AREA_THRESHOLD` w Orce) [mm].
+const NARROW_SOLID_HALF_WIDTH: f64 = 3.0;
 
 /// Dane warstwy potrzebne przy planowaniu wyspy.
 #[derive(Clone, Copy)]
@@ -294,6 +304,30 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             continue;
         }
         let s = scaled(spacing(w, height));
+        // Wąskie obszary wewnętrznego pełnego wypełnienia (pasy przy ścianach, małe kolumny):
+        // linie wzdłuż obszaru zamiast krótkich zygzaków w poprzek.
+        let narrow_split;
+        let area = if role == Role::SolidInfill && !first {
+            let (narrow, wide): (Vec<ExPolygon>, Vec<ExPolygon>) =
+                area.iter().cloned().partition(|e| infill::is_narrow(e, scaled(NARROW_SOLID_HALF_WIDTH)));
+            if !narrow.is_empty() {
+                let first_loop = scaled(spacing(w, height) * (0.5 - p.infill_overlap));
+                let (loops, centers) = infill::narrow_solid(&narrow, s, first_loop, w);
+                if !loops.is_empty() {
+                    plan.loops.push((role, w, loops));
+                }
+                if !centers.is_empty() {
+                    plan.var_lines.push((role, centers));
+                }
+            }
+            narrow_split = wide;
+            if narrow_split.is_empty() {
+                continue;
+            }
+            &narrow_split
+        } else {
+            area
+        };
         match pattern {
             SolidPattern::Lines | SolidPattern::MonotonicLines | SolidPattern::Rectilinear => {
                 let region = inset(area, w);
@@ -307,7 +341,8 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                         (angle, (s as f64 / p.bridge.density) as i64)
                     }
                     Role::InternalBridgeInfill => {
-                        (internal_bridge_angle(p, li), (s as f64 / p.bridge.internal_density) as i64)
+                        let s = (s as f64 / p.bridge.internal_density) as i64;
+                        (internal_bridge_angle(p, li, &region, s), s)
                     }
                     _ => (base_angle + alt, s),
                 };
@@ -878,7 +913,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
         timer.lap(Stage::Walls);
-        let mut surfaces = regions::classify(&walls, &g.params.base);
+        let mut surfaces = regions::classify_layers(&walls, &specs, &g.params.base);
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();

@@ -162,6 +162,11 @@ pub struct InfillOpts {
     /// Łączenie rzadkiego wypełnienia kilku warstw: największa wysokość łączonej linii [mm]
     /// (`None` = wyłączone).
     pub combine_max_height: Option<f64>,
+    /// Najmniejsza grubość powłoki górnej [mm]: gdy `top_layers` warstw jest cieńsze
+    /// (cienkie warstwy), powłoka dostaje kolejne warstwy (0 = tylko liczba warstw).
+    pub top_shell_thickness: f64,
+    /// Jak `top_shell_thickness`, dla powłoki dolnej.
+    pub bottom_shell_thickness: f64,
 }
 
 /// Dodatkowe funkcje ścian (nazwy ustawień jak w OrcaSlicerze).
@@ -605,6 +610,8 @@ impl Params {
                     gradual_step_height: num(cfg, "gradual_infill_step_height").max(0.0),
                     solid_threshold_area: num(cfg, "solid_infill_threshold_area").max(0.0),
                     combine_max_height: flag(cfg, "infill_combination").then_some(max_h).filter(|h| *h > 0.0),
+                    top_shell_thickness: num(cfg, "top_shell_thickness").max(0.0),
+                    bottom_shell_thickness: num(cfg, "bottom_shell_thickness").max(0.0),
                 }
             },
             walls_ext: WallFeatures::from_config(cfg),

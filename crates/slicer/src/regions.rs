@@ -276,18 +276,61 @@ fn intersect_all(base: Vec<ExPolygon>, others: &[&Vec<ExPolygon>]) -> Vec<ExPoly
     acc
 }
 
+/// Dzieli obszary wypełnienia wszystkich warstw na powierzchnie (warstwy o wysokości
+/// `p.layer_height`); patrz [`classify_layers`].
+pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurfaces>> {
+    let specs: Vec<LayerSpec> = (0..walls.len())
+        .map(|i| LayerSpec {
+            z: (i + 1) as f64 * p.layer_height,
+            height: p.layer_height,
+            slice_z: (i as f64 + 0.5) * p.layer_height,
+        })
+        .collect();
+    classify_layers(walls, &specs, p)
+}
+
+/// Zasięg powłok warstwy `li`: ile warstw powyżej i poniżej musi ją przykrywać. Co najmniej
+/// `top_layers` / `bottom_layers`, a przy `top_shell_thickness` / `bottom_shell_thickness`
+/// tyle, by powłoka (od powierzchni do tej warstwy włącznie) była nie cieńsza niż zadana
+/// grubość (jak w Orce: przy cienkich warstwach powłoka dostaje kolejne warstwy).
+fn shell_reach(specs: &[LayerSpec], li: usize, p: &Params) -> (usize, usize) {
+    let n = specs.len();
+    let eps = 1e-6;
+    let (top_t, bottom_t) = (p.infill_opts.top_shell_thickness, p.infill_opts.bottom_shell_thickness);
+    let mut up = p.top_layers;
+    if top_t > 0.0 && up > 0 {
+        // Warstwa li leży w powłoce powierzchni odsłoniętej nad warstwą t (brak modelu w t + 1),
+        // gdy z(t) − z(li) < grubość (jak w Orce) – wtedy sprawdzamy też warstwę t + 1.
+        while li + up < n && specs[li + up].z - specs[li].z < top_t - eps {
+            up += 1;
+        }
+    }
+    let mut down = p.bottom_layers;
+    if bottom_t > 0.0 && down > 0 {
+        // Dolna powierzchnia warstwy b (pod nią pustka): li w powłoce, gdy dół(li) − dół(b) < grubość.
+        // Dla b = 0 kolejny krok wychodzi pod stół – warstwa jest pełna.
+        let bottom = |i: usize| specs[i].z - specs[i].height;
+        while down <= li && bottom(li) - bottom(li - down) < bottom_t - eps {
+            down += 1;
+        }
+    }
+    (up, down)
+}
+
 /// Dzieli obszary wypełnienia wszystkich warstw na powierzchnie.
 ///
-/// Rzadkie wypełnienie = obszar, który leży wewnątrz modelu także w `top_layers`
-/// warstwach powyżej i `bottom_layers` poniżej (powłoki poziome). Z
-/// `ensure_vertical_shells` – wewnątrz obszaru wypełnienia tych warstw, czyli także
-/// poza ich obwodami: na skosach i stopniach, gdzie obwody sąsiednich warstw nie
-/// przykrywają wnętrza, powstaje pełny pas (co najmniej na szerokość linii). Obszary
-/// rzadkie mniejsze niż `solid_threshold_area` też są pełne. Reszta pełnego dzieli się
-/// na górną (odsłoniętą od góry), most zewnętrzny (bez podparcia od dołu, poza pierwszą
-/// warstwą; poszerzony o zakotwienie `bridge.anchor` na podparciu), most wewnętrzny
-/// (na rzadkim wypełnieniu warstwy niżej) i wewnętrzną pełną.
-pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurfaces>> {
+/// Rzadkie wypełnienie = obszar, który leży wewnątrz modelu także w warstwach powłok
+/// powyżej i poniżej ([`shell_reach`]; powłoki poziome). Z `ensure_vertical_shells` –
+/// wewnątrz obszaru wypełnienia tych warstw, czyli także poza ich obwodami: na skosach
+/// i stopniach, gdzie obwody sąsiednich warstw nie przykrywają wnętrza, powstaje pełny pas.
+/// Pas jest regularyzowany jak w PrusaSlicerze: fragmenty węższe niż ok. 2/3 linii (różnice
+/// zaokrągleń, prawie pionowe ściany) i drobne okruchy są pomijane – obwody i tak je
+/// pokrywają, a dałyby tylko zygzaki z odcinków krótszych niż milimetr. Obszary rzadkie
+/// mniejsze niż `solid_threshold_area` też są pełne. Reszta pełnego dzieli się na górną
+/// (odsłoniętą od góry), most zewnętrzny (bez podparcia od dołu, poza pierwszą warstwą;
+/// poszerzony o zakotwienie `bridge.anchor` na podparciu), most wewnętrzny (szeroka pełna
+/// powierzchnia na rzadkim wypełnieniu warstwy niżej, [`internal_bridges`]) i wewnętrzną pełną.
+pub fn classify_layers(walls: &[Vec<IslandWalls>], specs: &[LayerSpec], p: &Params) -> Vec<Vec<IslandSurfaces>> {
     let n = walls.len();
     let fill: Vec<Vec<ExPolygon>> = walls
         .par_iter()
@@ -295,46 +338,38 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
         .collect();
     let islands: Vec<Vec<ExPolygon>> = walls.iter().map(|l| l.iter().map(|w| w.island.clone()).collect()).collect();
     let empty: Vec<ExPolygon> = Vec::new();
-    let infill_s = scaled(spacing(p.infill_width, p.layer_height));
+    let s_mm = spacing(p.infill_width, p.layer_height);
+    let infill_s = scaled(s_mm);
     let vertical = p.infill_opts.ensure_vertical_shells;
     let threshold = p.infill_opts.solid_threshold_area;
     let sparse_layers: Vec<Vec<ExPolygon>> = (0..n)
         .into_par_iter()
         .map(|li| {
+            let (up, down) = if specs.len() == n { shell_reach(specs, li, p) } else { (p.top_layers, p.bottom_layers) };
             let range = || {
-                (1..=p.top_layers)
+                (1..=up)
                     .map(move |k| li.checked_add(k).filter(|&j| j < n))
-                    .chain((1..=p.bottom_layers).map(move |k| li.checked_sub(k)))
+                    .chain((1..=down).map(move |k| li.checked_sub(k)))
             };
             let nb_islands: Vec<&Vec<ExPolygon>> = range().map(|j| j.map_or(&empty, |j| &islands[j])).collect();
             // Powłoki poziome: wnętrze, nad i pod którym w zasięgu powłok jest model.
             let horizontal = intersect_all(fill[li].clone(), &nb_islands);
             let core = if vertical {
                 // Powłoki pionowe: także obwody sąsiednich warstw ograniczają rzadkie wypełnienie.
-                // Pierwsza warstwa ma inne obwody (szersze linie, kompensacja stopy słonia) – nie jest
-                // skosem modelu, więc nie poszerza pasów.
-                let nb_fill: Vec<&Vec<ExPolygon>> = range().flatten().filter(|&j| j > 0).map(|j| &fill[j]).collect();
+                let nb_fill: Vec<&Vec<ExPolygon>> = range().flatten().map(|j| &fill[j]).collect();
                 let core_v = intersect_all(horizontal.clone(), &nb_fill);
-                let core = if range().flatten().any(|j| j == 0) {
-                    clip::intersection(&core_v, &fill[0])
-                } else {
-                    core_v.clone()
-                };
-                // Pas pod / nad obwodami skosu lub stopnia. Węższy niż pół linii to tylko różnice
-                // zaokrągleń; węższy niż linia nie dałby się wydrukować – poszerzamy go o pół linii
-                // w głąb wnętrza.
-                let band = clip::opening(&clip::difference(&horizontal, &core_v), infill_s / 4);
-                let narrow = clip::difference(&band, &clip::opening(&band, infill_s / 2));
-                if narrow.is_empty() {
-                    core
-                } else {
-                    clip::difference(&core, &clip::offset(&narrow, infill_s / 2, Join::Miter))
-                }
+                // Pas pod / nad obwodami skosu lub stopnia (PrusaSlicer `discover_vertical_shells`):
+                // węższy niż 0,65 linii pomijamy – obwody go pokrywają (tak też znika pas od innych
+                // obwodów pierwszej warstwy: szersze linie, kompensacja stopy słonia); drobne okruchy też.
+                let mut band = clip::opening(&clip::difference(&horizontal, &core_v), scaled(0.325 * s_mm));
+                band.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= 1.5 * s_mm);
+                if band.is_empty() { horizontal } else { clip::difference(&horizontal, &band) }
             } else {
                 horizontal
             };
-            // Wąskie paski rzadkiego wypełnienia i tak by się nie wydrukowały – idą do pełnego.
-            let mut sparse = clip::opening(&core, infill_s / 2);
+            // Wąskie paski rzadkiego wypełnienia (węższe niż 1,2 linii) i tak by się nie
+            // wydrukowały – idą do pełnego.
+            let mut sparse = clip::opening(&core, scaled(0.6 * s_mm));
             // Próg pola już tu: warstwa wyżej nad małym (pełnym) obszarem nie jest mostem wewnętrznym.
             if threshold > 0.0 {
                 sparse.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= threshold);
@@ -407,7 +442,7 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
                     let internal_bridge = if over_sparse.is_empty() || solid.is_empty() {
                         Vec::new()
                     } else {
-                        clip::opening(&clip::intersection(&solid, &over_sparse), infill_s / 2)
+                        internal_bridges(&clip::intersection(&solid, &over_sparse), s_mm)
                     };
                     let solid =
                         if internal_bridge.is_empty() { solid } else { clip::difference(&solid, &internal_bridge) };
@@ -416,6 +451,19 @@ pub fn classify(walls: &[Vec<IslandWalls>], p: &Params) -> Vec<Vec<IslandSurface
                 .collect()
         })
         .collect()
+}
+
+/// Most wewnętrzny z pełnego wypełnienia leżącego na rzadkim wypełnieniu warstwy niżej:
+/// tylko tam, gdzie linie naprawdę wiszą nad komórkami wypełnienia – obszar szerszy niż trzy
+/// linie i większy niż kilka ich kwadratów (jak filtr małych mostów wewnętrznych w Orce).
+/// Wąskie pasy (np. przesuwająca się z każdą warstwą granica powłoki na skosie) są oparte
+/// z boku na pełnym wypełnieniu warstwy niżej i drukują się jako zwykłe pełne – inaczej
+/// dawały co warstwę pas krótkich linii mostu z nawrotami co 0,4 mm.
+fn internal_bridges(candidate: &[ExPolygon], s_mm: f64) -> Vec<ExPolygon> {
+    let mut out = clip::opening(candidate, scaled(1.5 * s_mm));
+    let min_area = 16.0 * s_mm * s_mm;
+    out.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= min_area);
+    out
 }
 
 /// Stopniowanie gęstości i łączenie warstw rzadkiego wypełnienia (po `classify`).
@@ -823,12 +871,118 @@ pub(crate) mod tests {
         assert!((clip::area_mm2(&a[6][0].sparse) - clip::area_mm2(&b[6][0].sparse)).abs() < 1e-6);
     }
 
+    /// Ścięty ostrosłup o lekko pochylonych ścianach: obrys cofa się o `step` mm na warstwę.
+    fn drafted(p: &Params, n: usize, step: f64) -> Vec<Vec<IslandWalls>> {
+        (0..n).map(|i| vec![make_walls(&centered(30.0 - 2.0 * step * i as f64, 20.0), p, 0.2, i == 0, false)]).collect()
+    }
+
+    #[test]
+    fn nearly_vertical_walls_get_no_solid_slivers() {
+        // 0,045 mm na warstwę × 5 warstw górnych = pas ~0,22 mm (< 0,65 linii): obwody go pokrywają,
+        // a jako pełne wypełnienie dawałby zygzak z odcinków krótszych niż milimetr.
+        let on = Params { top_layers: 5, ..opts(InfillOpts { ensure_vertical_shells: true, ..Default::default() }) };
+        let s = classify(&drafted(&on, 40, 0.045), &on);
+        for (li, l) in s.iter().enumerate().take(30).skip(8) {
+            let solid = clip::area_mm2(&l[0].solid) + clip::area_mm2(&l[0].internal_bridge);
+            assert!(solid < 0.5, "warstwa {li}: pełne {solid:.3} mm²");
+        }
+        // Wyraźny skos (0,15 mm na warstwę): pas zostaje.
+        let s = classify(&drafted(&on, 40, 0.15), &on);
+        for (li, l) in s.iter().enumerate().take(30).skip(8) {
+            assert!(clip::area_mm2(&l[0].solid) > 10.0, "warstwa {li}");
+        }
+    }
+
+    /// Obszar, który według powłok poziomych musi być pełny: wnętrze warstwy, nad którym
+    /// w `up` warstwach lub pod którym w `down` warstwach brakuje modelu.
+    fn must_be_solid(walls: &[Vec<IslandWalls>], li: usize, up: usize, down: usize) -> Vec<ExPolygon> {
+        let n = walls.len();
+        let fill: Vec<ExPolygon> = walls[li].iter().flat_map(|w| w.fill_area.clone()).collect();
+        let mut covered = fill.clone();
+        for j in (li + 1..=li + up).map(Some).chain((1..=down).map(|k| li.checked_sub(k))) {
+            let isl: Vec<ExPolygon> = match j {
+                Some(j) if j < n => walls[j].iter().map(|w| w.island.clone()).collect(),
+                _ => Vec::new(),
+            };
+            covered = clip::intersection(&covered, &isl);
+        }
+        clip::difference(&fill, &covered)
+    }
+
+    #[test]
+    fn top_and_bottom_shells_stay_closed() {
+        // Ostrosłup schodkowy i kostka: wszystko w zasięgu powłok poziomych jest pełne
+        // (górna, pełna, most) – żadna dziura z rzadkim wypełnieniem.
+        for (step, n) in [(0.045, 40), (0.15, 40), (0.6, 20)] {
+            let p = Params { top_layers: 5, ..opts(InfillOpts { ensure_vertical_shells: true, ..Default::default() }) };
+            let walls = drafted(&p, n, step);
+            let s = classify(&walls, &p);
+            for (li, l) in s.iter().enumerate() {
+                let need = must_be_solid(&walls, li, p.top_layers, p.bottom_layers);
+                let holes = clip::area_mm2(&clip::intersection(&need, &l[0].sparse));
+                assert!(holes < 1e-3, "krok {step}, warstwa {li}: rzadkie w powłoce {holes:.4} mm²");
+                let solid: Vec<ExPolygon> =
+                    [l[0].solid.clone(), l[0].top.clone(), l[0].bridge.clone(), l[0].internal_bridge.clone()].concat();
+                let missing = clip::area_mm2(&clip::difference(&need, &solid));
+                assert!(missing < 1e-3, "krok {step}, warstwa {li}: niepełne {missing:.4} mm²");
+            }
+        }
+    }
+
+    #[test]
+    fn shell_thickness_adds_layers_when_layers_are_thin() {
+        let count_solid = |p: &Params, h: f64| -> (usize, usize) {
+            let (s, _) = cube_layers_classified(p, 60, h);
+            let solid = |li: usize| s[li][0].sparse.is_empty();
+            let top = (0..60).rev().take_while(|&li| solid(li)).count();
+            let bottom = (0..60).take_while(|&li| solid(li)).count();
+            (top, bottom)
+        };
+        let p = Params { top_layers: 3, bottom_layers: 3, ..params() };
+        assert_eq!(count_solid(&p, 0.1), (3, 3));
+        let thick = opts(InfillOpts { top_shell_thickness: 0.8, bottom_shell_thickness: 0.5, ..Default::default() });
+        let thick = Params { top_layers: 3, bottom_layers: 3, ..thick };
+        // 0,1 mm: 8 warstw u góry (0,8 mm), 5 u dołu (0,5 mm).
+        assert_eq!(count_solid(&thick, 0.1), (8, 5));
+        // 0,3 mm: liczba warstw wystarcza (0,9 mm ≥ 0,8 mm) – bez zmian.
+        assert_eq!(count_solid(&thick, 0.3), (3, 3));
+    }
+
+    #[test]
+    fn internal_bridge_only_over_wide_areas() {
+        let p = opts(InfillOpts { ensure_vertical_shells: true, ..Default::default() });
+        // Kostka: pierwsza pełna warstwa pod górą leży na rzadkim wypełnieniu – most wewnętrzny.
+        let (s, _) = cube_layers_classified(&p, 30, 0.2);
+        let with_bridge: Vec<usize> = (0..30).filter(|&li| !s[li][0].internal_bridge.is_empty()).collect();
+        assert_eq!(with_bridge, vec![27]);
+        assert!(clip::area_mm2(&s[27][0].internal_bridge) > 200.0);
+        // Dach o łagodnym spadku: granica powłoki przesuwa się co warstwę o ~0,6 mm – wąski pas
+        // nad rzadkim wypełnieniem, oparty z boku na pełnym; to nie most.
+        let walls: Vec<Vec<IslandWalls>> = (0..40)
+            .map(|i| {
+                let size = if i < 15 { 30.0 } else { 30.0 - 1.2 * (i - 15) as f64 };
+                vec![make_walls(&centered(size, 20.0), &p, 0.2, i == 0, false)]
+            })
+            .collect();
+        let s = classify(&walls, &p);
+        let rings = (16..34).filter(|&li| !s[li][0].internal_bridge.is_empty()).count();
+        assert!(rings <= 1, "mosty wewnętrzne na {rings} warstwach dachu");
+    }
+
     fn cube_layers(p: &Params, n: usize, h: f64) -> (Vec<Vec<IslandSurfaces>>, Vec<LayerSpec>) {
         let walls: Vec<Vec<IslandWalls>> =
             (0..n).map(|i| vec![make_walls(&square(20.0), p, h, i == 0, false)]).collect();
         let specs =
             (0..n).map(|i| LayerSpec { z: (i + 1) as f64 * h, height: h, slice_z: (i as f64 + 0.5) * h }).collect();
         (classify(&walls, p), specs)
+    }
+
+    fn cube_layers_classified(p: &Params, n: usize, h: f64) -> (Vec<Vec<IslandSurfaces>>, Vec<LayerSpec>) {
+        let walls: Vec<Vec<IslandWalls>> =
+            (0..n).map(|i| vec![make_walls(&square(20.0), p, h, i == 0, false)]).collect();
+        let specs: Vec<LayerSpec> =
+            (0..n).map(|i| LayerSpec { z: (i + 1) as f64 * h, height: h, slice_z: (i as f64 + 0.5) * h }).collect();
+        (classify_layers(&walls, &specs, p), specs)
     }
 
     #[test]

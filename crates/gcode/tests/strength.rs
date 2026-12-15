@@ -157,3 +157,84 @@ fn combined_infill_every_third_layer_with_matching_volume() {
     let (fp, fc) = (infill_filament(&plain, &cfg_p), infill_filament(&comb, &cfg_c));
     assert!(((fc / vc) / (fp / vp) - 1.0).abs() < 0.01, "filament {fc:.1} / {fp:.1} mm");
 }
+
+/// Ścięty ostrosłup: podstawa `base`×`base`, góra `top`×`top`, wysokość `h`.
+fn frustum(at: (f64, f64), base: f64, top: f64, h: f64) -> TriangleMesh {
+    let (x, y) = at;
+    let (b, t) = (base / 2.0, top / 2.0);
+    TriangleMesh {
+        vertices: vec![
+            Vec3::new(x - b, y - b, 0.0),
+            Vec3::new(x + b, y - b, 0.0),
+            Vec3::new(x + b, y + b, 0.0),
+            Vec3::new(x - b, y + b, 0.0),
+            Vec3::new(x - t, y - t, h),
+            Vec3::new(x + t, y - t, h),
+            Vec3::new(x + t, y + t, h),
+            Vec3::new(x - t, y + t, h),
+        ],
+        triangles: vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ],
+    }
+}
+
+/// Ścieżki typu `role` w warstwach o Z w `[z0, z1]`: (liczba ruchów, łączna długość [mm]).
+fn role_moves(r: &SliceResult, role: Role, z0: f64, z1: f64) -> (usize, f64) {
+    let paths: Vec<_> = r
+        .layers
+        .iter()
+        .filter(|l| l.z >= z0 - 1e-6 && l.z <= z1 + 1e-6)
+        .flat_map(|l| &l.paths)
+        .filter(|p| p.role == role)
+        .collect();
+    (paths.iter().map(|p| p.points.len().saturating_sub(1)).sum(), paths.iter().map(|p| len_mm(&p.points)).sum())
+}
+
+#[test]
+fn vertical_shells_skip_slivers_and_follow_drafted_walls() {
+    let on = [("ensure_vertical_shell_thickness", json!(true))];
+    // Ściany prawie pionowe (pochylenie ~0,045 mm na warstwę × 5 warstw górnych): pas pod
+    // obwodami węższy niż 2/3 linii – obwody go pokrywają, bez pełnego wypełnienia (wcześniej
+    // poszerzany do zygzaka z odcinków ~0,3 mm).
+    let (r, _) = slice(&frustum((110.0, 110.0), 20.0, 6.5, 30.0), &on);
+    let (n, len) = role_moves(&r, Role::SolidInfill, 4.0, 24.0);
+    assert!(len < 5.0, "pełne przy prawie pionowych ścianach: {n} ruchów, {len:.1} mm");
+    // Wyraźny skos (~0,12 mm na warstwę): pas zostaje, ale drukowany wzdłuż ściany – długie
+    // ruchy zamiast krótkich zygzaków w poprzek pasa.
+    let (r, _) = slice(&frustum((110.0, 110.0), 20.0, 2.0, 15.0), &on);
+    let (n, len) = role_moves(&r, Role::SolidInfill, 2.0, 10.0);
+    assert!(len > 300.0, "pas pełnego wypełnienia: {len:.1} mm");
+    assert!(len / n as f64 > 4.0, "średni ruch {:.2} mm ({n} ruchów, {len:.0} mm)", len / n as f64);
+}
+
+#[test]
+fn internal_bridges_only_under_wide_roofs() {
+    // Kostka 30×30×12 z dachem o łagodnym spadku (30 mm → 2 mm na 8 mm wysokości):
+    // granica powłoki górnej przesuwa się co warstwę o ~0,35 mm – wąski pas nad rzadkim
+    // wypełnieniem, oparty z boku na pełnym. To nie most wewnętrzny.
+    let roof = merge([&cuboid(Vec3::new(110.0, 110.0, 0.0), Vec3::new(30.0, 30.0, 12.0)), &{
+        let mut m = frustum((110.0, 110.0), 30.0, 2.0, 8.0);
+        m.translate(Vec3::new(0.0, 0.0, 12.0));
+        m
+    }]);
+    let (r, _) = slice(&roof, &[]);
+    let layers = r.layers.iter().filter(|l| l.paths.iter().any(|p| p.role == Role::InternalBridgeInfill)).count();
+    assert!(layers <= 2, "mosty wewnętrzne na {layers} warstwach");
+    // Płaski strop: jedna warstwa mostu wewnętrznego na całej powierzchni.
+    let (r, _) = slice(&cuboid(Vec3::new(110.0, 110.0, 0.0), Vec3::new(30.0, 30.0, 12.0)), &[]);
+    let (n, len) = role_moves(&r, Role::InternalBridgeInfill, 0.0, 12.0);
+    assert!(len > 500.0, "most wewnętrzny pod stropem: {len:.0} mm");
+    assert!(len / n as f64 > 5.0, "średni ruch mostu {:.2} mm", len / n as f64);
+}

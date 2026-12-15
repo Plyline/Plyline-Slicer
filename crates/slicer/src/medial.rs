@@ -247,6 +247,81 @@ pub fn decimate(line: &VarLine, min_step: f64) -> VarLine {
     out
 }
 
+/// Upraszcza linię (Douglas–Peucker): zostawia wierzchołki odchylone od cięciwy o więcej niż
+/// `tol` mm albo o szerokości różnej od interpolowanej o więcej niż `width_tol` mm. Oś z
+/// triangulacji ma wierzchołek co kilka setnych milimetra – po uproszczeniu prosty pas to
+/// jeden ruch zamiast kilkudziesięciu. Szerokość nowego odcinka to średnia usuniętych
+/// (ważona długością), więc ilość materiału się nie zmienia.
+pub fn simplify(line: &VarLine, tol: f64, width_tol: f64) -> VarLine {
+    let n = line.points.len();
+    if n <= 2 {
+        return line.clone();
+    }
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let tol2 = (tol * SCALE).powi(2);
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (pa, pb) = (line.points[a], line.points[b]);
+        let (dx, dy) = ((pb.x - pa.x) as f64, (pb.y - pa.y) as f64);
+        let len2 = dx * dx + dy * dy;
+        let total: f64 = line.points[a..=b].windows(2).map(|w| w[0].distance_to(w[1])).sum();
+        let mut along = 0.0;
+        let mut worst: Option<(usize, f64)> = None;
+        for i in a + 1..b {
+            along += line.points[i - 1].distance_to(line.points[i]);
+            let q = line.points[i];
+            let (qx, qy) = ((q.x - pa.x) as f64, (q.y - pa.y) as f64);
+            let d2 = if len2 > 0.0 {
+                let c = dx * qy - dy * qx;
+                c * c / len2
+            } else {
+                qx * qx + qy * qy
+            };
+            let t = if total > 0.0 { along / total } else { 0.0 };
+            let w = line.widths[a] + (line.widths[b] - line.widths[a]) * t;
+            // Odchylenie względne: położenie / tolerancja, szerokość / tolerancja szerokości.
+            let score = (d2 / tol2).max(((line.widths[i] - w) / width_tol).powi(2));
+            if score > 1.0 && worst.is_none_or(|(_, s)| score > s) {
+                worst = Some((i, score));
+            }
+        }
+        if let Some((i, _)) = worst {
+            keep[i] = true;
+            stack.push((a, i));
+            stack.push((i, b));
+        }
+    }
+    // Szerokości: średnia ważona długością z usuniętych odcinków (ta sama objętość), w
+    // wierzchołku – średnia sąsiednich odcinków.
+    let kept: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
+    let means: Vec<f64> = kept
+        .windows(2)
+        .map(|k| {
+            let (mut sw, mut sl) = (0.0, 0.0);
+            for i in k[0]..k[1] {
+                let l = line.points[i].distance_to(line.points[i + 1]);
+                sw += l * (line.widths[i] + line.widths[i + 1]) / 2.0;
+                sl += l;
+            }
+            if sl > 0.0 { sw / sl } else { (line.widths[k[0]] + line.widths[k[1]]) / 2.0 }
+        })
+        .collect();
+    let m = means.len();
+    let widths = (0..kept.len())
+        .map(|j| match j {
+            0 => means[0],
+            j if j == m => means[m - 1],
+            j => (means[j - 1] + means[j]) / 2.0,
+        })
+        .collect();
+    VarLine { points: kept.iter().map(|&i| line.points[i]).collect(), widths }
+}
+
 /// Dzieli linię na odcinki o szerokości z przedziału [`min`, ∞): węższe miejsca przerywają linię,
 /// szersze niż `max` są przycinane do `max`.
 pub fn split_by_width(line: &VarLine, min: f64, max: f64) -> Vec<VarLine> {
@@ -306,6 +381,31 @@ mod tests {
 
     fn ex(contour: Polygon) -> ExPolygon {
         ExPolygon { contour, holes: Vec::new() }
+    }
+
+    #[test]
+    fn simplify_keeps_corners_and_width_changes() {
+        // Prosta z łamaniem i skokiem szerokości, próbkowana co 0,05 mm.
+        let mut line = VarLine { points: Vec::new(), widths: Vec::new() };
+        for i in 0..=200 {
+            let x = i as f64 * 0.05;
+            let y = if x <= 5.0 { 0.0 } else { x - 5.0 };
+            line.points.push(from_mm(x, y + if i % 2 == 0 { 0.005 } else { -0.005 }));
+            line.widths.push(if x < 2.5 { 0.4 } else { 0.6 });
+        }
+        let s = simplify(&line, 0.02, 0.05);
+        assert!(s.points.len() <= 6, "{}", s.points.len());
+        assert_eq!(s.points.first(), line.points.first());
+        assert_eq!(s.points.last(), line.points.last());
+        assert!(s.points.iter().any(|p| (p.x as f64 / SCALE - 5.0).abs() < 0.06), "łamanie zachowane");
+        let has = |x: f64| s.widths.iter().any(|&w| (w - x).abs() < 1e-6);
+        assert!(has(0.4) && has(0.6), "{:?}", s.widths);
+        // Ta sama objętość (długość × szerokość) co przed uproszczeniem.
+        let volume = |l: &VarLine| -> f64 {
+            l.points.windows(2).zip(l.widths.windows(2)).map(|(p, w)| p[0].distance_to(p[1]) * (w[0] + w[1])).sum()
+        };
+        assert!((volume(&s) / volume(&line) - 1.0).abs() < 0.03, "{} vs {}", volume(&s), volume(&line));
+        assert!((s.length_mm() - (5.0 + 5.0 * 2f64.sqrt())).abs() < 0.1, "{}", s.length_mm());
     }
 
     fn rect(w: f64, h: f64) -> ExPolygon {
