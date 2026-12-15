@@ -1,0 +1,36 @@
+{
+    "version": 2,
+    "name": "Creality Base Printer",
+    "inherits": "fdmprinter",
+    "metadata":
+    {
+        "visible": false,
+        "author": "trouch.com",
+        "manufacturer": "Creality3D",
+        "machine_extruder_trains": { "0": "creality_base_extruder_0" },
+        "preferred_quality_type": "standard",
+        "preferred_variant_name": "0.4mm Nozzle"
+    },
+    "overrides":
+    {
+        "acceleration_enabled": { "value": false },
+        "acceleration_print": { "value": 500 },
+        "adhesion_type": { "value": "'skirt'" },
+        "machine_gcode_flavor": { "default_value": "RepRap (Marlin/Sprinter)" },
+        "machine_heated_bed": { "default_value": true },
+        "machine_max_acceleration_x": { "value": 500 },
+        "machine_max_feedrate_z": { "value": 10 },
+        "machine_max_jerk_z": { "value": 0.4 },
+        "machine_name": { "default_value": "Creawsome Base Printer" },
+        "machine_end_gcode": { "default_value": "G91 ;Relative positioning\nG1 E-2 F2700 ;Retract a bit\nG1 X0 Y{machine_depth} ;Present print\nM84 X Y E ;Disable all steppers but Z\n" },
+        "material_diameter": { "default_value": 1.75 },
+        "retraction_amount": { "default_value": 5 },
+        "retraction_hop": { "value": 0.2 },
+        "retraction_hop_enabled": { "value": "support_enable" },
+        "speed_print": { "value": 50.0 },
+        "speed_travel": { "value": "150.0 if speed_print < 60 else 250.0 if speed_print > 100 else speed_print * 2.5" },
+        "support_angle": { "value": "math.floor(math.degrees(math.atan(line_width / 2.0 / layer_height)))" },
+        "top_bottom_thickness": { "value": "layer_height_0 + layer_height * 3" },
+        "wall_thickness": { "value": "line_width * 2" }
+    }
+}

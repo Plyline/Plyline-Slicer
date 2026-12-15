@@ -20,7 +20,7 @@
 
   let dir = $state<string | null>((() => initialDir)());
   let files = $state<string[]>([]);
-  /** Zaznaczone własne filamenty/procesy: "kind|name". */
+  /** Zaznaczone własne filamenty/procesy (i profile/drukarki Cury): "app|kind|name". */
   let own = $state<string[]>([]);
   let scan = $state<OrcaScan | null>(null);
   let loading = $state(true);
@@ -41,7 +41,7 @@
       scan = await api.orcaScan(dir, files);
       // Własne drukarki i presety użytkownika są zaznaczone na start.
       picked = scan.printers.filter((p) => p.user).map((p) => p.name);
-      own = scan.user_presets.map((u) => `${u.kind}|${u.name}`);
+      own = scan.user_presets.map(ownKey);
     } catch (e) {
       error = String(e);
     } finally {
@@ -65,9 +65,12 @@
   async function pickFiles() {
     const f = await open({
       multiple: true,
-      title: t("Presets exported from OrcaSlicer or PrusaSlicer"),
+      title: t("Presets exported from OrcaSlicer, PrusaSlicer or Cura"),
       filters: [
-        { name: t("Orca and PrusaSlicer presets"), extensions: ["json", "orca_printer", "orca_filament", "zip", "ini"] },
+        {
+          name: t("OrcaSlicer, PrusaSlicer and Cura presets"),
+          extensions: ["json", "orca_printer", "orca_filament", "zip", "ini", "curaprofile", "cfg"],
+        },
       ],
     });
     if (Array.isArray(f) && f.length) {
@@ -80,8 +83,10 @@
     own = own.includes(key) ? own.filter((k) => k !== key) : [...own, key];
   }
 
-  const kindLabel = (k: string) => (k === "filament" ? t("Filament") : k === "process" ? t("Process") : k);
-  const APP_LABEL: Record<ImportApp, string> = { orca: "OrcaSlicer", prusa: "PrusaSlicer" };
+  const ownKey = (u: { app: ImportApp; kind: string; name: string }) => `${u.app}|${u.kind}|${u.name}`;
+  const kindLabel = (k: string) =>
+    k === "filament" ? t("Filament") : k === "process" ? t("Process") : k === "machine" ? t("Printer") : k;
+  const APP_LABEL: Record<ImportApp, string> = { orca: "OrcaSlicer", prusa: "PrusaSlicer", cura: "Cura" };
 
   const filtered = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -100,8 +105,8 @@
     error = "";
     try {
       const userPresets = own.map((k) => {
-        const i = k.indexOf("|");
-        return { kind: k.slice(0, i), name: k.slice(i + 1) };
+        const [app, kind, ...name] = k.split("|");
+        return { app: app as ImportApp, kind, name: name.join("|") };
       });
       result = await api.orcaImport(dir, files, picked, wholeLibrary, userPresets);
     } catch (e) {
@@ -112,7 +117,7 @@
   }
 </script>
 
-<PresetDialog title={t("Import from OrcaSlicer / PrusaSlicer")} {onclose}>
+<PresetDialog title={t("Import from OrcaSlicer / PrusaSlicer / Cura")} {onclose}>
   <div class="content">
     {#if result}
       {@const r = result.report}
@@ -156,7 +161,7 @@
         <button
           class="small with-icon"
           onclick={pickFiles}
-          title={t(".json, .orca_printer, .orca_filament files from Orca or .ini from PrusaSlicer (preset, config bundle)")}
+          title={t(".json, .orca_printer, .orca_filament files from Orca, .ini from PrusaSlicer (preset, config bundle) or .curaprofile, .inst.cfg, .def.json from Cura")}
         ><Icon name="file" size={14} />{t("From file…")}</button>
         <button class="small with-icon" onclick={pickDir}><Icon name="folder" size={14} />{t("Choose folder…")}</button>
         {#if dir}<button class="small" onclick={() => { dir = null; load(); }}>{t("Default")}</button>{/if}
@@ -173,8 +178,8 @@
         <details class="own" open>
           <summary><span class="chev"><Icon name="chevron" size={14} /></span>{t("Your filaments and processes ({n}/{total})", { n: own.length, total: scan.user_presets.length })}</summary>
           <div class="own-list">
-            {#each scan.user_presets as u (u.kind + u.name)}
-              {@const key = `${u.kind}|${u.name}`}
+            {#each scan.user_presets as u (ownKey(u))}
+              {@const key = ownKey(u)}
               <label class="row" class:on={own.includes(key)}>
                 <input type="checkbox" checked={own.includes(key)} onchange={() => toggleOwn(key)} />
                 <span class="name">{u.name}</span>

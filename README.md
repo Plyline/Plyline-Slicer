@@ -55,7 +55,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   → [G-code](docs/gcode.md)
 - **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
-  **OrcaSlicer** and **PrusaSlicer**; a **preset manager** (rename, duplicate, delete, export/import,
+  **OrcaSlicer** and **PrusaSlicer**, and of **Cura** profiles (`.curaprofile`, `.inst.cfg`) and
+  printer definitions (`.def.json`); a **preset manager** (rename, duplicate, delete, export/import,
   **backup to a Git repository** with commit-on-change, push and restore – in an empty or
   Plyline-created folder, with repository hooks and unsafe Git settings blocked), **online updates of
   the vendor presets** (opt-out daily check, install only after confirmation, SHA-256-verified and
@@ -115,7 +116,7 @@ colours as the app's preview.
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
-| [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, preset manager, Git backup, online preset updates and snapshots, import from OrcaSlicer and PrusaSlicer |
+| [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, preset manager, Git backup, online preset updates and snapshots, import from OrcaSlicer, PrusaSlicer and Cura |
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |
 | [Print farm](docs/farm.md) | Dashboard, job queue, history, notifications |
 | [Calibration](docs/calibration.md) | Calibration tests and measurement wizards |
@@ -186,7 +187,7 @@ crates/
   slicer        slicing engine: layers, walls, infill, supports, calibration models
   gcode         G-code generator, templates, thumbnails, object labels, time estimation
   printer-link  printer connections (Moonraker, OctoPrint, PrusaLink, Bambu Lab, Creality, Duet, Repetier, Marlin USB)
-  profiles-io   import of OrcaSlicer and PrusaSlicer profiles
+  profiles-io   import of OrcaSlicer, PrusaSlicer and Cura profiles
   i18n          translation of backend messages (engine, printers, CLI)
   cli           plyline-cli
 app/

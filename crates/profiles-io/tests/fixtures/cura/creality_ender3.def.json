@@ -1,0 +1,20 @@
+{
+    "version": 2,
+    "name": "Creality Ender-3 / Ender-3 v2",
+    "inherits": "creality_base",
+    "metadata":
+    {
+        "visible": true,
+        "platform": "creality_ender3.3mf",
+        "quality_definition": "creality_base"
+    },
+    "overrides":
+    {
+        "gantry_height": { "value": 25 },
+        "machine_depth": { "default_value": 235 },
+        "machine_height": { "default_value": 250 },
+        "machine_name": { "default_value": "Creality Ender-3" },
+        "machine_start_gcode": { "default_value": "; Ender 3 Custom Start G-code\nG92 E0 ; Reset Extruder\nG28 ; Home all axes\nM104 S{material_print_temperature_layer_0}\nG1 Z2.0 F3000\nG1 X0.1 Y20 Z0.3 F5000.0\nG1 X0.1 Y200.0 Z0.3 F1500.0 E15\nG92 E0" },
+        "machine_width": { "default_value": 235 }
+    }
+}

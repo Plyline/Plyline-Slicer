@@ -72,16 +72,34 @@ Connection details:
 **Device** → **+ Add** (or *Add printer…* in the send dialog):
 
 1. **Find printers on the network** searches with mDNS, scans the local /24 subnet (Moonraker on
-   port 7125, OctoPrint/PrusaLink `/api/version`, the Creality port 9999), listens for Bambu Lab SSDP
-   announcements (with serial number) and lists USB serial ports (without opening them). Or enter the
-   address manually. Duet and Repetier-Server printers are not discovered automatically – enter
-   their address.
+   port 7125, OctoPrint/PrusaLink `/api/version`, the Creality port 9999, Duet and Repetier-Server –
+   see below), listens for Bambu Lab SSDP announcements (with serial number) and lists USB serial
+   ports (without opening them). Picking a result fills in the connection type, the address and –
+   for Bambu Lab and Repetier-Server – the serial number / printer slug. Or enter the address
+   manually.
 2. Choose the **connection type**, a **name**, and the credentials: API key, user/password (PrusaLink,
    OctoPrint login), serial number + access code (Bambu Lab), an optional password (Duet), or API
    key + printer slug (Repetier-Server).
 3. Optional: a **camera** stream URL (only when the printer does not report one, e.g.
    `http://192.168.1.50:8080/?action=stream`) and the **printer preset** used for this machine.
 4. **Test connection**, then **Save**.
+
+### How Duet and Repetier-Server are found
+
+- **Duet (RepRapFirmware 3)** – on port 80 the search asks for `/rr_model?key=boards` (standalone
+  board) and, if that does not answer, `/machine/status` (Duet with an SBC / DuetSoftwareFramework).
+  A board reporting `RepRapFirmware` is listed under its network name (`network.name`) or board
+  name. A board protected with a password answers `401` with the page *“Your Duet rejected the HTTP
+  request”* – it is listed as *Duet* and the password is entered when adding it. In mDNS,
+  RepRapFirmware announces an `_http._tcp` service with the TXT record
+  `product=RepRapFirmware…`; such services are listed directly, other `_http._tcp` services named
+  *duet…* are checked with the requests above. A standalone board without a password opens a short
+  HTTP session (as Duet Web Control does), which expires after a few seconds.
+- **Repetier-Server** – the search asks for `/printer/info` on port 3344, which works without an
+  API key. Every printer configured on the server becomes a separate entry *“printer (server
+  name)”*; picking it fills in its slug. The API key is entered when adding the printer. Repetier-Server
+  does not document an mDNS service type, so `_http._tcp` services on port 3344 or with *repetier* in
+  their name are checked the same way.
 
 API keys, passwords and access codes are stored in the **system credential store** (Windows
 Credential Manager; on Linux the kernel keyring), not in the settings file. The printer list itself is

@@ -426,7 +426,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     lib.user_presets()
                         .into_iter()
                         .filter(|u| u.from_file)
-                        .map(|u| orca::PresetRef { kind: u.kind, name: u.name })
+                        .map(|u| orca::PresetRef { kind: u.kind, name: u.name, app: None })
                         .collect()
                 }),
             };

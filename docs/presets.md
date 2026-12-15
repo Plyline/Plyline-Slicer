@@ -283,7 +283,8 @@ and your own presets.
   All are imported by default; untick the ones you do not want.
 - **From file…** – presets exported from OrcaSlicer (`.json`, `.orca_printer`, `.orca_filament`,
   `.zip`) or PrusaSlicer (`.ini`: a single preset, a config bundle from *Export Config Bundle* or a
-  full config from *Export Config*).
+  full config from *Export Config*), and Cura profiles and printer definitions (see
+  [Importing from Cura](#importing-from-cura)).
 - **Choose folder…** – another copy of the program (portable version, data directory, a directory
   with vendor profiles).
 
@@ -306,3 +307,58 @@ generic presets. Importing the same printer again updates its presets.
 
 The same import is available from the command line: `plyline-cli import orca|prusa` (see
 [CLI](cli.md#import)).
+
+## Importing from Cura
+
+**From file…** in the same import dialog also accepts files from Ultimaker Cura:
+
+| File | What it is | Imported as |
+|---|---|---|
+| `.curaprofile` | *Preferences → Profiles → Export*: a ZIP with the global profile and one container per extruder (`quality_changes`) | a **process** preset, plus a **filament** preset when the profile changes temperatures, cooling or retraction |
+| `.inst.cfg` | a single Cura instance container: `quality_changes`, `user`, `quality`… (grouped by profile name), or `definition_changes` (the *Machine Settings* of a printer) | a process (+ filament) preset; `definition_changes` → a **printer** preset |
+| `.def.json` | a printer definition from Cura's `resources/definitions` (and extruder definitions from `resources/extruders`); select the whole chain (e.g. `creality_ender3` + `creality_base`) to get all values | a **printer** preset (bed size and shape, origin, nozzle, G-code flavor, machine limits, start/end G-code) |
+
+The profiles and printers appear in **Your filaments and processes** (marked *Cura*); untick the ones
+you do not want.
+
+How the values are converted:
+
+- A Cura profile stores only what differs from the printer's quality profile, so the process preset
+  **inherits from the closest system process** – the one with the nearest layer height
+  (`layer_height`, or the profile's quality type when it does not change it: *super/high/fine* ≈
+  0.12 mm, *draft/low/fast* ≈ 0.28 mm, others 0.2 mm) for the same nozzle. The filament preset
+  inherits from the system filament of the material guessed from the profile/file name (PLA, PETG,
+  ABS, ASA, TPU, …; PLA otherwise). Only values that differ from the base preset are stored.
+- **Formulas** (`wall_thickness = =line_width * 3`, `=extruderValue(…)`) are evaluated with a small
+  safe evaluator: numbers, strings, `+ - * / // % **`, comparisons, `and/or/not`, `a if c else b`,
+  `min`, `max`, `round`, `abs`, `int`, `math.ceil`/`floor`/…, references to other settings,
+  `extruderValue`, `extruderValues` and `resolveOrValue` (single extruder). Settings that the profile
+  does not change but that Cura derives from changed ones use Cura's `fdmprinter` formulas – e.g.
+  `speed_print = 80` also sets the wall (40), infill (80) and top/bottom (40) speeds, and
+  `wall_thickness` gives the number of walls. Formulas that cannot be evaluated (unknown functions or
+  settings from plugins) are skipped and listed in the notes.
+- Main mappings: `wall_line_count`/`wall_thickness` → `wall_loops`; `top_layers`/`bottom_layers` (or
+  the thicknesses) → shell layers; `infill_sparse_density`, `infill_pattern` (cubic/tetrahedral/quarter
+  cubic → cubic, triangles/tri-hexagon/cross/lightning → grid, zigzag → rectilinear); `speed_*`,
+  `acceleration_*` (skipped when the profile or printer turns acceleration control off);
+  `material_print_temperature(_layer_0)` → nozzle temperatures; `material_bed_temperature(_layer_0)`;
+  `material_flow` → flow ratio; `cool_fan_speed_min/max`, `cool_min_layer_time`, `cool_min_speed`;
+  `support_enable`, `support_structure` (normal/tree), `support_type` (build plate only),
+  `support_angle`, support distances, interface layers (`support_roof_height ÷ layer height`) and
+  line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none; a raft is not
+  supported); `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
+  `ironing_*`; `inset_direction`; `xy_offset` and `xy_offset_layer_0` (→ elephant-foot compensation);
+  `magic_spiralize`; `print_sequence`; prime tower. Retraction (`retraction_amount`, speeds, z-hop,
+  minimum travel) is stored as **filament overrides**; other printer settings in a profile are only
+  imported with a printer definition.
+- Start/end G-code: Cura variables `{material_print_temperature}`, `{material_bed_temperature_layer_0}`,
+  `{machine_depth}`… become `{nozzle_temperature[0]}`, `{bed_temperature_initial_layer[0]}`,
+  `{bed_size_y}`…; `{key, 1}` selects the extruder. Unknown variables are kept and listed in the notes.
+- Values of extruders other than the first are skipped (with a note). Settings without an equivalent
+  are listed in the report.
+
+Imported presets get ids `cura.process.<name>`, `cura.filament.<name>`, `cura.printer.<name>` and the
+tag `source:cura`. A profile imported together with its printer definition is compatible with that
+printer (`has_tag('cura:<printer>')`); a profile that sets the nozzle size is limited to that nozzle.
+When a printer definition is imported too, its values (e.g. `speed_print` of `creality_base`) count
+as part of the profile, like in Cura.
