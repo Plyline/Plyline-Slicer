@@ -112,6 +112,11 @@ fn contours(ex: &[ExPolygon]) -> Vec<Polygon> {
     ex.iter().map(|e| e.contour.clone()).collect()
 }
 
+/// Wszystkie pętle brzegu (kontury i otwory) – łączniki linii wypełnienia wzdłuż brzegu.
+fn edge_loops(ex: &[ExPolygon]) -> Vec<Polygon> {
+    ex.iter().flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned())).collect()
+}
+
 /// Skirt i brim na pierwszej warstwie (od zewnątrz do środka).
 fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut Vec<String>) -> Vec<ExtrusionPath> {
     let w = p.first_layer_width;
@@ -217,16 +222,26 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
 }
 
 /// Kierunek mostu wewnętrznego: w poprzek linii rzadkiego wypełnienia warstwy niżej.
-fn internal_bridge_angle(p: &Params, li: usize) -> f64 {
+/// Przy siatce i wzorach przestrzennych oba kierunki ukośne do linii wypełnienia są równie
+/// dobre – wybieramy ten, który daje mniej (dłuższych) linii, czyli wzdłuż obszaru.
+fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     let base = p.infill_angle.to_radians();
     match p.sparse_pattern {
         // Linie zmieniają kierunek co warstwę – kierunek tej warstwy jest prostopadły do niższej.
-        SparsePattern::Lines if li % 2 == 1 => base + std::f64::consts::FRAC_PI_2,
+        SparsePattern::Lines if li % 2 == 1 => base + FRAC_PI_2,
         SparsePattern::Lines => base,
-        // Siatka i wzory przestrzenne: ukośnie do obu kierunków.
-        _ => base + std::f64::consts::FRAC_PI_4,
+        _ => {
+            let (a, b) = (base + FRAC_PI_4, base + 3.0 * FRAC_PI_4);
+            let count = |angle: f64| infill::lines(region, s, angle, 0).len();
+            if count(b) < count(a) { b } else { a }
+        }
     }
 }
+
+/// Połowa szerokości, poniżej której obszar wewnętrznego pełnego wypełnienia jest wąski
+/// i dostaje linie wzdłuż (jak `NARROW_INFILL_AREA_THRESHOLD` w Orce) [mm].
+const NARROW_SOLID_HALF_WIDTH: f64 = 3.0;
 
 /// Dane warstwy potrzebne przy planowaniu wyspy.
 #[derive(Clone, Copy)]
@@ -295,6 +310,30 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             continue;
         }
         let s = scaled(spacing(w, height));
+        // Wąskie obszary wewnętrznego pełnego wypełnienia (pasy przy ścianach, małe kolumny):
+        // linie wzdłuż obszaru zamiast krótkich zygzaków w poprzek.
+        let narrow_split;
+        let area = if role == Role::SolidInfill && !first {
+            let (narrow, wide): (Vec<ExPolygon>, Vec<ExPolygon>) =
+                area.iter().cloned().partition(|e| infill::is_narrow(e, scaled(NARROW_SOLID_HALF_WIDTH)));
+            if !narrow.is_empty() {
+                let first_loop = scaled(spacing(w, height) * (0.5 - p.infill_overlap));
+                let (loops, centers) = infill::narrow_solid(&narrow, s, first_loop, w);
+                if !loops.is_empty() {
+                    plan.loops.push((role, w, loops));
+                }
+                if !centers.is_empty() {
+                    plan.var_lines.push((role, centers));
+                }
+            }
+            narrow_split = wide;
+            if narrow_split.is_empty() {
+                continue;
+            }
+            &narrow_split
+        } else {
+            area
+        };
         match pattern {
             SolidPattern::Lines | SolidPattern::MonotonicLines | SolidPattern::Rectilinear => {
                 let region = inset(area, w);
@@ -308,7 +347,8 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                         (angle, (s as f64 / p.bridge.density) as i64)
                     }
                     Role::InternalBridgeInfill => {
-                        (internal_bridge_angle(p, li), (s as f64 / p.bridge.internal_density) as i64)
+                        let s = (s as f64 / p.bridge.internal_density) as i64;
+                        (internal_bridge_angle(p, li, &region, s), s)
                     }
                     _ => (base_angle + alt, s),
                 };
@@ -336,6 +376,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     lines,
                     link_area,
                     max_link_mm: if pattern == SolidPattern::MonotonicLines { 0.0 } else { 3.0 * w },
+                    edges: edge_loops(&region),
                 });
             }
             SolidPattern::Concentric => {
@@ -374,6 +415,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 lines,
                 link_area,
                 max_link_mm: 2.0,
+                edges: Vec::new(),
             });
         }
     }
@@ -450,13 +492,16 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             let link_area = edge_band(&region, s, w);
             for angle in angles {
                 let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
+                // Rzadkie wypełnienie: kolejność najbliższego końca (nie rząd po rzędzie) – mniej
+                // powrotów przez całą wyspę; sąsiednie linie łączone wzdłuż brzegu (`edges`).
                 plan.ordered_lines.push(LineGroup {
-                    monotonic: true,
+                    monotonic: false,
                     role: Role::SparseInfill,
                     width: w,
                     lines,
                     link_area: link_area.clone(),
                     max_link_mm: (2.0 * gap_mm).min(15.0),
+                    edges: edge_loops(&region),
                 });
             }
         }
@@ -469,12 +514,13 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             let link_area = edge_band(&region, s, w);
             for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
                 plan.ordered_lines.push(LineGroup {
-                    monotonic: true,
+                    monotonic: false,
                     role: Role::SparseInfill,
                     width: w,
                     lines,
                     link_area: link_area.clone(),
                     max_link_mm: (2.0 * gap).min(15.0),
+                    edges: edge_loops(&region),
                 });
             }
         }
@@ -491,12 +537,13 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             };
             let link_area = edge_band(&region, s, w);
             plan.ordered_lines.push(LineGroup {
-                monotonic: true,
+                monotonic: false,
                 role: Role::SparseInfill,
                 width: w,
                 lines,
                 link_area,
                 max_link_mm: (2.0 * gap).min(15.0),
+                edges: edge_loops(&region),
             });
         }
     }
@@ -902,7 +949,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
         timer.lap(Stage::Walls);
-        let mut surfaces = regions::classify(&walls, &g.params.base);
+        let mut surfaces = regions::classify_layers(&walls, &specs, &g.params.base);
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();

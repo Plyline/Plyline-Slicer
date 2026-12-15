@@ -1180,7 +1180,10 @@ fn sparse_links_follow_edges() {
                 let (a, b) = (w[0], w[1]);
                 let (dx, dy) = (core_geom::unscaled(b.x - a.x), core_geom::unscaled(b.y - a.y));
                 let len = dx.hypot(dy);
-                if len < 0.5 || (dx.abs() - dy.abs()).abs() < 0.05 * len {
+                // Linie siatki (45°) i łączniki wzdłuż prostokątnych krawędzi obszaru rzadkiego
+                // (ściany bloku, pas pełnego wypełnienia wokół otworu) – w porządku.
+                let along_edge = dx.abs() < 0.05 * len || dy.abs() < 0.05 * len;
+                if len < 0.5 || (dx.abs() - dy.abs()).abs() < 0.05 * len || along_edge {
                     continue;
                 }
                 let (mx, my) = (core_geom::unscaled(a.x + b.x) / 2.0, core_geom::unscaled(a.y + b.y) / 2.0);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generatory wypełnienia.
 
+use crate::medial::{self, VarLine};
 use core_geom::clip::{self, Join};
 use core_geom::{BoundingBox2, Coord, ExPolygon, Point, Polygon, Polyline, rotate, scaled, unscaled};
 
@@ -54,6 +55,54 @@ pub fn concentric(region: &[ExPolygon], spacing: Coord) -> Vec<Polygon> {
         cur = clip::offset(&cur, -spacing, Join::Miter);
     }
     out
+}
+
+/// Czy obszar jest wąski: znika po zwężeniu o `half_width` z każdej strony (Orca
+/// `detect_narrow_internal_solid_infill`: węższy niż 6 mm na całej długości).
+pub fn is_narrow(region: &ExPolygon, half_width: Coord) -> bool {
+    clip::offset(std::slice::from_ref(region), -half_width, Join::Miter).is_empty()
+}
+
+/// Pełne wypełnienie wąskiego obszaru liniami wzdłuż niego zamiast w poprzek (jak
+/// koncentryczne wypełnienie wąskich obszarów w Orce): pętle co `spacing`, pierwsza `first`
+/// od krawędzi. Pętla, której przeciwległe boki leżałyby bliżej niż odstęp linii, nie
+/// powstaje – środek (węższy niż dwie linie) dostaje linię środkową o zmiennej szerokości,
+/// jak wypełnienie szczelin. Wąskie resztki (węższe niż 0,4 linii) i krótkie odcinki
+/// (krótsze niż dwie szerokości) są pomijane – to wnętrze, a dałyby tylko drobne ruchy.
+/// `width_mm` – szerokość linii.
+pub fn narrow_solid(region: &[ExPolygon], spacing: Coord, first: Coord, width_mm: f64) -> (Vec<Polygon>, Vec<VarLine>) {
+    let mut loops = Vec::new();
+    let mut rings = Vec::new();
+    if spacing <= 0 {
+        return (loops, Vec::new());
+    }
+    let mut cur = clip::offset(region, -first, Join::Miter);
+    loop {
+        cur = clip::opening(&cur, spacing / 2);
+        if cur.is_empty() {
+            break;
+        }
+        for e in &cur {
+            loops.push(e.contour.clone());
+            loops.extend(e.holes.iter().cloned());
+        }
+        rings.extend(clip::difference(
+            &clip::offset(&cur, spacing / 2, Join::Miter),
+            &clip::offset(&cur, -spacing / 2, Join::Miter),
+        ));
+        cur = clip::offset(&cur, -spacing, Join::Miter);
+    }
+    let min_w = 0.4 * width_mm;
+    let rest = clip::opening(&clip::difference(region, &clip::union(&rings)), scaled(min_w / 2.0));
+    let mut lines = Vec::new();
+    for l in medial::centerlines(&rest, 0.04) {
+        for part in medial::split_by_width(&medial::decimate(&l, 0.05), min_w, 2.0 * width_mm) {
+            if part.length_mm() >= 2.0 * width_mm {
+                lines.push(medial::simplify(&part, 0.02, 0.1));
+            }
+        }
+    }
+    (loops, lines)
 }
 
 /// Okno regionu w mm (min x, min y, max x, max y).
@@ -198,6 +247,75 @@ mod tests {
         let total: f64 = l.iter().map(Polyline::length_mm).sum();
         // Długość linii × odstęp ≈ pole.
         assert!((total * s - 400.0).abs() < 15.0, "{total}");
+    }
+
+    fn rect(w: f64, h: f64) -> Vec<ExPolygon> {
+        vec![ExPolygon {
+            contour: Polygon::new(vec![
+                Point::from_mm(0.0, 0.0),
+                Point::from_mm(w, 0.0),
+                Point::from_mm(w, h),
+                Point::from_mm(0.0, h),
+            ]),
+            holes: vec![],
+        }]
+    }
+
+    /// Pole pokryte pętlami (szerokość `s`) i liniami środkowymi (ich szerokość) [mm²].
+    fn covered_mm2(loops: &[Polygon], lines: &[VarLine], s: f64) -> f64 {
+        let loop_len: f64 = loops
+            .iter()
+            .map(|l| {
+                let n = l.points.len();
+                (0..n).map(|i| l.points[i].distance_to(l.points[(i + 1) % n])).sum::<f64>() / core_geom::SCALE
+            })
+            .sum();
+        let line_area: f64 = lines
+            .iter()
+            .map(|l| {
+                l.points
+                    .windows(2)
+                    .zip(l.widths.windows(2))
+                    .map(|(p, w)| p[0].distance_to(p[1]) / core_geom::SCALE * (w[0] + w[1]) / 2.0)
+                    .sum::<f64>()
+            })
+            .sum();
+        loop_len * s + line_area
+    }
+
+    #[test]
+    fn narrow_detection() {
+        assert!(is_narrow(&rect(5.0, 40.0)[0], scaled(3.0)));
+        assert!(!is_narrow(&rect(7.0, 40.0)[0], scaled(3.0)));
+    }
+
+    #[test]
+    fn narrow_strips_are_filled_along_their_length() {
+        let s = 0.42;
+        for w in [0.6, 1.0, 1.6, 2.5, 4.0] {
+            let region = rect(w, 30.0);
+            let (loops, lines) = narrow_solid(&region, scaled(s), scaled(s * 0.2), 0.45);
+            // Wszystkie ruchy wzdłuż paska (długie), żadnych zygzaków w poprzek.
+            let mut moves = 0;
+            for l in &loops {
+                let n = l.points.len();
+                for i in 0..n {
+                    let d = l.points[i].distance_to(l.points[(i + 1) % n]) / core_geom::SCALE;
+                    moves += 1;
+                    // Krótkie boki pętli (szerokość paska) – dozwolone.
+                    assert!(d > 25.0 || d < w, "pas {w}: odcinek pętli {d:.3} mm");
+                }
+            }
+            for l in &lines {
+                moves += l.points.len() - 1;
+                assert!(l.length_mm() > 25.0, "pas {w}: linia {:.2} mm", l.length_mm());
+            }
+            assert!(moves <= 4 * (1 + (w / s) as usize), "pas {w}: {moves} ruchów");
+            // Pokrycie: pasek wypełniony; pętle mogą zachodzić na obwody o zakładkę (0,2 odstępu).
+            let cov = covered_mm2(&loops, &lines, s);
+            let (min, max) = (0.85 * w * 30.0, 1.15 * (w + 0.4 * s) * 30.0);
+            assert!(cov > min && cov < max, "pas {w}: pokrycie {cov:.2} mm², oczekiwane {min:.2}…{max:.2}");
+        }
     }
 
     #[test]

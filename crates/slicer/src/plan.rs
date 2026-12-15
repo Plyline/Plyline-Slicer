@@ -91,6 +91,128 @@ pub struct LineGroup {
     pub max_link_mm: f64,
     /// Kolejność monotoniczna (rząd po rzędzie); inaczej – najbliższy koniec.
     pub monotonic: bool,
+    /// Brzeg obszaru, do którego przycięto linie (ich końce leżą na nim). Gdy prosty łącznik
+    /// wychodzi poza `link_area` (np. narożnik), sąsiednie linie łączy odcinek biegnący wzdłuż
+    /// brzegu (jak kotwice wypełnienia w Orce / PrusaSlicerze). Pusty – tylko proste łączniki.
+    pub edges: Vec<Polygon>,
+}
+
+/// Położenie punktu na brzegu: (wielokąt, odcinek), gdy punkt leży na nim (z dokładnością `tol`).
+fn on_edge(q: Point, edges: &[Polygon], tol: f64) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize, f64)> = None;
+    for (pi, poly) in edges.iter().enumerate() {
+        let pts = &poly.points;
+        let n = pts.len();
+        for i in 0..n {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+            let (qx, qy) = ((q.x - a.x) as f64, (q.y - a.y) as f64);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 { ((qx * dx + qy * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let d = (qx - t * dx).hypot(qy - t * dy);
+            if d <= tol && best.is_none_or(|bb| d < bb.2) {
+                best = Some((pi, i, d));
+            }
+        }
+    }
+    best.map(|b| (b.0, b.1))
+}
+
+/// Łącznik z `a` do `b` wzdłuż brzegu (krótszą stroną), nie dłuższy niż `max_len`;
+/// zwraca wierzchołki pośrednie.
+fn edge_link(a: Point, b: Point, edges: &[Polygon], max_len: f64) -> Option<Vec<Point>> {
+    let tol = scaled(0.005) as f64 + 2.0;
+    let (pa, ia) = on_edge(a, edges, tol)?;
+    let (pb, ib) = on_edge(b, edges, tol)?;
+    if pa != pb {
+        return None;
+    }
+    let pts = &edges[pa].points;
+    let n = pts.len();
+    let walk = |forward: bool| -> Option<(f64, Vec<Point>)> {
+        let mut verts = Vec::new();
+        let mut len = 0.0;
+        let mut cur = a;
+        let same = ia == ib && {
+            // Ten sam odcinek: czy b leży dalej w kierunku przejścia.
+            let (s, e) = (pts[ia], pts[(ia + 1) % n]);
+            let along = |q: Point| (q.x - s.x) as f64 * (e.x - s.x) as f64 + (q.y - s.y) as f64 * (e.y - s.y) as f64;
+            (along(b) >= along(a)) == forward
+        };
+        if !same {
+            let mut i = if forward { (ia + 1) % n } else { ia };
+            for _ in 0..n {
+                let v = pts[i];
+                len += cur.distance_to(v);
+                if len > max_len {
+                    return None;
+                }
+                verts.push(v);
+                cur = v;
+                let reached = if forward { i == ib } else { (i + n - 1) % n == ib };
+                if reached {
+                    break;
+                }
+                i = if forward { (i + 1) % n } else { (i + n - 1) % n };
+            }
+        }
+        len += cur.distance_to(b);
+        (len <= max_len).then_some((len, verts))
+    };
+    let via = match (walk(true), walk(false)) {
+        (Some(f), Some(r)) => {
+            if f.0 <= r.0 {
+                f.1
+            } else {
+                r.1
+            }
+        }
+        (Some(f), None) => f.1,
+        (None, Some(r)) => r.1,
+        (None, None) => return None,
+    };
+    // Brzeg z przekroju siatki ma wierzchołek co ułamek milimetra – łącznik upraszczamy
+    // (odchyłka do 0,05 mm), żeby nie składał się z mikroodcinków.
+    let mut chain = Vec::with_capacity(via.len() + 2);
+    chain.push(a);
+    chain.extend(via);
+    chain.push(b);
+    let keep = douglas_peucker(&chain, scaled(0.05) as f64);
+    Some(keep[1..keep.len() - 1].to_vec())
+}
+
+/// Upraszczanie łamanej (Douglas–Peucker) z tolerancją `tol` (jednostki całkowite); końce zostają.
+fn douglas_peucker(pts: &[Point], tol: f64) -> Vec<Point> {
+    let n = pts.len();
+    if n <= 2 {
+        return pts.to_vec();
+    }
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (pa, pb) = (pts[a], pts[b]);
+        let (dx, dy) = ((pb.x - pa.x) as f64, (pb.y - pa.y) as f64);
+        let len = dx.hypot(dy);
+        let (i, d) = (a + 1..b)
+            .map(|i| {
+                let (qx, qy) = ((pts[i].x - pa.x) as f64, (pts[i].y - pa.y) as f64);
+                let d = if len > 0.0 { (dx * qy - dy * qx).abs() / len } else { qx.hypot(qy) };
+                (i, d)
+            })
+            .max_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap();
+        if d > tol {
+            keep[i] = true;
+            stack.push((a, i));
+            stack.push((i, b));
+        }
+    }
+    (0..n).filter(|&i| keep[i]).map(|i| pts[i]).collect()
 }
 
 /// Łącznik leży w obszarze (sprawdzane w kilku punktach na całej długości).
@@ -432,7 +554,7 @@ pub fn order_layer(
             }
         }
 
-        for LineGroup { role, width, lines, link_area, max_link_mm, monotonic } in island.ordered_lines {
+        for LineGroup { role, width, lines, link_area, max_link_mm, monotonic, edges } in island.ordered_lines {
             // Linie łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
             // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
             let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
@@ -448,13 +570,20 @@ pub fn order_layer(
                     l.reverse();
                 }
                 let start = l.points[0];
-                let link = max_link_mm > 0.0
-                    && prev_end.is_some()
-                    && dist2(start, *pos) <= max_link
-                    && link_inside(*pos, start, &link_area, width);
+                let near = max_link_mm > 0.0 && prev_end.is_some() && dist2(start, *pos) <= max_link;
+                let link = if near && link_inside(*pos, start, &link_area, width) {
+                    Some(Vec::new())
+                } else if near && !edges.is_empty() {
+                    edge_link(*pos, start, &edges, scaled(max_link_mm) as f64)
+                } else {
+                    None
+                };
                 *pos = *l.points.last().unwrap();
-                match prev_end {
-                    Some(k) if link => out[k].points.extend(l.points),
+                match (prev_end, link) {
+                    (Some(k), Some(via)) => {
+                        out[k].points.extend(via);
+                        out[k].points.extend(l.points);
+                    }
                     _ => {
                         out.push(ExtrusionPath::new(role, l.points, false, width, height));
                         prev_end = Some(out.len() - 1);
@@ -499,6 +628,43 @@ pub fn order_layer(
 #[cfg(test)]
 mod monotonic_tests {
     use super::*;
+
+    fn square_edges() -> Vec<Polygon> {
+        let mm = Point::from_mm;
+        vec![Polygon::new(vec![mm(0.0, 0.0), mm(10.0, 0.0), mm(10.0, 10.0), mm(0.0, 10.0)])]
+    }
+
+    #[test]
+    fn edge_link_follows_boundary_around_corner() {
+        let e = square_edges();
+        let mm = Point::from_mm;
+        // Końce linii na sąsiednich bokach przy narożniku (10, 0): łącznik przez narożnik.
+        let via = edge_link(mm(8.0, 0.0), mm(10.0, 3.0), &e, scaled(6.0) as f64).unwrap();
+        assert_eq!(via, vec![mm(10.0, 0.0)]);
+        // W drugą stronę też krótszą drogą.
+        let via = edge_link(mm(10.0, 3.0), mm(8.0, 0.0), &e, scaled(6.0) as f64).unwrap();
+        assert_eq!(via, vec![mm(10.0, 0.0)]);
+        // Ten sam bok: bez wierzchołków pośrednich.
+        assert_eq!(edge_link(mm(2.0, 0.0), mm(5.0, 0.0), &e, scaled(6.0) as f64), Some(vec![]));
+        // Za daleko po brzegu albo punkt poza brzegiem – brak łącznika.
+        assert_eq!(edge_link(mm(2.0, 0.0), mm(10.0, 8.0), &e, scaled(6.0) as f64), None);
+        assert_eq!(edge_link(mm(2.0, 1.0), mm(5.0, 0.0), &e, scaled(6.0) as f64), None);
+    }
+
+    #[test]
+    fn edge_link_skips_tiny_boundary_steps() {
+        // Brzeg z mikroschodkami 0,01 mm: łącznik bez nich (uproszczony).
+        let mm = Point::from_mm;
+        let mut pts = vec![mm(0.0, 0.0)];
+        for k in 1..100 {
+            let x = k as f64 * 0.1;
+            pts.push(mm(x, if k % 2 == 0 { 0.0 } else { 0.01 }));
+        }
+        pts.extend([mm(10.0, 0.0), mm(10.0, 10.0), mm(0.0, 10.0)]);
+        let e = vec![Polygon::new(pts)];
+        let via = edge_link(mm(1.0, 0.0), mm(10.0, 2.0), &e, scaled(15.0) as f64).unwrap();
+        assert_eq!(via, vec![mm(10.0, 0.0)]);
+    }
 
     fn seg(x0: f64, x1: f64, y: f64) -> Polyline {
         Polyline::new(vec![Point::from_mm(x0, y), Point::from_mm(x1, y)])

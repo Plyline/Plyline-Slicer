@@ -41,15 +41,15 @@
       "path_mm": 74.876
     },
     "Solid infill": {
-      "filament_mm": 0.468,
-      "path_mm": 13.809
+      "filament_mm": 1.785,
+      "path_mm": 101.241
     },
     "Top solid infill": {
       "filament_mm": 0.08,
       "path_mm": 2.364
     }
   },
-  "travel_mm": 1432.56,
+  "travel_mm": 1468.69,
   "retractions": 99,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -64,8 +64,8 @@
       5.0
     ]
   },
-  "time_s": 171.9,
-  "filament_mm": 66.69,
-  "filament_g": 0.199,
+  "time_s": 169.5,
+  "filament_mm": 68.01,
+  "filament_g": 0.203,
   "slice_warnings": 0
 }

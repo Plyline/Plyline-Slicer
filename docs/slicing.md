@@ -250,9 +250,11 @@ height, honeycomb stacks into vertical cells.
 | `honeycomb` | Hexagons. Very stiff, slower. |
 | `concentric` | Loops parallel to the walls. |
 
-Straight infill lines are printed **monotonically** (each line starts only after its neighbour in
-the previous row, from the corner row onwards) and neighbouring lines are joined into zig-zags along
-the boundary where the connector stays inside the area; curved patterns go to the nearest end.
+Sparse infill lines are printed in nearest-end order and neighbouring lines are **connected along
+the boundary** of the infill area, like OrcaSlicer's / PrusaSlicer's infill anchors: a straight
+connector when it stays close to the wall, otherwise a connector that follows the edge around
+corners (up to two line spacings, at most 15 mm). Longer gaps are travels. The same edge connectors
+join internal solid infill lines (up to three line widths).
 
 ### Infill strength options
 
@@ -282,6 +284,7 @@ tall lines; with 0.1 mm layers every fourth. Combined lines are made slightly wi
 | Setting | Key | Notes |
 |---|---|---|
 | Top / Bottom shell layers | `top_shell_layers`, `bottom_shell_layers` | Number of solid layers under the top and at the bottom. |
+| Top / Bottom shell thickness | `top_shell_thickness`, `bottom_shell_thickness` | Minimum shell thickness in mm (0 = off, default). When the shell layers are thinner than this – thin or adaptive layers – more solid layers are added (as in OrcaSlicer). |
 | Top / Bottom surface pattern | `top_surface_pattern`, `bottom_surface_pattern` | `monotonic`, `monotonic_lines`, `rectilinear` or `concentric`. |
 | Top surface line width | `top_surface_line_width` | |
 | Ensure vertical shell thickness | `ensure_vertical_shell_thickness` | On by default. See below. |
@@ -295,9 +298,10 @@ the bottom on the bed – also get a loop along their edge for a clean border.
 neighbouring layers no longer stack on top of each other, so the shell measured across the slope is
 thinner than `wall_loops` lines. With the option on, sparse infill must also lie inside the *infill
 area* (inside the walls) of every layer within the shell range, so the interior next to such walls
-becomes solid; a band narrower than one infill line is widened by half a line so that it can
-actually be printed (bands below half a line – rounding, first-layer line width, elephant-foot
-compensation – are ignored). With the option off only the interior directly under top surfaces /
+becomes solid. As in PrusaSlicer, bands narrower than about 2/3 of an infill line (nearly vertical
+walls, rounding, first-layer line width, elephant-foot compensation) and tiny fragments are
+ignored – the walls already cover them – and sparse strips narrower than 1.2 lines join the solid
+band. With the option off only the interior directly under top surfaces /
 above bottom surfaces of the neighbouring layers is solid (PrusaSlicer-style horizontal shells).
 Imported values: OrcaSlicer `none` → off, `ensure_critical_only` / `ensure_moderate` / `ensure_all` →
 on; PrusaSlicer `disabled` → off, `partial` / `enabled` → on.
@@ -310,6 +314,12 @@ Surface patterns:
   travel between lines (no connectors at the edge);
 - `rectilinear` – a zigzag printed in nearest-end order (fewer travels, less uniform look);
 - `concentric` – loops following the outline.
+
+**Narrow internal solid infill** – internal solid regions narrower than 6 mm everywhere (bands along
+sloped walls, small pillars) are printed like OrcaSlicer's narrow solid infill: loops following the
+region every line spacing, and a variable-width line along the middle where less than two lines
+are left, instead of short zigzag lines across the strip. Slivers narrower than 0.4 of a line are
+skipped.
 
 ### Bridges
 
@@ -335,11 +345,15 @@ Areas without anything underneath (outside the first layer) are printed as **ext
 
 The first solid layer printed over sparse infill (under top shells) is an **internal bridge**
 (*Internal bridge infill*, `;TYPE:Internal bridge infill`): its lines run across the infill lines
-of the layer below (perpendicular to `lines` infill, diagonal to the other patterns) and it has its
+of the layer below (perpendicular to `lines` infill, diagonal to the other patterns – of the two
+diagonals the one giving fewer, longer lines) and it has its
 own **Internal bridge density** (`internal_bridge_density`), **Internal bridges** speed
 (`internal_bridge_speed`, default 1.5 × `bridge_speed`) and **Internal bridge flow ratio**
 (`internal_bridge_flow`); it uses the regular layer fan. With 0 % infill there is nothing below the
-solid layer, so it is printed as an external bridge anchored on the walls instead.
+solid layer, so it is printed as an external bridge anchored on the walls instead. Only areas
+wider than three lines (and larger than a few square lines) become internal bridges, like
+OrcaSlicer's filter of small internal bridges: the narrow strip by which a sloped top shell moves
+inward every layer rests on the solid infill beside it and is printed as ordinary solid infill.
 
 ### Ironing
 
