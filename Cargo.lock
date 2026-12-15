@@ -1483,11 +1483,13 @@ dependencies = [
  "config",
  "core-geom",
  "i18n",
+ "md-5",
  "mesh",
  "png",
  "serde",
  "serde_json",
  "slicer",
+ "zip",
 ]
 
 [[package]]

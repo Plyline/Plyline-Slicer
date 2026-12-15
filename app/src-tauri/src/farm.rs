@@ -429,7 +429,9 @@ async fn send_job(app: &AppHandle, job: Job, printer: String) {
                 Pending { name: job.name.clone(), estimated_s: job.estimated_s, filament_mm: job.filament_mm },
             );
         }
-        p.upload(&job.name, data, true).await.map_err(|e| e.to_string())
+        // Bambu Lab: paczka `.gcode.3mf` z metadanymi odczytanymi z G-code (filamenty do AMS).
+        let (name, data) = crate::output::for_printer(p.kind(), &job.name, data, None);
+        p.upload(&name, data, true).await.map_err(|e| e.to_string())
     }
     .await;
     let printer_name = st

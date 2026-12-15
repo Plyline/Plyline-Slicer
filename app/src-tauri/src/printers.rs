@@ -234,6 +234,25 @@ pub async fn send_to_printer(
             .await
             .map_err(|e| e.to_string())??
     };
+    // Format pliku dla drukarki: Bambu Lab – paczka `.gcode.3mf`, PrusaLink – `.bgcode`, gdy włączony.
+    let (name, data) = {
+        let kind = {
+            let store = state.printers.lock().map_err(|e| e.to_string())?;
+            store.entries().iter().find(|e| e.id == id).map(|e| e.kind)
+        };
+        let meta = state.plate_meta.lock().map_err(|e| e.to_string())?.clone();
+        match kind {
+            Some(kind) => {
+                let name = name.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::output::for_printer(kind, &name, data, meta.as_ref())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
+            None => (name, data),
+        }
+    };
     let p = link(&state, &id)?;
     // Postęp do okna wysyłki (najwyżej co 1% albo co 200 ms, żeby nie zalać interfejsu zdarzeniami).
     let last = Arc::new(Mutex::new((0u64, std::time::Instant::now())));

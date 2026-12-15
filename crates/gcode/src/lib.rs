@@ -6,7 +6,9 @@ pub mod arc;
 pub mod estimate;
 pub mod lift;
 pub mod objects;
+pub mod package;
 pub mod post_process;
+pub mod prusa;
 pub mod small_area;
 pub mod template;
 pub mod thumbnail;
@@ -1272,13 +1274,6 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
 pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
-    match s.flavor.as_str() {
-        "bambu" => warnings.push(i18n::tr!(
-            "Bambu flavor: plain Marlin G-code is generated; the .gcode.3mf format and Bambu start blocks will come in phase 2"
-        )),
-        "prusa" => warnings.push(i18n::tr!("Prusa flavor: M862 checks and .bgcode will come in phase 2")),
-        _ => {}
-    }
     let total_layers = result.layers.len();
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
@@ -1353,6 +1348,18 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         first_layer: false,
         layer_ov: Default::default(),
     };
+
+    // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
+    // w profilach PrusaSlicera – chyba że G-code startowy (np. zaimportowany) robi to sam.
+    if s.flavor == "prusa" && !s.start.contains("M862.3") {
+        let nozzles: Vec<f64> = (0..s.tools.len())
+            .map(|e| cfg.get_for("nozzle_diameter", e).and_then(|r| r.value.as_f64()).unwrap_or(0.4))
+            .collect();
+        let model = cfg.get("printer_model").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        for l in prusa::printer_check(&model, &nozzles, &used) {
+            em.line(&l);
+        }
+    }
 
     // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
     // i anulowanie obiektów w Klipperze / M486 w Marlinie i Prusie.
@@ -1486,6 +1493,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     if force_pa && last_tool.pa > 0.0 {
         em.set_pa(last_tool.pa);
     }
+    // Tu trafia `M73 P100 R0` (koniec wydruku) – przed G-code końcowym.
+    let end_at = em.out.len();
     let fend = render_tpl(&last_tool.filament_end, total_layers, em.st.z, em.st.filament_mm, &[]);
     if !fend.trim().is_empty() {
         em.line(fend.trim_end());
@@ -1569,6 +1578,21 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         writeln!(header, "; metadata format: PrusaSlicer compatible on Plyline Slicer {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(header, "; https://github.com/damian5602/plyline (AGPL-3.0-or-later)");
     header.push_str(";\n");
+    if s.flavor == "bambu" {
+        // Blok nagłówka czytany przez firmware Bambu Lab (jak w G-code Bambu Studio).
+        let t = format_time(stats.time_s);
+        let _ = writeln!(header, "; HEADER_BLOCK_START");
+        let _ = writeln!(header, "; Plyline Slicer {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(header, "; model printing time: {t}; total estimated time: {t}");
+        let _ = writeln!(header, "; total layer number: {total_layers}");
+        let _ = writeln!(header, "; total filament length [mm] : {:.2}", stats.filament_mm);
+        let _ = writeln!(header, "; total filament volume [cm^3] : {:.2}", stats.filament_cm3);
+        let _ = writeln!(header, "; total filament weight [g] : {:.2}", stats.filament_g);
+        let _ = writeln!(header, "; filament_density: {}", txt_all("filament_density").replace(';', ","));
+        let _ = writeln!(header, "; filament_diameter: {}", txt_all("filament_diameter").replace(';', ","));
+        let _ = writeln!(header, "; max_z_height: {:.2}", max_z);
+        let _ = writeln!(header, "; HEADER_BLOCK_END\n;");
+    }
     let (specs, bad) = thumbnail::parse_specs(&txt("thumbnails"));
     if !bad.is_empty() {
         warnings.push(i18n::tr!(
@@ -1624,7 +1648,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let _ = writeln!(footer, "; total layers count = {total_layers}");
     let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
     let _ = writeln!(footer, "\n; prusaslicer_config = begin");
-    let pairs: [(&str, String); 17] = [
+    let pairs: [(&str, String); 18] = [
         ("bed_temperature", txt("bed_temperature")),
         ("chamber_temperature", txt("chamber_temperature")),
         ("filament_colour", txt_all("filament_colour")),
@@ -1640,6 +1664,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         ("layer_height", txt("layer_height")),
         ("nozzle_diameter", txt("nozzle_diameter")),
         ("print_settings_id", job.process.clone()),
+        ("printer_model", txt("printer_model")),
         ("printer_settings_id", job.printer.clone()),
         ("temperature", txt_all("nozzle_temperature")),
     ];
@@ -1665,7 +1690,42 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
-    GcodeOutput { text: header + &em.out + &footer, stats, warnings, path_speeds, path_temps, retractions }
+    let body = match s.flavor.as_str() {
+        "prusa" | "bambu" => insert_progress(&em.out, end_at, &stats.layer_times, stats.time_s, s.flavor == "bambu"),
+        _ => std::mem::take(&mut em.out),
+    };
+    GcodeOutput { text: header + &body + &footer, stats, warnings, path_speeds, path_temps, retractions }
+}
+
+/// Postęp wydruku dla wyświetlacza drukarki (Prusa, Bambu Lab): `M73 P<procent> R<minuty>`
+/// na początku każdej warstwy i `M73 P100 R0` przed G-code końcowym; w Bambu także numer
+/// warstwy `M73 L<n>` (jak w G-code Bambu Studio / OrcaSlicera).
+fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], total: f64, bambu: bool) -> String {
+    const MARK: &str = ";BEFORE_LAYER_CHANGE\n";
+    let mut out = String::with_capacity(body.len() + layer_times.len() * 32);
+    let (mut last, mut layer, mut elapsed) = (0usize, 0usize, 0.0f64);
+    let progress = |elapsed: f64| {
+        let pct = if total > 0.0 { (elapsed / total * 100.0).floor().clamp(0.0, 99.0) } else { 0.0 };
+        format!("M73 P{} R{}\n", pct as u32, ((total - elapsed).max(0.0) / 60.0).ceil() as u64)
+    };
+    for (at, _) in body.match_indices(MARK) {
+        if at > end_at || (at > 0 && body.as_bytes()[at - 1] != b'\n') {
+            continue;
+        }
+        out.push_str(&body[last..at]);
+        out.push_str(&progress(elapsed));
+        if bambu {
+            out.push_str(&format!("M73 L{}\n", layer + 1));
+        }
+        elapsed += layer_times.get(layer).copied().unwrap_or(0.0);
+        layer += 1;
+        last = at;
+    }
+    let end_at = end_at.clamp(last, body.len());
+    out.push_str(&body[last..end_at]);
+    out.push_str("M73 P100 R0\n");
+    out.push_str(&body[end_at..]);
+    out
 }
 
 #[cfg(test)]

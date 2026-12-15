@@ -37,10 +37,11 @@ Connection details:
   print after upload. No G-code console or file list – control the printer from its screen.
 - **Bambu Lab (LAN)** – needs the printer's **serial number** and **access code** from its screen;
   newer firmware requires LAN mode with developer mode enabled. Status comes over a persistent MQTT
-  connection (TLS), with layers, chamber temperature and HMS messages. G-code is packed into a
-  `.gcode.3mf` and uploaded over FTPS, then started without AMS (external spool) or – for
-  multi-filament prints – with AMS mapping filament *n* → slot *n*. The printer preset must therefore
-  have a start G-code intended for Bambu printers. The built-in camera is exposed through a local HTTP
+  connection (TLS), with layers, chamber temperature and HMS messages. The sliced plate is sent as a
+  [`.gcode.3mf` package](gcode.md#bambu-lab-gcode3mf) (plate G-code, MD5, thumbnails and the
+  filament list in `slice_info.config`, as Bambu Studio exports it) over FTPS and started with the
+  MQTT `project_file` command (see [Starting a Bambu print](#starting-a-bambu-print)). The printer
+  preset must have a start G-code intended for Bambu printers. The built-in camera is exposed through a local HTTP
   server on 127.0.0.1 and connected only while you watch it – see [Bambu Lab cameras](#bambu-lab-cameras).
 - **Creality OS (stock firmware, no root)** – a persistent WebSocket connection (port 9999) like
   Creality Print uses on the local network, upload over HTTP, camera MJPEG on port 8080. No password.
@@ -144,6 +145,34 @@ mode**: it downloads successive snapshots (`?action=snapshot`) and shows each on
 complete, so there is no stutter and no grey bands from half-received MJPEG frames. The counter in
 the corner shows the real frame rate; double-click or ⛶ enlarges the view. When a camera provides no
 snapshots, the regular MJPEG stream is used.
+
+### Starting a Bambu print
+
+After the upload the program publishes on `device/<serial>/request` (fields as in Bambu Studio and
+[OpenBambuAPI](https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md#printproject_file)):
+
+```json
+{"print": {"command": "project_file", "param": "Metadata/plate_1.gcode",
+  "url": "file:///sdcard/cube.gcode.3mf", "file": "cube.gcode.3mf", "md5": "<MD5 of the uploaded file>",
+  "subtask_name": "cube", "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
+  "bed_type": "auto", "timelapse": false, "bed_leveling": true, "flow_cali": false,
+  "vibration_cali": false, "layer_inspect": false,
+  "use_ams": true, "ams_mapping": [2, -1, 4],
+  "ams_mapping2": [{"ams_id": 0, "slot_id": 2}, {"ams_id": 255, "slot_id": 255}, {"ams_id": 1, "slot_id": 0}]}}
+```
+
+`ams_mapping` is indexed by the filament number of the print (0 = filament 1) like in Bambu Studio;
+the value is the global AMS slot (`AMS unit × 4 + slot`), `-1` for filaments the plate does not use.
+The filaments come from the package's `slice_info.config` and are matched against the AMS report of
+the printer:
+
+1. same filament type and the closest colour (an exact colour wins, every slot is used once),
+2. filaments without a match (or without a type – plain G-code, e.g. from the print queue): filament
+   *n* → slot *n*.
+
+A print with a single filament uses AMS only if an AMS slot holds the same type and matches the
+colour better than the external spool; otherwise it prints from the external spool
+(`use_ams: false`).
 
 ### Bambu Lab cameras
 

@@ -14,9 +14,9 @@ print-time estimate.
 |---|---|
 | `marlin2` (default) | `M204 S` accelerations, `M900 K` pressure advance, `M486` object labels. |
 | `klipper` | `SET_VELOCITY_LIMIT ACCEL=` accelerations, `SET_PRESSURE_ADVANCE`, `EXCLUDE_OBJECT_DEFINE/START/END` object labels, `SET_PRINT_STATS_INFO TOTAL_LAYER/CURRENT_LAYER`, Klipper motion model in the time estimate. |
-| `prusa` | `M572 S` pressure advance, `M486` with object names. (No `M862` printer checks and no binary `.bgcode` yet.) |
+| `prusa` | `M572 S` pressure advance, `M486` with object names, [`M862` printer checks](#prusa-printer-checks-m862) at the start, `M73` progress; optional [binary `.bgcode`](#prusa-binary-g-code-bgcode). |
 | `reprapfirmware` | `M204 P… T…` accelerations, `M572 D0 S` pressure advance, `M486`. |
-| `bambu` | Currently plain Marlin-style G-code without object labels; when sent to a Bambu Lab printer it is packed into a `.gcode.3mf` (see [Printers](printers.md)). |
+| `bambu` | Marlin-style G-code without object labels, with the Bambu `HEADER_BLOCK`, `M73` progress and `M73 L` layer numbers; exported and sent as a [`.gcode.3mf` package](#bambu-lab-gcode3mf). |
 
 Other G-code related printer settings: **Relative E distances** (`use_relative_e`, `M83` vs `M82`),
 retraction and z-hop (per extruder, can be overridden by filaments), **Default acceleration**
@@ -73,6 +73,93 @@ G1 Z0.736 F1200
 
 The wipe counts as travel in the time estimate. The preview draws travel moves from the end of the
 printed line, without the short wipe move; retraction markers stay where the retraction started.
+
+## Printer-specific output
+
+### Output formats
+
+**Export G-code** offers the formats for the sliced plate, the recommended one first:
+
+| Printer | Formats | Sent to the printer as |
+|---|---|---|
+| `bambu` flavor | `.gcode.3mf` (default), `.gcode` | `.gcode.3mf` (Bambu Lab LAN) |
+| `prusa` flavor with **Binary G-code** (`binary_gcode`) | `.bgcode` (default), `.gcode` | `.bgcode` (PrusaLink) |
+| everything else | `.gcode` | `.gcode` |
+
+Post-processing scripts always run on the text G-code; the package is built afterwards from the
+processed text. The packaging code is in `crates/gcode/src/package/`.
+
+### Prusa printer checks (M862)
+
+With the `prusa` flavor the file starts with the same checks as the start G-code of PrusaSlicer's
+Prusa profiles (`resources/profiles/PrusaResearch.ini`), built from **Printer model**
+(`printer_model`, the PrusaSlicer model code, e.g. `MK4S`) and the nozzle diameter:
+
+| `printer_model` | Lines |
+|---|---|
+| `MK4S`, `MK3.9`, `MK3.9S`, `MK3.5`, `COREONE` | `M862.1 P0.4 A0 F0` (nozzle), `M862.3 P "MK4S"` (model), `M862.5 P2` (G-code level), `M862.6 P"Input shaper"` |
+| `MK4IS` / `MINIIS` / `XLIS` | as above, model check `"MK4"` / `"MINI"` / `"XL"` |
+| `MK4`, `MINI`, `XL` (without input shaper) | `M862.1 P0.4 A0 F0`, `M862.3 P "MK4"` |
+| `XL2`, `XL5`, `XL2IS`, `XL5IS` | `M862.1 T<n> P<d> A0 F0` for every used tool, `M862.3 P "XL"` (+ IS lines) |
+| `…MMU3` (e.g. `MK4SMMU3`) | as the base model + `M862.6 P"MMU3"` |
+| `MK3S`, `MK3`, `MK2.5S`, … (8-bit firmware) | `M862.3 P "MK3S"`, `M862.1 P0.4` |
+
+The firmware compares them with the printer and warns (or refuses) on a mismatch. The block is
+skipped when the start G-code already contains `M862.3` (e.g. a profile imported from PrusaSlicer,
+whose `[printer_model]` is filled in on import) and when `printer_model` is empty. `A0 F0` means a
+standard (non-abrasive, non-high-flow) nozzle – the program has no setting for those nozzle types
+yet. `printer_model` is also written to the metadata (`; printer_model = MK4S`) and is available in
+custom G-code as `{printer_model}`.
+
+### Progress (M73)
+
+With the `prusa` and `bambu` flavors `M73 P<percent> R<minutes left>` is written before every layer
+(from the time estimate) and `M73 P100 R0` before the end G-code, so the printer display shows the
+progress and remaining time. Bambu also gets `M73 L<layer>` and a `; HEADER_BLOCK_START … ;
+HEADER_BLOCK_END` block with the print time, layer count, filament usage and maximum height.
+
+### Bambu Lab .gcode.3mf
+
+Bambu printers (X1, P1, A1, H2D…) print from a 3MF package. The layout follows Bambu Studio's
+“Export plate sliced file” (`src/libslic3r/Format/bbs_3mf.cpp`, `store_bbs_3mf` with the
+`SkipModel | WithGcode` strategy):
+
+| File | Content |
+|---|---|
+| `[Content_Types].xml`, `_rels/.rels` | 3MF package types; relations to the model and the plate thumbnails |
+| `3D/3dmodel.model` | 3MF model without geometry (`<resources/>`, `<build/>`), title = first object |
+| `Metadata/plate_1.gcode` | the plate G-code (after post-processing scripts) |
+| `Metadata/plate_1.gcode.md5` | MD5 of the G-code, 32 upper-case hex digits |
+| `Metadata/plate_1.png`, `plate_1_small.png` | thumbnails 512×512 and 128×128 (stored uncompressed) |
+| `Metadata/model_settings.config` (+ `_rels`) | plate 1 → `gcode_file`, `thumbnail_file` |
+| `Metadata/slice_info.config` | `printer_model_id`, `nozzle_diameters`, `prediction` (s), `weight` (g), `first_layer_time`, `support_used`, `label_object_enabled`, the objects and every used filament (`id`, `tray_info_idx`, `type`, `color`, `used_m`, `used_g`) |
+| `Metadata/project_settings.config` | selected settings in Bambu Studio keys (printer model, presets, nozzle, layer heights, filament types / colours / densities / temperatures, `filament_ids`) |
+
+`printer_model_id` comes from **Printer model** (`printer_model`, e.g. `Bambu Lab A1`), or from the
+printer preset name: X1 Carbon `BL-P001`, X1 `BL-P002`, X1E `C13`, P1P `C11`, P1S `C12`, P2S `N7`,
+A1 mini `N1`, A1 `N2S`, H2D `O1D`, H2D Pro `O1E`, H2S `O1S`, H2C `O1C2` (model IDs from Bambu
+Studio's `resources/profiles/BBL/machine/*.json`). `tray_info_idx` is the ID of Bambu's generic
+filament of the same type (`GFL99` Generic PLA, `GFG99` PETG, `GFB99` ABS, `GFB98` ASA, `GFU99`
+TPU…), which the printer uses for AMS checks. When a G-code without slicing data is packaged (e.g.
+from the print queue), the metadata is read from its header and footer and the package has no
+thumbnails. Sending to the printer: see [Printers](printers.md#starting-a-bambu-print).
+
+### Prusa binary G-code (.bgcode)
+
+With **Binary G-code** (`binary_gcode`, printer preset) and the `prusa` flavor the export defaults to
+`.bgcode` – the format of Prusa firmware 5.1+ (MK4/MK4S, MK3.9, MK3.5, MINI, XL, CORE One), documented
+in [libbgcode](https://github.com/prusa3d/libbgcode/blob/main/doc/specifications.md). The text G-code
+is converted like libbgcode's `from_ascii_to_binary`:
+
+- file header `GCDE`, version 1, CRC32 block checksums;
+- file metadata (`Producer`, `Produced on`), printer metadata (`printer_model`, `filament_type`,
+  `nozzle_diameter`, temperatures, `max_layer_z`, filament used, estimated time…), one block per
+  thumbnail (PNG / QOI from the `; thumbnail begin` comments), print metadata, slicer metadata (the
+  `; prusaslicer_config` block);
+- the G-code in blocks of up to 64 KiB split at line ends.
+
+Blocks are stored without compression and without MeatPack encoding; both are optional in the
+specification, so files are larger than PrusaSlicer's (which uses Heatshrink + MeatPack).
 
 ## Structure of a file
 

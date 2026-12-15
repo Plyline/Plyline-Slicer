@@ -407,10 +407,11 @@ pub(crate) fn printer(
     if let Some(k) = enum_value("kinematics", &first_str(flat.get("printer_structure"))) {
         set(&mut file, "kinematics", json!(k));
     }
-    // Model drukarki (np. sprawdzany przez firmware Prusy `M862.3 P "MK4S"`) – nie mamy
-    // takiego ustawienia, więc trafia do G-code jako tekst.
+    // Model drukarki (sprawdzany przez firmware Prusy `M862.3 P "MK4S"`, `printer_model_id`
+    // paczek Bambu): ustawienie `printer_model`; w tekstach G-code podstawiony od razu.
     let model = first_str(flat.get("printer_model"));
     if !model.is_empty() {
+        set(&mut file, "printer_model", json!(model));
         for v in file.settings.values_mut() {
             if let Value::String(s) = v
                 && s.contains("{printer_model}")

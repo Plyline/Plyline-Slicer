@@ -96,7 +96,10 @@ async fn broker(listener: TcpListener, commands: mpsc::UnboundedSender<Value>) {
                             let full = json!({"print": {"gcode_state": "RUNNING", "mc_percent": 49,
                                 "nozzle_temper": 220.0, "nozzle_target_temper": 220, "bed_temper": 55.0,
                                 "bed_target_temper": 55, "layer_num": 10, "total_layer_num": 20,
-                                "mc_remaining_time": 15, "subtask_name": "kostka"}});
+                                "mc_remaining_time": 15, "subtask_name": "kostka",
+                                "ams": {"ams": [{"id": "0", "tray": [
+                                    {"id": "0", "tray_type": "PETG", "tray_color": "FFFFFFFF"},
+                                    {"id": "1", "tray_type": "PLA", "tray_color": "FF0000FF"}]}]}}});
                             s.write_all(&publish(&report, full.to_string().as_bytes())).await.unwrap();
                             let delta = json!({"print": {"mc_percent": 50}});
                             s.write_all(&publish(&report, delta.to_string().as_bytes())).await.unwrap();
@@ -116,10 +119,16 @@ async fn broker(listener: TcpListener, commands: mpsc::UnboundedSender<Value>) {
     }
 }
 
-/// Serwer FTPS z niejawnym TLS: przyjmuje jeden plik.
+/// Serwer FTPS z niejawnym TLS: kolejne połączenia, po jednym pliku.
 async fn ftps(listener: TcpListener, files: mpsc::UnboundedSender<(String, Vec<u8>)>) {
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else { return };
+        ftps_session(tcp, files.clone()).await;
+    }
+}
+
+async fn ftps_session(tcp: tokio::net::TcpStream, files: mpsc::UnboundedSender<(String, Vec<u8>)>) {
     let tls = acceptor();
-    let (tcp, _) = listener.accept().await.unwrap();
     let s = tls.accept(tcp).await.unwrap();
     let (rd, mut wr) = tokio::io::split(s);
     let mut rd = BufReader::new(rd);
@@ -206,7 +215,7 @@ async fn bambu_status_commands_and_print() {
     p.upload("folder/wieża.gcode", b"G28\nG1 X5\n".to_vec(), true).await.unwrap();
     let (name, data) = file_rx.recv().await.unwrap();
     assert_eq!(name, "wieża.gcode.3mf");
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(data.clone())).unwrap();
     let mut g = String::new();
     std::io::Read::read_to_string(&mut z.by_name("Metadata/plate_1.gcode").unwrap(), &mut g).unwrap();
     assert_eq!(g, "G28\nG1 X5\n");
@@ -214,6 +223,44 @@ async fn bambu_status_commands_and_print() {
     assert_eq!(start["print"]["command"], "project_file");
     assert_eq!(start["print"]["url"], "file:///sdcard/wieża.gcode.3mf");
     assert_eq!(start["print"]["param"], "Metadata/plate_1.gcode");
+    // Sam G-code bez rodzaju filamentu: szpula zewnętrzna.
+    assert_eq!(start["print"]["use_ams"], false);
+    assert_eq!(start["print"]["md5"], md5_upper(&data));
+
+    // Gotowa paczka z metadanymi: wysłana bez zmian, filament PLA czerwony → slot AMS 2 (indeks 1).
+    let pkg = package(
+        "G28\n",
+        r##"<filament id="1" tray_info_idx="GFL99" type="PLA" color="#FF0000" used_m="1.00" used_g="3.00" />"##,
+    );
+    p.upload("kostka.gcode.3mf", pkg.clone(), true).await.unwrap();
+    let (name, data) = file_rx.recv().await.unwrap();
+    assert_eq!((name.as_str(), &data), ("kostka.gcode.3mf", &pkg));
+    let start = cmd_rx.recv().await.unwrap();
+    assert_eq!(start["print"]["url"], "file:///sdcard/kostka.gcode.3mf");
+    assert_eq!(start["print"]["use_ams"], true);
+    assert_eq!(start["print"]["ams_mapping"], json!([1]));
+    assert_eq!(start["print"]["md5"], md5_upper(&pkg));
+}
+
+fn md5_upper(data: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(data).iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Minimalna paczka `.gcode.3mf` z `slice_info.config`.
+fn package(gcode: &str, filaments: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("Metadata/plate_1.gcode", o).unwrap();
+        z.write_all(gcode.as_bytes()).unwrap();
+        z.start_file("Metadata/slice_info.config", o).unwrap();
+        z.write_all(format!("<config><plate>{filaments}</plate></config>").as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.into_inner()
 }
 
 #[tokio::test]

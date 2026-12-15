@@ -460,5 +460,6 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 
 - **Print sequence** `by_object` (`print_sequence`) is not supported yet; objects are always printed
   layer by layer (the slicer reports it as an unsupported feature).
-- **Binary G-code** (`binary_gcode`) is not implemented yet.
+- **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
+  (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
 - Unknown pattern or wall-order values fall back to `grid` / `inner_outer` with a warning.

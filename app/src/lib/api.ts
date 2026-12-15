@@ -439,6 +439,8 @@ export const api = {
   /** Przywraca G-code płyty jako bieżący (eksport, wysyłka); false = płyty nie pocięto. */
   usePlateGcode: (plate: number) => invoke<boolean>("use_plate_gcode", { plate }),
   clearPlateGcode: () => invoke<void>("clear_plate_gcode"),
+  /** Rozszerzenia zapisu dla pociętej płyty, zalecane pierwsze (`gcode.3mf`, `bgcode`, `gcode`). */
+  exportFormats: () => invoke<string[]>("export_formats"),
   postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
   /** Zatwierdza skrypt zmieniony w edytorze tylko, gdy poprzedni był pusty albo zatwierdzony. */

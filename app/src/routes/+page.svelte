@@ -1311,9 +1311,12 @@
   async function exportGcode() {
     if (!sliced) return;
     const base = gcodeName();
+    // Bambu Lab: .gcode.3mf, Prusa z binarnym G-code: .bgcode (zalecany pierwszy), zawsze też .gcode.
+    const formats = await api.exportFormats().catch(() => ["gcode"]);
+    const label: Record<string, string> = { "gcode.3mf": t("Bambu Lab sliced plate (.gcode.3mf)"), bgcode: t("Binary G-code (.bgcode)"), gcode: "G-code" };
     const path = await saveDialog({
-      defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.gcode`,
-      filters: [{ name: "G-code", extensions: ["gcode"] }],
+      defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.${formats[0]}`,
+      filters: formats.map((f) => ({ name: label[f] ?? f, extensions: [f === "gcode.3mf" ? "3mf" : f] })),
     });
     if (!path) return;
     try {

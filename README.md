@@ -46,7 +46,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
   compatible start/end G-code templates (`{if}`, expressions, variables); PNG/QOI thumbnails;
-  PrusaSlicer-style metadata; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
+  PrusaSlicer-style metadata; **Bambu Lab `.gcode.3mf`** packages (thumbnails, slice info, AMS
+  mapping when sent over LAN); Prusa **`M862` printer checks**, `M73` progress and **binary
+  `.bgcode`**; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
   fitting (`G2`/`G3`); accelerations per feature and machine limits (jerk, Klipper square corner
   velocity); wipe while retracting; normal, slope and spiral z-hop with height and top/bottom-surface conditions;
   the full configuration embedded at the end of the file; **post-processing scripts** (PrusaSlicer
