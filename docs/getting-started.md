@@ -38,7 +38,7 @@ magic-wand button in the header (*Setup wizard…*).
    (installations are found automatically) or from a Bambu Studio data folder – the same import
    dialog as on the *Printer* card (see [Presets](presets.md#importing-from-orcaslicer-and-prusaslicer)).
 4. **Network** – optionally add a printer on your network (Klipper, OctoPrint, PrusaLink, Bambu Lab,
-   Creality) with the usual printer dialog. Nothing is contacted until you press *Find printers on
+   Creality, Duet, Repetier-Server) with the usual printer dialog. Nothing is contacted until you press *Find printers on
    the network* or *Test connection* yourself.
 5. **Done** – a summary; with several printers chosen, pick the one to start with. *Start slicing*
    selects that printer with a matching filament (generic PLA if available) and process (0.20 mm if

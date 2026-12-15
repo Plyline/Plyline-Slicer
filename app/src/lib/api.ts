@@ -448,7 +448,7 @@ export const api = {
   discoverPrinters: () => invoke<FoundPrinter[]>("discover_printers"),
 };
 
-export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "creality" | "marlin";
+export type PrinterKind = "moonraker" | "octoprint" | "prusalink" | "bambu" | "creality" | "marlin" | "duet" | "repetier";
 
 export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }> = {
   moonraker: {
@@ -474,6 +474,14 @@ export const PRINTER_KINDS: Record<PrinterKind, { label: string; hint: string }>
   marlin: {
     get label() { return t("Marlin over USB"); },
     get hint() { return t("Printer connected with a USB cable (Ender, Prusa MK3, Anycubic…). The address is the port, e.g. COM3, followed by a colon and baud rate if other than 115200 (COM3:250000). G-code is streamed live – the program must stay open until the print finishes."); },
+  },
+  duet: {
+    label: "Duet (RepRapFirmware)",
+    get hint() { return t("Duet 2/3 with RepRapFirmware 3, standalone or with a Raspberry Pi (SBC) – detected automatically. The address is the one of Duet Web Control. Password only if set with M551."); },
+  },
+  repetier: {
+    label: "Repetier-Server",
+    get hint() { return t("Address with port 3344, e.g. 192.168.1.50:3344. API key: Repetier-Server → Global Settings → Connectivity. One server can run several printers – enter the printer slug (from the printer URL) or leave it empty for the first one."); },
   },
 };
 

@@ -51,9 +51,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   **OrcaSlicer** and **PrusaSlicer**; a **preset manager** (rename, duplicate, delete, export/import)
   and a **first-start setup wizard** (language, printers, import, network printer).
   → [Presets](docs/presets.md)
-- **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS
-  and Marlin over USB: network discovery, upload with progress, live status, cameras, console,
-  files, macros, filament slots and Klipper machine limits. → [Printers](docs/printers.md)
+- **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS,
+  Duet (RepRapFirmware 3, standalone or SBC), Repetier-Server and Marlin over USB: network discovery,
+  upload with progress, live status, cameras, console, files, macros, filament slots and Klipper machine limits. → [Printers](docs/printers.md)
 - **Print farm** – a dashboard of all printers, a job queue that only sends to idle printers with a
   confirmed clear bed, print history and system notifications. → [Print farm](docs/farm.md)
 - **Calibration** – temperature, flow, pressure advance and retraction tests, plus caliper
@@ -166,7 +166,7 @@ crates/
   config        settings schema, presets, inheritance, override stack, formula language
   slicer        slicing engine: layers, walls, infill, supports, calibration models
   gcode         G-code generator, templates, thumbnails, object labels, time estimation
-  printer-link  printer connections (Moonraker, OctoPrint, PrusaLink, Bambu Lab, Creality, Marlin USB)
+  printer-link  printer connections (Moonraker, OctoPrint, PrusaLink, Bambu Lab, Creality, Duet, Repetier, Marlin USB)
   profiles-io   import of OrcaSlicer and PrusaSlicer profiles
   i18n          translation of backend messages (engine, printers, CLI)
   cli           plyline-cli

@@ -1,6 +1,6 @@
 [package]
 name = "printer-link"
-description = "Komunikacja z drukarkami: Moonraker (Klipper), OctoPrint, PrusaLink, Bambu Lab LAN"
+description = "Komunikacja z drukarkami: Moonraker (Klipper), OctoPrint, PrusaLink, Bambu Lab LAN, Creality, Marlin USB, Duet (RRF), Repetier-Server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

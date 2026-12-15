@@ -7,7 +7,9 @@
 //! - [`prusalink`] – PrusaLink (MK4/MK4S, MK3.9, MINI+, XL, CORE One),
 //! - [`bambu`] – Bambu Lab w trybie LAN (MQTT + FTPS),
 //! - [`creality`] – Creality OS bez roota (WebSocket 9999 + HTTP),
-//! - [`marlin`] – Marlin przez USB (strumieniowanie G-code z portu szeregowego).
+//! - [`marlin`] – Marlin przez USB (strumieniowanie G-code z portu szeregowego),
+//! - [`duet`] – Duet / RepRapFirmware 3 (HTTP `rr_*` albo DSF w trybie SBC),
+//! - [`repetier`] – Repetier-Server.
 //!
 //! Status OctoPrint i PrusaLink odczytywany jest odpytywaniem (polling); Moonraker subskrybuje
 //! status przez WebSocket (z HTTP jako zapasem), Bambu Lab trzyma stałe połączenie MQTT,
@@ -18,11 +20,13 @@ pub mod bambu_cam;
 pub mod creality;
 pub mod digest;
 pub mod discovery;
+pub mod duet;
 pub mod marlin;
 pub mod moonraker;
 mod moonraker_ws;
 pub mod octoprint;
 pub mod prusalink;
+pub mod repetier;
 pub mod rtsp;
 
 use serde::{Deserialize, Serialize};
@@ -38,11 +42,14 @@ pub enum Kind {
     Bambu,
     Creality,
     Marlin,
+    Duet,
+    Repetier,
 }
 
 /// Dane połączenia. `secret` to klucz API (Moonraker, OctoPrint, PrusaLink),
 /// hasło (PrusaLink z Digest – wtedy `user` jest ustawiony, zwykle `maker`)
-/// albo kod dostępu LAN (Bambu Lab – `user` to numer seryjny drukarki).
+/// albo kod dostępu LAN (Bambu Lab – `user` to numer seryjny drukarki), hasło Dueta
+/// (opcjonalne) albo klucz API Repetier-Server (`user` to slug drukarki, pusty = pierwsza).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Connection {
     pub kind: Kind,
@@ -215,6 +222,28 @@ impl Kind {
                 history: false,
                 camera: false,
                 emergency_stop: true,
+                filaments: false,
+            },
+            Kind::Duet => Capabilities {
+                console: true,
+                console_log: true,
+                motion: true,
+                files: true,
+                macros: false,
+                history: false,
+                camera: true,
+                emergency_stop: true,
+                filaments: false,
+            },
+            Kind::Repetier => Capabilities {
+                console: true,
+                console_log: false,
+                motion: true,
+                files: true,
+                macros: false,
+                history: false,
+                camera: true,
+                emergency_stop: false,
                 filaments: false,
             },
         }
@@ -409,6 +438,10 @@ pub struct Printer {
     creality: std::sync::Mutex<Option<std::sync::Arc<creality::Session>>>,
     /// Otwarty port szeregowy (Marlin USB).
     marlin: std::sync::Mutex<Option<std::sync::Arc<marlin::Session>>>,
+    /// Sesja Dueta (tryb, klucz sesji, dziennik konsoli).
+    duet: std::sync::Mutex<duet::Session>,
+    /// Slug pierwszej drukarki Repetier-Server, gdy nie podano go w ustawieniach.
+    repetier_slug: std::sync::Mutex<Option<String>>,
     /// Port wysyłki plików, gdy inny niż domyślny (FTPS Bambu, HTTP Creality).
     file_port: Option<u16>,
     /// Kamera Bambu Lab (lokalny serwer MJPEG; P1/A1 przez TLS :6000, X1/H2D przez RTSPS).
@@ -432,6 +465,8 @@ impl Printer {
             bambu: std::sync::Mutex::new(None),
             creality: std::sync::Mutex::new(None),
             marlin: std::sync::Mutex::new(None),
+            duet: std::sync::Mutex::new(duet::Session::default()),
+            repetier_slug: std::sync::Mutex::new(None),
             file_port: None,
             bambu_cam: std::sync::Mutex::new(None),
             camera_port: None,
@@ -470,6 +505,8 @@ impl Printer {
             Kind::Bambu => bambu::info(self).await,
             Kind::Creality => creality::info(self).await,
             Kind::Marlin => marlin::info(self).await,
+            Kind::Duet => duet::info(self).await,
+            Kind::Repetier => repetier::info(self).await,
         }
     }
 
@@ -481,6 +518,8 @@ impl Printer {
             Kind::Bambu => bambu::status(self).await,
             Kind::Creality => creality::status(self).await,
             Kind::Marlin => marlin::status(self).await,
+            Kind::Duet => duet::status(self).await,
+            Kind::Repetier => repetier::status(self).await,
         }
     }
 
@@ -494,6 +533,7 @@ impl Printer {
             Kind::Bambu => Err(Error::Unsupported("Bambu Lab")),
             Kind::Creality => Err(Error::Unsupported("Creality OS")),
             Kind::Marlin => Err(Error::Unsupported("Marlin (USB)")),
+            Kind::Duet | Kind::Repetier => Err(Error::Unsupported(self.name())),
         }
     }
 
@@ -518,6 +558,8 @@ impl Printer {
             Kind::Bambu => bambu::upload(self, filename, data, start, progress).await,
             Kind::Creality => creality::upload(self, filename, data, start, progress).await,
             Kind::Marlin => marlin::upload(self, filename, data, start).await,
+            Kind::Duet => duet::upload(self, filename, data, start, progress).await,
+            Kind::Repetier => repetier::upload(self, filename, data, start, progress).await,
         }
     }
 
@@ -529,6 +571,8 @@ impl Printer {
             Kind::Bambu => bambu::command(self, cmd).await,
             Kind::Creality => creality::command(self, cmd).await,
             Kind::Marlin => marlin::command(self, cmd).await,
+            Kind::Duet => duet::command(self, cmd).await,
+            Kind::Repetier => repetier::command(self, cmd).await,
         }
     }
 
@@ -540,6 +584,8 @@ impl Printer {
             Kind::Bambu => bambu::gcode(self, script).await,
             Kind::Creality => creality::gcode(self, script).await,
             Kind::Marlin => marlin::gcode(self, script).await,
+            Kind::Duet => duet::gcode(self, script).await,
+            Kind::Repetier => repetier::gcode(self, script).await,
             Kind::Prusalink => Err(Error::Unsupported("PrusaLink")),
         }
     }
@@ -549,6 +595,7 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::console_log(self, since).await,
             Kind::Marlin => marlin::console_log(self, since).await,
+            Kind::Duet => duet::console_log(self, since).await,
             _ => Err(Error::Unsupported(self.name())),
         }
     }
@@ -558,6 +605,8 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::files(self).await,
             Kind::Octoprint => octoprint::files(self).await,
+            Kind::Duet => duet::files(self).await,
+            Kind::Repetier => repetier::files(self).await,
             Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
@@ -566,6 +615,8 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::start_file(self, path).await,
             Kind::Octoprint => octoprint::start_file(self, path).await,
+            Kind::Duet => duet::start_file(self, path).await,
+            Kind::Repetier => repetier::start_file(self, path).await,
             Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
@@ -574,6 +625,8 @@ impl Printer {
         match self.conn.kind {
             Kind::Moonraker => moonraker::delete_file(self, path).await,
             Kind::Octoprint => octoprint::delete_file(self, path).await,
+            Kind::Duet => duet::delete_file(self, path).await,
+            Kind::Repetier => repetier::delete_file(self, path).await,
             Kind::Prusalink | Kind::Bambu | Kind::Creality | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
@@ -609,6 +662,8 @@ impl Printer {
             Kind::Octoprint => octoprint::webcams(self).await,
             Kind::Creality => creality::webcams(self).await,
             Kind::Bambu => bambu_cam::webcams(self).await,
+            Kind::Duet => duet::webcams(self).await,
+            Kind::Repetier => repetier::webcams(self).await,
             Kind::Prusalink | Kind::Marlin => Err(Error::Unsupported(self.name())),
         }
     }
@@ -621,6 +676,8 @@ impl Printer {
             Kind::Bambu => "Bambu Lab",
             Kind::Creality => "Creality OS",
             Kind::Marlin => "Marlin USB",
+            Kind::Duet => "Duet",
+            Kind::Repetier => "Repetier-Server",
         }
     }
 
