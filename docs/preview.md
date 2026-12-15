@@ -96,7 +96,7 @@ The same numbers are written into the G-code header, so printers and hosts show 
 - The plate is sliced automatically when you open the *Preview* tab and again after every change
   made while the preview is open (settings, presets, objects). A quick series of changes produces
   a single slice; after a slicing error the app waits for the next change.
-- When you enter the preview the layers drop in from above one by one and settle in place (about 1–3 s). Moving the layer slider
+- When you enter the preview the layers build up one by one (about 1–2.5 s). Moving the layer slider
   stops the animation; untick **animation** under the legend to turn it off (it is also skipped when
   the system asks for reduced motion).
 - The layer range chosen with the slider is kept when the plate is sliced again after a change; a

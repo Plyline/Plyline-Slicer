@@ -32,8 +32,6 @@
     /** Znaczniki szwów i retrakcji w podglądzie. */
     showSeams?: boolean;
     showRetracts?: boolean;
-    /** Nowo odsłaniane warstwy wpadają z góry (animacja wejścia w podgląd). */
-    dropIn?: boolean;
     onselect: (id: number | null, additive: boolean) => void;
     onchange: (id: number, change: ObjectChange) => void;
     /** Zakończone pociągnięcie pędzlem: nowe malowanie obiektu (jeden krok cofania). */
@@ -58,7 +56,6 @@
     showTravel,
     showSeams = false,
     showRetracts = false,
-    dropIn = false,
     onselect,
     onchange,
     onpaint,
@@ -483,79 +480,10 @@
     return Math.round(v * k) / k;
   }
 
-  // ---------- wpadanie warstw z góry ----------
-  /** Warstwa w trakcie opadania: własna geometria (te same bufory, inny zakres rysowania). */
-  type Falling = { layer: number; t0: number; mesh: THREE.Mesh };
-  let falling: Falling[] = [];
-  let shownHi = -1;
-  const DROP_MS = 480;
-  const DROP_MM = 6;
-
-  /** Nieużywane siatki opadających warstw. Ich geometrie współdzielą bufory z główną siatką
-   *  podglądu, więc nie są zwalniane osobno (dispose usunąłby bufory głównej siatki z GPU). */
-  let fallPool: THREE.Mesh[] = [];
-
-  function dropFalling(f: Falling) {
-    scene?.remove(f.mesh);
-    fallPool.push(f.mesh);
-  }
-
-  /** Usuwa opadające warstwy; `forget` – także pulę (nowa geometria podglądu). */
-  function clearFalling(forget = false) {
-    for (const f of falling) dropFalling(f);
-    falling = [];
-    if (forget) {
-      for (const m of fallPool) (m.material as THREE.Material).dispose();
-      fallPool = [];
-    }
-  }
-
-  function startFalling(layer: number) {
-    if (!preview || !scene) return;
-    let mesh = fallPool.pop();
-    if (!mesh) {
-      const g = new THREE.BufferGeometry();
-      for (const [name, attr] of Object.entries(preview.mesh.attributes)) g.setAttribute(name, attr);
-      if (preview.mesh.index) g.setIndex(preview.mesh.index);
-      const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0 });
-      mesh = new THREE.Mesh(g, mat);
-      mesh.frustumCulled = false;
-    }
-    mesh.geometry.setDrawRange(preview.layerStart[layer], Math.max(0, preview.layerEnd[layer] - preview.layerStart[layer]));
-    (mesh.material as THREE.MeshLambertMaterial).opacity = 0;
-    mesh.position.z = DROP_MM;
-    scene.add(mesh);
-    falling.push({ layer, t0: performance.now(), mesh });
-  }
-
-  /** Klatka animacji: opadanie i pojawianie się; skończone warstwy wracają do głównej siatki. */
-  function stepFalling(now: number) {
-    if (!falling.length) return;
-    let done = false;
-    for (const f of falling) {
-      const k = Math.min(1, (now - f.t0) / DROP_MS);
-      const e = 1 - (1 - k) ** 3;
-      f.mesh.position.z = DROP_MM * (1 - e);
-      (f.mesh.material as THREE.MeshLambertMaterial).opacity = e;
-      if (k >= 1) done = true;
-    }
-    if (done) {
-      const keep: Falling[] = [];
-      for (const f of falling) {
-        if (now - f.t0 >= DROP_MS) dropFalling(f);
-        else keep.push(f);
-      }
-      falling = keep;
-      syncPreview();
-    }
-  }
-
   // ---------- podgląd ----------
   function syncPreview() {
     if (!scene) return;
     if (previewMesh?.geometry !== preview?.mesh) {
-      clearFalling(true);
-      shownHi = -1;
       for (const o of [previewMesh, travelLines, seamDots, retractDots]) {
         if (o) {
           scene.remove(o);
@@ -586,33 +514,8 @@
     const n = preview.layerStart.length;
     const lo = Math.max(0, Math.min(layerLo, n - 1));
     const hi = Math.max(lo, Math.min(layerHi, n - 1));
-    // Warstwy odsłonięte w trakcie animacji wpadają z góry; zakres powyżej nich zostaje,
-    // a obniżenie zakresu (ruch suwaka) usuwa opadające warstwy nad nim.
-    if (mode === "preview" && dropIn && shownHi >= 0 && hi > shownHi && hi - shownHi < 400) {
-      for (let l = shownHi + 1; l <= hi; l++) if (l >= lo) startFalling(l);
-    }
-    if (falling.some((f) => f.layer > hi || f.layer < lo) || mode !== "preview") {
-      const keep: Falling[] = [];
-      for (const f of falling) {
-        if (f.layer > hi || f.layer < lo || mode !== "preview") dropFalling(f);
-        else keep.push(f);
-      }
-      falling = keep;
-    }
-    shownHi = hi;
-    // Główna siatka kończy się pod najniższą opadającą warstwą.
-    const top = falling.length ? Math.max(lo - 1, Math.min(...falling.map((f) => f.layer)) - 1) : hi;
     const ends = preview.pathEnds[hi];
-    const end =
-      top < hi
-        ? top < lo
-          ? preview.layerStart[lo]
-          : preview.layerEnd[top]
-        : move >= 0 && move < ends.length
-          ? move === 0
-            ? preview.layerStart[hi]
-            : ends[move - 1]
-          : preview.layerEnd[hi];
+    const end = move >= 0 && move < ends.length ? (move === 0 ? preview.layerStart[hi] : ends[move - 1]) : preview.layerEnd[hi];
     previewMesh.geometry.setDrawRange(preview.layerStart[lo], Math.max(0, end - preview.layerStart[lo]));
     travelLines.geometry.setDrawRange(preview.travelStart[lo], Math.max(0, preview.travelEnd[hi] - preview.travelStart[lo]));
     previewMesh.visible = mode === "preview";
@@ -781,7 +684,6 @@
     const loop = () => {
       frame = requestAnimationFrame(loop);
       orbit?.update();
-      stepFalling(performance.now());
       if (renderer && scene && camera) renderer.render(scene, camera);
     };
     loop();
@@ -792,7 +694,6 @@
       el.removeEventListener("pointermove", onPointerMove);
       el.removeEventListener("pointerup", onPointerUp);
       cancelAnimationFrame(hoverFrame);
-      clearFalling(true);
       gizmo?.dispose();
       orbit?.dispose();
       for (const m of meshes.values()) dispose(m);

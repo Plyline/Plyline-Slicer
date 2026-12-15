@@ -305,8 +305,6 @@
   let animShown = -1;
   /** Wejście w podgląd przed gotowym wynikiem: animacja po zakończeniu cięcia. */
   let animPending = false;
-  /** Trwa animacja wejścia: nowe warstwy w widoku 3D wpadają z góry. */
-  let layerDropIn = $state(false);
   let prevTab = "";
   /** Zatrzymuje animację; przerwana nie przez użytkownika wraca do docelowego zakresu. */
   function stopLayerAnimation() {
@@ -316,7 +314,6 @@
     }
     animFrame = 0;
     animTarget = -1;
-    layerDropIn = false;
   }
   /** Odsłania warstwy od `layerLo` do bieżącego `layerHi`; ruch suwaka przez użytkownika ją przerywa. */
   function playLayerAnimation() {
@@ -328,14 +325,12 @@
     const t0 = performance.now();
     animTarget = to;
     animShown = from;
-    layerDropIn = true;
     layerHi = from;
     const step = (now: number) => {
       if (layerHi !== animShown) {
         // Użytkownik przesunął suwak: zostaje jego wybór.
         animFrame = 0;
         animTarget = -1;
-        layerDropIn = false;
         return;
       }
       const k = Math.min(1, (now - t0) / dur);
@@ -343,11 +338,7 @@
       animShown = from + Math.round((to - from) * eased);
       layerHi = animShown;
       animFrame = k < 1 ? requestAnimationFrame(step) : 0;
-      if (!animFrame) {
-        animTarget = -1;
-        // Po odświeżeniu widoku, żeby ostatnie warstwy też wpadły z góry.
-        setTimeout(() => (layerDropIn = !!animFrame), 0);
-      }
+      if (!animFrame) animTarget = -1;
     };
     animFrame = requestAnimationFrame(step);
   }
@@ -1346,7 +1337,6 @@
         {showTravel}
         {showSeams}
         {showRetracts}
-        dropIn={layerDropIn}
         {onselect}
         onchange={changeObject}
         onpaint={(id, paint) => commitPaint([{ id, paint }])}
