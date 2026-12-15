@@ -76,6 +76,8 @@ const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
     ("filament_deretraction_speed", "deretraction_speed"),
     ("filament_z_hop", "z_hop"),
     ("filament_wipe", "wipe"),
+    ("filament_wipe_distance", "wipe_distance"),
+    ("filament_retract_before_wipe", "retract_before_wipe"),
     ("filament_retraction_minimum_travel", "retract_before_travel"),
     ("filament_retract_when_changing_layer", "retract_on_layer_change"),
     ("filament_z_hop_types", "z_hop_types"),
@@ -132,6 +134,10 @@ const PERCENT_SPEEDS: &[(&str, &str)] = &[
     ("overhang_2_4_speed", "outer_wall_speed"),
     ("overhang_3_4_speed", "outer_wall_speed"),
     ("overhang_4_4_speed", "outer_wall_speed"),
+    // Orca: przyspieszenia jako procent innego.
+    ("bridge_acceleration", "outer_wall_acceleration"),
+    ("sparse_infill_acceleration", "default_acceleration"),
+    ("internal_solid_infill_acceleration", "default_acceleration"),
     // Orca: wysokość początku szwu szalowego jako procent wysokości warstwy.
     ("seam_slope_start_height", "layer_height"),
     // Orca: próg jednej ściany na górze jako procent szerokości linii ściany wewnętrznej.
@@ -274,7 +280,7 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
                     // Szerokość linii (i odstęp podpory w PrusaSlicerze) może być procentem
                     // średnicy dyszy / szerokości linii.
                     x = x / 100.0 * ctx.nozzle;
-                } else if PERCENT_SPEEDS.iter().any(|(k, _)| *k == def.key) {
+                } else if PERCENT_SPEEDS.iter().any(|(k, _)| *k == def.key) || def.key == "max_travel_detour_distance" {
                     // Procent innej wartości – przeliczany po przeniesieniu wszystkich.
                     return Err(String::new());
                 } else {
@@ -485,6 +491,12 @@ pub(crate) fn process(
             set(&mut file, "enable_support", json!(false));
         }
     }
+    // Limit objazdu: Orca/PrusaSlicer – mm albo procent prostej (u nas osobne ustawienie).
+    let detour = flat.get("max_travel_detour_distance").or_else(|| flat.get("avoid_crossing_perimeters_max_detour"));
+    if let Some((pct, true)) = detour.and_then(|raw| number(&first_str(Some(raw)))) {
+        file.settings.shift_remove("max_travel_detour_distance");
+        set(&mut file, "max_travel_detour_percent", json!(pct));
+    }
     // Prędkości podane jako procent innej.
     for (key, base) in PERCENT_SPEEDS {
         let raw = flat
@@ -671,5 +683,50 @@ mod tests {
         assert_eq!(get("fuzzy_skin"), json!("allwalls"));
         assert_eq!(get("make_overhang_printable"), json!(true));
         assert_eq!(get("overhang_reverse_threshold"), json!(40.0));
+    }
+    #[test]
+    fn motion_settings_import() {
+        let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {
+            pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+        };
+        let mut report = ImportReport::default();
+        let f = process(
+            Schema::builtin(),
+            App::Orca,
+            "p",
+            &flat(&[
+                ("default_acceleration", "10000"),
+                ("outer_wall_acceleration", "5000"),
+                ("inner_wall_acceleration", "5000"),
+                ("top_surface_acceleration", "2000"),
+                ("bridge_acceleration", "50%"),
+                ("sparse_infill_acceleration", "100%"),
+                ("internal_solid_infill_acceleration", "80%"),
+                ("max_travel_detour_distance", "50%"),
+                ("wipe_speed", "80%"),
+            ]),
+            0.4,
+            &mut report,
+        );
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+        let get = |k: &str| f.settings.get(k).and_then(Value::as_f64);
+        assert_eq!(get("inner_wall_acceleration"), Some(5000.0));
+        assert_eq!(get("top_surface_acceleration"), Some(2000.0));
+        assert_eq!(get("bridge_acceleration"), Some(2500.0));
+        assert_eq!(get("sparse_infill_acceleration"), Some(10000.0));
+        assert_eq!(get("internal_solid_infill_acceleration"), Some(8000.0));
+        assert_eq!(get("max_travel_detour_percent"), Some(50.0));
+        assert_eq!(get("max_travel_detour_distance"), None);
+        assert_eq!(get("wipe_speed"), Some(80.0));
+        let mm = process(
+            Schema::builtin(),
+            App::Orca,
+            "q",
+            &flat(&[("max_travel_detour_distance", "12")]),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(mm.settings.get("max_travel_detour_distance").and_then(Value::as_f64), Some(12.0));
+        assert!(!mm.settings.contains_key("max_travel_detour_percent"));
     }
 }

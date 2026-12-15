@@ -18,7 +18,7 @@ use lift::{LiftCfg, LiftKind, TopCells};
 use objects::ObjectInfo;
 use serde::Serialize;
 use slicer::{LayerToolpaths, Role, SliceResult};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -123,8 +123,19 @@ struct S {
     travel_speed: f64,
     accel_default: f64,
     accel_outer: f64,
+    accel_inner: f64,
+    accel_top: f64,
+    accel_bridge: f64,
+    accel_sparse: f64,
+    accel_solid: f64,
     accel_travel: f64,
     accel_first: f64,
+    /// Prędkość wycierania jako ułamek prędkości przejazdu.
+    wipe_speed: f64,
+    /// Limity maszyny (jerk / square corner velocity…) zapisywane na początku G-code.
+    emit_limits: bool,
+    square_corner_velocity: f64,
+    min_cruise_ratio: f64,
     machine_accel_extrude: f64,
     machine_accel_travel: f64,
     bridge_flow: f64,
@@ -169,12 +180,16 @@ struct Tool {
     filament_end: String,
     /// Z-hop tego filamentu (filament może nadpisać ustawienia drukarki).
     lift: LiftCfg,
+    /// Wycieranie przy retrakcji: droga [mm] (0 = wyłączone) i część retrakcji przed nim.
+    wipe_distance: f64,
+    retract_before_wipe: f64,
 }
 
 impl Tool {
     fn new(cfg: &ResolvedConfig, e: usize) -> Tool {
         let f = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
         let s = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+        let wipe = cfg.get_for("wipe", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
         let d = f("filament_diameter");
         let retract_speed = f("retraction_speed");
         Tool {
@@ -199,6 +214,8 @@ impl Tool {
                 below: f("retract_lift_below"),
                 slope_deg: f("travel_slope"),
             },
+            wipe_distance: if wipe { f("wipe_distance").max(0.0) } else { 0.0 },
+            retract_before_wipe: (f("retract_before_wipe") / 100.0).clamp(0.0, 1.0),
         }
     }
 }
@@ -252,7 +269,16 @@ impl S {
             travel_speed: f("travel_speed"),
             accel_default: f("default_acceleration"),
             accel_outer: f("outer_wall_acceleration"),
+            accel_inner: f("inner_wall_acceleration"),
+            accel_top: f("top_surface_acceleration"),
+            accel_bridge: f("bridge_acceleration"),
+            accel_sparse: f("sparse_infill_acceleration"),
+            accel_solid: f("internal_solid_infill_acceleration"),
             accel_travel: f("travel_acceleration"),
+            wipe_speed: f("wipe_speed") / 100.0,
+            emit_limits: b("emit_machine_limits_to_gcode"),
+            square_corner_velocity: f("machine_square_corner_velocity"),
+            min_cruise_ratio: f("machine_min_cruise_ratio") / 100.0,
             accel_first: f("initial_layer_acceleration"),
             machine_accel_extrude: f("machine_max_acceleration_extruding"),
             machine_accel_travel: f("machine_max_acceleration_travel"),
@@ -303,6 +329,26 @@ impl S {
         }
     }
 
+    /// Przyspieszenie ścieżki (0 w ustawieniu = domyślne). Nawis całą szerokością w powietrzu
+    /// i mosty – jak w Orca – przyspieszenie mostów.
+    fn path_accel(&self, role: Role, overhang: u8, first_layer: bool) -> f64 {
+        let a = if first_layer {
+            self.accel_first
+        } else {
+            match role {
+                Role::OuterWall | Role::InnerWall if overhang >= 5 => self.accel_bridge,
+                Role::OuterWall => self.accel_outer,
+                Role::InnerWall => self.accel_inner,
+                Role::TopSolidInfill => self.accel_top,
+                Role::BridgeInfill | Role::InternalBridgeInfill => self.accel_bridge,
+                Role::SparseInfill => self.accel_sparse,
+                Role::SolidInfill => self.accel_solid,
+                _ => self.accel_default,
+            }
+        };
+        if a > 0.0 { a } else { self.accel_default }
+    }
+
     /// Pole przekroju linii [mm²]: prostokąt z zaokrąglonymi bokami, a dla linii węższych
     /// niż wysokość warstwy (cienkie ściany, szczeliny) – elipsa (ciągłe przy w = h).
     fn area(w: f64, h: f64) -> f64 {
@@ -341,6 +387,10 @@ struct State {
     extra_s: f64,
     /// Obiekt, którego ścieżki są właśnie drukowane (indeks w `Emitter::objects`).
     object: Option<usize>,
+    /// Ostatnio wydrukowany odcinek drogi (do wycierania; kończy się w bieżącym punkcie)
+    /// i jego długość [mm].
+    wipe_path: VecDeque<(f64, f64)>,
+    wipe_len: f64,
 }
 
 struct Emitter<'a> {
@@ -494,7 +544,11 @@ impl Emitter<'_> {
         }
         self.st.accel = a;
         let v = num(a, 0);
-        let l = if self.s.flavor == "reprapfirmware" { format!("M204 P{v} T{v}") } else { format!("M204 S{v}") };
+        let l = match self.s.flavor.as_str() {
+            "reprapfirmware" => format!("M204 P{v} T{v}"),
+            "klipper" => format!("SET_VELOCITY_LIMIT ACCEL={v}"),
+            _ => format!("M204 S{v}"),
+        };
         self.line(&l);
     }
 
@@ -532,6 +586,31 @@ impl Emitter<'_> {
     fn retract(&mut self) {
         let len = self.st.retract_len;
         if self.st.retracted || len <= 0.0 {
+            self.forget_wipe_path();
+            return;
+        }
+        if self.st.known_xy {
+            self.retract_at.push([self.st.x as f32, self.st.y as f32]);
+        }
+        let (dist, before) = (self.tool().wipe_distance, self.tool().retract_before_wipe);
+        if dist > 0.0 && self.st.known_xy && self.st.wipe_path.len() >= 2 {
+            // Wycieranie: część retrakcji w miejscu, reszta w trakcie ruchu wstecz po ostatniej
+            // ścieżce (jak w PrusaSlicer/Orca); gdy ścieżka krótsza niż droga – reszta na końcu.
+            let first = len * before;
+            self.retract_e(first);
+            let left = self.wipe(dist, len - first);
+            self.retract_e(left);
+        } else {
+            self.retract_e(len);
+        }
+        self.st.retracted = true;
+        self.st.retracted_len = len;
+        self.forget_wipe_path();
+    }
+
+    /// Retrakcja w miejscu o `len` [mm].
+    fn retract_e(&mut self, len: f64) {
+        if len <= 1e-6 {
             return;
         }
         let e = self.e_word(-len);
@@ -539,11 +618,83 @@ impl Emitter<'_> {
         self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, 0.0, -len, f, false);
-        self.st.retracted = true;
-        self.st.retracted_len = len;
-        if self.st.known_xy {
-            self.retract_at.push([self.st.x as f32, self.st.y as f32]);
+    }
+
+    /// Ruch wstecz po ostatnio wydrukowanej drodze o `dist` [mm] z retrakcją `amount` [mm]
+    /// rozłożoną równo na drogę. Zwraca część retrakcji niewykonaną (za krótka droga).
+    fn wipe(&mut self, dist: f64, amount: f64) -> f64 {
+        let travel = self.s.travel_speed * self.s.wipe_speed;
+        // Bez szybszego cofania filamentu niż prędkość retrakcji.
+        let e_rate_cap = if amount > 1e-9 { self.st.retract_speed * dist / amount } else { f64::INFINITY };
+        let f = travel.min(e_rate_cap).max(1.0);
+        let per_mm = amount / dist;
+        let mut left = dist;
+        let mut done_e = 0.0;
+        let pts: Vec<(f64, f64)> = self.st.wipe_path.iter().rev().skip(1).copied().collect();
+        self.line(";WIPE_START");
+        let mut first = true;
+        for (px, py) in pts {
+            if left <= 1e-6 {
+                break;
+            }
+            let (dx, dy) = (px - self.st.x, py - self.st.y);
+            let seg = dx.hypot(dy);
+            if seg < 1e-6 {
+                continue;
+            }
+            let t = (left / seg).min(1.0);
+            let (x, y) = (self.st.x + dx * t, self.st.y + dy * t);
+            let step = seg * t;
+            let de = step * per_mm;
+            let mut l = format!("G1 X{} Y{}", num(x, 3), num(y, 3));
+            if de > 1e-9 {
+                let e = self.e_word(-de);
+                let _ = write!(l, " E{e}");
+            }
+            if first {
+                let _ = write!(l, " F{}", num(f * 60.0, 0));
+                first = false;
+            }
+            self.line(&l);
+            self.st.f = f;
+            self.push_block(x - self.st.x, y - self.st.y, 0.0, -de, f, false);
+            self.st.x = x;
+            self.st.y = y;
+            left -= step;
+            done_e += de;
         }
+        self.line(";WIPE_END");
+        (amount - done_e).max(0.0)
+    }
+
+    /// Zapamiętuje wydrukowany odcinek do (x, y) – droga do wycierania (tylko ostatnie
+    /// `wipe_distance` mm).
+    fn note_extrusion(&mut self, x: f64, y: f64) {
+        let dist = self.tool().wipe_distance;
+        if dist <= 0.0 {
+            return;
+        }
+        let st = &mut self.st;
+        if st.wipe_path.is_empty() {
+            st.wipe_path.push_back((st.x, st.y));
+        }
+        let last = *st.wipe_path.back().unwrap();
+        st.wipe_len += (x - last.0).hypot(y - last.1);
+        st.wipe_path.push_back((x, y));
+        while st.wipe_path.len() > 2 {
+            let (a, b) = (st.wipe_path[0], st.wipe_path[1]);
+            let first = (b.0 - a.0).hypot(b.1 - a.1);
+            if st.wipe_len - first < dist {
+                break;
+            }
+            st.wipe_len -= first;
+            st.wipe_path.pop_front();
+        }
+    }
+
+    fn forget_wipe_path(&mut self) {
+        self.st.wipe_path.clear();
+        self.st.wipe_len = 0.0;
     }
 
     fn deretract(&mut self) {
@@ -582,6 +733,7 @@ impl Emitter<'_> {
         self.st.f = f;
         self.push_block(0.0, 0.0, dz, 0.0, f, false);
         self.st.z = z;
+        self.forget_wipe_path();
     }
 
     /// Przejazd przez punkty pośrednie `via` [mm]; `may_retract = false` – przejazd w obrębie
@@ -614,6 +766,9 @@ impl Emitter<'_> {
             LiftKind::Auto => LiftKind::Normal,
             k => k,
         };
+        // Wycieranie przy retrakcji przesuwa dyszę – trasa zaczyna się w nowym miejscu.
+        let route: Vec<(f64, f64)> =
+            std::iter::once((self.st.x, self.st.y)).chain(via.iter().copied()).chain([(x, y)]).collect();
         let z = self.st.z;
         if hop > 0.0 {
             match kind {
@@ -642,6 +797,7 @@ impl Emitter<'_> {
         if hop > 0.0 {
             self.move_z(z);
         }
+        self.forget_wipe_path();
     }
 
     /// Przejazd z podniesieniem pochyłym: Z rośnie pod kątem `travel_slope` od początku trasy aż
@@ -706,6 +862,7 @@ impl Emitter<'_> {
         }
         self.line(&l);
         self.push_block(x - self.st.x, y - self.st.y, 0.0, de, speed, true);
+        self.note_extrusion(x, y);
         self.st.x = x;
         self.st.y = y;
     }
@@ -751,6 +908,10 @@ impl Emitter<'_> {
                 let part = dx.hypot(dy) * scale;
                 self.push_block(dx * scale, dy * scale, 0.0, de * part / len.max(1e-9), speed, true);
             }
+            for &(x, y) in &raw[a.start + 1..=a.end] {
+                self.note_extrusion(x, y);
+                (self.st.x, self.st.y) = (x, y);
+            }
             self.st.x = raw[a.end].0;
             self.st.y = raw[a.end].1;
             k = a.end;
@@ -779,6 +940,7 @@ impl Emitter<'_> {
         self.line(&l);
         let dz = z - self.st.z;
         self.push_block(x - self.st.x, y - self.st.y, dz, de, speed, true);
+        self.note_extrusion(x, y);
         self.st.x = x;
         self.st.y = y;
         self.st.z = z;
@@ -885,14 +1047,7 @@ impl Emitter<'_> {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            let accel = if li == 0 {
-                s.accel_first
-            } else if path.role == Role::OuterWall {
-                s.accel_outer
-            } else {
-                s.accel_default
-            };
-            self.set_accel(accel);
+            self.set_accel(s.path_accel(path.role, path.overhang, li == 0));
             let bridge = path.role == Role::BridgeInfill;
             if bridge && li >= s.fan_off_layers {
                 self.set_fan(s.fan_overhang.max(layer_fan));
@@ -1020,6 +1175,37 @@ fn utc_now() -> String {
     format!("{y:04}-{m:02}-{d:02} at {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// Limity maszyny w składni firmware (`emit_machine_limits_to_gcode`): przyspieszenia,
+/// prędkości i jerk (Marlin, Prusa, RepRapFirmware) albo square corner velocity i minimalny
+/// udział stałej prędkości (Klipper – reszta limitów pochodzi z printer.cfg). Bambu: nic.
+fn machine_limits(s: &S) -> Vec<String> {
+    if !s.emit_limits {
+        return Vec::new();
+    }
+    let l = &s.limits;
+    let axes = |v: &[f64; 4], k: f64, d: usize| {
+        format!("X{} Y{} Z{} E{}", num(v[0] * k, d), num(v[1] * k, d), num(v[2] * k, d), num(v[3] * k, d))
+    };
+    match s.flavor.as_str() {
+        "klipper" => vec![format!(
+            "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY={} MINIMUM_CRUISE_RATIO={}",
+            num(s.square_corner_velocity, 2),
+            num(s.min_cruise_ratio, 2)
+        )],
+        "marlin2" | "prusa" => vec![
+            format!("M201 {} ; max accelerations [mm/s²]", axes(&l.max_accel, 1.0, 0)),
+            format!("M203 {} ; max feedrates [mm/s]", axes(&l.max_speed, 1.0, 2)),
+            format!("M205 {} ; jerk limits [mm/s]", axes(&l.jerk, 1.0, 2)),
+        ],
+        "reprapfirmware" => vec![
+            format!("M201 {} ; max accelerations [mm/s²]", axes(&l.max_accel, 1.0, 0)),
+            format!("M203 {} ; max feedrates [mm/min]", axes(&l.max_speed, 60.0, 0)),
+            format!("M566 {} ; jerk [mm/min]", axes(&l.jerk, 60.0, 0)),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 fn needs(start: &str, codes: &[&str]) -> bool {
     let upper = start.to_uppercase();
     !codes.iter().any(|c| upper.contains(c))
@@ -1135,6 +1321,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             tool_changes: 0,
             extra_s: 0.0,
             object: None,
+            wipe_path: VecDeque::new(),
+            wipe_len: 0.0,
         },
         objects: &labels,
         out: String::new(),
@@ -1198,6 +1386,14 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             em.line(&format!("M109 S{}", t0.t_nozzle0));
         }
     }
+    // Limity maszyny: przed G-code startowym (może je zmienić), w Klipperze po nim (jak Orca –
+    // makro startowe nie nadpisze square corner velocity).
+    let limits = machine_limits(&s);
+    if s.flavor != "klipper" {
+        for l in &limits {
+            em.line(l);
+        }
+    }
     let start = render_tpl(&s.start, 0, 0.0, 0.0, &[]);
     em.line(start.trim_end());
     // Pierwszy filament, jeśli wydruk używa kilku albo zaczyna od innego niż pierwszy.
@@ -1210,6 +1406,11 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     let fstart = render_tpl(&t0.filament_start, 0, 0.0, 0.0, &[]);
     if !fstart.trim().is_empty() {
         em.line(fstart.trim_end());
+    }
+    if s.flavor == "klipper" {
+        for l in &limits {
+            em.line(l);
+        }
     }
     em.line("G90");
     em.line(if s.relative_e { "M83" } else { "M82" });

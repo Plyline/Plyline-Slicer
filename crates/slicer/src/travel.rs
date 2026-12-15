@@ -118,6 +118,12 @@ impl TravelArea {
     /// Trasa przejazdu z `a` do `b`. `max_detour` – największy dopuszczalny stosunek długości
     /// trasy do prostej (dłuższe objazdy: [`Route::Outside`], czyli zwykły przejazd z retrakcją).
     pub fn route(&self, a: Point, b: Point, max_detour: f64) -> Route {
+        self.route_within(a, b, a.distance_to(b) * max_detour + scaled(5.0) as f64)
+    }
+
+    /// Trasa przejazdu z `a` do `b` nie dłuższa niż `limit` (jednostki skalowane); dłuższa:
+    /// [`Route::Outside`].
+    pub fn route_within(&self, a: Point, b: Point, limit: f64) -> Route {
         if !self.contains(a) || !self.contains(b) {
             return Route::Outside;
         }
@@ -144,8 +150,6 @@ impl TravelArea {
         let mut heap = BinaryHeap::new();
         g[start] = 0.0;
         heap.push(Item(h(start), start));
-        let direct = a.distance_to(b);
-        let limit = direct * max_detour + scaled(5.0) as f64;
         while let Some(Item(f, u)) = heap.pop() {
             if closed[u] {
                 continue;
@@ -193,6 +197,29 @@ pub struct TravelOpts {
     pub reduce_retraction: bool,
     /// Objazd wewnątrz wyspy zamiast przejazdu przez ścianę zewnętrzną.
     pub avoid_walls: bool,
+    /// Największe wydłużenie objazdu względem prostej [mm] (0 = bez limitu).
+    pub max_detour_mm: f64,
+    /// Największe wydłużenie objazdu w % długości prostej (0 = bez limitu).
+    pub max_detour_percent: f64,
+}
+
+/// Wbudowany limit objazdu (stosunek do prostej + stały zapas) – chroni przed absurdalnymi
+/// trasami i ogranicza czas wyszukiwania.
+const MAX_DETOUR_RATIO: f64 = 3.0;
+const MAX_DETOUR_SLACK_MM: f64 = 5.0;
+
+impl TravelOpts {
+    /// Najdłuższa dopuszczalna trasa objazdu (skalowana) dla prostej długości `direct` (skalowana).
+    pub fn detour_limit(&self, direct: f64) -> f64 {
+        let mut limit = direct * MAX_DETOUR_RATIO + scaled(MAX_DETOUR_SLACK_MM) as f64;
+        if self.max_detour_mm > 0.0 {
+            limit = limit.min(direct + scaled(self.max_detour_mm) as f64);
+        }
+        if self.max_detour_percent > 0.0 {
+            limit = limit.min(direct * (1.0 + self.max_detour_percent / 100.0));
+        }
+        limit
+    }
 }
 
 /// Ustala przejazdy do kolejnych ścieżek wyspy (`paths`), zaczynając z punktu `from`.
@@ -205,7 +232,10 @@ pub fn plan_travels(paths: &mut [crate::toolpath::ExtrusionPath], from: Point, a
         if a == b {
             continue;
         }
-        match area.route(a, b, 3.0) {
+        // Objazd dłuższy niż limit = zwykły przejazd na wprost (z retrakcją i podniesieniem);
+        // bez omijania ścian liczy się tylko, czy prosta zostaje w wyspie.
+        let limit = if opts.avoid_walls { opts.detour_limit(a.distance_to(b)) } else { 0.0 };
+        match area.route_within(a, b, limit) {
             Route::Direct => path.retract = !opts.reduce_retraction,
             Route::Via(v) if opts.avoid_walls => {
                 path.travel_via = v;
@@ -273,6 +303,22 @@ mod tests {
         assert_eq!(t.route(Point::from_mm(5.0, 29.0), Point::from_mm(25.0, 29.0), 1.2), Route::Outside);
         // Poza wyspą.
         assert_eq!(t.route(Point::from_mm(15.0, 20.0), Point::from_mm(5.0, 5.0), 3.0), Route::Outside);
+    }
+
+    #[test]
+    fn detour_limit_in_mm_and_percent() {
+        let t = TravelArea::new(&u_shape(), 0.42).unwrap();
+        // Objazd wycięcia ≈ 42 mm przy 20 mm na wprost (+110%).
+        let (a, b) = (Point::from_mm(5.0, 25.0), Point::from_mm(25.0, 25.0));
+        let direct = a.distance_to(b);
+        let route = |opts: TravelOpts| t.route_within(a, b, opts.detour_limit(direct));
+        let base = TravelOpts { avoid_walls: true, ..Default::default() };
+        assert!(matches!(route(base), Route::Via(_)));
+        assert_eq!(route(TravelOpts { max_detour_mm: 10.0, ..base }), Route::Outside);
+        assert_eq!(route(TravelOpts { max_detour_percent: 50.0, ..base }), Route::Outside);
+        assert!(matches!(route(TravelOpts { max_detour_mm: 30.0, max_detour_percent: 150.0, ..base }), Route::Via(_)));
+        // Krótszy z dwóch limitów wygrywa.
+        assert_eq!(route(TravelOpts { max_detour_mm: 30.0, max_detour_percent: 50.0, ..base }), Route::Outside);
     }
 
     #[test]

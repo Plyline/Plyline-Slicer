@@ -13,16 +13,66 @@ print-time estimate.
 | Flavor | Differences |
 |---|---|
 | `marlin2` (default) | `M204 S` accelerations, `M900 K` pressure advance, `M486` object labels. |
-| `klipper` | `SET_PRESSURE_ADVANCE`, `EXCLUDE_OBJECT_DEFINE/START/END` object labels, `SET_PRINT_STATS_INFO TOTAL_LAYER/CURRENT_LAYER`, Klipper motion model in the time estimate. |
+| `klipper` | `SET_VELOCITY_LIMIT ACCEL=` accelerations, `SET_PRESSURE_ADVANCE`, `EXCLUDE_OBJECT_DEFINE/START/END` object labels, `SET_PRINT_STATS_INFO TOTAL_LAYER/CURRENT_LAYER`, Klipper motion model in the time estimate. |
 | `prusa` | `M572 S` pressure advance, `M486` with object names. (No `M862` printer checks and no binary `.bgcode` yet.) |
 | `reprapfirmware` | `M204 P… T…` accelerations, `M572 D0 S` pressure advance, `M486`. |
 | `bambu` | Currently plain Marlin-style G-code without object labels; when sent to a Bambu Lab printer it is packed into a `.gcode.3mf` (see [Printers](printers.md)). |
 
 Other G-code related printer settings: **Relative E distances** (`use_relative_e`, `M83` vs `M82`),
 retraction and z-hop (per extruder, can be overridden by filaments), **Default acceleration**
-(`default_acceleration`, 0 = no `M204`), and the fan, which is off for the first
+(`default_acceleration`, 0 = no acceleration commands), and the fan, which is off for the first
 `disable_fan_first_layers` layers, runs at `fan_min_speed`, at `overhang_fan_speed` on bridges and
 at `fan_max_speed` on short layers.
+
+### Accelerations per feature
+
+With `default_acceleration` > 0 an acceleration command (`M204 S`, Klipper `SET_VELOCITY_LIMIT
+ACCEL=`, RepRapFirmware `M204 P… T…`) is written whenever the acceleration changes – never twice in
+a row with the same value:
+
+| Lines | Key (process) |
+|---|---|
+| everything on the first layer | `initial_layer_acceleration` |
+| outer wall | `outer_wall_acceleration` |
+| inner walls | `inner_wall_acceleration` |
+| top surface | `top_surface_acceleration` |
+| bridges, internal bridges, walls hanging completely in the air | `bridge_acceleration` (default 50% of the outer wall, as in OrcaSlicer) |
+| sparse infill | `sparse_infill_acceleration` |
+| internal solid infill | `internal_solid_infill_acceleration` |
+| travel moves | `travel_acceleration` |
+| everything else (gap fill, supports, ironing, skirt…) | `default_acceleration` |
+
+0 in any of them means `default_acceleration`. The time estimate uses the same values.
+
+### Machine limits
+
+With **Emit limits to G-code** (`emit_machine_limits_to_gcode`, printer, on by default) the printer
+limits are written at the start: for Klipper `SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=…
+MINIMUM_CRUISE_RATIO=…` after the start G-code (from `machine_square_corner_velocity` and
+`machine_min_cruise_ratio`); for Marlin and Prusa `M201` / `M203` / `M205` (accelerations, speeds,
+jerk – `machine_max_*`) before the start G-code; for RepRapFirmware `M201`, `M203` and `M566` (mm/min).
+Nothing is written for Bambu.
+
+### Wipe
+
+With **Wipe while retracting** (`wipe`, per extruder, a filament can override it) every retraction
+after a printed line moves the nozzle back along that line by `wipe_distance` (default 1 mm) at
+`wipe_speed` (% of the travel speed, lowered if the filament would otherwise be pulled back faster than
+`retraction_speed`). `retract_before_wipe` (default 100%) of the retraction is done in place first,
+the rest during the wipe move – as in PrusaSlicer and OrcaSlicer. If the last line is shorter, the
+wipe is shorter and the remaining retraction is done in place. The order is: retraction, wipe, z-hop,
+travel. The moves are marked:
+
+```gcode
+G1 E-0.56 F2400
+;WIPE_START
+G1 X132.022 Y164.109 E-0.24 F20000
+;WIPE_END
+G1 Z0.736 F1200
+```
+
+The wipe counts as travel in the time estimate. The preview draws travel moves from the end of the
+printed line, without the short wipe move; retraction markers stay where the retraction started.
 
 ## Structure of a file
 
