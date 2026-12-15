@@ -33,7 +33,17 @@
   import PresetManager from "$lib/PresetManager.svelte";
   import PlateBar from "$lib/PlateBar.svelte";
   import type { PlateInfo } from "$lib/plates";
-  import { MAX_PLATES, packPlates, plateAfterRemove, plateFileName, plateOrigin } from "$lib/plates";
+  import {
+    MAX_PLATES,
+    isBlankProject,
+    mergeImportedPlates,
+    packArea,
+    packPlates,
+    plateAfterRemove,
+    plateFileName,
+    plateOfImported,
+    plateOrigin,
+  } from "$lib/plates";
   import { confirmPostProcess } from "$lib/postProcess";
   import SetupWizard from "$lib/SetupWizard.svelte";
   import { api, at, first, formatTime, ROLE_INFO, sameAsPreset, WIZARD_KINDS } from "$lib/api";
@@ -196,6 +206,8 @@
 
   // ---------- cięcie i podgląd ----------
   let sliced = $state<SliceSummary | null>(null);
+  /** Płyta, której wynik jest w `sliced`. */
+  let slicedPlate = $state(0);
   let busy = $state("");
   let slicing = $state(false);
   /** Krótkie potwierdzenie po cięciu (znika samo). */
@@ -222,6 +234,8 @@
   let animateLayers = $state(localStorage.getItem(ANIM_KEY) !== "0");
   $effect(() => localStorage.setItem(ANIM_KEY, animateLayers ? "1" : "0"));
   let previewGeom = $state<PreviewGeometry | null>(null);
+  /** Płyta geometrii podglądu: po przełączeniu płyty stary podgląd nie jest rysowany przy nowej płycie. */
+  let previewPlate = $state(0);
   let viewport: Viewport | undefined = $state();
 
   // ---------- zapamiętany wybór ----------
@@ -291,6 +305,7 @@
   let baseRequest = 0;
   $effect(() => {
     const p = printer, fs = filaments, pr = process, sc = slotChanges;
+    void library?.rev; // zmienione presety – konfiguracja od nowa
     if (!p) return;
     const id = ++baseRequest;
     api
@@ -307,6 +322,7 @@
   $effect(() => {
     const p = printer, fs = filaments, pr = process, sc = slotChanges;
     const ch = $state.snapshot(changes);
+    void library?.rev;
     if (!p) return;
     const id = ++request;
     api
@@ -323,14 +339,16 @@
 
   // Każda zmiana ustawień albo obiektów płyty unieważnia wynik jej cięcia. Wyniki płyt są
   // zapamiętane z kluczem (ustawienia + obiekty płyty): powrót na płytę bez zmian nie tnie jej od nowa.
-  const settingsKey = $derived(JSON.stringify([printer, filaments, slotChanges, process, changes]));
+  // Wersja biblioteki presetów: edycja, import, aktualizacja albo przywrócenie presetów unieważnia wyniki.
+  const settingsKey = $derived(JSON.stringify([library?.rev ?? 0, printer, filaments, slotChanges, process, changes]));
   function plateKeyOf(p: number) {
     const list = objects.filter((o) => plateOf(o) === p);
     const objs = list.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0},${o.layer_profile?.join(";") ?? ""},${JSON.stringify(o.changes ?? {})},${JSON.stringify(o.ranges ?? [])},${o.name}`);
     return `${settingsKey}#${p}#${objs.join("|")}`;
   }
   const sliceKey = $derived(plateKeyOf(activePlate));
-  /** Wyniki cięcia płyt (G-code płyty trzyma backend: `cachePlateGcode` / `usePlateGcode`). */
+  /** Podsumowania pociętych płyt; G-code każdej płyty trzyma backend pod numerem płyty i tym samym
+   *  kluczem (`slice_model`), a eksport i wysyłka podają płytę i klucz – nie ma „bieżącego” G-code. */
   const sliceCache = new Map<number, { key: string; summary: SliceSummary; printer: string }>();
   function clearSliceCache() {
     sliceCache.clear();
@@ -340,28 +358,20 @@
     const k = sliceKey, p = activePlate;
     untrack(() => {
       autoFailed = false;
-      sliceGen++;
       const hit = sliceCache.get(p);
       if (!hit || hit.key !== k) {
         sliced = null;
         return;
       }
-      if (sliced === hit.summary) return;
-      sliced = null;
-      const gen = sliceGen;
-      api
-        .usePlateGcode(p)
-        .then((ok) => {
-          if (ok && gen === sliceGen) showSliced(hit.summary, hit.printer, true);
-        })
-        .catch(() => {});
+      if (sliced !== hit.summary || slicedPlate !== p) showSliced(hit.summary, hit.printer, p, true);
     });
   });
+  /** Wynik pokazany w podglądzie należy do aktywnej płyty w jej obecnym stanie. */
+  const slicedActive = $derived(!!sliced && slicedPlate === activePlate);
 
   // W podglądzie płyta jest cięta automatycznie po każdej zmianie (z krótką zwłoką,
   // żeby seria zmian dała jedno cięcie). Po błędzie czeka na następną zmianę.
   let autoFailed = $state(false);
-  let sliceGen = 0;
   $effect(() => {
     if (tab !== "preview" || sliced || !canSlice || autoFailed) return;
     const timer = setTimeout(() => untrack(() => slice()), 450);
@@ -429,10 +439,11 @@
 
   // Geometria podglądu.
   $effect(() => {
-    const s = sliced, mode = colorMode, r = $state.snapshot(roles);
+    const s = sliced, sp = slicedPlate, mode = colorMode, r = $state.snapshot(roles);
     const g = s ? buildPreview(s.layers, mode, r, filamentColors) : null;
     const old = untrack(() => previewGeom);
     previewGeom = g;
+    previewPlate = sp;
     old?.mesh.dispose();
     old?.travel.dispose();
   });
@@ -737,6 +748,8 @@
     const added: PlateObject[] = [];
     /** Obiekty z projektu Orca / Bambu Studio z płytami (z zapisanym położeniem). */
     const platedIds = new Set<number>();
+    /** Płyty, na które trafiły obiekty z płyt ponad limit `MAX_PLATES` (do rozmieszczenia). */
+    const overflowPlates = new Set<number>();
     let opened = false;
     for (const path of models) {
       try {
@@ -798,16 +811,29 @@
         const filePlates = res.plates ?? [];
         let plateBase = activePlate;
         if (filePlates.length) {
-          const empty = !objects.length && !added.length;
-          plateBase = empty ? 0 : plates.length;
+          // Płyty z pliku zastępują tylko pusty projekt z jedną nienazwaną, odblokowaną płytą.
+          const blank = isBlankProject(plates, objects.length + added.length);
           const fresh = filePlates.map((pl) => ({ name: pl.name ?? "", locked: !!pl.locked }));
-          plates = (empty ? fresh : [...plates, ...fresh]).slice(0, MAX_PLATES);
+          const merged = mergeImportedPlates(plates, blank, fresh);
+          if (merged.dropped) {
+            warnings.push(
+              t("{name}: the project allows at most {max} plates – objects of {n} more plates were put on the last plate", {
+                name: path.split(/[\\/]/).pop() ?? path,
+                max: MAX_PLATES,
+                n: merged.dropped,
+              }),
+            );
+          }
+          plates = merged.plates;
+          plateBase = Math.min(merged.base, plates.length - 1);
           activePlate = plateBase;
         }
         for (const l of res.objects) {
           warnings.push(...l.warnings);
           if (filePlates.length && l.state) {
             platedIds.add(l.id);
+            const where = plateOfImported(plateBase, l.state.plate ?? 0, plates.length);
+            if (where.overflow) overflowPlates.add(where.plate);
             added.push({
               id: l.id,
               name: l.name,
@@ -820,7 +846,7 @@
               scale: [1, 1, 1],
               paint: paintFromSets(l.paint, l.triangles),
               layer_profile: l.layer_profile?.length ? l.layer_profile : undefined,
-              plate: Math.min(plateBase + (l.state.plate ?? 0), plates.length - 1),
+              plate: where.plate,
             });
             continue;
           }
@@ -853,7 +879,8 @@
         for (const p of new Set(added.map(plateOf))) {
           const mine = added.filter((o) => plateOf(o) === p);
           const kept = mine.some((o) => platedIds.has(o.id));
-          if (kept ? mine.some((o) => !fitsBed(placement(o), bed)) : mine.length > 1 || mine.some((o) => !fitsBed(placement(o), bed))) {
+          const outside = mine.some((o) => !fitsBed(placement(o), bed));
+          if (overflowPlates.has(p) || (kept ? outside : mine.length > 1 || outside)) {
             all = arrangeIn(all, p);
           }
         }
@@ -918,6 +945,14 @@
   }
 
   function changeObject(id: number, ch: ObjectChange) {
+    const cur = objects.find((o) => o.id === id);
+    const to = ch.plate;
+    const crossPlate = cur !== undefined && to !== undefined && to !== plateOf(cur);
+    // Upuszczenie na zablokowaną płytę – obiekt wraca na swoje miejsce.
+    if (crossPlate && plateLocked(to)) {
+      objects = [...objects];
+      return;
+    }
     objects = objects.map((o) => {
       if (o.id !== id) return o;
       const next = { ...o, ...ch };
@@ -936,6 +971,11 @@
       }
       return next;
     });
+    // Upuszczony na innej płycie: ta płyta staje się aktywna, obiekt zostaje zaznaczony.
+    if (crossPlate) {
+      activePlate = to;
+      selected = [id];
+    }
   }
 
   // ---------- zmienna wysokość warstw (ręczna) ----------
@@ -1038,7 +1078,8 @@
       const pl = placement(o);
       return { w: pl.max.x - pl.min.x, d: pl.max.y - pl.min.y };
     });
-    const spots = packPlates(boxes, bedRect(bed), 6, free, plates.length);
+    // Okrągły stół: rozkład w kwadracie wpisanym w okrąg, żeby narożniki nie wyszły poza stół.
+    const spots = packPlates(boxes, packArea(bedRect(bed), bed.shape === "circle"), 6, free, plates.length);
     const needed = Math.max(plates.length, ...spots.map((s) => s.plate + 1));
     if (needed > MAX_PLATES) {
       notice = t("The objects need more than {max} plates.", { max: MAX_PLATES });
@@ -1092,17 +1133,20 @@
   /** Usuwa płytę razem z jej obiektami; dalsze płyty przesuwają się o jedną. */
   async function deletePlate(p: number) {
     if (plates.length < 2) return;
-    const gone = objects.filter((o) => plateOf(o) === p).map((o) => o.id);
-    if (gone.length) {
-      const ok = await ask(tn(gone.length, "Delete plate {plate} and its {n} object?|Delete plate {plate} and its {n} objects?", { plate: p + 1 }), {
+    const count = objects.filter((o) => plateOf(o) === p).length;
+    if (count) {
+      const ok = await ask(tn(count, "Delete plate {plate} and its {n} object?|Delete plate {plate} and its {n} objects?", { plate: p + 1 }), {
         title: t("Delete plate"),
         kind: "warning",
         okLabel: t("Delete"),
         cancelLabel: t("Cancel"),
       });
       if (!ok) return;
-      api.removeObjects(gone).catch(() => {});
     }
+    // Obiekty płyty liczone dopiero po potwierdzeniu: w trakcie pytania mogły się zmienić.
+    if (p >= plates.length || plates.length < 2) return;
+    const gone = objects.filter((o) => plateOf(o) === p).map((o) => o.id);
+    if (gone.length) api.removeObjects(gone).catch(() => {});
     objects = objects.flatMap((o) => {
       const n = plateAfterRemove(plateOf(o), p);
       return n === null ? [] : [n === plateOf(o) ? o : { ...o, plate: n }];
@@ -1118,14 +1162,29 @@
     fitPlate();
   }
 
-  /** Przenosi zaznaczone obiekty na płytę `p` (rozmieszcza tę płytę). */
+  /** Płyta zablokowana: nic na nią nie przenosimy (krótki komunikat). */
+  function plateLocked(p: number): boolean {
+    if (!plates[p]?.locked) return false;
+    notice = t("Plate {n} is locked – unlock it to move objects onto it.", { n: p + 1 });
+    return true;
+  }
+
+  /** Przenosi obiekty na płytę `p`: tylko przenoszone dostają wolne miejsca, reszta płyty zostaje. */
   function moveToPlate(ids: number[], p: number) {
     if (p < 0 || p >= plates.length) return;
     const moving = objects.filter((o) => ids.includes(o.id) && plateOf(o) !== p);
-    if (!moving.length) return;
-    let all = objects.map((o) => (moving.some((m) => m.id === o.id) ? { ...o, plate: p } : o));
-    all = arrangeIn(all, p);
-    objects = all;
+    if (!moving.length || plateLocked(p)) return;
+    const there = objects.filter((o) => plateOf(o) === p);
+    const placed = new Map<number, PlateObject>();
+    for (const o of moving) {
+      const moved: PlateObject = { ...o, plate: p };
+      Object.assign(moved, freeSpot([...there, ...placed.values()], moved, bed));
+      placed.set(o.id, moved);
+    }
+    objects = objects.map((o) => placed.get(o.id) ?? o);
+    if ([...placed.values()].some((o) => !fitsBed(placement(o), bed))) {
+      notice = t("Some moved objects do not fit next to the objects on plate {n} – arrange the plate.", { n: p + 1 });
+    }
   }
 
   function centerSelected() {
@@ -1163,7 +1222,7 @@
   }
 
   /** Pokazuje wynik cięcia aktywnej płyty (zakres warstw jak po ponownym cięciu). */
-  function showSliced(s: SliceSummary, by: string, restored = false) {
+  function showSliced(s: SliceSummary, by: string, plate: number, restored = false) {
     // Zakres warstw wybrany suwakiem zostaje po ponownym cięciu (przycięty do nowej liczby warstw);
     // zakres „do końca” rośnie razem z modelem. Wynik innej płyty – od zera do końca.
     stopLayerAnimation(); // przywraca docelowy zakres, jeśli animacja trwała
@@ -1181,6 +1240,7 @@
     layerLo = Math.min(layerLo, layerHi);
     layerCount = n;
     sliced = s;
+    slicedPlate = plate;
     slicedPrinter = by;
     move = -1;
   }
@@ -1191,15 +1251,15 @@
     slicing = true;
     notice = "";
     const started = performance.now();
-    const gen = sliceGen;
     const p = activePlate, key = sliceKey, by = printer;
     try {
-      const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
-      // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
-      if (gen !== sliceGen) return;
-      await api.cachePlateGcode(p).catch(() => {});
+      const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
+      // Backend zapisał wynik pod płytą `p` i kluczem `key` – zostaje przy tej płycie, nawet gdy
+      // w trakcie cięcia zmieniła się płyta aktywna albo jej obiekty (wtedy nie jest pokazywany,
+      // a podgląd potnie aktywną płytę jeszcze raz).
       sliceCache.set(p, { key, summary: s, printer: by });
-      showSliced(s, by);
+      if (p !== activePlate || key !== sliceKey) return;
+      showSliced(s, by, p);
       if (animPending && tab === "preview") {
         animPending = false;
         playLayerAnimation();
@@ -1223,16 +1283,16 @@
     }
   }
 
-  /** Tnie płytę `p`, jeśli nie ma aktualnego wyniku, i ustawia jej G-code jako bieżący. */
-  async function ensurePlateSliced(p: number) {
+  /** Tnie płytę `p`, jeśli nie ma aktualnego wyniku; zwraca klucz stanu płyty jej wyniku. */
+  async function ensurePlateSliced(p: number): Promise<string> {
     const key = plateKeyOf(p);
     const hit = sliceCache.get(p);
-    if (hit && hit.key === key && (await api.usePlateGcode(p))) return;
+    if (hit && hit.key === key && (await api.plateSliced(p, key))) return key;
     const by = printer;
-    const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
-    if (plateKeyOf(p) !== key) throw new Error(t("plate {n} changed while slicing", { n: p + 1 }));
-    await api.cachePlateGcode(p);
+    const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
     sliceCache.set(p, { key, summary: s, printer: by });
+    if (plateKeyOf(p) !== key) throw new Error(t("plate {n} changed while slicing", { n: p + 1 }));
+    return key;
   }
 
   /** Płyty z obiektami gotowe do cięcia; o pozostałych komunikat. */
@@ -1249,7 +1309,7 @@
   }
 
   /** Tnie kolejne płyty (wyniki zostają zapamiętane); `each` – np. zapis G-code płyty. */
-  async function slicePlates(each?: (p: number) => Promise<boolean>): Promise<number> {
+  async function slicePlates(each?: (p: number, key: string) => Promise<boolean>): Promise<number> {
     if (busy || !printer || errors.length) return 0;
     const skipped: string[] = [];
     const list = sliceablePlates(skipped);
@@ -1259,8 +1319,8 @@
     try {
       for (const [k, p] of list.entries()) {
         busy = t("Slicing plate {n} ({i} of {count})…", { n: p + 1, i: k + 1, count: list.length });
-        await ensurePlateSliced(p);
-        if (each && !(await each(p))) break;
+        const key = await ensurePlateSliced(p);
+        if (each && !(await each(p, key))) break;
         done++;
       }
     } catch (e) {
@@ -1268,10 +1328,10 @@
     } finally {
       busy = "";
       slicing = false;
-      // Bieżący G-code (eksport, wysyłka) i podgląd – znów aktywnej płyty.
+      // Podgląd – znów aktywnej płyty (jej wynik mógł właśnie powstać).
       const hit = sliceCache.get(activePlate);
-      if (hit && hit.key === sliceKey && (await api.usePlateGcode(activePlate).catch(() => false))) {
-        if (sliced !== hit.summary) showSliced(hit.summary, hit.printer, true);
+      if (hit && hit.key === sliceKey) {
+        if (sliced !== hit.summary || slicedPlate !== activePlate) showSliced(hit.summary, hit.printer, activePlate, true);
       } else sliced = null;
     }
     notice = skipped.join("; ");
@@ -1283,20 +1343,41 @@
     if (n && !notice) notice = tn(n, "Sliced {n} plate|Sliced {n} plates");
   }
 
-  /** Eksport G-code każdej płyty do osobnego pliku `nazwa_plate_N.gcode`. */
+  /** Rozszerzenia zapisu z opisami do okna zapisu (zalecane pierwsze). */
+  function formatFilters(formats: string[]) {
+    const label: Record<string, string> = { "gcode.3mf": t("Bambu Lab sliced plate (.gcode.3mf)"), bgcode: t("Binary G-code (.bgcode)"), gcode: "G-code" };
+    return formats.map((f) => ({ name: label[f] ?? f, extensions: [f === "gcode.3mf" ? "3mf" : f] }));
+  }
+
+  /** Eksport każdej płyty do osobnego pliku `nazwa_plate_N.<format>` (format jak przy eksporcie płyty). */
   async function exportAllPlates() {
+    // Format z ustawień drukarki (płyty nie muszą być jeszcze pocięte): Bambu – .gcode.3mf, Prusa z binarnym – .bgcode.
+    const bin = value("binary_gcode");
+    const formats = await api
+      .configExportFormats(String(value("gcode_flavor") ?? ""), bin === true || bin === 1 || bin === "1" || bin === "true")
+      .catch(() => ["gcode"]);
     const path = await saveDialog({
-      defaultPath: `${lastDir ? lastDir + "\\" : ""}${projectName.replace(/\.3mf$/i, "") || plateName(0)}.gcode`,
-      filters: [{ name: "G-code", extensions: ["gcode"] }],
+      defaultPath: `${lastDir ? lastDir + "\\" : ""}${projectName.replace(/\.3mf$/i, "") || plateName(0)}.${formats[0]}`,
+      filters: formatFilters(formats),
     });
     if (!path) return;
+    // Pliki płyt, które zostaną nadpisane – jedno pytanie z listą.
+    const files = sliceablePlates([]).map((p) => plateFileName(path, p, formats[0]));
+    const existing = await api.existingFiles(files).catch(() => [] as string[]);
+    if (existing.length) {
+      const ok = await ask(
+        `${tn(existing.length, "This file already exists and will be replaced:|These files already exist and will be replaced:")}\n\n${existing.map((f) => f.split(/[\\/]/).pop()).join("\n")}`,
+        { title: t("Export all plates"), kind: "warning", okLabel: t("Replace"), cancelLabel: t("Cancel") },
+      );
+      if (!ok) return;
+    }
     const saved: string[] = [];
     let error = "";
-    await slicePlates(async (p) => {
+    await slicePlates(async (p, key) => {
       try {
-        if (!(await confirmPostProcess())) return false;
-        const file = plateFileName(path, p);
-        await api.saveGcode(file);
+        if (!(await confirmPostProcess(p, key))) return false;
+        const file = plateFileName(path, p, formats[0]);
+        await api.saveGcode(p, key, file);
         saved.push(file.split(/[\\/]/).pop() ?? file);
         return true;
       } catch (e) {
@@ -1309,19 +1390,20 @@
   }
 
   async function exportGcode() {
-    if (!sliced) return;
+    if (!slicedActive) return;
+    // Płyta aktywna i stan, z którego powstał pokazany wynik (backend sprawdza, że to ten sam G-code).
+    const p = activePlate, key = sliceKey;
     const base = gcodeName();
     // Bambu Lab: .gcode.3mf, Prusa z binarnym G-code: .bgcode (zalecany pierwszy), zawsze też .gcode.
-    const formats = await api.exportFormats().catch(() => ["gcode"]);
-    const label: Record<string, string> = { "gcode.3mf": t("Bambu Lab sliced plate (.gcode.3mf)"), bgcode: t("Binary G-code (.bgcode)"), gcode: "G-code" };
+    const formats = await api.exportFormats(p, key).catch(() => ["gcode"]);
     const path = await saveDialog({
       defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.${formats[0]}`,
-      filters: formats.map((f) => ({ name: label[f] ?? f, extensions: [f === "gcode.3mf" ? "3mf" : f] })),
+      filters: formatFilters(formats),
     });
     if (!path) return;
     try {
-      if (!(await confirmPostProcess())) return;
-      await api.saveGcode(path);
+      if (!(await confirmPostProcess(p, key))) return;
+      await api.saveGcode(p, key, path);
       notice = t("Saved {path}", { path });
     } catch (e) {
       notice = t("G-code save error: {error}", { error: String(e) });
@@ -1537,11 +1619,11 @@
       {#if plates.length > 1}
         <button class="hbtn" onclick={sliceAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Slice all plates")} aria-label={t("Slice all plates")}><Icon name="layers" /></button>
       {/if}
-      <button class="hbtn" onclick={exportGcode} disabled={!sliced || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
+      <button class="hbtn" onclick={exportGcode} disabled={!slicedActive || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
       {#if plates.length > 1}
         <button class="hbtn" onclick={exportAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Export all plates (one G-code file per plate)…")} aria-label={t("Export all plates…")}><Icon name="folder" /></button>
       {/if}
-      <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
+      <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!slicedActive || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
     </div>
     <div class="winctl">
       <button onclick={() => appWindow.minimize()} title={t("Minimize")} aria-label={t("Minimize")}><Icon name="winMin" size={16} stroke={1.4} /></button>
@@ -1778,7 +1860,7 @@
         {selected}
         mode={tab === "preview" ? "preview" : "prepare"}
         {tool}
-        preview={previewGeom}
+        preview={previewPlate === activePlate ? previewGeom : null}
         {layerLo}
         {layerHi}
         {move}
@@ -2044,8 +2126,10 @@
   <AboutDialog onclose={() => (aboutOpen = false)} />
 {/if}
 
-{#if sendOpen && sliced}
+{#if sendOpen && sliced && slicedActive}
   <SendDialog
+    plate={activePlate}
+    plateKey={sliceKey}
     printers={physical}
     filename={gcodeName()}
     slicedPreset={slicedPrinter}

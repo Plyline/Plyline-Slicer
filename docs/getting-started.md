@@ -171,18 +171,28 @@ left corner with the plate name, the number of objects and small buttons:
   (with a question if it has any); later plates move one number down.
 
 **Add plate** is in the toolbar and in the *Objects* card. To move an object to another plate, drag it
-onto that plate's bed (on release it belongs to the plate under its centre; dropped in the gap it
-stays on its plate and is reported as outside the print area), or pick the plate in the small *P1,
-P2…* list of the object row (with several objects selected, all of them move; the target plate is
-arranged). The object list is grouped by plate.
+onto that plate's bed (on release it belongs to the plate under its centre, that plate becomes active
+and the object stays selected; dropped in the gap it stays on its plate and is reported as outside
+the print area), or pick the plate in the small *P1, P2…* list of the object row (with several objects
+selected, all of them move). Moved objects are put in free spots next to the objects already on the
+target plate – the rest of that plate is not rearranged. Nothing can be moved onto a locked plate.
+The object list is grouped by plate.
 
 **Arrange** (A) arranges the active plate; **Arrange all plates** (Shift+A) arranges every unlocked
-plate and moves objects that do not fit onto further plates, adding plates as needed (up to 36).
+plate and moves objects that do not fit onto further plates, adding plates as needed (up to 36). On a
+round bed the objects are packed inside the square inscribed in the circle, so none ends up over the
+edge.
 
-Slice results are kept per plate: switching back to a plate that has not changed (objects and
-settings) shows its preview and G-code at once, without slicing it again. With more than one plate
-the header also has **Slice all plates** and **Export all plates…**, which saves one G-code file per
-plate (`name_plate_1.gcode`, `name_plate_2.gcode`, …); plates with objects outside the print area are
+Slice results are kept per plate: switching back to a plate that has not changed (objects, settings
+and the presets themselves) shows its preview and G-code at once, without slicing it again. Editing,
+importing, updating or restoring presets invalidates the kept results. Each result stays with the
+plate it was sliced for – switching plates while a plate is being sliced never makes *Export* or
+*Send* use another plate's G-code; they always take the active plate's own result (and refuse a
+result that no longer matches the plate). With more than one plate the header also has **Slice all
+plates** and **Export all plates…**, which saves one file per plate in the same format choice as a
+single export (`name_plate_1.gcode`, or `name_plate_1.gcode.3mf` for Bambu Lab and
+`name_plate_1.bgcode` for Prusa printers with binary G-code); if some of these files already exist, it
+asks once, listing them, before replacing them. Plates with objects outside the print area are
 skipped with a notice. A single G-code export of the active plate is named `…_plate_N` too.
 
 ## Projects
@@ -204,8 +214,10 @@ the objects of further plates next to its bed.
 Opening an **OrcaSlicer / Bambu Studio project with several plates** creates the same plates: each
 object goes to the plate listed in `model_settings.config`, placed relative to that plate's bed (the
 plate grid is computed from the bed size in `Metadata/project_settings.config`, `printable_area`).
-If an object of a plate does not fit the current printer's bed, that plate is arranged. When the
-current project already has objects, the file's plates are added after the existing ones. A dot next to *Save* and in the window title
+If an object of a plate does not fit the current printer's bed, that plate is arranged. The file's
+plates replace the project's plates only when the project is blank (a single unnamed, unlocked, empty
+plate); otherwise they are added after the existing ones. Plates beyond the limit of 36 are not
+created: their objects go to the last plate, which is then arranged, and a notice says so. A dot next to *Save* and in the window title
 marks unsaved changes, and the app asks before closing with unsaved changes. **Open…**
 (Ctrl+Shift+O) loads a project; if its presets are missing, the current ones are used.
 

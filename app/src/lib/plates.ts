@@ -139,8 +139,50 @@ export function packPlates(items: Box[], rect: Rect, gap: number, plates: number
   return out;
 }
 
-/** Nazwa pliku G-code płyty: `nazwa_plate_N.gcode` (N od 1). */
-export function plateFileName(path: string, plate: number): string {
-  const m = /^(.*?)(\.gcode)?$/i.exec(path)!;
-  return `${m[1]}_plate_${plate + 1}${m[2] ?? ".gcode"}`;
+/**
+ * Nazwa pliku płyty: `nazwa_plate_N.<rozszerzenie>` (N od 1). Rozszerzenie z `path`
+ * (`.gcode`, `.gcode.3mf`, `.3mf`, `.bgcode`) zostaje; bez rozszerzenia – `.ext`.
+ */
+export function plateFileName(path: string, plate: number, ext = "gcode"): string {
+  const m = /^(.*?)(\.gcode\.3mf|\.3mf|\.bgcode|\.gcode)?$/i.exec(path)!;
+  return `${m[1]}_plate_${plate + 1}${m[2] ?? `.${ext}`}`;
+}
+
+/**
+ * Obszar do rozkładania obiektów: prostokątny stół albo kwadrat wpisany w okrągły stół
+ * (obiekty ułożone rzędami w prostokącie obrysu wychodziłyby w narożnikach poza okrąg).
+ */
+export function packArea(rect: Rect, circle: boolean): Rect {
+  if (!circle) return rect;
+  const cx = (rect[0] + rect[2]) / 2, cy = (rect[1] + rect[3]) / 2;
+  const h = Math.min(rect[2] - rect[0], rect[3] - rect[1]) / 2 / Math.SQRT2;
+  return [cx - h, cy - h, cx + h, cy + h];
+}
+
+/** Czy projekt ma tylko jedną pustą płytę bez nazwy i blokady (płyty z importu mogą ją zastąpić). */
+export function isBlankProject(plates: PlateInfo[], objectCount: number): boolean {
+  return plates.length === 1 && !plates[0].name && !plates[0].locked && objectCount === 0;
+}
+
+/**
+ * Płyty projektu po imporcie płyt z pliku Orca / Bambu Studio: pusty projekt (`isBlankProject`)
+ * przejmuje płyty z pliku, inaczej są dopisywane na końcu – najwyżej do `MAX_PLATES`.
+ * `base` – numer pierwszej płyty z pliku w projekcie, `dropped` – ile płyt się nie zmieściło
+ * (ich obiekty trafiają na ostatnią płytę, `plateOfImported`).
+ */
+export function mergeImportedPlates(
+  current: PlateInfo[],
+  blank: boolean,
+  incoming: PlateInfo[],
+): { plates: PlateInfo[]; base: number; dropped: number } {
+  const base = blank ? 0 : current.length;
+  const all = blank ? incoming : [...current, ...incoming];
+  const plates = all.slice(0, MAX_PLATES);
+  return { plates, base, dropped: all.length - plates.length };
+}
+
+/** Płyta projektu dla obiektu z płyty `filePlate` importowanego pliku (nadmiar – ostatnia płyta). */
+export function plateOfImported(base: number, filePlate: number, count: number): { plate: number; overflow: boolean } {
+  const want = base + Math.max(0, filePlate);
+  return want < count ? { plate: want, overflow: false } : { plate: count - 1, overflow: true };
 }

@@ -478,12 +478,14 @@ pub fn farm_state(state: tauri::State<AppState>) -> CmdResult<FarmView> {
     Ok(state.farm.lock().map_err(|e| e.to_string())?.view())
 }
 
-/// Dodaje ostatnio pocięty G-code do kolejki (`copies` razy).
+/// Dodaje G-code płyty `plate` (stan `key`) do kolejki (`copies` razy).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
 pub async fn farm_enqueue(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
+    plate: u32,
+    key: String,
     name: String,
     preset: Option<String>,
     target: Option<String>,
@@ -491,14 +493,14 @@ pub async fn farm_enqueue(
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
-    let text =
-        state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
+    let r = crate::plates::result(&state, plate, &key)?;
+    let text = r.gcode;
     let name = crate::printers::gcode_name(&name);
     if target.is_none() && preset.is_none() {
         return Err(i18n::tr!("a job without a chosen printer needs a printer preset"));
     }
     // Do kolejki trafia G-code po skryptach przetwarzania końcowego.
-    let pp = crate::post_process::approved(&state)?;
+    let pp = crate::post_process::approved(&state, r.post)?;
     let data = if pp.is_empty() {
         text.into_bytes()
     } else {

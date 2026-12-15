@@ -361,18 +361,21 @@ pub fn user_presets(state: State<AppState>) -> CmdResult<Vec<UserPresetInfo>> {
 #[tauri::command]
 pub fn rename_preset(state: State<AppState>, id: String, name: String) -> CmdResult<()> {
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     rename(&mut lib, &state.user_dir, &id, &name)
 }
 
 #[tauri::command]
 pub fn duplicate_preset(state: State<AppState>, id: String, name: Option<String>) -> CmdResult<String> {
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     duplicate(&mut lib, &state.user_dir, &id, name.as_deref())
 }
 
 #[tauri::command]
 pub fn delete_presets(state: State<AppState>, ids: Vec<String>) -> CmdResult<()> {
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     delete(&mut lib, &state.user_dir, &ids)
 }
 
@@ -385,6 +388,7 @@ pub fn export_presets(state: State<AppState>, ids: Vec<String>, path: String) ->
 #[tauri::command]
 pub fn import_presets_file(state: State<AppState>, paths: Vec<String>) -> CmdResult<ImportResult> {
     let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    state.library_changed();
     let mut total = ImportResult::default();
     for path in paths {
         let files = std::fs::read_to_string(&path)
