@@ -28,7 +28,7 @@
   import PresetManager from "$lib/PresetManager.svelte";
   import { confirmPostProcess } from "$lib/postProcess";
   import SetupWizard from "$lib/SetupWizard.svelte";
-  import { api, at, first, formatTime, ROLE_INFO, WIZARD_KINDS } from "$lib/api";
+  import { api, at, first, formatTime, ROLE_INFO, sameAsPreset, WIZARD_KINDS } from "$lib/api";
   import type {
     Changes,
     LibraryInfo,
@@ -72,6 +72,8 @@
   let compatible = $state<{ filaments: string[]; processes: string[] }>({ filaments: [], processes: [] });
   let changes = $state<Changes>({});
   let config = $state<ResolvedConfig | null>(null);
+  /** Konfiguracja samych presetów (bez zmian z edytora) – do rozpoznania powrotu do wartości z presetu. */
+  let baseConfig = $state.raw<ResolvedConfig | null>(null);
   let error = $state("");
   let processTab = $state("quality");
   let dialog = $state<"printer" | "filament" | null>(null);
@@ -261,6 +263,21 @@
     });
   });
 
+  let baseRequest = 0;
+  $effect(() => {
+    const p = printer, fs = filaments, pr = process, sc = slotChanges;
+    if (!p) return;
+    const id = ++baseRequest;
+    api
+      .resolve(p, fs, pr || null, {}, sc)
+      .then((c) => {
+        if (id === baseRequest) baseConfig = c;
+      })
+      .catch(() => {
+        if (id === baseRequest) baseConfig = null;
+      });
+  });
+
   let request = 0;
   $effect(() => {
     const p = printer, fs = filaments, pr = process, sc = slotChanges;
@@ -420,6 +437,12 @@
 
   // ---------- presety: edycja ----------
   function setValue(key: string, v: unknown) {
+    // Powrót do wartości z presetu usuwa zmianę (ustawienie przestaje być oznaczone jako zmienione).
+    const base = first(baseConfig?.entries[key]);
+    if (base && sameAsPreset(v, base)) {
+      resetValue(key);
+      return;
+    }
     changes = { ...changes, [key]: v };
   }
   /** Zmiana wpisana w edytorze ustawień. Skrypty przetwarzania końcowego są zatwierdzane od

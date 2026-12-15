@@ -740,3 +740,17 @@ export interface UpdateInfo {
   asset_name: string | null;
   asset_size: number;
 }
+
+/** Czy wartość wpisana w edytorze jest taka sama jak wartość z presetu (`base`). Formuła
+ *  porównywana jest jako tekst, liczby z tolerancją zaokrągleń, listy element po elemencie. */
+export function sameAsPreset(v: unknown, base: Resolved): boolean {
+  if (typeof v === "string" && v.trim().startsWith("=")) return base.formula !== undefined && v.trim().slice(1).trim() === base.formula.trim();
+  if (base.formula !== undefined) return false;
+  return sameValue(v, base.value);
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  return a === b;
+}
