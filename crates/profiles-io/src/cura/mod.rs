@@ -79,7 +79,11 @@ impl CuraBundle {
             return Ok(1);
         }
         let containers = if lower.ends_with(".curaprofile") || bytes.starts_with(b"PK") {
-            cfg::parse_curaprofile(bytes, &label)?
+            let (containers, skipped) = cfg::parse_curaprofile(bytes, &label)?;
+            for e in skipped {
+                self.errors.push(i18n::tr!("{file}: skipped archive entry {entry}", file = name, entry = e));
+            }
+            containers
         } else {
             vec![cfg::parse_inst_cfg(&String::from_utf8_lossy(bytes), &label)?]
         };
@@ -114,8 +118,19 @@ impl CuraBundle {
     }
 
     /// Drukarki: definicje maszyn, po których nie dziedziczy żadna inna wczytana definicja,
-    /// i zmiany definicji (`definition_changes`) bez wczytanej definicji.
+    /// i zmiany definicji (`definition_changes`) bez wczytanej definicji. Drukarki o tej samej
+    /// nazwie dostają w nazwie identyfikator definicji.
     fn printers(&self) -> Vec<Printer> {
+        let mut out = self.printers_raw();
+        let keys: Vec<(String, String)> =
+            out.iter().map(|p| (p.name.clone(), p.def.clone().or(p.dc_name.clone()).unwrap_or_default())).collect();
+        for (p, name) in out.iter_mut().zip(distinct_names(&keys)) {
+            p.name = name;
+        }
+        out
+    }
+
+    fn printers_raw(&self) -> Vec<Printer> {
         let mut out = Vec::new();
         for d in &self.definitions {
             let base = matches!(d.id.as_str(), "fdmprinter" | "fdmextruder");
@@ -141,16 +156,19 @@ impl CuraBundle {
         out
     }
 
-    /// Profile: kontenery inne niż zmiany definicji / warianty, pogrupowane po nazwie.
+    /// Profile: kontenery inne niż zmiany definicji / warianty, pogrupowane po nazwie i drukarce
+    /// (definicji). Profile o tej samej nazwie dla różnych drukarek to osobne pozycje – w nazwie
+    /// dostają identyfikator definicji („Fine (creality_ender3)”).
     fn profiles(&self) -> IndexMap<String, Vec<&Container>> {
-        let mut out: IndexMap<String, Vec<&Container>> = IndexMap::new();
+        let mut groups: IndexMap<(String, String), Vec<&Container>> = IndexMap::new();
         for c in &self.containers {
             if matches!(c.kind.as_str(), "definition_changes" | "variant") {
                 continue;
             }
-            out.entry(c.name.clone()).or_default().push(c);
+            groups.entry((c.name.clone(), c.definition.clone())).or_default().push(c);
         }
-        out
+        let keys: Vec<(String, String)> = groups.keys().cloned().collect();
+        distinct_names(&keys).into_iter().zip(groups.into_values()).collect()
     }
 
     /// Co można zaimportować.
@@ -221,6 +239,49 @@ impl CuraBundle {
 
     fn base_layers(&self) -> Vec<&IndexMap<String, RawVal>> {
         ["fdmextruder", "fdmprinter"].iter().filter_map(|id| self.def(id)).map(|d| &d.values).collect()
+    }
+}
+
+/// Nazwy do wyboru: `(nazwa, rozróżnik)` → sama nazwa, gdy jedyna, inaczej „nazwa (rozróżnik)”
+/// (a przy dalszych powtórzeniach – z kolejnym numerem).
+fn distinct_names(items: &[(String, String)]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    for (name, by) in items {
+        let dup = items.iter().filter(|(n, _)| n == name).count() > 1;
+        let mut candidate = if dup && !by.is_empty() { format!("{name} ({by})") } else { name.clone() };
+        let base = candidate.clone();
+        let mut n = 2;
+        while out.contains(&candidate) {
+            candidate = format!("{base} ({n})");
+            n += 1;
+        }
+        out.push(candidate);
+    }
+    out
+}
+
+/// Identyfikatory presetów jednego importu: różne dla różnych presetów (także o nazwach
+/// dających ten sam `slug`) i nienadpisujące presetów użytkownika z innego źródła.
+struct Ids<'a> {
+    lib: &'a PresetLibrary,
+    used: std::collections::HashSet<String>,
+}
+
+impl Ids<'_> {
+    fn take(&mut self, base: String, source: &str) -> String {
+        let free = |id: &str, used: &std::collections::HashSet<String>| {
+            !used.contains(id)
+                // Ten sam profil zaimportowany ponownie (to samo źródło) – aktualizacja, nie kolizja.
+                && self.lib.get(id).is_none_or(|p| p.file.source.as_deref() == Some(source))
+        };
+        let mut id = base.clone();
+        let mut n = 2;
+        while !free(&id, &self.used) {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        self.used.insert(id.clone());
+        id
     }
 }
 
@@ -371,13 +432,14 @@ fn same(a: &Value, b: Option<&Value>) -> bool {
     }
 }
 
-fn new_file(kind: PresetType, name: &str, inherits: &str, source: String) -> PresetFile {
+fn new_file(ids: &mut Ids, kind: PresetType, name: &str, inherits: &str, source: String) -> PresetFile {
     let k = match kind {
         PresetType::Printer => "printer",
         PresetType::Filament => "filament",
         _ => "process",
     };
-    let mut f = PresetFile::new(format!("cura.{k}.{}", slug(name)), kind, name);
+    let id = ids.take(format!("cura.{k}.{}", slug(name)), &source);
+    let mut f = PresetFile::new(id, kind, name);
     f.inherits = Some(inherits.to_string());
     f.origin = Origin::User;
     f.tags = vec!["source:cura".into()];
@@ -409,6 +471,7 @@ pub fn import(bundle: &CuraBundle, schema: &Schema, lib: &PresetLibrary, selecte
     let mut presets: Vec<PresetFile> = Vec::new();
     let wanted = |kind: Kind, name: &str| selected.iter().any(|r| r.kind == kind && r.name == name);
     let base_layers = bundle.base_layers();
+    let mut ids = Ids { lib, used: Default::default() };
 
     let mut printer_tags: HashMap<String, String> = HashMap::new();
     for p in bundle.printers().into_iter().filter(|p| wanted(Kind::Machine, &p.name)) {
@@ -421,7 +484,7 @@ pub fn import(bundle: &CuraBundle, schema: &Schema, lib: &PresetLibrary, selecte
         // Formuły ustawień procesu w definicji nie dotyczą presetu drukarki.
         m.failed.retain(|k, _| k.starts_with("machine_") || k.starts_with("retract"));
         let source = format!("Cura, {}: {}", p.file, p.name);
-        let mut file = new_file(PresetType::Printer, &p.name, "fdm.printer.common", source);
+        let mut file = new_file(&mut ids, PresetType::Printer, &p.name, "fdm.printer.common", source);
         for (k, v) in &m.values {
             let Some(def) = schema.get(k).filter(|d| d.owner == PresetType::Printer) else { continue };
             match coerce(schema, def, v) {
@@ -431,7 +494,7 @@ pub fn import(bundle: &CuraBundle, schema: &Schema, lib: &PresetLibrary, selecte
         }
         report_failed(&mut report, &p.name, &m.failed);
         let nozzle = r.get("machine_nozzle_size").ok().and_then(|(v, _)| v.as_f64()).unwrap_or(0.4);
-        let tag = format!("cura:{}", slug(&p.name));
+        let tag = format!("cura:{}", file.id.trim_start_matches("cura.printer."));
         file.tags.push(tag.clone());
         file.tags.push(format!("nozzle:{nozzle}"));
         report.nozzles.insert(p.name.clone(), nozzle);
@@ -442,7 +505,7 @@ pub fn import(bundle: &CuraBundle, schema: &Schema, lib: &PresetLibrary, selecte
     let profiles = bundle.profiles();
     for (name, group) in &profiles {
         if wanted(Kind::Process, name) {
-            import_profile(bundle, schema, lib, name, group, &printer_tags, &mut report, &mut presets);
+            import_profile(bundle, schema, lib, &mut ids, name, group, &printer_tags, &mut report, &mut presets);
         }
     }
     for r in selected {
@@ -463,6 +526,7 @@ fn import_profile(
     bundle: &CuraBundle,
     schema: &Schema,
     lib: &PresetLibrary,
+    ids: &mut Ids,
     name: &str,
     group: &[&Container],
     printer_tags: &HashMap<String, String>,
@@ -521,10 +585,10 @@ fn import_profile(
     let m = map::map_settings(&mut r, &own);
 
     let source = format!("Cura, {}: {}", group[0].file, name);
-    let mut process = new_file(PresetType::Process, name, &base.id, source.clone());
+    let mut process = new_file(ids, PresetType::Process, name, &base.id, source.clone());
     let material = guess_material(group).unwrap_or("PLA");
     let fbase = pick_filament(lib, material);
-    let mut filament = new_file(PresetType::Filament, name, &fbase.id, source);
+    let mut filament = new_file(ids, PresetType::Filament, name, &fbase.id, source);
     let mut printer_only: Vec<String> = Vec::new();
     for (k, v) in &m.values {
         let Some(def) = schema.get(k) else { continue };

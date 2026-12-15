@@ -106,9 +106,10 @@ Prusa profiles (`resources/profiles/PrusaResearch.ini`), built from **Printer mo
 
 The firmware compares them with the printer and warns (or refuses) on a mismatch. The block is
 skipped when the start G-code already contains `M862.3` (e.g. a profile imported from PrusaSlicer,
-whose `[printer_model]` is filled in on import) and when `printer_model` is empty. `A0 F0` means a
-standard (non-abrasive, non-high-flow) nozzle – the program has no setting for those nozzle types
-yet. `printer_model` is also written to the metadata (`; printer_model = MK4S`) and is available in
+whose `[printer_model]` is filled in on import) and when `printer_model` is empty. The `A` and `F`
+flags come from the settings like in PrusaSlicer: `A1` when the filament of that extruder is
+**Abrasive** (`filament_abrasive`, needs a hardened nozzle), `F1` when the printer has a **High-flow
+nozzle** (`nozzle_high_flow`); `A0 F0` is a standard nozzle with a standard filament. `printer_model` is also written to the metadata (`; printer_model = MK4S`) and is available in
 custom G-code as `{printer_model}`.
 
 ### Progress (M73)

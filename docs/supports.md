@@ -16,7 +16,9 @@ Enable **Generate support** (`enable_support`) on the process *Support* tab and 
 
 A part of a layer counts as an overhang when it sticks out beyond the layer below by more than
 `layer height / tan(threshold)`. **Overhang threshold** (`support_threshold_angle`) is measured from
-vertical: with 45° everything more horizontal than 45° gets support.
+the horizontal like PrusaSlicer's `support_material_threshold`: surfaces sloping less than the
+threshold above the horizontal get support (60° supports more than 45°; 0° = no automatic support,
+only painted enforcers).
 
 ## Painted enforcers and blockers
 
@@ -71,7 +73,7 @@ slopes are carried by the branch tips alone. Branches are printed as an outline 
 |---|---|---|---|
 | Generate support | `enable_support` | off | |
 | Support type | `support_type` | `normal` | `normal` or `tree` |
-| Overhang threshold | `support_threshold_angle` | 45° | From vertical. |
+| Overhang threshold | `support_threshold_angle` | 45° | From horizontal (0° = only painted enforcers). |
 | Only from build plate | `support_on_build_plate_only` | off | No supports standing on the model. |
 | Top Z distance | `support_top_z_distance` | `=layer_height` | Gap between the support top and the model; larger = easier removal, rougher underside. |
 | Bottom Z distance | `support_bottom_z_distance` | `=support_top_z_distance` | Gap between the model and a support standing on it. |

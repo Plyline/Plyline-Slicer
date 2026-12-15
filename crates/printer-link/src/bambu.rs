@@ -481,8 +481,9 @@ pub(crate) fn parse_status(report: &Value) -> Status {
 
 /// Kolor Bambu `RRGGBBAA` → `#RRGGBB`.
 pub(crate) fn hex_color(s: &str) -> Option<String> {
-    let h = s.trim().trim_start_matches('#');
-    (h.len() >= 6 && h[..6].chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", h[..6].to_ascii_uppercase()))
+    // `get` zamiast `[..6]`: znak wielobajtowy na granicy 6. bajtu nie może wywołać paniki.
+    let h = s.trim().trim_start_matches('#').get(..6)?;
+    h.bytes().all(|b| b.is_ascii_hexdigit()).then(|| format!("#{}", h.to_ascii_uppercase()))
 }
 
 /// Szpule z raportu: sloty AMS (`print.ams.ams[].tray[]`) i uchwyt zewnętrzny (`vt_tray`).
@@ -593,7 +594,7 @@ pub async fn gcode(p: &crate::Printer, script: &str) -> Result<()> {
 /// Najprostsza paczka 3MF, którą drukarka Bambu potrafi uruchomić (`Metadata/plate_1.gcode`
 /// i jego MD5) – dla G-code bez metadanych z cięcia (np. z kolejki farmy). Pełną paczkę
 /// z miniaturą i `slice_info.config` tworzy `gcode::package::bambu`.
-pub fn gcode_3mf(gcode: &[u8]) -> Vec<u8> {
+pub fn gcode_3mf(gcode: &[u8]) -> Result<Vec<u8>> {
     use md5::{Digest, Md5};
     use std::io::Write;
     let md5: String = Md5::digest(gcode).iter().map(|b| format!("{b:02X}")).collect();
@@ -620,13 +621,14 @@ pub fn gcode_3mf(gcode: &[u8]) -> Vec<u8> {
             ("Metadata/plate_1.gcode", gcode),
             ("Metadata/plate_1.gcode.md5", md5.as_bytes()),
         ];
+        let zip_err = |e: String| Error::Protocol(format!("ZIP: {e}"));
         for (name, data) in files {
-            z.start_file(name, opt).expect("zip");
-            z.write_all(data).expect("zip");
+            z.start_file(name, opt).map_err(|e| zip_err(e.to_string()))?;
+            z.write_all(data).map_err(|e| zip_err(e.to_string()))?;
         }
-        z.finish().expect("zip");
+        z.finish().map_err(|e| zip_err(e.to_string()))?;
     }
-    buf.into_inner()
+    Ok(buf.into_inner())
 }
 
 /// Liczba filamentów G-code (najwyższe polecenie `T<n>` + 1; 1 bez zmian narzędzia).
@@ -687,6 +689,25 @@ pub fn package_filaments(pkg: &[u8]) -> Option<Vec<JobFilament>> {
     (!v.is_empty()).then_some(v)
 }
 
+/// G-code płyty 1 z paczki `.gcode.3mf`.
+fn package_gcode(pkg: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(pkg)).ok()?;
+    let mut g = Vec::new();
+    z.by_name("Metadata/plate_1.gcode").ok()?.read_to_end(&mut g).ok()?;
+    Some(g)
+}
+
+/// Filamenty paczki: z `slice_info.config`, a gdy go brak albo nie da się odczytać –
+/// numery narzędzi `T<n>` z G-code płyty (bez rodzaju i koloru), żeby zadanie z kilkoma
+/// filamentami nie trafiło po cichu na drukarkę bez AMS.
+fn job_filaments(pkg: &[u8]) -> Vec<JobFilament> {
+    package_filaments(pkg).unwrap_or_else(|| {
+        let tools = package_gcode(pkg).map(|g| tools_used(&g)).unwrap_or(1);
+        (1..=tools).map(|id| JobFilament { id, ..Default::default() }).collect()
+    })
+}
+
 /// Szpula drukarki do mapowania: globalny numer slotu AMS (`ams * 4 + tray`), rodzaj, kolor.
 struct Tray {
     id: i64,
@@ -731,16 +752,18 @@ fn color_distance(a: Option<[u8; 3]>, b: Option<[u8; 3]>) -> u32 {
 /// (od 0), wartość = globalny numer slotu AMS, -1 dla filamentów nieużytych.
 ///
 /// Dopasowanie: najpierw ten sam rodzaj i kolor, potem ten sam rodzaj i najbliższy kolor
-/// (każdy slot raz), na końcu filament n → slot n. Jeden filament, który pasuje do szpuli
-/// zewnętrznej lepiej niż do AMS albo nie pasuje do niczego, drukuje się bez AMS
-/// (`use_ams: false`, pusta tablica).
-pub fn ams_mapping(filaments: &[JobFilament], report: &Value) -> (bool, Vec<i64>) {
+/// (każdy slot raz), na końcu pozostałe filamenty na wolne sloty z załadowaną szpulą
+/// (filament n → slot n, jeśli wolny). Nigdy na slot pusty albo nieistniejący – gdy
+/// załadowanych szpul AMS jest za mało (albo AMS brak), błąd z wyjaśnieniem.
+/// Jeden filament, który pasuje do szpuli zewnętrznej lepiej niż do AMS albo nie pasuje
+/// do niczego, drukuje się bez AMS (`use_ams: false`, pusta tablica).
+pub fn ams_mapping(filaments: &[JobFilament], report: &Value) -> Result<(bool, Vec<i64>)> {
     let (ams, external) = trays(report);
     let same_kind = |f: &JobFilament, t: &Tray| !f.kind.is_empty() && f.kind.eq_ignore_ascii_case(&t.kind);
     // Najlepszy slot: (dokładny kolor?, odległość koloru) – mniejsze lepsze.
     let score = |f: &JobFilament, t: &Tray| color_distance(rgb(&f.color), t.color);
     if filaments.len() <= 1 {
-        let Some(f) = filaments.first() else { return (false, Vec::new()) };
+        let Some(f) = filaments.first() else { return Ok((false, Vec::new())) };
         let best_ams = ams.iter().filter(|t| same_kind(f, t)).min_by_key(|t| score(f, t));
         let ext = external.as_ref().filter(|t| same_kind(f, t));
         let use_ams = match (best_ams, ext) {
@@ -748,12 +771,27 @@ pub fn ams_mapping(filaments: &[JobFilament], report: &Value) -> (bool, Vec<i64>
             (Some(_), None) => true,
             _ => false,
         };
-        if !use_ams {
-            return (false, Vec::new());
-        }
+        let Some(best) = best_ams.filter(|_| use_ams) else { return Ok((false, Vec::new())) };
         let mut map = vec![-1; f.id.max(1)];
-        map[f.id.max(1) - 1] = best_ams.map(|t| t.id).unwrap_or(-1);
-        return (true, map);
+        map[f.id.max(1) - 1] = best.id;
+        return Ok((true, map));
+    }
+    if ams.len() < filaments.len() {
+        // Szpula zewnętrzna nie wchodzi w grę: w tablicy `ams_mapping` Bambu Studio zapisuje
+        // ją jako -1 (bez slotu), a mieszanie AMS i szpuli zewnętrznej w jednym zadaniu
+        // obsługują tylko niektóre drukarki.
+        return Err(Error::Protocol(if ams.is_empty() {
+            i18n::tr!(
+                "the print uses {count} filaments, but the printer reports no AMS with loaded spools – load the filaments into the AMS or slice with a single filament",
+                count = filaments.len()
+            )
+        } else {
+            i18n::tr!(
+                "the print uses {count} filaments, but the AMS has only {loaded} loaded spools – load the missing filaments",
+                count = filaments.len(),
+                loaded = ams.len()
+            )
+        }));
     }
     let len = filaments.iter().map(|f| f.id).max().unwrap_or(0).max(1);
     let mut map = vec![-1i64; len];
@@ -775,17 +813,22 @@ pub fn ams_mapping(filaments: &[JobFilament], report: &Value) -> (bool, Vec<i64>
         taken.push(tray);
         map[filaments[i].id.max(1) - 1] = tray;
     }
-    // Bez dopasowania: filament n → slot n (jak dotąd), jeśli wolny.
+    // Bez dopasowania: filament n → slot n, jeśli ma szpulę i jest wolny, inaczej pierwszy
+    // wolny slot ze szpulą (jest ich dość – sprawdzone wyżej).
     for (i, f) in filaments.iter().enumerate() {
         if done[i] {
             continue;
         }
         let want = f.id.max(1) as i64 - 1;
-        let tray = if taken.contains(&want) { (0..).find(|t| !taken.contains(t)).unwrap_or(want) } else { want };
+        let free = |id: i64| !taken.contains(&id) && ams.iter().any(|t| t.id == id);
+        let tray = if free(want) { Some(want) } else { ams.iter().map(|t| t.id).find(|&id| free(id)) };
+        let Some(tray) = tray else {
+            return Err(Error::Protocol(i18n::tr!("no free AMS slot with a loaded spool for filament {n}", n = f.id)));
+        };
         taken.push(tray);
         map[f.id.max(1) - 1] = tray;
     }
-    (true, map)
+    Ok((true, map))
 }
 
 /// Polecenie MQTT `project_file` uruchamiające płytę 1 paczki `name` z karty drukarki.
@@ -842,24 +885,31 @@ pub async fn upload(
     let name = format!("{stem}.gcode.3mf");
     // Paczka gotowa (z metadanymi z cięcia) albo sam G-code do zapakowania.
     let (pkg, filaments) = if is_package(&data) {
-        let f = package_filaments(&data).unwrap_or_default();
+        let f = job_filaments(&data);
         (data, f)
     } else {
         let tools = tools_used(&data);
         let f = (1..=tools).map(|id| JobFilament { id, ..Default::default() }).collect();
-        (gcode_3mf(&data), f)
+        (gcode_3mf(&data)?, f)
     };
     let md5 = {
         use md5::{Digest, Md5};
         Md5::digest(&pkg).iter().map(|b| format!("{b:02X}")).collect::<String>()
     };
+    crate::check_filename(&name)?;
+    // Mapowanie AMS przed wysłaniem: zadanie, którego drukarka nie wydrukuje (za mało szpul),
+    // kończy się błędem bez kopiowania pliku na kartę.
+    let start = if start {
+        let s = session(p)?;
+        let report = s.report(Duration::from_secs(10)).await?;
+        Some((s, ams_mapping(&filaments, &report)?))
+    } else {
+        None
+    };
     let code = p.conn.secret.clone().unwrap_or_default();
     let (host, _) = split_host(&p.conn.host, MQTT_PORT);
     ftps_store(&host, p.file_port.unwrap_or(FTP_PORT), &code, &name, &pkg, progress).await?;
-    if start {
-        let s = session(p)?;
-        let report = s.report(Duration::from_secs(10)).await?;
-        let (use_ams, mapping) = ams_mapping(&filaments, &report);
+    if let Some((s, (use_ams, mapping))) = start {
         s.publish(project_file_command(&name, &md5, use_ams, &mapping))?;
     }
     Ok(())
@@ -928,6 +978,7 @@ pub(crate) async fn ftps_store(
     data: &[u8],
     progress: Option<crate::Progress>,
 ) -> Result<()> {
+    crate::check_filename(name)?;
     let addr = format!("{host}:{port}");
     let io = |e: std::io::Error| Error::Connect(format!("FTPS {addr}"), e.to_string());
     let bad = |what: &str, (c, t): (u16, String)| Error::Protocol(format!("FTPS {what}: {c} {t}"));
@@ -1078,22 +1129,69 @@ mod tests {
     #[test]
     fn ams_mapping_by_type_and_colour() {
         let r = report_with_ams();
+        let map = |f: &[JobFilament], r: &Value| ams_mapping(f, r).unwrap();
         // Dokładny kolor: czerwony PLA → slot 2, czarny PLA → AMS 2 slot 1 (globalnie 4).
-        let (use_ams, m) = ams_mapping(&[fil(1, "PLA", "#FF0000"), fil(3, "PLA", "#000000")], &r);
+        let (use_ams, m) = map(&[fil(1, "PLA", "#FF0000"), fil(3, "PLA", "#000000")], &r);
         assert!(use_ams);
         assert_eq!(m, [2, -1, 4]);
         // Ten sam rodzaj, najbliższy kolor; PETG → slot 1.
-        let (_, m) = ams_mapping(&[fil(1, "PLA", "#EEEEEE"), fil(2, "PETG", "#000000")], &r);
+        let (_, m) = map(&[fil(1, "PLA", "#EEEEEE"), fil(2, "PETG", "#000000")], &r);
         assert_eq!(m, [0, 1]);
         // Bez rodzaju (sam G-code): filament n → slot n.
-        let (_, m) = ams_mapping(&[fil(1, "", ""), fil(2, "", "")], &r);
+        let (_, m) = map(&[fil(1, "", ""), fil(2, "", "")], &r);
         assert_eq!(m, [0, 1]);
         // Jeden filament: PLA w AMS, TPU ze szpuli zewnętrznej, nieznany – bez AMS.
-        assert_eq!(ams_mapping(&[fil(1, "PLA", "#FF0000")], &r), (true, vec![2]));
-        assert_eq!(ams_mapping(&[fil(2, "PLA", "#FF0000")], &r), (true, vec![-1, 2]));
-        assert_eq!(ams_mapping(&[fil(1, "TPU", "#00FF00")], &r), (false, vec![]));
-        assert_eq!(ams_mapping(&[fil(1, "", "")], &r), (false, vec![]));
-        assert_eq!(ams_mapping(&[fil(1, "PLA", "#FF0000")], &json!({})), (false, vec![]));
+        assert_eq!(map(&[fil(1, "PLA", "#FF0000")], &r), (true, vec![2]));
+        assert_eq!(map(&[fil(2, "PLA", "#FF0000")], &r), (true, vec![-1, 2]));
+        assert_eq!(map(&[fil(1, "TPU", "#00FF00")], &r), (false, vec![]));
+        assert_eq!(map(&[fil(1, "", "")], &r), (false, vec![]));
+        assert_eq!(map(&[fil(1, "PLA", "#FF0000")], &json!({})), (false, vec![]));
+    }
+
+    #[test]
+    fn ams_mapping_never_targets_missing_or_empty_trays() {
+        let r = report_with_ams();
+        // Filament 4 → slot 3 jest pusty: trafia na wolny slot ze szpulą (AMS 2, globalnie 4).
+        let (_, m) = ams_mapping(&[fil(1, "", ""), fil(2, "", ""), fil(3, "", ""), fil(4, "", "")], &r).unwrap();
+        assert_eq!(m, [0, 1, 2, 4]);
+        let loaded = [0, 1, 2, 4];
+        assert!(m.iter().all(|t| loaded.contains(t)), "{m:?}");
+        // Więcej filamentów niż załadowanych szpul – błąd zamiast slotów 3, 5…
+        let five: Vec<JobFilament> = (1..=5).map(|i| fil(i, "", "")).collect();
+        let e = ams_mapping(&five, &r).unwrap_err().to_string();
+        assert!(e.contains("only 4 loaded spools"), "{e}");
+        // Bez AMS: dwa filamenty to błąd z wyjaśnieniem (dawniej [0, 1]).
+        let no_ams = json!({"print": {"vt_tray": {"id": "254", "tray_type": "PLA", "tray_color": "FF0000FF"}}});
+        let e = ams_mapping(&[fil(1, "", ""), fil(2, "", "")], &no_ams).unwrap_err().to_string();
+        assert!(e.contains("no AMS"), "{e}");
+        // Jeden filament bez AMS – szpula zewnętrzna jak dotąd.
+        assert_eq!(ams_mapping(&[fil(1, "PLA", "#FF0000")], &no_ams).unwrap(), (false, vec![]));
+    }
+
+    #[test]
+    fn colour_with_multibyte_char_does_not_panic() {
+        assert_eq!(hex_color("ABCDEż"), None);
+        assert_eq!(hex_color("#12345ą"), None);
+        assert_eq!(hex_color("0A2989FF").as_deref(), Some("#0A2989"));
+    }
+
+    #[test]
+    fn package_without_slice_info_counts_tools() {
+        let pkg = gcode_3mf(b"T0\nG1 X1 E1\nT2\nG1 X2 E1\n").unwrap();
+        assert!(package_filaments(&pkg).is_none());
+        let f = job_filaments(&pkg);
+        assert_eq!(f.iter().map(|f| f.id).collect::<Vec<_>>(), [1, 2, 3]);
+        // Taki pakiet na drukarce bez AMS: błąd zamiast cichego druku bez AMS.
+        assert!(ams_mapping(&f, &json!({})).is_err());
+    }
+
+    #[test]
+    fn control_chars_in_file_names_are_rejected() {
+        assert!(crate::check_filename("kostka.gcode.3mf").is_ok());
+        assert!(crate::check_filename("wieża ąę.gcode").is_ok());
+        for bad in ["a\r\nDELE x.gcode", "a\nb", "a\0b", "", "  "] {
+            assert!(crate::check_filename(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -1129,7 +1227,7 @@ mod tests {
 
     #[test]
     fn package_contains_plate_gcode() {
-        let pkg = gcode_3mf(b"G28\nG1 X10\n");
+        let pkg = gcode_3mf(b"G28\nG1 X10\n").unwrap();
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(pkg)).unwrap();
         let mut g = String::new();
         std::io::Read::read_to_string(&mut z.by_name("Metadata/plate_1.gcode").unwrap(), &mut g).unwrap();

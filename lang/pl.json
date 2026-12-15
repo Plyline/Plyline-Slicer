@@ -519,7 +519,6 @@
   "outer_inner – from the outside": "outer_inner – od zewnątrz",
   "outside": "zewnątrz",
   "Outside the print area: {list}. Move, scale or click “Arrange”.": "Poza obszarem roboczym: {list}. Przesuń, przeskaluj albo kliknij „Rozmieść”.",
-  "Overhang angle from which support is needed, measured from vertical. 45° = everything more horizontal than 45° gets support.": "Kąt nawisu, od którego potrzebna jest podpora, mierzony od pionu. 45° = wszystko bardziej poziome niż 45° dostaje podporę.",
   "overhang more horizontal than the threshold": "nawis bardziej poziomy niż próg",
   "Overhang threshold": "Próg nawisu",
   "Part cooling fan speed on regular layers.": "Prędkość wentylatora chłodzącego wydruk na zwykłych warstwach.",
@@ -1658,5 +1657,16 @@
   "Speed of pulling the filament out after ramming (most of the way).": "Prędkość wyciągania filamentu po rammingu (większość drogi).",
   "Speed of the first 15 mm of unloading, right after ramming.": "Prędkość pierwszych 15 mm wyładowania, zaraz po rammingu.",
   "Speed of the first cooling move; the moves speed up towards the final speed.": "Prędkość pierwszego ruchu chłodzącego; kolejne przyspieszają do prędkości końcowej.",
-  "Speed of the last cooling move.": "Prędkość ostatniego ruchu chłodzącego."
+  "Speed of the last cooling move.": "Prędkość ostatniego ruchu chłodzącego.",
+  "{file}: skipped archive entry {entry}": "{file}: pominięto wpis archiwum {entry}",
+  "{name}: larger than {size} MiB": "{name}: większy niż {size} MiB",
+  "A high-flow nozzle (e.g. Prusa HF). Prusa printers check it before printing (`M862.1 … F1`) and warn when the G-code was sliced for a different nozzle.": "Dysza wysokoprzepływowa (np. Prusa HF). Drukarki Prusa sprawdzają to przed wydrukiem (`M862.1 … F1`) i ostrzegają, gdy G-code przygotowano dla innej dyszy.",
+  "Abrasive filament (e.g. with carbon or glass fibre) that needs a hardened nozzle. Prusa printers check it before printing (`M862.1 … A1`).": "Filament ścierny (np. z włóknem węglowym lub szklanym), wymagający utwardzonej dyszy. Drukarki Prusa sprawdzają to przed wydrukiem (`M862.1 … A1`).",
+  "archive: too many entries ({count}, at most {max})": "archiwum: za dużo wpisów ({count}, najwyżej {max})",
+  "invalid file name: {name}": "nieprawidłowa nazwa pliku: {name}",
+  "invalid Repetier-Server printer slug “{slug}” (allowed: letters, digits, _ and -)": "nieprawidłowy slug drukarki Repetier-Servera „{slug}” (dozwolone: litery, cyfry, _ i -)",
+  "no free AMS slot with a loaded spool for filament {n}": "brak wolnego slotu AMS z załadowaną szpulą dla filamentu {n}",
+  "Overhang angle from which support is needed, measured from the horizontal (like PrusaSlicer): surfaces sloping less than this get support. A higher value supports more; 0° = only painted enforcers.": "Kąt nawisu, od którego potrzebna jest podpora, mierzony od poziomu (jak w PrusaSlicerze): powierzchnie nachylone mniej dostają podporę. Większa wartość – więcej podpór; 0° = tylko malowane wymuszenia.",
+  "the print uses {count} filaments, but the AMS has only {loaded} loaded spools – load the missing filaments": "wydruk używa {count} filamentów, a w AMS są tylko {loaded} załadowane szpule – załaduj brakujące filamenty",
+  "the print uses {count} filaments, but the printer reports no AMS with loaded spools – load the filaments into the AMS or slice with a single filament": "wydruk używa {count} filamentów, a drukarka nie zgłasza AMS z załadowanymi szpulami – załaduj filamenty do AMS albo potnij model z jednym filamentem"
 }

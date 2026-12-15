@@ -362,6 +362,15 @@ pub(crate) fn progress_body(data: Vec<u8>, progress: Option<Progress>) -> reqwes
 }
 
 /// Część multipart z plikiem (z postępem).
+/// Nazwa pliku do wysłania bez znaków sterujących: `\r`, `\n` czy `\0` w poleceniu FTP
+/// (`STOR`), nagłówku części multipart albo adresie pozwoliłyby dopisać własne polecenia.
+pub(crate) fn check_filename(name: &str) -> Result<()> {
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(Error::Protocol(i18n::tr!("invalid file name: {name}", name = name.escape_debug())));
+    }
+    Ok(())
+}
+
 pub(crate) fn file_part(data: Vec<u8>, name: &str, mime: &str, progress: Option<Progress>) -> reqwest::multipart::Part {
     let len = data.len() as u64;
     reqwest::multipart::Part::stream_with_length(progress_body(data, progress), len)
@@ -551,6 +560,7 @@ impl Printer {
         start: bool,
         progress: Option<Progress>,
     ) -> Result<()> {
+        check_filename(filename)?;
         match self.conn.kind {
             Kind::Moonraker => moonraker::upload(self, filename, data, start, progress).await,
             Kind::Octoprint => octoprint::upload(self, filename, data, start, progress).await,

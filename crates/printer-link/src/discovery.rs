@@ -159,7 +159,8 @@ pub async fn probe_repetier(client: &reqwest::Client, base: &str) -> Vec<(String
     let mut out: Vec<(String, Option<String>)> = printers
         .iter()
         .filter_map(|p| {
-            let slug = p["slug"].as_str().filter(|s| !s.is_empty())?;
+            // Slug trafia do ścieżek adresów – tylko bezpieczne znaki.
+            let slug = p["slug"].as_str().filter(|s| crate::repetier::valid_slug(s))?;
             let name = p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(slug);
             Some((format!("{name} ({server})"), Some(slug.to_string())))
         })
@@ -188,68 +189,105 @@ async fn check_http(client: reqwest::Client, svc: HttpService) -> Vec<Found> {
     out
 }
 
-async fn probe(client: reqwest::Client, ip: Ipv4Addr) -> Vec<Found> {
-    let mut out = Vec::new();
+/// Klient HTTP wyszukiwania: krótki limit czasu i bez przekierowań (odpowiedź spod
+/// przekierowania mogłaby udawać drukarkę pod innym adresem albo prowadzić poza sieć lokalną).
+pub fn probe_client(timeout: Duration) -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()
+}
+
+async fn probe_creality(ip: Ipv4Addr) -> Option<Found> {
     // Creality OS (WebSocket 9999) – tylko sprawdzenie, czy port jest otwarty.
-    if let Ok(Ok(_)) =
-        tokio::time::timeout(Duration::from_millis(800), tokio::net::TcpStream::connect((ip, 9999))).await
+    let ok = tokio::time::timeout(Duration::from_millis(800), tokio::net::TcpStream::connect((ip, 9999))).await;
+    matches!(ok, Ok(Ok(_))).then(|| Found {
+        kind: Kind::Creality,
+        host: ip.to_string(),
+        name: format!("Creality {ip}"),
+        user: None,
+    })
+}
+
+async fn probe_moonraker(client: &reqwest::Client, ip: Ipv4Addr, port: u16) -> Option<Found> {
+    let base = format!("http://{}", host_port(ip, port));
+    let r = client.get(format!("{base}/server/info")).send().await.ok()?;
+    let code = r.status().as_u16();
+    let v = r.json::<serde_json::Value>().await.ok()?;
+    if !(v["result"]["moonraker_version"].is_string() || (code == 401 || code == 403) && v["error"].is_object()) {
+        return None;
+    }
+    let mut name = format!("Klipper {ip}");
+    if let Ok(pi) = client.get(format!("{base}/printer/info")).send().await
+        && let Ok(pv) = pi.json::<serde_json::Value>().await
+        && let Some(h) = pv["result"]["hostname"].as_str()
     {
-        out.push(Found { kind: Kind::Creality, host: ip.to_string(), name: format!("Creality {ip}"), user: None });
+        name = h.to_string();
     }
-    // Moonraker
-    if let Ok(r) = client.get(format!("http://{ip}:7125/server/info")).send().await {
-        let code = r.status().as_u16();
-        if let Ok(v) = r.json::<serde_json::Value>().await
-            && (v["result"]["moonraker_version"].is_string() || (code == 401 || code == 403) && v["error"].is_object())
-        {
-            let mut name = format!("Klipper {ip}");
-            if let Ok(pi) = client.get(format!("http://{ip}:7125/printer/info")).send().await
-                && let Ok(pv) = pi.json::<serde_json::Value>().await
-                && let Some(h) = pv["result"]["hostname"].as_str()
-            {
-                name = h.to_string();
-            }
-            out.push(Found { kind: Kind::Moonraker, host: host_port(ip, 7125), name, user: None });
-        }
-    }
-    // OctoPrint / PrusaLink
-    if let Ok(r) = client.get(format!("http://{ip}/api/version")).send().await {
-        let digest_prusa = r
-            .headers()
-            .get("www-authenticate")
-            .and_then(|h| h.to_str().ok())
-            .is_some_and(|h| h.contains("Printer API"));
-        let code = r.status().as_u16();
-        let v = r.json::<serde_json::Value>().await.unwrap_or_default();
-        let text = v["text"].as_str().unwrap_or_default();
-        if digest_prusa || text.contains("PrusaLink") {
-            let name = v["hostname"].as_str().map(str::to_string).unwrap_or_else(|| format!("Prusa {ip}"));
-            out.push(Found { kind: Kind::Prusalink, host: ip.to_string(), name, user: None });
-        } else if text.contains("Moonraker") {
-            // Warstwa zgodności Moonrakera (`octoprint_compat`) – to Klipper, nie OctoPrint.
-        } else if (code == 200 && v["server"].is_string() && v["api"].is_string()) || text.starts_with("OctoPrint") {
-            out.push(Found {
-                kind: Kind::Octoprint,
-                host: ip.to_string(),
-                name: format!("OctoPrint {ip}"),
-                user: None,
-            });
-        }
+    Some(Found { kind: Kind::Moonraker, host: host_port(ip, port), name, user: None })
+}
+
+/// Port HTTP (80 w sieci): OctoPrint / PrusaLink, a gdy serwer w ogóle odpowiada – Duet.
+async fn probe_http(client: &reqwest::Client, ip: Ipv4Addr, port: u16) -> Vec<Found> {
+    let mut out = Vec::new();
+    let host = host_port(ip, port);
+    // Brak połączenia (port zamknięty, nikt nie odpowiada) – Duet też nie, bez kolejnych zapytań.
+    let Ok(r) = client.get(format!("http://{host}/api/version")).send().await else { return out };
+    let digest_prusa =
+        r.headers().get("www-authenticate").and_then(|h| h.to_str().ok()).is_some_and(|h| h.contains("Printer API"));
+    let code = r.status().as_u16();
+    let v = r.json::<serde_json::Value>().await.unwrap_or_default();
+    let text = v["text"].as_str().unwrap_or_default();
+    if digest_prusa || text.contains("PrusaLink") {
+        let name = v["hostname"].as_str().map(str::to_string).unwrap_or_else(|| format!("Prusa {ip}"));
+        out.push(Found { kind: Kind::Prusalink, host: host.clone(), name, user: None });
+    } else if text.contains("Moonraker") {
+        // Warstwa zgodności Moonrakera (`octoprint_compat`) – to Klipper, nie OctoPrint.
+    } else if (code == 200 && v["server"].is_string() && v["api"].is_string()) || text.starts_with("OctoPrint") {
+        out.push(Found { kind: Kind::Octoprint, host: host.clone(), name: format!("OctoPrint {ip}"), user: None });
     }
     // Duet (RepRapFirmware / DSF)
-    if let Some(board) = probe_duet(&client, &format!("http://{ip}")).await {
-        out.push(Found { kind: Kind::Duet, host: ip.to_string(), name: format!("{board} {ip}"), user: None });
+    if let Some(board) = probe_duet(client, &format!("http://{host}")).await {
+        out.push(Found { kind: Kind::Duet, host, name: format!("{board} {ip}"), user: None });
     }
-    // Repetier-Server
-    out.extend(repetier_found(&client, ip, 3344).await);
     out
+}
+
+/// Porty sprawdzane przy skanie (zmienne tylko w testach).
+#[derive(Debug, Clone, Copy)]
+pub struct ProbePorts {
+    pub moonraker: u16,
+    pub http: u16,
+    pub repetier: u16,
+}
+
+impl Default for ProbePorts {
+    fn default() -> Self {
+        ProbePorts { moonraker: 7125, http: 80, repetier: 3344 }
+    }
+}
+
+/// Sprawdza jeden adres: niezależne usługi równolegle (dawniej po kolei – przy limicie
+/// czasu 1,2 s na zapytanie adres bez drukarki zajmował kilka sekund).
+pub async fn probe_host(client: &reqwest::Client, ip: Ipv4Addr, ports: ProbePorts) -> Vec<Found> {
+    let (creality, moonraker, http, repetier) = tokio::join!(
+        probe_creality(ip),
+        probe_moonraker(client, ip, ports.moonraker),
+        probe_http(client, ip, ports.http),
+        repetier_found(client, ip, ports.repetier)
+    );
+    creality.into_iter().chain(moonraker).chain(http).chain(repetier).collect()
+}
+
+async fn probe(client: reqwest::Client, ip: Ipv4Addr) -> Vec<Found> {
+    probe_host(&client, ip, ProbePorts::default()).await
 }
 
 async fn scan(timeout: Duration) -> Vec<Found> {
     let Some(me) = local_ipv4() else { return Vec::new() };
-    let Ok(client) = reqwest::Client::builder().timeout(timeout).connect_timeout(timeout).build() else {
-        return Vec::new();
-    };
+    let Some(client) = probe_client(timeout) else { return Vec::new() };
     let [a, b, c, own] = me.octets();
     let mut set = tokio::task::JoinSet::new();
     for d in 1..=254u8 {
@@ -326,7 +364,7 @@ pub async fn discover() -> Vec<Found> {
         bambu_ssdp(Duration::from_secs(4))
     );
     if !http.is_empty()
-        && let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(2)).build()
+        && let Some(client) = probe_client(Duration::from_secs(2))
     {
         let mut set = tokio::task::JoinSet::new();
         for svc in http {

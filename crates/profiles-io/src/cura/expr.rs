@@ -10,6 +10,19 @@
 //! odwołania do innych ustawień, także przez `extruderValue(n, 'klucz')`,
 //! `extruderValues('klucz')`, `resolveOrValue('klucz')` i `defaultExtruderPosition()`.
 //! Nic nie jest wykonywane poza tym – nieznana funkcja to błąd.
+//!
+//! Limity chronią przed złośliwymi plikami: długość wyrażenia ([`MAX_SOURCE`]), głębokość
+//! zagnieżdżenia przy parsowaniu ([`MAX_DEPTH`]) i obliczaniu ([`MAX_EVAL_DEPTH`]), liczba
+//! węzłów drzewa ([`MAX_NODES`]); wyniki niebędące skończoną liczbą są błędem.
+
+/// Najdłuższe wyrażenie (bajty).
+pub const MAX_SOURCE: usize = 64 * 1024;
+/// Najgłębsze zagnieżdżenie przy parsowaniu (nawiasy, listy, wywołania, operatory jednoargumentowe…).
+pub const MAX_DEPTH: usize = 64;
+/// Najgłębsze zagnieżdżenie przy obliczaniu (drzewo może być nieco głębsze niż rekurencja parsera).
+pub const MAX_EVAL_DEPTH: usize = 128;
+/// Najwięcej węzłów drzewa jednego wyrażenia.
+pub const MAX_NODES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
@@ -35,7 +48,8 @@ impl Val {
         match self {
             Val::Num(x) => Some(*x),
             Val::Bool(b) => Some(f64::from(u8::from(*b))),
-            Val::Str(s) => s.trim().parse().ok(),
+            // „inf”, „nan” i podobne z pliku to nie liczby.
+            Val::Str(s) => s.trim().parse::<f64>().ok().filter(|x| x.is_finite()),
             _ => None,
         }
     }
@@ -103,7 +117,11 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let text: String = c[start..i].iter().filter(|x| **x != '_').collect();
-            out.push(Tok::Num(text.parse().map_err(|_| format!("bad number `{text}`"))?));
+            let x: f64 = text.parse().map_err(|_| format!("bad number `{text}`"))?;
+            if !x.is_finite() {
+                return Err(format!("bad number `{text}`"));
+            }
+            out.push(Tok::Num(x));
         } else if ch == '\'' || ch == '"' {
             let mut j = i + 1;
             let mut text = String::new();
@@ -162,9 +180,36 @@ pub enum Ast {
 struct Parser {
     t: Vec<Tok>,
     i: usize,
+    /// Bieżące zagnieżdżenie i liczba utworzonych węzłów (limity [`MAX_DEPTH`], [`MAX_NODES`]).
+    depth: usize,
+    nodes: usize,
 }
 
 impl Parser {
+    /// Wejście o poziom głębiej; błąd zamiast przepełnienia stosu przy złośliwym wejściu.
+    fn enter(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        self.nodes += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(format!("expression nested too deeply (more than {MAX_DEPTH} levels)"));
+        }
+        if self.nodes > MAX_NODES {
+            return Err(format!("expression too complex (more than {MAX_NODES} parts)"));
+        }
+        Ok(())
+    }
+    /// Wywołuje `f` o poziom głębiej.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        self.enter()?;
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+    /// Kolejny węzeł łańcucha `a + b + c…` – liczy się do głębokości aż do końca łańcucha.
+    fn chain(&mut self, links: &mut usize) -> Result<(), String> {
+        *links += 1;
+        self.enter()
+    }
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
@@ -184,6 +229,9 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Result<Ast, String> {
+        self.nested(Self::expr_inner)
+    }
+    fn expr_inner(&mut self) -> Result<Ast, String> {
         let a = self.or()?;
         if self.is_kw("if") {
             self.i += 1;
@@ -197,26 +245,36 @@ impl Parser {
         }
         Ok(a)
     }
+    /// Łańcuch lewostronny (`a op b op c…`): każde ogniwo to poziom drzewa.
+    fn left_chain(
+        &mut self,
+        next: fn(&mut Self) -> Result<Ast, String>,
+        op: fn(&Self) -> Option<&'static str>,
+        make: fn(&'static str, Ast, Ast) -> Ast,
+    ) -> Result<Ast, String> {
+        let mut links = 0;
+        let r = (|| {
+            let mut a = next(self)?;
+            while let Some(o) = op(self) {
+                self.chain(&mut links)?;
+                self.i += 1;
+                a = make(o, a, next(self)?);
+            }
+            Ok(a)
+        })();
+        self.depth -= links;
+        r
+    }
     fn or(&mut self) -> Result<Ast, String> {
-        let mut a = self.and()?;
-        while self.is_kw("or") {
-            self.i += 1;
-            a = Ast::Or(Box::new(a), Box::new(self.and()?));
-        }
-        Ok(a)
+        self.left_chain(Self::and, |p| p.is_kw("or").then_some("or"), |_, a, b| Ast::Or(Box::new(a), Box::new(b)))
     }
     fn and(&mut self) -> Result<Ast, String> {
-        let mut a = self.not()?;
-        while self.is_kw("and") {
-            self.i += 1;
-            a = Ast::And(Box::new(a), Box::new(self.not()?));
-        }
-        Ok(a)
+        self.left_chain(Self::not, |p| p.is_kw("and").then_some("and"), |_, a, b| Ast::And(Box::new(a), Box::new(b)))
     }
     fn not(&mut self) -> Result<Ast, String> {
         if self.is_kw("not") {
             self.i += 1;
-            return Ok(Ast::Not(Box::new(self.not()?)));
+            return Ok(Ast::Not(Box::new(self.nested(Self::not)?)));
         }
         self.cmp()
     }
@@ -243,24 +301,29 @@ impl Parser {
         if ops.is_empty() { Ok(args.pop().unwrap_or(Ast::Lit(Val::None))) } else { Ok(Ast::Cmp(ops, args)) }
     }
     fn arith(&mut self) -> Result<Ast, String> {
-        let mut a = self.term()?;
-        while let Some(Tok::Op(o @ ("+" | "-"))) = self.peek() {
-            let op = *o;
-            self.i += 1;
-            a = Ast::Bin(op, Box::new(a), Box::new(self.term()?));
-        }
-        Ok(a)
+        self.left_chain(
+            Self::term,
+            |p| match p.peek() {
+                Some(Tok::Op(o @ ("+" | "-"))) => Some(*o),
+                _ => None,
+            },
+            |o, a, b| Ast::Bin(o, Box::new(a), Box::new(b)),
+        )
     }
     fn term(&mut self) -> Result<Ast, String> {
-        let mut a = self.factor()?;
-        while let Some(Tok::Op(o @ ("*" | "/" | "//" | "%"))) = self.peek() {
-            let op = *o;
-            self.i += 1;
-            a = Ast::Bin(op, Box::new(a), Box::new(self.factor()?));
-        }
-        Ok(a)
+        self.left_chain(
+            Self::factor,
+            |p| match p.peek() {
+                Some(Tok::Op(o @ ("*" | "/" | "//" | "%"))) => Some(*o),
+                _ => None,
+            },
+            |o, a, b| Ast::Bin(o, Box::new(a), Box::new(b)),
+        )
     }
     fn factor(&mut self) -> Result<Ast, String> {
+        self.nested(Self::factor_inner)
+    }
+    fn factor_inner(&mut self) -> Result<Ast, String> {
         if let Some(Tok::Op(o @ ("-" | "+"))) = self.peek() {
             let o = *o;
             self.i += 1;
@@ -274,22 +337,29 @@ impl Parser {
         Ok(base)
     }
     fn postfix(&mut self) -> Result<Ast, String> {
-        let mut a = self.atom()?;
-        loop {
-            if self.is_op("(") {
-                let Ast::Var(name) = a else { return Err("only named functions can be called".into()) };
-                self.i += 1;
-                let args = self.items(")")?;
-                a = Ast::Call(name, args);
-            } else if self.is_op("[") {
-                self.i += 1;
-                let idx = self.expr()?;
-                self.expect("]")?;
-                a = Ast::Index(Box::new(a), Box::new(idx));
-            } else {
-                return Ok(a);
+        let mut links = 0;
+        let r = (|| {
+            let mut a = self.atom()?;
+            loop {
+                if self.is_op("(") {
+                    let Ast::Var(name) = a else { return Err("only named functions can be called".into()) };
+                    self.chain(&mut links)?;
+                    self.i += 1;
+                    let args = self.items(")")?;
+                    a = Ast::Call(name, args);
+                } else if self.is_op("[") {
+                    self.chain(&mut links)?;
+                    self.i += 1;
+                    let idx = self.expr()?;
+                    self.expect("]")?;
+                    a = Ast::Index(Box::new(a), Box::new(idx));
+                } else {
+                    return Ok(a);
+                }
             }
-        }
+        })();
+        self.depth -= links;
+        r
     }
     /// Elementy listy / argumenty do zamykającego nawiasu.
     fn items(&mut self, close: &str) -> Result<Vec<Ast>, String> {
@@ -351,7 +421,10 @@ impl Parser {
 
 /// Parsuje wyrażenie (bez początkowego `=`).
 pub fn parse(src: &str) -> Result<Ast, String> {
-    let mut p = Parser { t: lex(src)?, i: 0 };
+    if src.len() > MAX_SOURCE {
+        return Err(format!("expression too long (more than {} KiB)", MAX_SOURCE / 1024));
+    }
+    let mut p = Parser { t: lex(src)?, i: 0, depth: 0, nodes: 0 };
     let e = p.expr()?;
     if p.i != p.t.len() {
         return Err("unexpected text after the expression".into());
@@ -440,14 +513,14 @@ fn spread(args: Vec<Val>) -> Vec<Val> {
 
 /// Zaokrąglenie jak w Pythonie 3 (połówki do parzystej).
 fn py_round(x: f64, digits: i32) -> f64 {
-    let m = 10f64.powi(digits);
+    let m = 10f64.powi(digits.clamp(-308, 308));
     let y = x * m;
     let r = y.round();
     let r = if (y - y.trunc()).abs() == 0.5 && r % 2.0 != 0.0 { r - y.signum() } else { r };
     r / m
 }
 
-fn call(name: &str, args: &[Ast], env: &mut dyn Env) -> Result<Val, String> {
+fn call(name: &str, args: &[Ast], env: &mut dyn Env, depth: usize) -> Result<Val, String> {
     // Funkcje Cury odwołujące się do ustawień po nazwie (jeden ekstruder – pozycja 0).
     let setting_arg = |i: usize| -> Result<String, String> {
         match args.get(i) {
@@ -462,7 +535,7 @@ fn call(name: &str, args: &[Ast], env: &mut dyn Env) -> Result<Val, String> {
         "defaultExtruderPosition" => return Ok(Val::Str("0".into())),
         _ => {}
     }
-    let vals = args.iter().map(|a| eval(a, env)).collect::<Result<Vec<_>, _>>()?;
+    let vals = args.iter().map(|a| eval_at(a, env, depth)).collect::<Result<Vec<_>, _>>()?;
     let one = || -> Result<f64, String> { vals.first().ok_or(format!("{name}: missing argument"))?.num() };
     Ok(match name {
         "min" | "max" => {
@@ -510,7 +583,27 @@ fn call(name: &str, args: &[Ast], env: &mut dyn Env) -> Result<Val, String> {
     })
 }
 
+/// Liczba musi być skończona (`math.sqrt(-1)`, `round(1e308, 10)`, przepełnienia…).
+fn finite(v: Val) -> Result<Val, String> {
+    match v {
+        Val::Num(x) if !x.is_finite() => Err("result is not a finite number".into()),
+        v => Ok(v),
+    }
+}
+
 pub fn eval(ast: &Ast, env: &mut dyn Env) -> Result<Val, String> {
+    eval_at(ast, env, 0)
+}
+
+fn eval_at(ast: &Ast, env: &mut dyn Env, depth: usize) -> Result<Val, String> {
+    if depth > MAX_EVAL_DEPTH {
+        return Err(format!("expression nested too deeply (more than {MAX_EVAL_DEPTH} levels)"));
+    }
+    finite(eval_node(ast, env, depth + 1)?)
+}
+
+fn eval_node(ast: &Ast, env: &mut dyn Env, depth: usize) -> Result<Val, String> {
+    let eval = |a: &Ast, env: &mut dyn Env| eval_at(a, env, depth);
     Ok(match ast {
         Ast::Lit(v) => v.clone(),
         Ast::Var(n) if n == "math.pi" => Val::Num(std::f64::consts::PI),
@@ -570,7 +663,7 @@ pub fn eval(ast: &Ast, env: &mut dyn Env) -> Result<Val, String> {
             }
             Val::Num(r)
         }
-        Ast::Call(name, args) => call(name, args, env)?,
+        Ast::Call(name, args) => call(name, args, env, depth)?,
         Ast::Index(a, i) => {
             let v = eval(a, env)?;
             let idx = eval(i, env)?.num()?;
@@ -681,6 +774,40 @@ mod tests {
             &mut refs,
         );
         assert_eq!(refs, ["support_extruder_nr", "support_z_distance", "layer_height"]);
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_not_a_stack_overflow() {
+        // Dawniej rekurencja bez limitu – przepełnienie stosu przy złośliwym pliku.
+        for (open, close) in [("(", ")"), ("[", "]"), ("abs(", ")"), ("-", ""), ("not ", ""), ("2 ** ", "")] {
+            let src = format!("{}1{}", open.repeat(100_000), close.repeat(100_000));
+            let e = parse(&src).unwrap_err();
+            assert!(e.contains("too deeply") || e.contains("too long"), "{open}: {e}");
+            let src = format!("{}1{}", open.repeat(500), close.repeat(500));
+            assert!(parse(&src).unwrap_err().contains("too deeply"), "{open}");
+        }
+        // Długi łańcuch `1+1+…` (drzewo głębokie bez rekurencji parsera).
+        assert!(parse(&vec!["1"; 5000].join("+")).is_err());
+        assert!(parse("x[0]").is_ok());
+        assert!(parse(&format!("x{}", "[0]".repeat(1000))).is_err());
+        // Za długie źródło.
+        assert!(parse(&" ".repeat(MAX_SOURCE + 1)).unwrap_err().contains("too long"));
+        // Rozsądne zagnieżdżenie działa.
+        assert_eq!(run(&format!("{}1{}", "(".repeat(30), ")".repeat(30))).unwrap(), Val::Num(1.0));
+        assert_eq!(run(&vec!["1"; 40].join(" + ")).unwrap(), Val::Num(40.0));
+    }
+
+    #[test]
+    fn non_finite_results_are_rejected() {
+        assert!(run("math.sqrt(-1)").unwrap_err().contains("finite"));
+        assert!(run("round(1e300, 400)").is_err());
+        assert!(run("1e999").is_err());
+        assert!(run("float('inf')").is_err());
+        assert!(run("float('nan') + 1").is_err());
+        assert!(run("max('inf', 1)").is_err());
+        assert_eq!(Val::Str("inf".into()).as_f64(), None);
+        assert_eq!(Val::Str("NaN".into()).as_f64(), None);
+        assert_eq!(Val::Str(" 1.5 ".into()).as_f64(), Some(1.5));
     }
 
     #[test]

@@ -74,7 +74,8 @@ Connection details:
 
 1. **Find printers on the network** searches with mDNS, scans the local /24 subnet (Moonraker on
    port 7125, OctoPrint/PrusaLink `/api/version`, the Creality port 9999, Duet and Repetier-Server –
-   see below), listens for Bambu Lab SSDP announcements (with serial number) and lists USB serial
+   see below; the checks of one address run at the same time, redirects are not followed, and
+   Repetier-Server printers whose slug is not `[A-Za-z0-9_-]+` are skipped), listens for Bambu Lab SSDP announcements (with serial number) and lists USB serial
    ports (without opening them). Picking a result fills in the connection type, the address and –
    for Bambu Lab and Repetier-Server – the serial number / printer slug. Or enter the address
    manually.
@@ -168,7 +169,14 @@ the printer:
 
 1. same filament type and the closest colour (an exact colour wins, every slot is used once),
 2. filaments without a match (or without a type – plain G-code, e.g. from the print queue): filament
-   *n* → slot *n*.
+   *n* → slot *n* if that slot holds a spool and is still free, otherwise the first free slot with a
+   spool. Empty or missing slots are never used: when the print needs more filaments than there are
+   loaded AMS slots (or the printer has no AMS), sending stops with an explanation before the file is
+   uploaded. A package without `slice_info.config` counts its filaments from the `T<n>` commands of
+   its G-code.
+
+File names with control characters (`\r`, `\n`, `\0` …) are rejected for every printer type, so a
+name cannot inject FTP commands or HTTP headers.
 
 A print with a single filament uses AMS only if an AMS slot holds the same type and matches the
 colour better than the external spool; otherwise it prints from the external spool

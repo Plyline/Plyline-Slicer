@@ -129,24 +129,57 @@ pub fn parse_inst_cfg(text: &str, file: &str) -> Result<Container, String> {
     })
 }
 
-/// Kontenery z `.curaprofile` (ZIP; Cura 2.1 – jeden kontener jako tekst).
-pub fn parse_curaprofile(bytes: &[u8], file: &str) -> Result<Vec<Container>, String> {
+/// Najwięcej wpisów archiwum `.curaprofile` (Cura zapisuje kontener globalny i po jednym na ekstruder).
+pub const MAX_ENTRIES: usize = 64;
+/// Największy rozpakowany wpis archiwum (bajty).
+pub const MAX_ENTRY_SIZE: u64 = 4 << 20;
+
+/// Kontenery z `.curaprofile` (ZIP; Cura 2.1 – jeden kontener jako tekst) i opisy pominiętych
+/// wpisów archiwum (za duże, nieczytelne, inne niż kontener INI) – reszta profilu i tak się wczytuje.
+pub fn parse_curaprofile(bytes: &[u8], file: &str) -> Result<(Vec<Container>, Vec<String>), String> {
+    use std::io::Read;
     if !bytes.starts_with(b"PK") {
-        return Ok(vec![parse_inst_cfg(&String::from_utf8_lossy(bytes), file)?]);
+        return Ok((vec![parse_inst_cfg(&String::from_utf8_lossy(bytes), file)?], Vec::new()));
     }
     let mut zip =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| i18n::tr!("archive: {err}", err = e))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(i18n::tr!(
+            "archive: too many entries ({count}, at most {max})",
+            count = zip.len(),
+            max = MAX_ENTRIES
+        ));
+    }
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() || f.size() > 4 << 20 {
+        let f = match zip.by_index(i) {
+            Ok(f) => f,
+            Err(e) => {
+                skipped.push(format!("#{i}: {e}"));
+                continue;
+            }
+        };
+        if f.is_dir() {
             continue;
         }
+        let name = f.name().map(|n| n.into_owned()).unwrap_or_else(|_| format!("#{i}"));
+        // Rozmiar z nagłówka bywa fałszywy – czytamy najwyżej limit + 1 bajt.
         let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut f, &mut buf).map_err(|e| e.to_string())?;
-        out.push(parse_inst_cfg(&String::from_utf8_lossy(&buf), file)?);
+        if let Err(e) = f.take(MAX_ENTRY_SIZE + 1).read_to_end(&mut buf) {
+            skipped.push(format!("{name}: {e}"));
+            continue;
+        }
+        if buf.len() as u64 > MAX_ENTRY_SIZE {
+            skipped.push(i18n::tr!("{name}: larger than {size} MiB", name = name, size = MAX_ENTRY_SIZE >> 20));
+            continue;
+        }
+        match parse_inst_cfg(&String::from_utf8_lossy(&buf), file) {
+            Ok(c) => out.push(c),
+            Err(e) => skipped.push(format!("{name}: {e}")),
+        }
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
 /// Definicja drukarki albo ekstrudera (`.def.json`).
@@ -249,6 +282,53 @@ mod tests {
         );
         assert_eq!(c.values["wall_thickness"], RawVal::Expr("line_width * 3".into()));
         assert_eq!(c.values["machine_width"], RawVal::Lit(Val::Num(220.0)));
+    }
+
+    fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            for (name, data) in entries {
+                z.start_file(*name, o).unwrap();
+                z.write_all(data).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    #[test]
+    fn curaprofile_skips_bad_entries_instead_of_failing() {
+        // Wpis, który nie jest kontenerem INI (np. dopisany README), nie przerywa importu.
+        let big = vec![b'a'; (MAX_ENTRY_SIZE + 10) as usize];
+        let z = zip_of(&[("profil", GLOBAL.as_bytes()), ("README.txt", b"hello"), ("huge", &big)]);
+        let (c, skipped) = parse_curaprofile(&z, "x").unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].name, "Fine PETG");
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert!(skipped[0].starts_with("README.txt: ") && skipped[1].starts_with("huge: "), "{skipped:?}");
+        // Za dużo wpisów – błąd zamiast czytania tysięcy plików.
+        let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("e{i}")).collect();
+        let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), GLOBAL.as_bytes())).collect();
+        assert!(parse_curaprofile(&zip_of(&many), "x").unwrap_err().contains("too many entries"));
+    }
+
+    #[test]
+    fn curaprofile_entry_size_is_not_trusted() {
+        // Nagłówek ZIP podaje mały rozmiar, a dane rozpakowują się do większego – odczyt
+        // jest ograniczony do limitu + 1 bajtu (dawniej `size()` z nagłówka decydowało).
+        let big = vec![b'a'; (MAX_ENTRY_SIZE + 10) as usize];
+        let mut z = zip_of(&[("huge", &big)]);
+        // Rozmiar w nagłówku lokalnym (offset 22) i centralnym zmieniony na 10 bajtów.
+        let lie = 10u32.to_le_bytes();
+        z[22..26].copy_from_slice(&lie);
+        let cd = z.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        z[cd + 24..cd + 28].copy_from_slice(&lie);
+        let (c, skipped) = parse_curaprofile(&z, "x").unwrap();
+        assert!(c.is_empty());
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
     }
 
     #[test]
