@@ -116,7 +116,15 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
                     }
                     "triangle" => {
                         if let Some((_, o)) = current.as_mut() {
-                            let i = |k| -> Result<u32, String> { Ok(num(&a, k)? as u32) };
+                            let i = |k| -> Result<u32, String> {
+                                let v = num(&a, k)?;
+                                // Ujemny albo niecałkowity indeks to błąd pliku (rzutowanie dałoby 0).
+                                if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= u32::MAX as f64 {
+                                    Ok(v as u32)
+                                } else {
+                                    Err(i18n::tr!("invalid vertex index `{name}`", name = k))
+                                }
+                            };
                             o.triangles.push([i("v1")?, i("v2")?, i("v3")?]);
                             // PrusaSlicer: `slic3rpe:custom_*`, Orca / Bambu: `paint_*` (przestrzeń nazw pominięta).
                             // Trójkąty podzielone pędzlem zostają podzielone (drzewo `TriangleSelector`).

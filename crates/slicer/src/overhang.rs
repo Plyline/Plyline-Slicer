@@ -277,7 +277,8 @@ pub fn post_process_walls(
         };
         let map = &mut maps[g];
         // Kontur czy otwór – z orientacji przed ewentualnym odwróceniem (kontury CCW).
-        let is_contour = !path.closed || Polygon::new(path.points.clone()).is_ccw();
+        // Liczone tylko przy szwie scarf (kopia punktów dla każdej ścieżki niepotrzebna).
+        let is_contour = f.scarf.is_some() && (!path.closed || Polygon::new(path.points.clone()).is_ccw());
         if let Some(t) = f.overhang_reverse
             && layer % 2 == 1
         {

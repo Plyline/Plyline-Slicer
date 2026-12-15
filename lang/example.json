@@ -608,6 +608,7 @@
   "invalid number": "invalid number",
   "invalid number `{text}`": "invalid number `{text}`",
   "invalid settings: {reason}": "invalid settings: {reason}",
+  "invalid vertex index `{name}`": "invalid vertex index `{name}`",
   "ironing": "ironing",
   "Ironing": "Ironing",
   "Ironing speed.": "Ironing speed.",

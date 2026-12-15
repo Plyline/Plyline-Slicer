@@ -83,6 +83,8 @@ impl Tree {
                 let next = *nibbles.get(*pos)?;
                 *pos += 1;
                 if next == 0b1111 {
+                    // Numer stanu w kolejnym półbajcie – musi istnieć (ucięty tekst = uszkodzony).
+                    nibbles.get(*pos)?;
                     *pos += 1;
                 }
                 NONE
@@ -106,7 +108,8 @@ impl Tree {
     pub fn encode(&self) -> String {
         fn write(t: &Tree, out: &mut Vec<u8>) {
             match t {
-                Tree::Leaf(s) => out.push((s & 0b11) << 2),
+                // Stany spoza 0..=2 nie mają zapisu krótkiego (0b11xx to znacznik rozszerzony).
+                Tree::Leaf(s) => out.push(if *s <= 2 { s << 2 } else { 0 }),
                 Tree::Split { sides, special, children } => {
                     out.push(sides | (if *sides == 3 { 0 } else { special << 2 }));
                     for c in children.iter().rev() {
@@ -125,7 +128,7 @@ impl Tree {
         match self {
             Tree::Split { sides, special, children } => {
                 let children: Vec<Tree> = children.into_iter().map(Tree::simplified).collect();
-                if let Tree::Leaf(first) = children[0]
+                if let Some(&Tree::Leaf(first)) = children.first()
                     && children.iter().all(|c| *c == Tree::Leaf(first))
                 {
                     return Tree::Leaf(first);
@@ -423,5 +426,13 @@ mod tests {
         assert!(p.support_split.is_empty());
         p.set_tree(Channel::Support, 1, Tree::Leaf(NONE));
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn truncated_extended_state_is_rejected() {
+        // „C” = liść ze stanem rozszerzonym, „F” = numer w kolejnym półbajcie, którego brak.
+        assert_eq!(Tree::parse("FC"), None);
+        // Stan spoza 0..=2 zapisuje się jako brak malowania, a nie jako znacznik rozszerzony.
+        assert_eq!(Tree::Leaf(3).encode(), "0");
     }
 }
