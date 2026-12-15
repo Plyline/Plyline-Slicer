@@ -419,6 +419,8 @@ export const api = {
     p: { layerHeight: number; firstLayerHeight: number; minHeight: number; maxHeight: number; quality: number },
   ) => invoke<number[]>("adaptive_layer_profile", { id, matrix, ...p }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  /** Rozszerzenia zapisu dla pociętej płyty, zalecane pierwsze (`gcode.3mf`, `bgcode`, `gcode`). */
+  exportFormats: () => invoke<string[]>("export_formats"),
   postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
   /** Zatwierdza skrypt zmieniony w edytorze tylko, gdy poprzedni był pusty albo zatwierdzony. */

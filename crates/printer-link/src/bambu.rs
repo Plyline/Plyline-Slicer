@@ -590,7 +590,9 @@ pub async fn gcode(p: &crate::Printer, script: &str) -> Result<()> {
     s.publish(json!({"print": {"command": "gcode_line", "param": text}}))
 }
 
-/// G-code w 3MF, który drukarka Bambu potrafi uruchomić (`Metadata/plate_1.gcode`).
+/// Najprostsza paczka 3MF, którą drukarka Bambu potrafi uruchomić (`Metadata/plate_1.gcode`
+/// i jego MD5) – dla G-code bez metadanych z cięcia (np. z kolejki farmy). Pełną paczkę
+/// z miniaturą i `slice_info.config` tworzy `gcode::package::bambu`.
 pub fn gcode_3mf(gcode: &[u8]) -> Vec<u8> {
     use md5::{Digest, Md5};
     use std::io::Write;
@@ -644,6 +646,184 @@ pub(crate) fn tools_used(gcode: &[u8]) -> usize {
     max + 1
 }
 
+/// Filament zadania: numer (od 1), rodzaj i kolor z `slice_info.config` paczki.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct JobFilament {
+    pub id: usize,
+    pub kind: String,
+    pub color: String,
+}
+
+/// Czy dane to archiwum ZIP (paczka `.gcode.3mf`), a nie tekst G-code.
+pub fn is_package(data: &[u8]) -> bool {
+    data.starts_with(b"PK\x03\x04")
+}
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let pat = format!(" {name}=\"");
+    let start = tag.find(&pat)? + pat.len();
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+}
+
+/// Filamenty płyty z `Metadata/slice_info.config` paczki (`<filament id type color …/>`).
+pub fn package_filaments(pkg: &[u8]) -> Option<Vec<JobFilament>> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(pkg)).ok()?;
+    let mut info = String::new();
+    z.by_name("Metadata/slice_info.config").ok()?.read_to_string(&mut info).ok()?;
+    let v: Vec<JobFilament> = info
+        .split("<filament ")
+        .skip(1)
+        .filter_map(|rest| {
+            let tag = format!(" {}", rest.split('>').next()?);
+            Some(JobFilament {
+                id: xml_attr(&tag, "id")?.parse().ok()?,
+                kind: xml_attr(&tag, "type").unwrap_or_default(),
+                color: xml_attr(&tag, "color").and_then(|c| hex_color(&c)).unwrap_or_default(),
+            })
+        })
+        .collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Szpula drukarki do mapowania: globalny numer slotu AMS (`ams * 4 + tray`), rodzaj, kolor.
+struct Tray {
+    id: i64,
+    kind: String,
+    color: Option<[u8; 3]>,
+}
+
+fn rgb(c: &str) -> Option<[u8; 3]> {
+    let h = c.trim().trim_start_matches('#');
+    let p = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+    Some([p(0)?, p(2)?, p(4)?])
+}
+
+fn trays(report: &Value) -> (Vec<Tray>, Option<Tray>) {
+    let p = &report["print"];
+    let tray = |id: i64, t: &Value| -> Option<Tray> {
+        let kind = t["tray_type"].as_str().filter(|s| !s.is_empty())?.to_string();
+        Some(Tray { id, kind, color: t["tray_color"].as_str().and_then(rgb) })
+    };
+    let mut ams = Vec::new();
+    for unit in p["ams"]["ams"].as_array().into_iter().flatten() {
+        let u: i64 = unit["id"].as_str().and_then(|s| s.parse().ok()).or(unit["id"].as_i64()).unwrap_or(0);
+        for t in unit["tray"].as_array().into_iter().flatten() {
+            let n: i64 = t["id"].as_str().and_then(|s| s.parse().ok()).or(t["id"].as_i64()).unwrap_or(0);
+            ams.extend(tray(u * 4 + n, t));
+        }
+    }
+    let external = p["vt_tray"].is_object().then(|| tray(254, &p["vt_tray"])).flatten();
+    (ams, external)
+}
+
+/// Odległość kolorów (0 = ten sam); brak koloru – duża, ale skończona.
+fn color_distance(a: Option<[u8; 3]>, b: Option<[u8; 3]>) -> u32 {
+    match (a, b) {
+        (Some(a), Some(b)) => a.iter().zip(&b).map(|(x, y)| (*x as i32 - *y as i32).pow(2) as u32).sum(),
+        _ => 3 * 255 * 255 + 1,
+    }
+}
+
+/// Mapowanie filamentów zadania na szpule drukarki – jak `ams_mapping` w Bambu Studio
+/// (`SelectMachineDialog::get_ams_mapping_result`): tablica indeksowana numerem filamentu
+/// (od 0), wartość = globalny numer slotu AMS, -1 dla filamentów nieużytych.
+///
+/// Dopasowanie: najpierw ten sam rodzaj i kolor, potem ten sam rodzaj i najbliższy kolor
+/// (każdy slot raz), na końcu filament n → slot n. Jeden filament, który pasuje do szpuli
+/// zewnętrznej lepiej niż do AMS albo nie pasuje do niczego, drukuje się bez AMS
+/// (`use_ams: false`, pusta tablica).
+pub fn ams_mapping(filaments: &[JobFilament], report: &Value) -> (bool, Vec<i64>) {
+    let (ams, external) = trays(report);
+    let same_kind = |f: &JobFilament, t: &Tray| !f.kind.is_empty() && f.kind.eq_ignore_ascii_case(&t.kind);
+    // Najlepszy slot: (dokładny kolor?, odległość koloru) – mniejsze lepsze.
+    let score = |f: &JobFilament, t: &Tray| color_distance(rgb(&f.color), t.color);
+    if filaments.len() <= 1 {
+        let Some(f) = filaments.first() else { return (false, Vec::new()) };
+        let best_ams = ams.iter().filter(|t| same_kind(f, t)).min_by_key(|t| score(f, t));
+        let ext = external.as_ref().filter(|t| same_kind(f, t));
+        let use_ams = match (best_ams, ext) {
+            (Some(a), Some(e)) => score(f, a) < score(f, e),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if !use_ams {
+            return (false, Vec::new());
+        }
+        let mut map = vec![-1; f.id.max(1)];
+        map[f.id.max(1) - 1] = best_ams.map(|t| t.id).unwrap_or(-1);
+        return (true, map);
+    }
+    let len = filaments.iter().map(|f| f.id).max().unwrap_or(0).max(1);
+    let mut map = vec![-1i64; len];
+    let mut taken: Vec<i64> = Vec::new();
+    // Najpierw pary o najmniejszej odległości koloru (dokładne dopasowania wygrywają).
+    let mut pairs: Vec<(u32, usize, i64)> = Vec::new();
+    for (i, f) in filaments.iter().enumerate() {
+        for t in ams.iter().filter(|t| same_kind(f, t)) {
+            pairs.push((score(f, t), i, t.id));
+        }
+    }
+    pairs.sort();
+    let mut done = vec![false; filaments.len()];
+    for (_, i, tray) in pairs {
+        if done[i] || taken.contains(&tray) {
+            continue;
+        }
+        done[i] = true;
+        taken.push(tray);
+        map[filaments[i].id.max(1) - 1] = tray;
+    }
+    // Bez dopasowania: filament n → slot n (jak dotąd), jeśli wolny.
+    for (i, f) in filaments.iter().enumerate() {
+        if done[i] {
+            continue;
+        }
+        let want = f.id.max(1) as i64 - 1;
+        let tray = if taken.contains(&want) { (0..).find(|t| !taken.contains(t)).unwrap_or(want) } else { want };
+        taken.push(tray);
+        map[f.id.max(1) - 1] = tray;
+    }
+    (true, map)
+}
+
+/// Polecenie MQTT `project_file` uruchamiające płytę 1 paczki `name` z karty drukarki.
+/// Pola jak w Bambu Studio / OpenBambuAPI (`print.project_file`); `md5` – suma wysłanego pliku.
+pub fn project_file_command(name: &str, md5: &str, use_ams: bool, mapping: &[i64]) -> Value {
+    let stem = name.strip_suffix(".gcode.3mf").or_else(|| name.strip_suffix(".3mf")).unwrap_or(name);
+    let mapping2: Vec<Value> =
+        mapping
+            .iter()
+            .map(|&t| {
+                if t < 0 { json!({"ams_id": 255, "slot_id": 255}) } else { json!({"ams_id": t / 4, "slot_id": t % 4}) }
+            })
+            .collect();
+    json!({"print": {
+        "command": "project_file",
+        "param": "Metadata/plate_1.gcode",
+        "url": format!("file:///sdcard/{name}"),
+        "file": name,
+        "md5": md5,
+        "subtask_name": stem,
+        "project_id": "0",
+        "profile_id": "0",
+        "task_id": "0",
+        "subtask_id": "0",
+        "bed_type": "auto",
+        "timelapse": false,
+        // Bambu Studio i firmware używają obu pisowni.
+        "bed_leveling": true,
+        "bed_levelling": true,
+        "flow_cali": false,
+        "vibration_cali": false,
+        "layer_inspect": false,
+        "use_ams": use_ams,
+        "ams_mapping": mapping,
+        "ams_mapping2": mapping2,
+    }})
+}
+
 pub async fn upload(
     p: &crate::Printer,
     filename: &str,
@@ -653,35 +833,34 @@ pub async fn upload(
 ) -> Result<()> {
     // Sama nazwa pliku – drukarka zapisuje w katalogu głównym karty.
     let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
-    let stem = base.strip_suffix(".gcode").unwrap_or(base);
+    let stem = [".gcode.3mf", ".3mf", ".gcode", ".bgcode"]
+        .iter()
+        .find_map(|e| {
+            base.len().checked_sub(e.len()).filter(|&n| base[n..].eq_ignore_ascii_case(e)).map(|n| &base[..n])
+        })
+        .unwrap_or(base);
     let name = format!("{stem}.gcode.3mf");
-    // Kilka filamentów: z AMS, filament n → slot n (kolejność jak „Użyj wszystkich”).
-    let tools = tools_used(&data);
-    let pkg = gcode_3mf(&data);
+    // Paczka gotowa (z metadanymi z cięcia) albo sam G-code do zapakowania.
+    let (pkg, filaments) = if is_package(&data) {
+        let f = package_filaments(&data).unwrap_or_default();
+        (data, f)
+    } else {
+        let tools = tools_used(&data);
+        let f = (1..=tools).map(|id| JobFilament { id, ..Default::default() }).collect();
+        (gcode_3mf(&data), f)
+    };
+    let md5 = {
+        use md5::{Digest, Md5};
+        Md5::digest(&pkg).iter().map(|b| format!("{b:02X}")).collect::<String>()
+    };
     let code = p.conn.secret.clone().unwrap_or_default();
     let (host, _) = split_host(&p.conn.host, MQTT_PORT);
     ftps_store(&host, p.file_port.unwrap_or(FTP_PORT), &code, &name, &pkg, progress).await?;
     if start {
         let s = session(p)?;
-        s.report(Duration::from_secs(10)).await?;
-        s.publish(json!({"print": {
-            "command": "project_file",
-            "param": "Metadata/plate_1.gcode",
-            "url": format!("file:///sdcard/{name}"),
-            "subtask_name": stem,
-            "project_id": "0",
-            "profile_id": "0",
-            "task_id": "0",
-            "subtask_id": "0",
-            "bed_type": "auto",
-            "timelapse": false,
-            "bed_leveling": true,
-            "flow_cali": false,
-            "vibration_cali": false,
-            "layer_inspect": false,
-            "use_ams": tools > 1,
-            "ams_mapping": if tools > 1 { (0..tools).collect::<Vec<_>>() } else { Vec::new() },
-        }}))?;
+        let report = s.report(Duration::from_secs(10)).await?;
+        let (use_ams, mapping) = ams_mapping(&filaments, &report);
+        s.publish(project_file_command(&name, &md5, use_ams, &mapping))?;
     }
     Ok(())
 }
@@ -879,6 +1058,73 @@ mod tests {
         assert!(s[1].active && !s[0].active);
         assert_eq!((s[1].remaining, s[2].material.clone()), (None, None));
         assert_eq!((s[3].unit.as_str(), s[3].material.as_deref()), ("external", Some("TPU")));
+    }
+
+    fn report_with_ams() -> Value {
+        json!({"print": {"ams": {"ams": [
+            {"id": "0", "tray": [
+                {"id": "0", "tray_type": "PLA", "tray_color": "FFFFFFFF"},
+                {"id": "1", "tray_type": "PETG", "tray_color": "0A2989FF"},
+                {"id": "2", "tray_type": "PLA", "tray_color": "FF0000FF"},
+                {"id": "3"}]},
+            {"id": "1", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "000000FF"}]}]},
+            "vt_tray": {"id": "254", "tray_type": "TPU", "tray_color": "00FF00FF"}}})
+    }
+
+    fn fil(id: usize, kind: &str, color: &str) -> JobFilament {
+        JobFilament { id, kind: kind.into(), color: color.into() }
+    }
+
+    #[test]
+    fn ams_mapping_by_type_and_colour() {
+        let r = report_with_ams();
+        // Dokładny kolor: czerwony PLA → slot 2, czarny PLA → AMS 2 slot 1 (globalnie 4).
+        let (use_ams, m) = ams_mapping(&[fil(1, "PLA", "#FF0000"), fil(3, "PLA", "#000000")], &r);
+        assert!(use_ams);
+        assert_eq!(m, [2, -1, 4]);
+        // Ten sam rodzaj, najbliższy kolor; PETG → slot 1.
+        let (_, m) = ams_mapping(&[fil(1, "PLA", "#EEEEEE"), fil(2, "PETG", "#000000")], &r);
+        assert_eq!(m, [0, 1]);
+        // Bez rodzaju (sam G-code): filament n → slot n.
+        let (_, m) = ams_mapping(&[fil(1, "", ""), fil(2, "", "")], &r);
+        assert_eq!(m, [0, 1]);
+        // Jeden filament: PLA w AMS, TPU ze szpuli zewnętrznej, nieznany – bez AMS.
+        assert_eq!(ams_mapping(&[fil(1, "PLA", "#FF0000")], &r), (true, vec![2]));
+        assert_eq!(ams_mapping(&[fil(2, "PLA", "#FF0000")], &r), (true, vec![-1, 2]));
+        assert_eq!(ams_mapping(&[fil(1, "TPU", "#00FF00")], &r), (false, vec![]));
+        assert_eq!(ams_mapping(&[fil(1, "", "")], &r), (false, vec![]));
+        assert_eq!(ams_mapping(&[fil(1, "PLA", "#FF0000")], &json!({})), (false, vec![]));
+    }
+
+    #[test]
+    fn project_file_payload() {
+        let c = project_file_command("kostka.gcode.3mf", "ABCDEF", true, &[2, -1, 4]);
+        let p = &c["print"];
+        assert_eq!(p["command"], "project_file");
+        assert_eq!(p["param"], "Metadata/plate_1.gcode");
+        assert_eq!(p["url"], "file:///sdcard/kostka.gcode.3mf");
+        assert_eq!(p["subtask_name"], "kostka");
+        assert_eq!(p["md5"], "ABCDEF");
+        assert_eq!(p["use_ams"], true);
+        assert_eq!(p["ams_mapping"], json!([2, -1, 4]));
+        assert_eq!(p["ams_mapping2"][2], json!({"ams_id": 1, "slot_id": 0}));
+        assert_eq!(p["ams_mapping2"][1], json!({"ams_id": 255, "slot_id": 255}));
+    }
+
+    #[test]
+    fn package_detection_and_filaments() {
+        assert!(!is_package(b"G28\n"));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            use std::io::Write;
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("Metadata/slice_info.config", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(br##"<config><plate><filament id="2" tray_info_idx="GFL99" type="PLA" color="#ff0000" used_m="1.00" used_g="3.00" /></plate></config>"##).unwrap();
+            z.finish().unwrap();
+        }
+        let pkg = buf.into_inner();
+        assert!(is_package(&pkg));
+        assert_eq!(package_filaments(&pkg).unwrap(), [fil(2, "PLA", "#FF0000")]);
     }
 
     #[test]

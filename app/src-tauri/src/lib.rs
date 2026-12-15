@@ -4,6 +4,7 @@
 mod app_settings;
 mod farm;
 mod orca_import;
+mod output;
 mod post_process;
 mod preset_git;
 mod preset_manager;
@@ -35,6 +36,8 @@ pub(crate) struct AppState {
     load_diagnostics: Vec<Diagnostic>,
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
+    /// Metadane ostatnio pociętej płyty do paczek `.gcode.3mf` / `.bgcode`.
+    pub(crate) plate_meta: Mutex<Option<gcode::package::PlateMeta>>,
     /// Skrypty przetwarzania końcowego z konfiguracji ostatnio pociętej płyty.
     pub(crate) post_process: Mutex<gcode::post_process::PostProcess>,
     pub(crate) settings: Mutex<app_settings::SettingsStore>,
@@ -571,77 +574,80 @@ async fn slice_model(
     let post = gcode::post_process::PostProcess::from_config(&cfg);
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
-    let (summary, text) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String)> {
-        let objs: Vec<slicer::SliceObject> = placed_all
-            .iter()
-            .zip(&obj_cfgs)
-            .zip(&paints)
-            .zip(&profiles)
-            .map(|(((m, c), paint), profile)| slicer::SliceObject {
-                mesh: m,
-                paint: paint.as_ref(),
-                layer_profile: (!profile.is_empty()).then_some(profile.as_slice()),
-                config: c.config.as_ref(),
-                ranges: c
-                    .ranges
-                    .iter()
-                    .map(|(a, b, rc)| slicer::HeightRange { from_z: *a, to_z: *b, config: rc })
-                    .collect(),
-            })
-            .collect();
-        let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;
-        let out = gcode::generate(&result, &cfg, &job);
-        let layers = result
-            .layers
-            .iter()
-            .zip(&out.stats.layer_times)
-            .zip(&out.path_speeds)
-            .zip(&out.path_temps)
-            .zip(&out.retractions)
-            .map(|((((l, &time_s), speeds), temps), retracts)| PreviewLayer {
-                z: l.z,
-                height: l.height,
-                time_s,
-                retracts: retracts.iter().flatten().copied().collect(),
-                paths: l
-                    .paths
-                    .iter()
-                    .zip(speeds)
-                    .zip(temps)
-                    .map(|((p, &speed), &temp)| {
-                        let mut pts: Vec<f32> = p
-                            .points
-                            .iter()
-                            .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
-                            .collect();
-                        if p.closed && p.points.len() > 1 {
-                            pts.extend_from_within(..2);
-                        }
-                        let via = p
-                            .travel_via
-                            .iter()
-                            .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
-                            .collect();
-                        PreviewPath {
-                            role: p.role,
-                            width: p.width as f32,
-                            speed: speed as f32,
-                            points: pts,
-                            via,
-                            extruder: p.extruder,
-                            temp,
-                        }
-                    })
-                    .collect(),
-            })
-            .collect();
-        let mut warnings = result.warnings;
-        warnings.extend(out.warnings);
-        Ok((SliceSummary { stats: out.stats, warnings, layers }, out.text))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let (summary, text, meta) =
+        tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String, _)> {
+            let objs: Vec<slicer::SliceObject> = placed_all
+                .iter()
+                .zip(&obj_cfgs)
+                .zip(&paints)
+                .zip(&profiles)
+                .map(|(((m, c), paint), profile)| slicer::SliceObject {
+                    mesh: m,
+                    paint: paint.as_ref(),
+                    layer_profile: (!profile.is_empty()).then_some(profile.as_slice()),
+                    config: c.config.as_ref(),
+                    ranges: c
+                        .ranges
+                        .iter()
+                        .map(|(a, b, rc)| slicer::HeightRange { from_z: *a, to_z: *b, config: rc })
+                        .collect(),
+                })
+                .collect();
+            let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;
+            let out = gcode::generate(&result, &cfg, &job);
+            let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
+            let layers = result
+                .layers
+                .iter()
+                .zip(&out.stats.layer_times)
+                .zip(&out.path_speeds)
+                .zip(&out.path_temps)
+                .zip(&out.retractions)
+                .map(|((((l, &time_s), speeds), temps), retracts)| PreviewLayer {
+                    z: l.z,
+                    height: l.height,
+                    time_s,
+                    retracts: retracts.iter().flatten().copied().collect(),
+                    paths: l
+                        .paths
+                        .iter()
+                        .zip(speeds)
+                        .zip(temps)
+                        .map(|((p, &speed), &temp)| {
+                            let mut pts: Vec<f32> = p
+                                .points
+                                .iter()
+                                .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
+                                .collect();
+                            if p.closed && p.points.len() > 1 {
+                                pts.extend_from_within(..2);
+                            }
+                            let via = p
+                                .travel_via
+                                .iter()
+                                .flat_map(|q| [core_geom::unscaled(q.x) as f32, core_geom::unscaled(q.y) as f32])
+                                .collect();
+                            PreviewPath {
+                                role: p.role,
+                                width: p.width as f32,
+                                speed: speed as f32,
+                                points: pts,
+                                via,
+                                extruder: p.extruder,
+                                temp,
+                            }
+                        })
+                        .collect(),
+                })
+                .collect();
+            let mut warnings = result.warnings;
+            warnings.extend(out.warnings);
+            Ok((SliceSummary { stats: out.stats, warnings, layers }, out.text, meta))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     *state.gcode.lock().map_err(|e| e.to_string())? = Some(text);
+    *state.plate_meta.lock().map_err(|e| e.to_string())? = Some(meta);
     *state.post_process.lock().map_err(|e| e.to_string())? = post;
     Ok(summary)
 }
@@ -673,13 +679,15 @@ async fn adaptive_layer_profile(
     .map_err(|e| e.to_string())
 }
 
-/// Zapisuje ostatni G-code (po skryptach przetwarzania końcowego, jeśli są).
+/// Zapisuje ostatni G-code (po skryptach przetwarzania końcowego, jeśli są) w formacie
+/// z rozszerzenia: `.gcode`, `.bgcode` (Prusa) albo `.gcode.3mf` (Bambu Lab).
 #[tauri::command]
 async fn save_gcode(state: State<'_, AppState>, path: String) -> CmdResult<()> {
     let text =
         state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
+    let meta = state.plate_meta.lock().map_err(|e| e.to_string())?.clone();
     let pp = post_process::approved(&state)?;
-    tauri::async_runtime::spawn_blocking(move || pp.export(text.as_bytes(), std::path::Path::new(&path)))
+    tauri::async_runtime::spawn_blocking(move || output::save(&text, meta, &pp, &path))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -835,6 +843,7 @@ pub fn run() {
                 load_diagnostics: diags,
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
+                plate_meta: Mutex::new(None),
                 post_process: Mutex::new(Default::default()),
                 settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
@@ -881,6 +890,7 @@ pub fn run() {
             slice_model,
             adaptive_layer_profile,
             save_gcode,
+            output::export_formats,
             printers::list_printers,
             printers::save_printer,
             printers::remove_printer,

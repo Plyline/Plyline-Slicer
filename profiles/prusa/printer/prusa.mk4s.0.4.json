@@ -14,7 +14,8 @@
     "bed_size_x": 250,
     "bed_size_y": 210,
     "max_print_height": 220,
-    "nozzle_diameter": 0.4
+    "nozzle_diameter": 0.4,
+    "printer_model": "MK4S"
   },
   "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
 }
