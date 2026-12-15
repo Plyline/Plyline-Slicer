@@ -188,6 +188,9 @@
   let move = $state(-1);
   /** Liczba warstw poprzedniego wyniku (do zachowania wybranego zakresu po ponownym cięciu). */
   let layerCount = 0;
+  /** Górna warstwa wybrana suwakiem (Infinity = do końca) i ustawiona po ostatnim cięciu. */
+  let wantHi = Infinity;
+  let lastHi = -1;
   const ANIM_KEY = "plyline.layerAnimation";
   let animateLayers = $state(localStorage.getItem(ANIM_KEY) !== "0");
   $effect(() => localStorage.setItem(ANIM_KEY, animateLayers ? "1" : "0"));
@@ -297,12 +300,20 @@
 
   // ---------- animacja narastania warstw przy wejściu w podgląd ----------
   let animFrame = 0;
+  /** Cel animacji i ostatnia pokazana przez nią warstwa (inna wartość = ruch użytkownika). */
+  let animTarget = -1;
+  let animShown = -1;
   /** Wejście w podgląd przed gotowym wynikiem: animacja po zakończeniu cięcia. */
   let animPending = false;
   let prevTab = "";
+  /** Zatrzymuje animację; przerwana nie przez użytkownika wraca do docelowego zakresu. */
   function stopLayerAnimation() {
-    if (animFrame) cancelAnimationFrame(animFrame);
+    if (animFrame) {
+      cancelAnimationFrame(animFrame);
+      if (layerHi === animShown && animTarget >= 0) layerHi = animTarget;
+    }
     animFrame = 0;
+    animTarget = -1;
   }
   /** Odsłania warstwy od `layerLo` do bieżącego `layerHi`; ruch suwaka przez użytkownika ją przerywa. */
   function playLayerAnimation() {
@@ -312,15 +323,22 @@
     if (!animateLayers || reduced || to - from < 2) return;
     const dur = Math.min(2600, Math.max(900, (to - from) * 18));
     const t0 = performance.now();
-    let shown = from;
+    animTarget = to;
+    animShown = from;
     layerHi = from;
     const step = (now: number) => {
-      if (layerHi !== shown) return void (animFrame = 0); // użytkownik przesunął suwak
+      if (layerHi !== animShown) {
+        // Użytkownik przesunął suwak: zostaje jego wybór.
+        animFrame = 0;
+        animTarget = -1;
+        return;
+      }
       const k = Math.min(1, (now - t0) / dur);
       const eased = 1 - (1 - k) ** 3;
-      shown = from + Math.round((to - from) * eased);
-      layerHi = shown;
+      animShown = from + Math.round((to - from) * eased);
+      layerHi = animShown;
       animFrame = k < 1 ? requestAnimationFrame(step) : 0;
+      if (!animFrame) animTarget = -1;
     };
     animFrame = requestAnimationFrame(step);
   }
@@ -829,11 +847,14 @@
       if (gen !== sliceGen) return;
       // Zakres warstw wybrany suwakiem zostaje po ponownym cięciu (przycięty do nowej liczby warstw);
       // zakres „do końca” rośnie razem z modelem.
-      const animTo = animFrame ? layerCount - 1 : layerHi;
-      stopLayerAnimation();
+      stopLayerAnimation(); // przywraca docelowy zakres, jeśli animacja trwała
       const n = s.layers.length;
-      const toEnd = layerCount === 0 || animTo >= layerCount - 1;
-      layerHi = toEnd ? n - 1 : Math.min(animTo, n - 1);
+      // Wybór użytkownika (bez przycięcia do liczby warstw): po zmniejszeniu i ponownym
+      // zwiększeniu modelu zakres wraca do wybranej warstwy, a nie skacze na szczyt.
+      if (layerCount === 0) wantHi = Infinity;
+      else if (layerHi !== lastHi) wantHi = layerHi >= layerCount - 1 ? Infinity : layerHi;
+      layerHi = Math.min(wantHi, n - 1);
+      lastHi = layerHi;
       layerLo = Math.min(layerLo, layerHi);
       layerCount = n;
       sliced = s;
