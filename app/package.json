@@ -12,7 +12,8 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
     "lang": "node scripts/lang-sync.mjs",
-    "lang:check": "node scripts/lang-sync.mjs --check"
+    "lang:check": "node scripts/lang-sync.mjs --check",
+    "test": "node --test \"tests/**/*.test.mjs\""
   },
   "license": "AGPL-3.0-or-later",
   "dependencies": {

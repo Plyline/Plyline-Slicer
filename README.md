@@ -56,7 +56,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **Print farm** – a dashboard of all printers, a job queue that only sends to idle printers with a
   confirmed clear bed, print history and system notifications. → [Print farm](docs/farm.md)
 - **Calibration** – temperature, flow, pressure advance and retraction tests, plus caliper
-  wizards for shrinkage, holes, horizontal holes, elephant foot and flow.
+  wizards for shrinkage, holes, horizontal holes, elephant foot and flow, and printer X/Y axis
+  correction (Klipper `rotation_distance`, Marlin `M92`).
   → [Calibration](docs/calibration.md)
 - **Command-line tool** – `plyline-cli` slices, generates calibration models, inspects and validates
   presets and imports profiles. → [CLI](docs/cli.md)

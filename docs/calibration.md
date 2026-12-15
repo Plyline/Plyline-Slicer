@@ -93,6 +93,32 @@ solves *measured = scale × nominal + 2 × offset* from the long and short dimen
 If the X and Y scales differ by more than 0.3 % the wizard warns that the cause is more likely
 mechanical (belts, steps/mm) than filament shrinkage.
 
+#### Printer axis calibration (optional)
+
+Below the results, the collapsible **Printer axis calibration** section computes corrected X/Y
+values for the printer firmware from the same per-axis scale (*measured / nominal*, with the
+contour error already removed). Choose **Klipper** or **Marlin** and enter the current values:
+
+| Firmware | Current value | New value | Config lines |
+|---|---|---|---|
+| Klipper | `rotation_distance` from `[stepper_x]` / `[stepper_y]` in `printer.cfg` | old × measured / nominal | `rotation_distance: 39.88` in each section, then `FIRMWARE_RESTART` |
+| Marlin | steps/mm from the `M92` line of `M503` | old × nominal / measured | `M92 X80.24 Y80.11` and `M500` (save to EEPROM) |
+
+Only axes with an error above 0.5 % get a new value. **Copy** puts the lines on the clipboard –
+nothing is sent to the printer. The wizard explains how to read the result:
+
+- **Both axes within ±0.5 %** – normal shrinkage; leave the axes alone and use the shrinkage setting.
+- **X and Y off by a similar amount** (same direction, within 0.3 %) – most likely filament
+  shrinkage, not steps; use the shrinkage setting.
+- **X and Y off by different amounts** – likely an axis problem (steps, belt, pulley); check belt
+  tension first and correct only the axis with the large error.
+
+Do not apply an axis correction together with the shrinkage and compensation values from the same
+print – both would correct the same error twice. Correct the axes first, print the test again and
+then set shrinkage from the new measurement. Only correct an axis when the error is repeatable
+between prints. On CoreXY printers (Bambu Lab, Voron…) both motors move X and Y together, so a
+different error in X and Y points to belts rather than steps.
+
 ### Horizontal holes
 
 Model: three blocks with Ø6, Ø10 and Ø14 mm holes parallel to the bed, printed without supports.
