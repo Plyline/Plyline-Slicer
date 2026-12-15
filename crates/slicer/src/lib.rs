@@ -223,7 +223,9 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
 
 /// Kierunek mostu wewnętrznego: w poprzek linii rzadkiego wypełnienia warstwy niżej.
 /// Przy siatce i wzorach przestrzennych oba kierunki ukośne do linii wypełnienia są równie
-/// dobre – wybieramy ten, który daje mniej (dłuższych) linii, czyli wzdłuż obszaru.
+/// dobre – wybieramy ten, który daje mniej (dłuższych) linii, czyli wzdłuż obszaru. Drugi
+/// kierunek (+135°) tylko przy wyraźnie mniejszej liczbie linii: przy podobnej (np. obszar
+/// zbliżony do kwadratu, nieco inny na kolejnych warstwach) kierunek nie przeskakuje.
 fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) -> f64 {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     let base = p.infill_angle.to_radians();
@@ -234,10 +236,13 @@ fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) ->
         _ => {
             let (a, b) = (base + FRAC_PI_4, base + 3.0 * FRAC_PI_4);
             let count = |angle: f64| infill::lines(region, s, angle, 0).len();
-            if count(b) < count(a) { b } else { a }
+            if (count(b) as f64) < INTERNAL_BRIDGE_SWITCH * count(a) as f64 { b } else { a }
         }
     }
 }
+
+/// Próg zmiany kierunku mostu wewnętrznego: drugi kierunek ma dać co najmniej o 15% mniej linii.
+const INTERNAL_BRIDGE_SWITCH: f64 = 0.85;
 
 /// Połowa szerokości, poniżej której obszar wewnętrznego pełnego wypełnienia jest wąski
 /// i dostaje linie wzdłuż (jak `NARROW_INFILL_AREA_THRESHOLD` w Orce) [mm].
@@ -1207,5 +1212,31 @@ impl Timer {
             Some(e) => e.1 += d,
             None => self.stages.push((stage, d)),
         }
+    }
+}
+
+#[cfg(test)]
+mod internal_bridge_tests {
+    use super::*;
+
+    fn rect(w: f64, h: f64) -> Vec<ExPolygon> {
+        let mm = Point::from_mm;
+        vec![ExPolygon { contour: Polygon::new(vec![mm(0.0, 0.0), mm(w, 0.0), mm(w, h), mm(0.0, h)]), holes: vec![] }]
+    }
+
+    #[test]
+    fn internal_bridge_direction_is_stable_for_similar_counts() {
+        let p = regions::tests::params();
+        let s = scaled(0.5);
+        let (a, b) = ((p.infill_angle + 45.0).to_radians(), (p.infill_angle + 135.0).to_radians());
+        // Prawie kwadrat (o kilka procent dłuższy w jedną lub drugą stronę): zawsze ten sam kierunek.
+        for (w, h) in [(20.0, 20.0), (20.0, 19.0), (19.0, 20.0), (20.5, 20.0)] {
+            assert_eq!(internal_bridge_angle(&p, 3, &rect(w, h), s), a, "{w} × {h}");
+        }
+        // Wyraźnie wydłużony pas: kierunek z mniejszą liczbą linii (wzdłuż pasa).
+        let long_x = internal_bridge_angle(&p, 3, &rect(40.0, 8.0), s);
+        let long_y = internal_bridge_angle(&p, 3, &rect(8.0, 40.0), s);
+        assert_ne!(long_x, long_y);
+        assert!(long_x == b || long_y == b);
     }
 }

@@ -264,7 +264,8 @@ height, honeycomb stacks into vertical cells.
 Sparse infill lines are printed in nearest-end order and neighbouring lines are **connected along
 the boundary** of the infill area, like OrcaSlicer's / PrusaSlicer's infill anchors: a straight
 connector when it stays close to the wall, otherwise a connector that follows the edge around
-corners (up to two line spacings, at most 15 mm). Longer gaps are travels. The same edge connectors
+corners (up to two line spacings, at most 15 mm). A connector that would pass the end of another
+line (and so be printed over it, or under its start) is not used. Longer gaps are travels. The same edge connectors
 join internal solid infill lines (up to three line widths).
 
 ### Infill strength options
@@ -295,7 +296,7 @@ tall lines; with 0.1 mm layers every fourth. Combined lines are made slightly wi
 | Setting | Key | Notes |
 |---|---|---|
 | Top / Bottom shell layers | `top_shell_layers`, `bottom_shell_layers` | Number of solid layers under the top and at the bottom. |
-| Top / Bottom shell thickness | `top_shell_thickness`, `bottom_shell_thickness` | Minimum shell thickness in mm (0 = off, default). When the shell layers are thinner than this – thin or adaptive layers – more solid layers are added (as in OrcaSlicer). |
+| Top / Bottom shell thickness | `top_shell_thickness`, `bottom_shell_thickness` | Minimum shell thickness in mm (0 = off, default). When the shell layers are thinner than this – thin or adaptive layers – more solid layers are added (as in OrcaSlicer; this also applies when the number of shell layers is 0). |
 | Top / Bottom surface pattern | `top_surface_pattern`, `bottom_surface_pattern` | `monotonic`, `monotonic_lines`, `rectilinear` or `concentric`. |
 | Top surface line width | `top_surface_line_width` | |
 | Ensure vertical shell thickness | `ensure_vertical_shell_thickness` | On by default. See below. |
@@ -357,7 +358,8 @@ Areas without anything underneath (outside the first layer) are printed as **ext
 The first solid layer printed over sparse infill (under top shells) is an **internal bridge**
 (*Internal bridge infill*, `;TYPE:Internal bridge infill`): its lines run across the infill lines
 of the layer below (perpendicular to `lines` infill, diagonal to the other patterns – of the two
-diagonals the one giving fewer, longer lines) and it has its
+diagonals the one giving clearly fewer – at least 15 % – longer lines, so the direction does not
+flip between similar layers) and it has its
 own **Internal bridge density** (`internal_bridge_density`), **Internal bridges** speed
 (`internal_bridge_speed`, default 1.5 × `bridge_speed`) and **Internal bridge flow ratio**
 (`internal_bridge_flow`); it uses the regular layer fan. With 0 % infill there is nothing below the

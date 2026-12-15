@@ -307,7 +307,8 @@ mod tests {
                 }
             }
             for l in &lines {
-                moves += l.points.len() - 1;
+                // Ruchy tak, jak trafiają do G-code (podwojone wierzchołki skoku szerokości pominięte).
+                moves += medial::width_runs(l, 0.025).iter().map(|r| r.0.len() - 1).sum::<usize>();
                 assert!(l.length_mm() > 25.0, "pas {w}: linia {:.2} mm", l.length_mm());
             }
             assert!(moves <= 4 * (1 + (w / s) as usize), "pas {w}: {moves} ruchów");

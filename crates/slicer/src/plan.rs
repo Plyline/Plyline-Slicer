@@ -5,6 +5,7 @@ use crate::medial::{self, VarLine};
 use crate::params::Seam;
 use crate::toolpath::{ExtrusionPath, Role};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, scaled};
+use std::collections::HashMap;
 
 /// Ścieżki jednej wyspy przed ustaleniem kolejności.
 #[derive(Debug, Default)]
@@ -97,37 +98,105 @@ pub struct LineGroup {
     pub edges: Vec<Polygon>,
 }
 
-/// Położenie punktu na brzegu: (wielokąt, odcinek), gdy punkt leży na nim (z dokładnością `tol`).
-fn on_edge(q: Point, edges: &[Polygon], tol: f64) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize, f64)> = None;
-    for (pi, poly) in edges.iter().enumerate() {
-        let pts = &poly.points;
-        let n = pts.len();
-        for i in 0..n {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
-            let (qx, qy) = ((q.x - a.x) as f64, (q.y - a.y) as f64);
-            let l2 = dx * dx + dy * dy;
-            let t = if l2 > 0.0 { ((qx * dx + qy * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            let d = (qx - t * dx).hypot(qy - t * dy);
-            if d <= tol && best.is_none_or(|bb| d < bb.2) {
-                best = Some((pi, i, d));
+/// Rozmiar komórki siatek wyszukiwania (brzeg, końce linii) [mm].
+const GRID_CELL_MM: f64 = 1.0;
+
+/// Odległość punktu od odcinka (jednostki całkowite).
+fn seg_dist(q: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let (qx, qy) = ((q.x - a.x) as f64, (q.y - a.y) as f64);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { ((qx * dx + qy * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    (qx - t * dx).hypot(qy - t * dy)
+}
+
+fn cell_of(p: Point, cell: i64) -> (i64, i64) {
+    (p.x.div_euclid(cell), p.y.div_euclid(cell))
+}
+
+/// Brzeg obszaru linii z siatką odcinków: wyszukiwanie punktu na brzegu nie przegląda
+/// wszystkich odcinków.
+struct EdgeIndex<'a> {
+    edges: &'a [Polygon],
+    cell: i64,
+    /// Komórka → (wielokąt, odcinek) przechodzące przez nią lub obok (sąsiednie komórki).
+    cells: HashMap<(i64, i64), Vec<(u32, u32)>>,
+}
+
+impl<'a> EdgeIndex<'a> {
+    fn new(edges: &'a [Polygon]) -> Self {
+        let cell = scaled(GRID_CELL_MM).max(1);
+        let mut cells: HashMap<(i64, i64), Vec<(u32, u32)>> = HashMap::new();
+        let mut keys = Vec::new();
+        for (pi, poly) in edges.iter().enumerate() {
+            let pts = &poly.points;
+            let n = pts.len();
+            for i in 0..n {
+                let (a, b) = (pts[i], pts[(i + 1) % n]);
+                // Próbki co komórkę z sąsiadami: punkt w odległości < pół komórki od odcinka
+                // leży w komórce sąsiedniej do komórki którejś próbki.
+                let k = ((a.distance_to(b) / cell as f64).ceil() as i64).max(1);
+                keys.clear();
+                for t in 0..=k {
+                    let q = Point::new(a.x + (b.x - a.x) * t / k, a.y + (b.y - a.y) * t / k);
+                    let (cx, cy) = cell_of(q, cell);
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            keys.push((cx + dx, cy + dy));
+                        }
+                    }
+                }
+                keys.sort_unstable();
+                keys.dedup();
+                for &key in &keys {
+                    cells.entry(key).or_default().push((pi as u32, i as u32));
+                }
             }
         }
+        EdgeIndex { edges, cell, cells }
     }
-    best.map(|b| (b.0, b.1))
+
+    /// Położenie punktu na brzegu: (wielokąt, odcinek), gdy punkt leży na nim (z dokładnością
+    /// `tol`, mniejszą niż pół komórki); przy kilku – najbliższy, potem pierwszy.
+    fn on_edge(&self, q: Point, tol: f64) -> Option<(usize, usize)> {
+        let mut best: Option<(f64, u32, u32)> = None;
+        for &(pi, i) in self.cells.get(&cell_of(q, self.cell)).map_or(&[][..], |v| v.as_slice()) {
+            let pts = &self.edges[pi as usize].points;
+            let (a, b) = (pts[i as usize], pts[(i as usize + 1) % pts.len()]);
+            let d = seg_dist(q, a, b);
+            if d <= tol && best.is_none_or(|bb| (d, pi, i) < bb) {
+                best = Some((d, pi, i));
+            }
+        }
+        best.map(|b| (b.1 as usize, b.2 as usize))
+    }
 }
 
 /// Łącznik z `a` do `b` wzdłuż brzegu (krótszą stroną), nie dłuższy niż `max_len`;
 /// zwraca wierzchołki pośrednie.
+#[cfg(test)]
 fn edge_link(a: Point, b: Point, edges: &[Polygon], max_len: f64) -> Option<Vec<Point>> {
+    edge_path(a, b, &EdgeIndex::new(edges), max_len).map(|c| simplify_link(&c))
+}
+
+/// Łącznik uproszczony: brzeg z przekroju siatki ma wierzchołek co ułamek milimetra – łącznik
+/// upraszczamy (odchyłka do 0,05 mm), żeby nie składał się z mikroodcinków. Zwraca wierzchołki
+/// pośrednie.
+fn simplify_link(chain: &[Point]) -> Vec<Point> {
+    let keep = douglas_peucker(chain, scaled(0.05) as f64);
+    keep[1..keep.len() - 1].to_vec()
+}
+
+/// Droga z `a` do `b` wzdłuż brzegu (krótszą stroną), nie dłuższa niż `max_len`: cała łamana
+/// od `a` do `b`.
+fn edge_path(a: Point, b: Point, index: &EdgeIndex, max_len: f64) -> Option<Vec<Point>> {
     let tol = scaled(0.005) as f64 + 2.0;
-    let (pa, ia) = on_edge(a, edges, tol)?;
-    let (pb, ib) = on_edge(b, edges, tol)?;
+    let (pa, ia) = index.on_edge(a, tol)?;
+    let (pb, ib) = index.on_edge(b, tol)?;
     if pa != pb {
         return None;
     }
-    let pts = &edges[pa].points;
+    let pts = &index.edges[pa].points;
     let n = pts.len();
     let walk = |forward: bool| -> Option<(f64, Vec<Point>)> {
         let mut verts = Vec::new();
@@ -171,14 +240,48 @@ fn edge_link(a: Point, b: Point, edges: &[Polygon], max_len: f64) -> Option<Vec<
         (None, Some(r)) => r.1,
         (None, None) => return None,
     };
-    // Brzeg z przekroju siatki ma wierzchołek co ułamek milimetra – łącznik upraszczamy
-    // (odchyłka do 0,05 mm), żeby nie składał się z mikroodcinków.
     let mut chain = Vec::with_capacity(via.len() + 2);
     chain.push(a);
     chain.extend(via);
     chain.push(b);
-    let keep = douglas_peucker(&chain, scaled(0.05) as f64);
-    Some(keep[1..keep.len() - 1].to_vec())
+    Some(chain)
+}
+
+/// Końce linii grupy w siatce: czy łącznik przechodzi obok końca innej linii.
+struct EndIndex {
+    cell: i64,
+    cells: HashMap<(i64, i64), Vec<(Point, u32)>>,
+}
+
+impl EndIndex {
+    fn new(lines: &[Polyline]) -> Self {
+        let cell = scaled(GRID_CELL_MM).max(1);
+        let mut cells: HashMap<(i64, i64), Vec<(Point, u32)>> = HashMap::new();
+        for (j, l) in lines.iter().enumerate() {
+            for p in [l.points[0], *l.points.last().unwrap()] {
+                cells.entry(cell_of(p, cell)).or_default().push((p, j as u32));
+            }
+        }
+        EndIndex { cell, cells }
+    }
+
+    /// Łamana `chain` przechodzi (w odległości `tol`) przez koniec linii innej niż `skip`.
+    fn passes_end(&self, chain: &[Point], skip: [usize; 2], tol: f64) -> bool {
+        let t = tol.ceil() as i64;
+        chain.windows(2).any(|s| {
+            let (lo, hi) = (
+                cell_of(Point::new(s[0].x.min(s[1].x) - t, s[0].y.min(s[1].y) - t), self.cell),
+                cell_of(Point::new(s[0].x.max(s[1].x) + t, s[0].y.max(s[1].y) + t), self.cell),
+            );
+            (lo.0..=hi.0).any(|cx| {
+                (lo.1..=hi.1).any(|cy| {
+                    self.cells.get(&(cx, cy)).is_some_and(|v| {
+                        v.iter().any(|&(p, j)| !skip.contains(&(j as usize)) && seg_dist(p, s[0], s[1]) <= tol)
+                    })
+                })
+            })
+        })
+    }
 }
 
 /// Upraszczanie łamanej (Douglas–Peucker) z tolerancją `tol` (jednostki całkowite); końce zostają.
@@ -448,22 +551,82 @@ fn overlaps(a: &Polyline, b: &Polyline) -> bool {
     a0.min(a1) <= b0.max(b1) && b0.min(b1) <= a0.max(a1)
 }
 
-/// Kolejność zachłanna (najbliższy koniec) – dla linii krzywych.
+/// Kolejność zachłanna (najbliższy koniec): rzadkie wypełnienie i linie krzywe. Końce linii
+/// w siatce kubełkowej – szukanie najbliższego przegląda tylko komórki wokół pozycji
+/// (pierścieniami, aż dalsze nie mogą być bliżej). Wynik jak przy przeglądaniu wszystkich:
+/// najbliższy koniec, przy równych odległościach linia o mniejszym numerze, początek przed końcem.
 fn greedy_order(lines: &[Polyline], from: Point) -> Vec<(usize, bool)> {
-    let mut done = vec![false; lines.len()];
-    let mut order = Vec::with_capacity(lines.len());
+    let n = lines.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let end = |id: usize| if id % 2 == 0 { lines[id / 2].points[0] } else { *lines[id / 2].points.last().unwrap() };
+    let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for id in 0..2 * n {
+        let p = end(id);
+        (x0, y0, x1, y1) = (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y));
+    }
+    // Około jeden koniec na komórkę.
+    let side = ((2 * n) as f64).sqrt().ceil() as i64;
+    let cell = ((x1 - x0).max(y1 - y0) / side + 1).max(1);
+    let (nx, ny) = ((x1 - x0) / cell + 1, (y1 - y0) / cell + 1);
+    let key = |p: Point| ((p.x - x0).div_euclid(cell), (p.y - y0).div_euclid(cell));
+    let mut cells: Vec<Vec<u32>> = vec![Vec::new(); (nx * ny) as usize];
+    for id in 0..2 * n {
+        let (cx, cy) = key(end(id));
+        cells[(cy * nx + cx) as usize].push(id as u32);
+    }
+    let mut order = Vec::with_capacity(n);
     let mut pos = from;
-    for _ in 0..lines.len() {
-        let (j, rev, _) = (0..lines.len())
-            .filter(|&j| !done[j])
-            .map(|j| {
-                let a = dist2(lines[j].points[0], pos);
-                let b = dist2(*lines[j].points.last().unwrap(), pos);
-                if b < a { (j, true, b) } else { (j, false, a) }
-            })
-            .min_by_key(|t| t.2)
-            .unwrap();
-        done[j] = true;
+    for _ in 0..n {
+        let (qx, qy) = key(pos);
+        // Odległość (w komórkach) od komórki pozycji do siatki – wcześniejsze pierścienie są puste.
+        let out = |q: i64, m: i64| if q < 0 { -q } else { (q - m + 1).max(0) };
+        let mut r = out(qx, nx).max(out(qy, ny));
+        let mut best: Option<(i128, u32)> = None;
+        loop {
+            // Komórki pierścienia r leżą co najmniej (r − 1) komórek od pozycji.
+            if let Some((d, _)) = best
+                && r >= 1
+                && d < ((r - 1) as i128 * cell as i128).pow(2)
+            {
+                break;
+            }
+            let mut visit = |cx: i64, cy: i64| {
+                if cx < 0 || cy < 0 || cx >= nx || cy >= ny {
+                    return;
+                }
+                for &id in &cells[(cy * nx + cx) as usize] {
+                    let d = dist2(end(id as usize), pos);
+                    if best.is_none_or(|b| (d, id) < b) {
+                        best = Some((d, id));
+                    }
+                }
+            };
+            if r == 0 {
+                visit(qx, qy);
+            } else {
+                for cx in qx - r..=qx + r {
+                    visit(cx, qy - r);
+                    visit(cx, qy + r);
+                }
+                for cy in qy - r + 1..qy + r {
+                    visit(qx - r, cy);
+                    visit(qx + r, cy);
+                }
+            }
+            if qx - r <= 0 && qy - r <= 0 && qx + r >= nx - 1 && qy + r >= ny - 1 {
+                break;
+            }
+            r += 1;
+        }
+        let id = best.expect("niedrukowana linia").1 as usize;
+        let j = id / 2;
+        for e in [2 * j, 2 * j + 1] {
+            let (cx, cy) = key(end(e));
+            cells[(cy * nx + cx) as usize].retain(|&k| k as usize / 2 != j);
+        }
+        let rev = id % 2 == 1;
         order.push((j, rev));
         pos = if rev { lines[j].points[0] } else { *lines[j].points.last().unwrap() };
     }
@@ -559,22 +722,31 @@ pub fn order_layer(
             // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
             let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
             let todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
-            let order = match scan_rows(&todo, width).filter(|_| monotonic) {
+            let order = match monotonic.then(|| scan_rows(&todo, width)).flatten() {
                 Some(rows) => monotonic_order(&todo, &rows, *pos),
                 None => greedy_order(&todo, *pos),
             };
-            let mut prev_end: Option<usize> = None;
+            // Indeksy brzegu i końców linii – dopiero przy pierwszym łączniku wzdłuż brzegu.
+            let mut index: Option<(EdgeIndex, EndIndex)> = None;
+            let mut prev: Option<(usize, usize)> = None;
             for (j, rev) in order {
                 let mut l = todo[j].clone();
                 if rev {
                     l.reverse();
                 }
                 let start = l.points[0];
+                let prev_end = prev.map(|p| p.0);
                 let near = max_link_mm > 0.0 && prev_end.is_some() && dist2(start, *pos) <= max_link;
                 let link = if near && link_inside(*pos, start, &link_area, width) {
                     Some(Vec::new())
                 } else if near && !edges.is_empty() {
-                    edge_link(*pos, start, &edges, scaled(max_link_mm) as f64)
+                    let (edge_idx, ends) = index.get_or_insert_with(|| (EdgeIndex::new(&edges), EndIndex::new(&todo)));
+                    let prev_line = prev.map_or(j, |p| p.1);
+                    // Łącznik nie może przejść przez koniec innej linii: po wydrukowanej
+                    // przeszedłby drugi raz, a niewydrukowana zaczęłaby się na nim.
+                    edge_path(*pos, start, edge_idx, scaled(max_link_mm) as f64)
+                        .filter(|c| !ends.passes_end(c, [prev_line, j], scaled(0.02) as f64))
+                        .map(|c| simplify_link(&c))
                 } else {
                     None
                 };
@@ -583,10 +755,11 @@ pub fn order_layer(
                     (Some(k), Some(via)) => {
                         out[k].points.extend(via);
                         out[k].points.extend(l.points);
+                        prev = Some((k, j));
                     }
                     _ => {
                         out.push(ExtrusionPath::new(role, l.points, false, width, height));
-                        prev_end = Some(out.len() - 1);
+                        prev = Some((out.len() - 1, j));
                     }
                 }
             }
@@ -703,6 +876,124 @@ mod monotonic_tests {
         // Start od drugiej strony – rzędy od góry.
         let order = monotonic_order(&lines, &rows, Point::from_mm(11.0, 7.0));
         assert_eq!(rows[order[0].0], 11);
+    }
+
+    /// Kolejność zachłanna przeglądająca wszystkie linie (wzorzec dla wersji z siatką).
+    fn greedy_brute(lines: &[Polyline], from: Point) -> Vec<(usize, bool)> {
+        let mut done = vec![false; lines.len()];
+        let mut order = Vec::new();
+        let mut pos = from;
+        for _ in 0..lines.len() {
+            let (j, rev, _) = (0..lines.len())
+                .filter(|&j| !done[j])
+                .map(|j| {
+                    let a = dist2(lines[j].points[0], pos);
+                    let b = dist2(*lines[j].points.last().unwrap(), pos);
+                    if b < a { (j, true, b) } else { (j, false, a) }
+                })
+                .min_by_key(|t| t.2)
+                .unwrap();
+            done[j] = true;
+            order.push((j, rev));
+            pos = if rev { lines[j].points[0] } else { *lines[j].points.last().unwrap() };
+        }
+        order
+    }
+
+    fn pseudo_random_lines(n: usize, seed: u64) -> Vec<Polyline> {
+        let mut h = seed;
+        let mut next = || {
+            h ^= h << 13;
+            h ^= h >> 7;
+            h ^= h << 17;
+            (h % 40_000) as f64 / 100.0
+        };
+        (0..n)
+            .map(|k| {
+                // Co któraś linia na siatce 1 mm – remisy odległości.
+                let (x0, y0) = if k % 7 == 0 { (next().floor(), next().floor()) } else { (next(), next()) };
+                Polyline::new(vec![Point::from_mm(x0, y0), Point::from_mm(x0 + next() / 40.0, y0 + next() / 40.0)])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn greedy_grid_matches_full_scan() {
+        for (n, seed) in [(1, 1), (2, 2), (17, 3), (300, 4), (1000, 5)] {
+            let lines = pseudo_random_lines(n, seed);
+            for from in [Point::from_mm(-50.0, -50.0), Point::from_mm(200.0, 200.0), Point::from_mm(1000.0, 3.0)] {
+                assert_eq!(greedy_order(&lines, from), greedy_brute(&lines, from), "n = {n}");
+            }
+        }
+        // Wszystkie końce w jednym punkcie.
+        let same = vec![seg(1.0, 1.0, 1.0); 5];
+        assert_eq!(greedy_order(&same, Point::from_mm(0.0, 0.0)), greedy_brute(&same, Point::from_mm(0.0, 0.0)));
+    }
+
+    #[test]
+    fn greedy_order_of_many_lines_is_fast() {
+        // Rzadkie wypełnienie dużej warstwy: ~5000 odcinków w rzędach.
+        let lines: Vec<Polyline> =
+            (0..5000).map(|k| seg((k % 7) as f64 * 30.0, (k % 7) as f64 * 30.0 + 25.0, (k / 7) as f64 * 0.5)).collect();
+        let t = std::time::Instant::now();
+        let order = greedy_order(&lines, Point::from_mm(0.0, 0.0));
+        assert_eq!(order.len(), lines.len());
+        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn edge_link_does_not_pass_other_line_ends() {
+        // Kwadrat 10 × 10, rzędy co 2 mm przycięte do brzegu; z końca rzędu 0 do końca rzędu 2
+        // droga po brzegu mija koniec rzędu 1 – łącznik byłby po nim drugi raz.
+        let e = square_edges();
+        let lines: Vec<Polyline> = (0..5).map(|r| seg(0.0, 10.0, 1.0 + 2.0 * r as f64)).collect();
+        let index = EdgeIndex::new(&e);
+        let ends = EndIndex::new(&lines);
+        let tol = scaled(0.02) as f64;
+        let mm = Point::from_mm;
+        let skip_row = edge_path(mm(10.0, 1.0), mm(10.0, 5.0), &index, scaled(10.0) as f64).unwrap();
+        assert!(ends.passes_end(&skip_row, [0, 2], tol));
+        let next_row = edge_path(mm(10.0, 1.0), mm(10.0, 3.0), &index, scaled(10.0) as f64).unwrap();
+        assert!(!ends.passes_end(&next_row, [0, 1], tol));
+    }
+
+    #[test]
+    fn connector_skips_row_only_without_passing_its_end() {
+        // Kwadrat z wcięciem po prawej (y 2,5–3,5 do x = 6): rząd y = 3 kończy się w wcięciu.
+        // Z końca rzędu y = 1 najbliższy jest koniec rzędu y = 5; droga po brzegu do niego mija
+        // koniec rzędu y = 3 – zamiast łącznika przejazd.
+        let mm = Point::from_mm;
+        let edge = Polygon::new(vec![
+            mm(0.0, 0.0),
+            mm(10.0, 0.0),
+            mm(10.0, 2.5),
+            mm(6.0, 2.5),
+            mm(6.0, 3.5),
+            mm(10.0, 3.5),
+            mm(10.0, 10.0),
+            mm(0.0, 10.0),
+        ]);
+        let lines = vec![seg(0.0, 10.0, 1.0), seg(0.0, 6.0, 3.0), seg(10.0, 0.0, 5.0)];
+        let group = LineGroup {
+            role: Role::SparseInfill,
+            width: 0.45,
+            lines,
+            link_area: Vec::new(),
+            max_link_mm: 15.0,
+            monotonic: false,
+            edges: vec![edge],
+        };
+        let plan = IslandPlan { ordered_lines: vec![group], ..Default::default() };
+        let mut pos = mm(-1.0, 1.0);
+        let out = order_layer(vec![plan], Vec::new(), 0.2, &mut pos, &mut SeamState::default(), Default::default());
+        // Łącznik przez wcięcie (narożnik 6; 2,5) mijałby koniec rzędu y = 3.
+        assert!(
+            out.iter().all(|p| !p.points.contains(&mm(6.0, 2.5))),
+            "{:?}",
+            out.iter().map(|p| &p.points).collect::<Vec<_>>()
+        );
+        // Pozostałe rzędy nadal łączone (y = 5 z y = 3 wzdłuż lewego boku).
+        assert_eq!(out.len(), 2);
     }
 
     #[test]
