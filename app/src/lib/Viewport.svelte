@@ -893,7 +893,9 @@
       if (renderer && scene && camera) renderer.render(scene, camera);
       updateHeads();
     };
-    loop();
+    // Pierwsza klatka bez śledzenia: updateHeads czyta stan nagłówków płyt i gdyby efekt go
+    // zależnie odczytał, każdy obrót kamery budowałby widok od nowa (reset kamery, znikające modele).
+    untrack(loop);
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
