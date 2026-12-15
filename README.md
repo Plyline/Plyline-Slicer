@@ -38,7 +38,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   start from the adaptive profile, smooth it; the object is coloured by layer height while editing and
   the profile is exchanged with PrusaSlicer / OrcaSlicer 3MF files. → [Slicing](docs/slicing.md#variable-layer-height-manual)
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
-  per object and per feature, optional interlocking structure between touching materials. → [Multi-material printing](docs/multi-material.md)
+  per object and per feature, colour painting on the model (brush or smart fill, PrusaSlicer / Orca
+  compatible 3MF), ramming before filament changes on MMU printers, optional interlocking structure
+  between touching materials. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature.
   → [Preview](docs/preview.md)
@@ -116,7 +118,7 @@ colours as the app's preview.
 | [Using the app](docs/getting-started.md) | Tabs, plates, objects, modifiers, projects, keyboard shortcuts |
 | [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive and manual variable layer height, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
-| [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
+| [Multi-material printing](docs/multi-material.md) | Several filaments, colour painting, prime tower, ramming, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
 | [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, preset manager, Git backup, online preset updates and snapshots, import from OrcaSlicer, PrusaSlicer and Cura |
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Malowanie trójkątów siatki: szew i podpory (wymuszone / zablokowane).
+//! Malowanie trójkątów siatki: szew i podpory (wymuszone / zablokowane) oraz kolory
+//! (filamenty, malowanie wielomateriałowe).
 //!
 //! Stan jak `EnforcerBlockerType` w PrusaSlicerze: 0 – brak, 1 – wymuszone (enforcer),
-//! 2 – zablokowane (blocker). Trójkąt może być malowany w całości albo podzielony na
+//! 2 – zablokowane (blocker); w kanale kolorów 0 = filament obiektu, n = filament n. Trójkąt może być malowany w całości albo podzielony na
 //! mniejsze (pędzel dzieli trójkąty przecinane przez brzeg okręgu) – wtedy jego stan to
 //! drzewo podziału [`Tree`] o geometrii jak `TriangleSelector` PrusaSlicera. W 3MF zapisywany
 //! jako tekst `TriangleSelector` (atrybuty `slic3rpe:custom_supports` / `slic3rpe:custom_seam`
-//! PrusaSlicera i `paint_supports` / `paint_seam` OrcaSlicera / Bambu Studio), więc podział
-//! przenosi się między programami w obie strony.
+//! PrusaSlicera i `paint_supports` / `paint_seam` OrcaSlicera / Bambu Studio; kolory –
+//! `slic3rpe:mmu_segmentation` / `paint_color`), więc podział przenosi się między programami
+//! w obie strony. Stany powyżej 2 mają zapis rozszerzony: półbajt `0b1100`, potem `stan − 3`
+//! (3..=17) albo `0b1111` i `stan − 18` (jak `TriangleSelector::serialize` w OrcaSlicerze).
 
 use crate::TriangleMesh;
 use core_geom::Vec3;
@@ -19,6 +22,9 @@ pub const NONE: u8 = 0;
 pub const ENFORCER: u8 = 1;
 /// Zablokowane (bez szwu / bez podpór).
 pub const BLOCKER: u8 = 2;
+
+/// Największy stan koloru (numer filamentu) możliwy do zapisania.
+pub const MAX_STATE: u8 = 33;
 
 /// Największa głębokość drzewa podziału przy odczycie (ochrona przed uszkodzonym plikiem).
 const MAX_DEPTH: usize = 48;
@@ -64,14 +70,23 @@ impl Tree {
     /// Stany powyżej 2 (numery filamentów z malowania kolorów) stają się [`NONE`].
     /// `None` dla pustego albo uszkodzonego tekstu.
     pub fn parse(text: &str) -> Option<Tree> {
+        Self::parse_with(text, false)
+    }
+
+    /// Jak [`Tree::parse`], ale z zachowaniem stanów rozszerzonych (kanał kolorów).
+    pub fn parse_color(text: &str) -> Option<Tree> {
+        Self::parse_with(text, true)
+    }
+
+    fn parse_with(text: &str, extended: bool) -> Option<Tree> {
         let nibbles: Vec<u8> =
             text.trim().chars().rev().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
         let mut pos = 0;
-        let tree = Self::read(&nibbles, &mut pos, 0)?;
+        let tree = Self::read(&nibbles, &mut pos, 0, extended)?;
         Some(tree.simplified())
     }
 
-    fn read(nibbles: &[u8], pos: &mut usize, depth: usize) -> Option<Tree> {
+    fn read(nibbles: &[u8], pos: &mut usize, depth: usize, extended: bool) -> Option<Tree> {
         if depth > MAX_DEPTH {
             return None;
         }
@@ -82,12 +97,15 @@ impl Tree {
             let state = if code & 0b1100 == 0b1100 {
                 let next = *nibbles.get(*pos)?;
                 *pos += 1;
-                if next == 0b1111 {
+                let n = if next == 0b1111 {
                     // Numer stanu w kolejnym półbajcie – musi istnieć (ucięty tekst = uszkodzony).
-                    nibbles.get(*pos)?;
+                    let more = *nibbles.get(*pos)?;
                     *pos += 1;
-                }
-                NONE
+                    more + 18
+                } else {
+                    next + 3
+                };
+                if extended { n } else { NONE }
             } else {
                 code >> 2
             };
@@ -99,7 +117,7 @@ impl Tree {
         }
         // Dzieci zapisane od ostatniego (zgodność z PrusaSlicerem 2.3.1).
         let mut children: Vec<Tree> =
-            (0..=sides).map(|_| Self::read(nibbles, pos, depth + 1)).collect::<Option<_>>()?;
+            (0..=sides).map(|_| Self::read(nibbles, pos, depth + 1, extended)).collect::<Option<_>>()?;
         children.reverse();
         Some(Tree::Split { sides, special, children })
     }
@@ -108,8 +126,18 @@ impl Tree {
     pub fn encode(&self) -> String {
         fn write(t: &Tree, out: &mut Vec<u8>) {
             match t {
-                // Stany spoza 0..=2 nie mają zapisu krótkiego (0b11xx to znacznik rozszerzony).
-                Tree::Leaf(s) => out.push(if *s <= 2 { s << 2 } else { 0 }),
+                Tree::Leaf(s) if *s <= 2 => out.push(s << 2),
+                // Stany rozszerzone: znacznik 0b1100 i numer w kolejnych półbajtach.
+                Tree::Leaf(s) => {
+                    let s = (*s).min(MAX_STATE);
+                    out.push(0b1100);
+                    if s <= 17 {
+                        out.push(s - 3);
+                    } else {
+                        out.push(0b1111);
+                        out.push(s - 18);
+                    }
+                }
                 Tree::Split { sides, special, children } => {
                     out.push(sides | (if *sides == 3 { 0 } else { special << 2 }));
                     for c in children.iter().rev() {
@@ -136,6 +164,14 @@ impl Tree {
                 Tree::Split { sides, special, children }
             }
             leaf => leaf,
+        }
+    }
+
+    /// Dopisuje stany liści do `out`.
+    pub fn collect_states(&self, out: &mut Vec<u8>) {
+        match self {
+            Tree::Leaf(s) => out.push(*s),
+            Tree::Split { children, .. } => children.iter().for_each(|c| c.collect_states(out)),
         }
     }
 
@@ -198,10 +234,12 @@ fn barycentric(t: [Vec3; 3], p: Vec3) -> [f64; 3] {
 pub enum Channel {
     Seam,
     Support,
+    /// Kolory: stan = numer filamentu (1 = pierwszy), 0 = filament obiektu.
+    Color,
 }
 
 /// Pomalowane trójkąty jednej siatki; indeks = numer trójkąta w `TriangleMesh::triangles`.
-/// `seam` / `support` – stany całych trójkątów (wektory mogą być krótsze niż liczba trójkątów,
+/// `seam` / `support` / `color` – stany całych trójkątów (wektory mogą być krótsze niż liczba trójkątów,
 /// brakujące = [`NONE`]); `*_split` – trójkąty podzielone pędzlem (ich stan w wektorze jest
 /// wtedy pomijany).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -210,6 +248,9 @@ pub struct FacetPaint {
     pub support: Vec<u8>,
     pub seam_split: BTreeMap<usize, Tree>,
     pub support_split: BTreeMap<usize, Tree>,
+    /// Kolory (numery filamentów) całych trójkątów i trójkąty podzielone.
+    pub color: Vec<u8>,
+    pub color_split: BTreeMap<usize, Tree>,
 }
 
 impl FacetPaint {
@@ -217,6 +258,24 @@ impl FacetPaint {
         self.seam.iter().all(|&s| s == NONE)
             && self.support.iter().all(|&s| s == NONE)
             && !self.seam_split.values().chain(self.support_split.values()).any(Tree::has_paint)
+            && !self.has_color()
+    }
+
+    /// Czy jakiś trójkąt ma pomalowany kolor.
+    pub fn has_color(&self) -> bool {
+        self.color.iter().any(|&s| s != NONE) || self.color_split.values().any(Tree::has_paint)
+    }
+
+    /// Numery filamentów użyte w malowaniu kolorów (rosnąco, bez 0).
+    pub fn colors(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = self.color.iter().copied().filter(|&s| s != NONE).collect();
+        for t in self.color_split.values() {
+            t.collect_states(&mut out);
+        }
+        out.retain(|&s| s != NONE);
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     pub fn seam(&self, tri: usize) -> u8 {
@@ -242,15 +301,21 @@ impl FacetPaint {
         match ch {
             Channel::Seam => (&mut self.seam, &mut self.seam_split),
             Channel::Support => (&mut self.support, &mut self.support_split),
+            Channel::Color => (&mut self.color, &mut self.color_split),
+        }
+    }
+
+    fn parts_ref(&self, ch: Channel) -> (&Vec<u8>, &BTreeMap<usize, Tree>) {
+        match ch {
+            Channel::Seam => (&self.seam, &self.seam_split),
+            Channel::Support => (&self.support, &self.support_split),
+            Channel::Color => (&self.color, &self.color_split),
         }
     }
 
     /// Drzewo trójkąta (całe trójkąty jako liść); `None`, gdy nic na nim nie pomalowano.
     pub fn tree(&self, ch: Channel, tri: usize) -> Option<Tree> {
-        let (list, split) = match ch {
-            Channel::Seam => (&self.seam, &self.seam_split),
-            Channel::Support => (&self.support, &self.support_split),
-        };
+        let (list, split) = self.parts_ref(ch);
         match split.get(&tri) {
             Some(t) => t.has_paint().then(|| t.clone()),
             None => {
@@ -277,10 +342,7 @@ impl FacetPaint {
 
     /// Pomalowane (pod)trójkąty w stanie `state` (współrzędne z siatki `mesh`).
     pub fn painted(&self, ch: Channel, mesh: &TriangleMesh, state: u8) -> Vec<[Vec3; 3]> {
-        let (list, split) = match ch {
-            Channel::Seam => (&self.seam, &self.seam_split),
-            Channel::Support => (&self.support, &self.support_split),
-        };
+        let (list, split) = self.parts_ref(ch);
         let n = mesh.triangles.len();
         let mut out: Vec<[Vec3; 3]> = list
             .iter()
@@ -432,7 +494,34 @@ mod tests {
     fn truncated_extended_state_is_rejected() {
         // „C” = liść ze stanem rozszerzonym, „F” = numer w kolejnym półbajcie, którego brak.
         assert_eq!(Tree::parse("FC"), None);
-        // Stan spoza 0..=2 zapisuje się jako brak malowania, a nie jako znacznik rozszerzony.
-        assert_eq!(Tree::Leaf(3).encode(), "0");
+        // Bez zachowania stanów rozszerzonych („parse”) stan 3 to brak malowania.
+        assert_eq!(Tree::parse(&Tree::Leaf(3).encode()), Some(Tree::Leaf(NONE)));
+    }
+
+    #[test]
+    fn extended_color_states_roundtrip() {
+        // Stan 3: znacznik 0b1100 (C) i 3 − 3 = 0 → strumień C, 0 → tekst „0C”.
+        assert_eq!(Tree::Leaf(3).encode(), "0C");
+        assert_eq!(Tree::Leaf(4).encode(), "1C");
+        // Stan 18: C, F, 0 → „0FC”.
+        assert_eq!(Tree::Leaf(18).encode(), "0FC");
+        for s in [0u8, 1, 2, 3, 5, 16, 17, 18, 25] {
+            assert_eq!(Tree::parse_color(&Tree::Leaf(s).encode()), Some(Tree::Leaf(s)), "{s}");
+        }
+        let t = Tree::Split {
+            sides: 3,
+            special: 0,
+            children: vec![Tree::Leaf(4), Tree::Leaf(NONE), Tree::Leaf(1), Tree::Leaf(20)],
+        };
+        assert_eq!(Tree::parse_color(&t.encode()), Some(t.clone()));
+        let mut states = Vec::new();
+        t.collect_states(&mut states);
+        assert_eq!(states, vec![4, 0, 1, 20]);
+        let mut p = FacetPaint::default();
+        p.set_tree(Channel::Color, 3, t);
+        p.set_tree(Channel::Color, 0, Tree::Leaf(2));
+        assert!(p.has_color() && !p.is_empty());
+        assert_eq!(p.colors(), vec![1, 2, 4, 20]);
+        assert_eq!(p.color, vec![2]);
     }
 }

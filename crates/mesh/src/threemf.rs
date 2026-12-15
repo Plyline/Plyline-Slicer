@@ -143,6 +143,16 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
                             if let Some(t) = tree(["custom_seam", "paint_seam"]) {
                                 o.paint.set_tree(Channel::Seam, n, t);
                             }
+                            // Kolory: PrusaSlicer `slic3rpe:mmu_segmentation`, Orca / Bambu `paint_color`
+                            // (stan = numer filamentu od 1, 0 = filament obiektu).
+                            if let Some(t) = ["mmu_segmentation", "paint_color"]
+                                .iter()
+                                .filter_map(|k| a.get(*k))
+                                .filter_map(|v| Tree::parse_color(v))
+                                .find(Tree::has_paint)
+                            {
+                                o.paint.set_tree(Channel::Color, n, t);
+                            }
                         }
                     }
                     "component" => {
@@ -197,7 +207,7 @@ fn collect(
     let file = files.get(path).ok_or_else(|| i18n::tr!("file `{path}` missing from the archive", path = path))?;
     let obj = file.objects.get(id).ok_or_else(|| i18n::tr!("object {id} missing in `{path}`", id = id, path = path))?;
     let s = file.scale;
-    for ch in [Channel::Support, Channel::Seam] {
+    for ch in [Channel::Support, Channel::Seam, Channel::Color] {
         for n in 0..obj.triangles.len() {
             if let Some(t) = obj.paint.tree(ch, n) {
                 painted.set_tree(ch, out.len() + n, t);
@@ -548,8 +558,13 @@ pub fn write_with_plates(
     let mut model = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" \
          xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" \
-         xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n<metadata name=\"Application\">Plyline Slicer</metadata>\n<resources>\n",
+         xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\">\n<metadata name=\"Application\">Plyline Slicer</metadata>\n",
     );
+    if items.iter().any(|it| it.paint.has_color()) {
+        // Wersja zapisu kolorów, której oczekuje PrusaSlicer 2.x przy `slic3rpe:mmu_segmentation`.
+        model.push_str("<metadata name=\"slic3rpe:MmPaintingVersion\">1</metadata>\n");
+    }
+    model.push_str("<resources>\n");
     for (i, it) in items.iter().enumerate() {
         let _ = writeln!(
             model,
@@ -571,6 +586,10 @@ pub fn write_with_plates(
             if let Some(v) = it.paint.tree(Channel::Seam, n) {
                 let v = v.encode();
                 let _ = write!(model, " slic3rpe:custom_seam=\"{v}\" paint_seam=\"{v}\"");
+            }
+            if let Some(v) = it.paint.tree(Channel::Color, n) {
+                let v = v.encode();
+                let _ = write!(model, " slic3rpe:mmu_segmentation=\"{v}\" paint_color=\"{v}\"");
             }
             model.push_str("/>\n");
         }
@@ -674,6 +693,42 @@ mod tests {
         let a = super::read(&make(&[("3D/3dmodel.model", xml)])).unwrap();
         assert_eq!(a.items[0].paint.support, vec![1, 0, 2]);
         assert_eq!(a.items[0].paint.seam, vec![0, 1]);
+    }
+
+    #[test]
+    fn color_paint_prusa_and_orca_roundtrip() {
+        use super::{BuildItem, read, write};
+        // PrusaSlicer: `slic3rpe:mmu_segmentation`, Orca / Bambu: `paint_color`; „1C” = filament 4,
+        // „0FC” = filament 18, „84403” – podział na 4 (stany 2, 1, 1, 0).
+        let xml = r#"<model unit="millimeter" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"><resources><object id="1"><mesh>
+<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices>
+<triangles><triangle v1="0" v2="2" v3="1" slic3rpe:mmu_segmentation="8"/><triangle v1="0" v2="1" v3="3" paint_color="1C"/>
+<triangle v1="1" v2="2" v3="3" paint_color="84403"/><triangle v1="0" v2="3" v3="2" slic3rpe:mmu_segmentation="0FC"/></triangles></mesh></object></resources>
+<build><item objectid="1"/></build></model>"#;
+        let a = read(&make(&[("3D/3dmodel.model", xml)])).unwrap();
+        let p = &a.items[0].paint;
+        assert_eq!(p.color, vec![2, 4, 0, 18]);
+        assert_eq!(p.color_split[&2].encode(), "84403");
+        assert_eq!(p.colors(), vec![1, 2, 4, 18]);
+        // Kolor nie wpływa na kanały szwu i podpór.
+        assert!(p.seam.is_empty() && p.support.is_empty());
+        // Zapis: oba atrybuty i wersja malowania dla PrusaSlicera; odczyt daje to samo.
+        let item = BuildItem {
+            name: "k".into(),
+            mesh: a.items[0].mesh.clone(),
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.],
+            paint: p.clone(),
+            layer_profile: Vec::new(),
+            plate: None,
+        };
+        let bytes = write(&[item], &[]).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+        let mut model = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("3D/3dmodel.model").unwrap(), &mut model).unwrap();
+        assert!(model.contains(r#"slic3rpe:mmu_segmentation="1C" paint_color="1C""#), "{model}");
+        assert!(model.contains("slic3rpe:MmPaintingVersion"));
+        let back = read(&bytes).unwrap();
+        assert_eq!(back.items[0].paint, *p);
     }
 
     #[test]

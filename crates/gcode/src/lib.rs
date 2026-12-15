@@ -19,7 +19,7 @@ use estimate::{Block, Limits, block_times};
 use lift::{LiftCfg, LiftKind, TopCells};
 use objects::ObjectInfo;
 use serde::Serialize;
-use slicer::{LayerToolpaths, Role, SliceResult};
+use slicer::{ExtrusionPath, LayerToolpaths, Role, SliceResult};
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
@@ -162,6 +162,12 @@ struct S {
     arc_tol: Option<f64>,
     /// Kompensacja przepływu krótkich ścieżek pełnego wypełnienia (None = wyłączona).
     small_area: Option<small_area::FlowModel>,
+    /// Wyciąganie filamentu po rammingu (PrusaSlicer `cooling_tube_retraction`,
+    /// `cooling_tube_length`, `parking_pos_retraction`, `extra_loading_move`) [mm].
+    cooling_tube_retraction: f64,
+    cooling_tube_length: f64,
+    parking_pos_retraction: f64,
+    extra_loading_move: f64,
 }
 
 /// Ustawienia jednego filamentu.
@@ -185,6 +191,24 @@ struct Tool {
     /// Wycieranie przy retrakcji: droga [mm] (0 = wyłączone) i część retrakcji przed nim.
     wipe_distance: f64,
     retract_before_wipe: f64,
+    /// Ramming przed zmianą (None = bez rammingu) i ruchy wyładowania / ładowania filamentu.
+    ramming: Option<slicer::params::RammingProfile>,
+    unload: UnloadCfg,
+}
+
+/// Ustawienia wyładowania i ładowania filamentu przy rammingu (jak w PrusaSlicerze).
+#[derive(Debug, Clone, Default)]
+struct UnloadCfg {
+    /// Prędkości [mm/s].
+    unloading_speed: f64,
+    unloading_speed_start: f64,
+    loading_speed: f64,
+    loading_speed_start: f64,
+    cooling_moves: usize,
+    cooling_initial_speed: f64,
+    cooling_final_speed: f64,
+    /// Czekanie po wyładowaniu [s].
+    delay: f64,
 }
 
 impl Tool {
@@ -218,6 +242,17 @@ impl Tool {
             },
             wipe_distance: if wipe { f("wipe_distance").max(0.0) } else { 0.0 },
             retract_before_wipe: (f("retract_before_wipe") / 100.0).clamp(0.0, 1.0),
+            ramming: if slicer::params::ramming_enabled(cfg) { slicer::params::ramming_profile(cfg, e) } else { None },
+            unload: UnloadCfg {
+                unloading_speed: f("filament_unloading_speed").max(1.0),
+                unloading_speed_start: f("filament_unloading_speed_start").max(1.0),
+                loading_speed: f("filament_loading_speed").max(1.0),
+                loading_speed_start: f("filament_loading_speed_start").max(1.0),
+                cooling_moves: f("filament_cooling_moves").max(0.0).round() as usize,
+                cooling_initial_speed: f("filament_cooling_initial_speed").max(0.1),
+                cooling_final_speed: f("filament_cooling_final_speed").max(0.1),
+                delay: f("filament_toolchange_delay").max(0.0),
+            },
         }
     }
 }
@@ -320,6 +355,10 @@ impl S {
             ironing_flow: f("ironing_flow") / 100.0,
             tools: (0..cfg.extruders.max(1)).map(|e| Tool::new(cfg, e)).collect(),
             single_nozzle: b("single_extruder_multi_material"),
+            cooling_tube_retraction: f("cooling_tube_retraction"),
+            cooling_tube_length: f("cooling_tube_length"),
+            parking_pos_retraction: f("parking_pos_retraction"),
+            extra_loading_move: f("extra_loading_move"),
             toolchange: s("toolchange_gcode"),
             toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
             arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
@@ -393,6 +432,9 @@ struct State {
     /// i jego długość [mm].
     wipe_path: VecDeque<(f64, f64)>,
     wipe_len: f64,
+    /// Po rammingu: zakres X pasa rammingu na wieży (wyładowanie i ładowanie filamentu
+    /// z ruchem wzdłuż pasa).
+    rammed: Option<(f64, f64)>,
 }
 
 struct Emitter<'a> {
@@ -436,7 +478,11 @@ impl Emitter<'_> {
     /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`.
     fn tool_change(&mut self, next: usize, li: usize, z: f64, render_tpl: &RenderTpl) {
         let prev = self.st.tool;
-        self.retract();
+        let rammed = self.st.rammed.take();
+        match rammed {
+            Some(lane) => self.unload_filament(lane),
+            None => self.retract(),
+        }
         self.set_object(None);
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
@@ -493,6 +539,9 @@ impl Emitter<'_> {
             }
             self.st.nozzle = new_temp;
         }
+        if let Some(lane) = rammed {
+            self.load_filament(lane, (self.st.x, self.st.y), &next_tool.unload);
+        }
         let fstart = render_tpl(&next_tool.filament_start, li, z, self.st.filament_mm, &[]);
         if !fstart.trim().is_empty() {
             self.line(fstart.trim_end());
@@ -509,6 +558,135 @@ impl Emitter<'_> {
             let zz = self.st.z;
             self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
         }
+    }
+
+    /// Ruch E [mm] w miejscu (ujemny = wyciąganie) z prędkością `speed` [mm/s].
+    fn e_move(&mut self, de: f64, speed: f64) {
+        if de.abs() < 1e-6 {
+            return;
+        }
+        let e = self.e_word(de);
+        self.line(&format!("G1 E{e} F{}", num(speed * 60.0, 0)));
+        self.st.f = speed;
+        self.push_block(0.0, 0.0, 0.0, de, speed, false);
+    }
+
+    /// Ruch E [mm] z prędkością filamentu `speed` [mm/s] połączony z ruchem w X w stronę
+    /// `toward` (bez kropli w jednym miejscu); droga X skrócona, by X nie przekroczył 50 mm/s
+    /// (PrusaSlicer `load_move_x_advanced`).
+    fn e_move_x(&mut self, toward: f64, de: f64, speed: f64) {
+        if de.abs() < 1e-6 {
+            return;
+        }
+        let time = de.abs() / speed.max(0.01);
+        let mut dist = (toward - self.st.x).abs();
+        if dist / time > 50.0 {
+            dist = 50.0 * time;
+        }
+        if dist < 1e-3 {
+            self.e_move(de, speed);
+            return;
+        }
+        let x = self.st.x + dist * (toward - self.st.x).signum();
+        let e = self.e_word(de);
+        let f = dist / time;
+        self.line(&format!("G1 X{} E{e} F{}", num(x, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        self.push_block(x - self.st.x, 0.0, 0.0, de, f, false);
+        self.st.x = x;
+    }
+
+    /// Ramming na pasie wieży: stary filament wyciskany odcinkami po 0,25 s z prędkościami
+    /// objętościowymi profilu (`filament_ramming_parameters`), wzdłuż punktów ścieżki.
+    fn ram(&mut self, path: &ExtrusionPath) {
+        let Some(profile) = self.tool().ramming.clone() else { return };
+        let pts: Vec<(f64, f64)> = path.points.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
+        let (xl, xr) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let area = S::area(path.width, path.height);
+        let per_mm = area / self.tool().fil_area;
+        self.line("; CP TOOLCHANGE UNLOAD (ramming)");
+        let mut next = 1;
+        'steps: for &v in &profile.speeds {
+            if v <= 0.0 {
+                continue;
+            }
+            let speed = v / area;
+            let mut left = v * slicer::params::RAMMING_STEP_S / area;
+            while left > 1e-6 {
+                let Some(&(tx, ty)) = pts.get(next) else { break 'steps };
+                let d = ((tx - self.st.x).powi(2) + (ty - self.st.y).powi(2)).sqrt();
+                if d <= left + 1e-9 {
+                    self.extrude_to(tx, ty, per_mm, speed);
+                    left -= d;
+                    next += 1;
+                } else {
+                    let k = left / d;
+                    let (x, y) = (self.st.x + (tx - self.st.x) * k, self.st.y + (ty - self.st.y) * k);
+                    self.extrude_to(x, y, per_mm, speed);
+                    left = 0.0;
+                }
+            }
+        }
+        self.st.rammed = Some((xl, xr));
+    }
+
+    /// Po rammingu: szybkie wyciągnięcie do rurki chłodzącej, ruchy chłodzące i odstawienie
+    /// filamentu w pozycji parkowania (PrusaSlicer `WipeTower::toolchange_Unload`).
+    fn unload_filament(&mut self, (xl, xr): (f64, f64)) {
+        let u = self.tool().unload.clone();
+        let (ctr, ctl, park) =
+            (self.s.cooling_tube_retraction, self.s.cooling_tube_length, self.s.parking_pos_retraction);
+        self.forget_wipe_path();
+        if ctr != 0.0 || ctl != 0.0 {
+            // 15 mm na początku (koniec rammingu), reszta coraz wolniej.
+            let total = ctr + ctl / 2.0 - 15.0;
+            self.e_move(-15.0, u.unloading_speed_start);
+            self.e_move(-0.7 * total, u.unloading_speed);
+            self.e_move(-0.2 * total, 0.5 * u.unloading_speed);
+            self.e_move(-0.1 * total, 0.3 * u.unloading_speed);
+        }
+        if u.cooling_moves > 0 && ctl > 0.0 {
+            let x0 = self.st.x;
+            let turn = if xr - x0 > x0 - xl { xr } else { xl };
+            let inc = (u.cooling_final_speed - u.cooling_initial_speed) / (2.0 * u.cooling_moves as f64 - 1.0).max(1.0);
+            for i in 0..u.cooling_moves {
+                let speed = u.cooling_initial_speed + inc * 2.0 * i as f64;
+                self.e_move_x(turn, ctl, speed);
+                self.e_move_x(x0, -ctl, speed + inc);
+            }
+        }
+        if u.delay > 0.0 {
+            self.line(&format!("G4 S{}", num(u.delay, 0)));
+            self.st.extra_s += u.delay;
+        }
+        // Do pozycji parkowania.
+        self.e_move(-ctl / 2.0 + park - ctr, 2000.0 / 60.0);
+        self.st.retracted = true;
+        self.st.retracted_len = 0.0;
+    }
+
+    /// Ładowanie nowego filamentu z pozycji parkowania po zmianie: na pasie rammingu
+    /// (`at` – miejsce przed zmianą), jak PrusaSlicer `WipeTower::toolchange_Load`.
+    fn load_filament(&mut self, (xl, xr): (f64, f64), at: (f64, f64), u: &UnloadCfg) {
+        let edist = self.s.parking_pos_retraction + self.s.extra_loading_move;
+        if edist.abs() < 1e-6 {
+            self.st.retracted = false;
+            return;
+        }
+        // Zmiana mogła przesunąć głowicę (własny G-code) – powrót na pas.
+        let f = self.s.travel_speed;
+        self.line(&format!("G1 X{} Y{} F{}", num(at.0, 3), num(at.1, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        self.st.x = at.0;
+        self.st.y = at.1;
+        self.st.known_xy = true;
+        self.line("; CP TOOLCHANGE LOAD");
+        let x0 = at.0;
+        let turn = if x0 - xl < xr - x0 { xr } else { xl };
+        self.e_move(0.2 * edist, u.loading_speed_start);
+        self.e_move_x(turn, 0.7 * edist, u.loading_speed);
+        self.e_move_x(x0, 0.1 * edist, 0.1 * u.loading_speed);
+        self.st.retracted = false;
     }
 
     /// Bieżąca zadana temperatura dyszy dla podglądu.
@@ -1075,6 +1253,12 @@ impl Emitter<'_> {
                 self.move_z(start_z);
             }
             self.deretract();
+            if path.ramming {
+                self.path_speeds.push(0.0);
+                self.path_temps.push(self.nozzle_u16());
+                self.ram(path);
+                continue;
+            }
 
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
@@ -1333,6 +1517,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             object: None,
             wipe_path: VecDeque::new(),
             wipe_len: 0.0,
+            rammed: None,
         },
         objects: &labels,
         out: String::new(),

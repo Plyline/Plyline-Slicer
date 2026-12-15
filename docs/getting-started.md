@@ -116,6 +116,24 @@ Paint is sent to the slicer with the plate, saved in the 3MF project and compati
 and OrcaSlicer / Bambu Studio, both ways, including the split triangles (see [Supports](supports.md#painted-enforcers-and-blockers)
 and [Slicing](slicing.md#seams)).
 
+### Painting colours
+
+The **Colour** mode of the Paint panel paints filaments on the model (multi-material printing, like
+PrusaSlicer's *Multimaterial painting* and OrcaSlicer's *Color painting*):
+
+- pick a filament from the swatches – one per filament of the project, in its colour – or the
+  dashed **Erase** swatch (back to the object's own filament);
+- **Brush** paints with the sphere brush like the other modes (Shift erases);
+- **Smart fill** paints with one click the surface around the clicked face, spreading over edges
+  where the surface bends by at most **Angle** (0–90°) – a flat face, a whole cylinder side, a
+  rounded area;
+- **Clear colours** removes the colour paint of the selected objects.
+
+Painted areas are shown in the filament colours, under the seam and support paint. Strokes and fills
+are steps of the same paint history (Ctrl+Z / Ctrl+Y). Colours are saved in the project and in 3MF
+for PrusaSlicer (`slic3rpe:mmu_segmentation`) and OrcaSlicer / Bambu Studio (`paint_color`), and read
+from both. How the colours become printed regions: [Multi-material printing](multi-material.md#colour-painting).
+
 ## Settings panel
 
 Each setting shows where its value comes from – *default*, *printer*, *filament*,
@@ -219,7 +237,7 @@ marks unsaved changes, and the app asks before closing with unsaved changes. **O
 | Ctrl+Shift+O | Open project |
 | Ctrl+R | Slice the active plate |
 | W / E / S / F | Move / rotate / scale / lay on face |
-| P | Paint seam and supports |
+| P | Paint seam, supports and colours |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z (Paint tool) | Undo / redo a paint stroke |
 | A | Arrange the active plate |
 | Shift+A | Arrange all plates (objects that do not fit go to new plates) |

@@ -11,14 +11,16 @@
   import type { Bed, ObjectPaint, PaintChannel, PlateObject } from "./scene";
   import { bedRect, copyChannel, fitsBed, getNode, newPaint, paintCount, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
   import { dropOnPlate, plateOrigin } from "./plates";
-  import { forEachLeaf, paintSphere } from "./paint";
+  import { forEachLeaf, paintSphere, smartFill, triangleNeighbors } from "./paint";
   import { heightColor } from "./layerProfile";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
 
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat" | "paint";
   /** Tryb pędzla: szew, wymuszenie podpór, blokada podpór, gumka. */
-  export type PaintMode = "seam" | "enforce" | "block" | "erase";
+  export type PaintMode = "seam" | "enforce" | "block" | "erase" | "color";
+  /** Narzędzie malowania kolorów: pędzel albo wypełnienie powierzchni do kąta. */
+  export type ColorTool = "brush" | "fill";
   export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint" | "layer_profile" | "plate">>;
   /** Kolorowanie obiektu wg wysokości warstwy (edytor zmiennej wysokości warstw): próbki co `step` mm od dołu. */
   export type LayerColors = { id: number; step: number; h: Float64Array; min: number; max: number };
@@ -48,6 +50,10 @@
     /** Narzędzie „Maluj”: tryb i promień pędzla [mm] (0 = jeden trójkąt). */
     paintMode?: PaintMode;
     brush?: number;
+    /** Malowanie kolorów: numer filamentu (1 = pierwszy, 0 = gumka), narzędzie i kąt wypełnienia [°]. */
+    paintColor?: number;
+    colorTool?: ColorTool;
+    fillAngle?: number;
     /** Obiekt pokolorowany wg wysokości warstw (null = zwykły kolor). */
     layerColors?: LayerColors | null;
     /** Liczba płyt i płyta aktywna (cięcie, podgląd, kamera). */
@@ -77,6 +83,9 @@
     modelColors = [],
     paintMode = "seam",
     brush = 2,
+    paintColor = 1,
+    colorTool = "brush",
+    fillAngle = 30,
     layerColors = null,
     plateCount = 1,
     activePlate = 0,
@@ -406,7 +415,7 @@
     return b;
   }
 
-  type PaintState = { seam: PaintChannel; support: PaintChannel };
+  type PaintState = { seam: PaintChannel; support: PaintChannel; color?: PaintChannel };
 
   /** Trójkąty kanału (całe i liście podzielonych) z kolorem zależnym od stanu. */
   function channelTris(p: Float32Array, ch: PaintChannel, color: (s: number) => THREE.Color, pos: number[], col: number[]) {
@@ -424,7 +433,7 @@
 
   /** Nakładka z pomalowanymi (pod)trójkątami jako dziecko siatki obiektu (dziedziczy położenie). */
   function syncOverlay(o: PlateObject, m: THREE.Mesh, paint: PaintState | undefined = o.paint) {
-    const key = paint ? `${(paint as ObjectPaint).rev ?? "stroke"}:${paintMode === "seam"}` : "";
+    const key = paint ? `${(paint as ObjectPaint).rev ?? "stroke"}:${paintMode}:${modelColors.join(",")}` : "";
     let ov = m.children.find((c) => c.userData.paintOverlay);
     if (ov && ov.userData.key === key && key && !key.startsWith("stroke")) return;
     if (ov) {
@@ -451,6 +460,19 @@
           [paint.seam, seamColor],
           [paint.support, supportColor],
         ];
+    // Kolory pod spodem (szew i podpory widać na nich); kolor stanu = kolor filamentu.
+    if (paint.color) {
+      const cache = new Map<number, THREE.Color>();
+      const fil = (s: number) => {
+        let c = cache.get(s);
+        if (!c) {
+          c = new THREE.Color(filamentColor(modelColors[s - 1] ?? "") ?? css("--accent"));
+          cache.set(s, c);
+        }
+        return c;
+      };
+      layers.unshift([paint.color, fil]);
+    }
     const group = new THREE.Group();
     layers.forEach(([ch, color], layer) => {
       const pos: number[] = [];
@@ -476,14 +498,15 @@
   }
 
   /** Pociągnięcie pędzlem: kopie kanałów obiektu (zatwierdzane przy puszczeniu przycisku). */
-  let stroke: ({ id: number; erase: boolean; changed: boolean; mode: typeof paintMode } & PaintState) | null = null;
+  let stroke: ({ id: number; erase: boolean; changed: boolean; mode: typeof paintMode; color_state: number } & PaintState) | null = null;
   let ring: THREE.Mesh | undefined;
   let hoverFrame = 0;
 
   /** Kanały i stany, które ustawia pędzel w bieżącym trybie. */
-  function brushTargets(s: PaintState & { erase: boolean; mode: typeof paintMode }): [PaintChannel, number][] {
+  function brushTargets(s: PaintState & { erase: boolean; mode: typeof paintMode; color_state: number }): [PaintChannel, number][] {
     // Tryb z początku pociągnięcia: tylko jego kanały są skopiowane (reszta współdzielona).
     const paintMode = s.mode;
+    if (paintMode === "color") return s.color ? [[s.color, s.erase ? PAINT_NONE : s.color_state]] : [];
     if (s.erase) {
       const out: [PaintChannel, number][] = [];
       if (paintMode === "seam" || paintMode === "erase") out.push([s.seam, PAINT_NONE]);
@@ -706,20 +729,53 @@
     // Kopia tylko kanałów, które ten tryb pędzla zmienia; pozostały jest współdzielony z poprzednim
     // stanem (kanały są niezmienne) – historia cofania nie trzyma podwójnych kopii.
     const erase = ev.shiftKey;
+    const isColor = paintMode === "color";
+    if (isColor && colorTool === "fill" && hit.faceIndex != null) {
+      fillColor(o, hit.faceIndex, erase ? PAINT_NONE : paintColor);
+      return;
+    }
     const touchSeam = paintMode === "seam" || paintMode === "erase";
-    const touchSupport = paintMode !== "seam";
+    const touchSupport = paintMode !== "seam" && !isColor;
     const keep = (c: PaintChannel | undefined, touch: boolean) => (touch || !c ? copyChannel(c, n) : c);
     stroke = {
       id: o.id,
       seam: keep(o.paint?.seam, touchSeam),
       support: keep(o.paint?.support, touchSupport),
+      color: isColor ? copyChannel(o.paint?.color, n) : o.paint?.color,
       erase,
       changed: false,
       mode: paintMode,
+      color_state: paintColor,
     };
     if (orbit) orbit.enabled = false;
     renderer?.domElement.setPointerCapture(ev.pointerId);
     applyBrush(hit);
+  }
+
+  const neighborCache = new WeakMap<Float32Array, Int32Array>();
+
+  /** Wypełnienie kolorem powierzchni od trójkąta `face` do kąta `fillAngle` (jeden krok cofania). */
+  function fillColor(o: PlateObject, face: number, state: number) {
+    const n = o.positions.length / 9;
+    let nb = neighborCache.get(o.positions);
+    if (!nb) {
+      nb = triangleNeighbors(o.positions);
+      neighborCache.set(o.positions, nb);
+    }
+    const color = copyChannel(o.paint?.color, n);
+    let changed = false;
+    for (const i of smartFill(o.positions, nb, face, fillAngle)) {
+      if (getNode(color, i) === state) continue;
+      setNode(color, i, state);
+      changed = true;
+    }
+    onselect(o.id, false);
+    if (!changed) return;
+    const p = newPaint(o.paint?.seam ?? copyChannel(undefined, n), o.paint?.support ?? copyChannel(undefined, n), color);
+    const c = paintCount(p);
+    const paint = c.seam + c.support + c.color ? p : undefined;
+    if (onpaint) onpaint(o.id, paint);
+    else onchange(o.id, { paint });
   }
 
   function onPointerMove(ev: PointerEvent) {
@@ -743,9 +799,9 @@
       if (orbit) orbit.enabled = true;
       onselect(s.id, false);
       if (!s.changed) return;
-      const p = newPaint(s.seam, s.support);
+      const p = newPaint(s.seam, s.support, s.color);
       const c = paintCount(p);
-      const paint = c.seam + c.support ? p : undefined;
+      const paint = c.seam + c.support + c.color ? p : undefined;
       if (onpaint) onpaint(s.id, paint);
       else onchange(s.id, { paint });
       return;
@@ -888,7 +944,7 @@
 
 
   $effect(() => {
-    void [objects, selected, mode, tool, bed, paintMode, layerColors, origins];
+    void [objects, selected, mode, tool, bed, paintMode, layerColors, origins, modelColors];
     syncObjects();
   });
 

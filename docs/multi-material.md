@@ -23,6 +23,35 @@ filament list when the printer has **Single nozzle for multiple filaments (AMS, 
 Edits made in the filament editor (pencil button) apply to filament 1; the other filaments use their presets
 and the colour from the list. Extra filaments are saved in the 3MF project.
 
+## Colour painting
+
+Instead of (or in addition to) a filament per object, filaments can be painted on the model with the
+**Colour** mode of the Paint tool ([Using the app](getting-started.md#painting-colours)). When slicing,
+each layer of a painted object is split into regions, one per filament (multi-material
+segmentation, a simplified version of PrusaSlicer's `MultiMaterialSegmentation`):
+
+- the outline of the layer is divided into short pieces; a piece gets the colour of the painted
+  triangle it lies on (where the layer plane cuts the painted part of the mesh), unpainted pieces
+  keep the object's filament;
+- a painted piece takes a band of the inside of the layer up to **Painted colour depth**
+  (`mmu_segmented_region_max_width`, 3 mm by default; 0 = up to the middle of the model, like
+  PrusaSlicer's default). At corners neighbouring faces split the inside along the bisector of the
+  angle, and in thin parts a band reaches at most halfway through, so the opposite face keeps its
+  own colour;
+- a painted top surface colours the layers below it to the top shell thickness, a painted bottom
+  the layers above it to the bottom shell thickness;
+- with a limited depth, the core of an island gets the filament that covers most of its outline
+  (a fully painted model is printed fully in that filament); **Painted colour interlocking depth**
+  (`mmu_segmented_region_interlocking_depth`) makes the band shallower on every other layer so the
+  colours interlock;
+- regions narrower than a line return to the object's filament.
+
+Each region gets its own walls and infill, all in its filament (painting overrides the walls / infill
+filaments below). Top and bottom surfaces and shells follow the whole object, not the region
+borders, so there is no extra solid infill where the colours meet inside the model. Colour 1 on an
+object whose filament is 1 changes nothing; a filament number above the number of filaments uses the
+last one (with a warning). Spiral vase mode ignores colour paint.
+
 ## Filament per feature
 
 | Setting | Key | Notes |
@@ -51,6 +80,33 @@ the models instead of in the model.
 | Prime tower X / Y | `wipe_tower_x`, `wipe_tower_y` | −1 = automatic: as close to the models as possible in free space. |
 
 Layers without a change get a sparse tower layer so the tower keeps growing.
+
+## Ramming (MMU)
+
+Single-nozzle changers that pull the filament back up the tube (Prusa MMU and similar) need a clean,
+thin filament tip, or it jams in the feeder. With **Ramming before filament change (MMU)**
+(`enable_filament_ramming`, printer settings; set automatically for PrusaSlicer printers with
+`single_extruder_multi_material` on import) each change on the prime tower runs PrusaSlicer's
+sequence (`WipeTower::toolchange_Unload` / `toolchange_Load`):
+
+1. **Ramming** – the old filament is extruded along a lane at the start of the change's band on the
+   tower, with the volumetric speeds of `filament_ramming_parameters` (one value per 0.25 s; the
+   first two numbers are the lane's line width and spacing in % of the tower line). The tower gets
+   deeper by the lanes it needs.
+2. **Unloading** – 15 mm at `filament_unloading_speed_start`, then the rest of the way to the
+   cooling tube (`cooling_tube_retraction` + `cooling_tube_length` / 2) at `filament_unloading_speed`,
+   slowing down to 50 % and 30 %.
+3. **Cooling** – `filament_cooling_moves` moves of ± `cooling_tube_length`, accelerating from
+   `filament_cooling_initial_speed` to `filament_cooling_final_speed`, while the head moves along the
+   lane.
+4. Optional pause `filament_toolchange_delay`, then the filament is parked
+   (`parking_pos_retraction`).
+5. The tool change G-code / `T<n>`, then **loading** of the new filament by
+   `parking_pos_retraction` + `extra_loading_move` (20 % at `filament_loading_speed_start`, 70 % at
+   `filament_loading_speed`, 10 % slowly), and the normal purge.
+
+Ramming needs the prime tower; it is not used with the `bambu` G-code flavor (the AMS cuts the
+filament itself). Details of the G-code: [G-code](gcode.md#ramming-before-a-filament-change).
 
 ## Interlocking structure
 

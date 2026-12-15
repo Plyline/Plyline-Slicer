@@ -79,6 +79,9 @@ pub struct ExtrusionPath {
     /// Atrybuty punktów (puste = brak; inaczej tyle co `points`): przesunięcie Z i mnożnik
     /// przepływu odcinka kończącego się w punkcie (szew szalowy).
     pub attrs: Vec<PointAttr>,
+    /// Pas rammingu na wieży (jedna dysza, MMU): generator G-code wyciska tu stary filament
+    /// według profilu rammingu przed jego wyciągnięciem.
+    pub ramming: bool,
 }
 
 /// Atrybut punktu ścieżki.
@@ -113,6 +116,7 @@ impl ExtrusionPath {
             overhang_speed: None,
             group: 0,
             attrs: Vec::new(),
+            ramming: false,
         }
     }
 

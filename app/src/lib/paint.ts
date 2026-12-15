@@ -3,7 +3,10 @@
 // drzewo podziału trójkąta, zapis / odczyt tekstu szesnastkowego (format 3MF PrusaSlicera i Orca)
 // i pociągnięcie pędzla kulą. Geometria podziału jest ta sama co w `crates/mesh/src/paint.rs`.
 
-/** Liść: stan (0 – brak, 1 – wymuszone, 2 – zablokowane) albo podział trójkąta. */
+/**
+ * Liść: stan (0 – brak, 1 – wymuszone, 2 – zablokowane; w kanale kolorów numer filamentu,
+ * 0 = filament obiektu) albo podział trójkąta.
+ */
 export type PaintNode = number | PaintSplit;
 export interface PaintSplit {
   /** Liczba dzielonych boków (1–3), dzieci: `sides + 1`. */
@@ -48,8 +51,15 @@ export function splitChildren(t: Tri, sides: number, special: number): number[][
   ];
 }
 
-/** Odczyt tekstu `TriangleSelector` (pierwszy półbajt to ostatni znak); null – uszkodzony. */
-export function parseTree(text: string): PaintNode | null {
+/** Największy zapisywalny stan (numer filamentu). */
+export const MAX_STATE = 33;
+
+/**
+ * Odczyt tekstu `TriangleSelector` (pierwszy półbajt to ostatni znak); null – uszkodzony.
+ * `extended` – zachowuje stany powyżej 2 (kolory: 0b1100, potem `stan − 3` albo 0b1111 i `stan − 18`),
+ * inaczej stają się 0.
+ */
+export function parseTree(text: string, extended = false): PaintNode | null {
   const nib: number[] = [];
   for (let i = text.length - 1; i >= 0; i--) {
     const d = parseInt(text[i], 16);
@@ -63,10 +73,14 @@ export function parseTree(text: string): PaintNode | null {
     const sides = code & 3;
     if (!sides) {
       if ((code & 12) === 12) {
-        // Numer filamentu (malowanie kolorów) – pomijany.
+        // Numer filamentu (malowanie kolorów).
         if (pos >= nib.length) return null;
-        if (nib[pos++] === 15) pos++;
-        return 0;
+        let n = nib[pos++];
+        if (n === 15) {
+          if (pos >= nib.length) return null;
+          n = nib[pos++] + 18;
+        } else n += 3;
+        return extended ? n : 0;
       }
       return code >> 2;
     }
@@ -90,7 +104,13 @@ export function encodeTree(t: PaintNode): string {
   const nib: number[] = [];
   const write = (n: PaintNode) => {
     if (typeof n === "number") {
-      nib.push((n & 3) << 2);
+      if (n <= 2) nib.push(n << 2);
+      else {
+        const v = Math.min(n, MAX_STATE);
+        nib.push(12);
+        if (v <= 17) nib.push(v - 3);
+        else nib.push(15, v - 18);
+      }
       return;
     }
     nib.push(n.sides | (n.sides === 3 ? 0 : n.special << 2));
@@ -205,4 +225,66 @@ export function paintSphere(n: PaintNode, t: Tri, c: ArrayLike<number>, r2: numb
   });
   if (!changed) return n;
   return simplify({ sides, special, c: c2 });
+}
+
+/** Sąsiedzi trójkątów (po wspólnych krawędziach; -1 = brak) dla trójkątów `positions` (9 liczb na trójkąt). */
+export function triangleNeighbors(positions: ArrayLike<number>): Int32Array {
+  const n = Math.floor(positions.length / 9);
+  const out = new Int32Array(n * 3).fill(-1);
+  const key = (i: number, v: number) => {
+    const o = i * 9 + v * 3;
+    return `${positions[o]},${positions[o + 1]},${positions[o + 2]}`;
+  };
+  const edges = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    for (let e = 0; e < 3; e++) {
+      const a = key(i, e), b = key(i, (e + 1) % 3);
+      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const j = edges.get(k);
+      if (j === undefined) edges.set(k, i * 3 + e);
+      else {
+        out[i * 3 + e] = Math.floor(j / 3);
+        out[j] = i;
+      }
+    }
+  }
+  return out;
+}
+
+function normalOf(p: ArrayLike<number>, i: number): [number, number, number] {
+  const o = i * 9;
+  const ax = p[o + 3] - p[o], ay = p[o + 4] - p[o + 1], az = p[o + 5] - p[o + 2];
+  const bx = p[o + 6] - p[o], by = p[o + 7] - p[o + 1], bz = p[o + 8] - p[o + 2];
+  const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+
+/**
+ * Inteligentne wypełnienie (jak „Smart fill” PrusaSlicera): trójkąty połączone z `start`
+ * krawędziami, przez które normalna zmienia się najwyżej o `maxAngle` stopni.
+ */
+export function smartFill(positions: ArrayLike<number>, neighbors: Int32Array, start: number, maxAngle: number): number[] {
+  const n = Math.floor(positions.length / 9);
+  if (start < 0 || start >= n) return [];
+  const cos = Math.cos((Math.min(180, Math.max(0, maxAngle)) * Math.PI) / 180) - 1e-9;
+  const seen = new Uint8Array(n);
+  const out: number[] = [];
+  const stack = [start];
+  seen[start] = 1;
+  while (stack.length) {
+    const i = stack.pop()!;
+    out.push(i);
+    const ni = normalOf(positions, i);
+    for (let e = 0; e < 3; e++) {
+      const j = neighbors[i * 3 + e];
+      if (j < 0 || seen[j]) continue;
+      const nj = normalOf(positions, j);
+      if (ni[0] * nj[0] + ni[1] * nj[1] + ni[2] * nj[2] >= cos) {
+        seen[j] = 1;
+        stack.push(j);
+      }
+    }
+  }
+  return out;
 }

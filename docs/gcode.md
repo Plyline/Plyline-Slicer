@@ -367,6 +367,39 @@ trust:
 command per line). The command-line tool only runs the scripts with `--allow-post-process`
 (see [Command line](cli.md#slice)).
 
+## Ramming before a filament change
+
+On single-nozzle multi-material printers with **Ramming before filament change (MMU)**
+(`enable_filament_ramming`) every change on the prime tower looks like PrusaSlicer's wipe tower
+output (all moves are in the tower, see [Multi-material printing](multi-material.md#ramming-mmu)):
+
+```gcode
+;TYPE:Wipe tower
+; CP TOOLCHANGE UNLOAD (ramming)
+G1 X131.5 Y112.4 E0.5302 F4170      ; old filament, speed from filament_ramming_parameters
+...
+G1 E-15 F6000                       ; unloading_speed_start
+G1 E-55.3 F5400                     ; 70 % of the way to the cooling tube
+G1 E-15.8 F2700
+G1 E-7.9 F1620
+G1 X140.2 E5 F6600                  ; cooling moves (filament_cooling_moves)
+G1 X131.5 E-5 F...
+...
+G1 E-2 F2000                        ; to the parking position
+T1                                  ; or the tool change G-code
+G1 X131.5 Y112.4 F...               ; back to the lane
+; CP TOOLCHANGE LOAD
+G1 E18 F180                         ; loading_speed_start
+G1 X... E63 F...                    ; loading_speed, moving along the lane
+G1 X... E9 F...
+```
+
+Each 0.25 s step of the ramming profile extrudes `speed × 0.25` mm³ along the lane at the matching
+feed rate (lane width × layer height), so the total ramming volume is the sum of the profile speeds
+× 0.25 s (about 20.6 mm³ for PrusaSlicer's default profile). Ramming E counts as used filament;
+the unload / load moves do not. `filament_toolchange_delay` adds `G4 S<n>` (and its time to the
+estimate). With the `bambu` flavor or without the prime tower no ramming is generated.
+
 ## Print time estimation
 
 The time estimate replays the generated moves through a motion planner with acceleration and

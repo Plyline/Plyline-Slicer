@@ -295,10 +295,17 @@ pub fn parse_ini(
         }
         let Some((k, v)) = line.split_once('=') else { continue };
         let Some((key, val)) = translate(k.trim(), value(v)) else { continue };
-        match sections.last_mut() {
-            Some((_, m)) => m.insert(key, val),
-            None => flat.insert(key, val),
+        // PrusaSlicer zawsze robi ramming przy jednej dyszy dla wielu filamentów (MMU).
+        let ram =
+            (key == "single_extruder_multi_material").then(|| ("enable_filament_ramming".to_string(), val.clone()));
+        let m = match sections.last_mut() {
+            Some((_, m)) => m,
+            None => &mut flat,
         };
+        m.insert(key, val);
+        if let Some((k, v)) = ram {
+            m.insert(k, v);
+        }
     }
 
     let mut vendor_info = None;

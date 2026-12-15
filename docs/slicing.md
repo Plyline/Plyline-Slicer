@@ -456,10 +456,23 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
   `small_area_infill_flow_compensation_model` – `length,factor` pairs separated by `;` or new lines
   (Orca's default model: 0 at 0 mm … 1 at 10 mm) – using the length of the whole extrusion path.
 
+## Multi-material regions
+
+Objects with colours painted on them are split into regions per filament on every layer before
+walls are generated; each region is then sliced like a separate object part with its filament,
+while top / bottom surfaces and shells are detected on the whole object. The region depth
+(`mmu_segmented_region_max_width`), interlocking (`mmu_segmented_region_interlocking_depth`) and the
+rules at corners, thin parts and painted top / bottom surfaces are described in
+[Multi-material printing](multi-material.md#colour-painting). Within a layer the regions are grouped by
+filament (the loaded filament first), and every change goes through the prime tower.
+
 ## Limitations
 
 - **Print sequence** `by_object` (`print_sequence`) is not supported yet; objects are always printed
   layer by layer (the slicer reports it as an unsupported feature).
 - **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
   (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
+- **Colour painting** uses a simplified segmentation: the band of a painted face is bounded by angle
+  bisectors at its corners and half the wall thickness, not by a full Voronoi diagram of the outline
+  like in PrusaSlicer, so complex concave outlines can split slightly differently.
 - Unknown pattern or wall-order values fall back to `grid` / `inner_outer` with a warning.
