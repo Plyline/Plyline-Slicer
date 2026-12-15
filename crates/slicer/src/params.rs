@@ -547,6 +547,8 @@ impl Params {
             travel: crate::travel::TravelOpts {
                 reduce_retraction: flag(cfg, "reduce_infill_retraction"),
                 avoid_walls: flag(cfg, "reduce_crossing_wall"),
+                max_detour_mm: num(cfg, "max_travel_detour_distance"),
+                max_detour_percent: num(cfg, "max_travel_detour_percent"),
             },
             thin_walls: flag(cfg, "detect_thin_wall"),
             gap_fill: flag(cfg, "gap_fill"),

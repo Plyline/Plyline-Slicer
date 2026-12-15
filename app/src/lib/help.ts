@@ -295,7 +295,9 @@ export const SETTING_HELP: Record<string, string> = {
   get retract_lift_enforce() { return t("Where z-hop is used: **all** – on every retracted travel; **top_only** – only when the travel starts from or passes over a top surface of the current layer (protects visible top surfaces from scratches, saves time elsewhere); **bottom_only** – only on the first layer; **top_and_bottom** – both. [[retract_lift_above]] and [[retract_lift_below]] still apply."); },
   get retract_before_travel() { return t("Retract only before travel moves longer than this value. Shorter travels are done without it."); },
   get retract_on_layer_change() { return t("Retract on every layer change – reduces the risk of a blob where the nozzle moves up to the next layer."); },
-  get wipe() { return t("Wiping the nozzle along the last path during retraction. Not supported yet."); },
+  get wipe() { return t("While retracting, the nozzle moves back along the path it has just printed by [[wipe_distance]] and retracts the part of the filament left after [[retract_before_wipe]] on the way – the ooze ends up on the print instead of a blob or a string at the end of the path. In the G-code the move is marked `;WIPE_START` … `;WIPE_END`; the time estimate counts it as travel."); },
+  get wipe_distance() { return t("How far the nozzle moves back along the last path while wiping. Typically 1–2 mm. If the last path is shorter, the wipe is shorter and the rest of the retraction is done in place."); },
+  get retract_before_wipe() { return t("Part of the retraction done in place before the wipe move; the rest is retracted during the wipe. 100% = the whole retraction first, then only the wipe move."); },
 
   // Limity
   get machine_max_speed_x() { return t("Maximum X axis speed allowed by the firmware. Used for time estimation."); },
@@ -319,6 +321,7 @@ export const SETTING_HELP: Record<string, string> = {
   get horizontal_hole_compensation() { return t("Raises ceilings over empty space (the upper half of holes parallel to the bed, bridges) by the given height – compensates for their sagging, which makes a horizontal hole come out oval. Rounded to whole layers. The “Horizontal holes” wizard calculates it."); },
   get machine_square_corner_velocity() { return t("Klipper: the speed at which the printer goes through a 90° corner (square_corner_velocity from printer.cfg). Used for time estimation instead of jerk when the Klipper G-code flavor is selected."); },
   get machine_min_cruise_ratio() { return t("Klipper: minimum_cruise_ratio – what portion of a short move should run at constant speed (formerly max_accel_to_decel). Affects the estimated time."); },
+  get emit_machine_limits_to_gcode() { return t("Writes the printer limits at the start of the G-code, so the printer moves the way the time estimate assumes: Klipper – `SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=… MINIMUM_CRUISE_RATIO=…` (after the start G-code); Marlin and Prusa – `M201` (accelerations), `M203` (speeds) and `M205` (jerk) before the start G-code; RepRapFirmware – `M201`, `M203` and `M566`. Nothing for Bambu. Turn it off to keep the limits configured in the firmware."); },
 
   // G-code drukarki
   get start_gcode() { return t("Commands executed before the print. You can use variables in curly braces, e.g. `{nozzle_temperature_initial_layer[0]}`. When it contains a `START_PRINT`/`PRINT_START` macro, the program doesn't add its own heating. Object labels are inserted before it, so KAMP already has them during calibration."); },
@@ -430,7 +433,10 @@ export const SETTING_HELP: Record<string, string> = {
   get internal_bridge_speed() { return t("Speed of internal bridges – the first solid layer printed over sparse infill (under top surfaces). The lines rest on infill, so they can be faster than bridges over air."); },
   get gap_fill_speed() { return t("Speed of filling narrow gaps."); },
   get reduce_infill_retraction() { return t("A travel move that doesn't leave the model outline (e.g. between infill lines or from a wall to the infill) is done **without retraction or z-hop** – any string stays inside the print. Retraction is done only for travel over empty space. A shorter print and less filament wear in the extruder. See [[#travel]]."); },
-  get reduce_crossing_wall() { return t("When a straight travel move would cross an outer wall (e.g. in the letter U, around a hole), the nozzle goes around inside the model – along the shortest path past the concave corners – instead of moving over the surface and leaving a mark on it. Detours longer than about 3 × the straight line are replaced by a regular travel with retraction. See [[#travel]]."); },
+  get reduce_crossing_wall() { return t("When a straight travel move would cross an outer wall (e.g. in the letter U, around a hole), the nozzle goes around inside the model – along the shortest path past the concave corners – instead of moving over the surface and leaving a mark on it. Detours longer than about 3 × the straight line, or longer than [[max_travel_detour_distance]] / [[max_travel_detour_percent]] allow, are replaced by a regular travel with retraction. See [[#travel]]."); },
+  get max_travel_detour_distance() { return t("With [[reduce_crossing_wall]]: a detour that is longer than the straight travel by more than this value is replaced by a straight travel with retraction (and z-hop). 0 = no limit (as in OrcaSlicer)."); },
+  get max_travel_detour_percent() { return t("Like [[max_travel_detour_distance]], as a percentage of the straight travel: 50% = the detour may be at most 1.5 × the straight line. 0 = no limit. When both are set, the stricter one applies."); },
+  get wipe_speed() { return t("Speed of the wipe move ([[wipe]]) as a percentage of [[travel_speed]]. It is lowered when needed so that the filament is not pulled back faster than the retraction speed."); },
   get support_speed() { return t("Support base speed."); },
   get support_interface_speed() { return t("Support interface speed (the layers touching the model)."); },
   get initial_layer_speed() { return t("Maximum speed on the first layer."); },
@@ -448,8 +454,13 @@ export const SETTING_HELP: Record<string, string> = {
   get overhang_4_4_speed() { return t("Wall speed where 75–100% of the line width hangs beyond the layer below (a wall completely in the air uses [[bridge_speed]]). 0 = no change. Requires [[enable_overhang_speed]]."); },
 
   // Przyspieszenia
-  get default_acceleration() { return t("Acceleration set with the `M204` command during the print. 0 = don't set (firmware value)."); },
+  get default_acceleration() { return t("Acceleration set during the print (`M204`, in Klipper `SET_VELOCITY_LIMIT ACCEL=`) for lines without their own value. 0 = don't set (firmware value)."); },
   get outer_wall_acceleration() { return t("Acceleration on the outer wall – a lower value reduces ringing (surface waves)."); },
+  get inner_wall_acceleration() { return t("Acceleration on inner walls. 0 = [[default_acceleration]]."); },
+  get top_surface_acceleration() { return t("Acceleration on the top surface – a lower value gives a smoother surface. 0 = [[default_acceleration]]."); },
+  get bridge_acceleration() { return t("Acceleration on bridges (also internal ones) and on walls hanging completely in the air. 0 = [[default_acceleration]]."); },
+  get sparse_infill_acceleration() { return t("Acceleration on sparse infill. 0 = [[default_acceleration]]."); },
+  get internal_solid_infill_acceleration() { return t("Acceleration on internal solid infill. 0 = [[default_acceleration]]."); },
   get travel_acceleration() { return t("Acceleration of travel moves."); },
   get initial_layer_acceleration() { return t("Acceleration on the first layer."); },
 

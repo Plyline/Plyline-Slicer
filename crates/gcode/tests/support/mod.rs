@@ -210,7 +210,8 @@ fn round(v: f64, decimals: i32) -> f64 {
 /// - liczby w poleceniach skończone (bez NaN / inf),
 /// - wysokości warstw (`;Z:`) rosnące, liczba warstw = `layers`,
 /// - tryb E (M82/M83) ustawiony przed pierwszym ruchem z E, w trybie absolutnym `G92 E` tylko na 0,
-///   ekstruzja tylko przy ruchu do przodu (bez ujemnego E w ruchu XY), retrakcje zrównoważone
+///   ekstruzja tylko przy ruchu do przodu (bez ujemnego E w ruchu XY poza wycieraniem
+///   `;WIPE_START` … `;WIPE_END`), retrakcje zrównoważone
 ///   (nie ma ekstruzji w stanie wycofanym, wycofanie nie przekracza `max_retract`),
 /// - temperatura dyszy (M109 / makro startowe z temperaturą) ustawiona przed pierwszą ekstruzją,
 ///   temperatura stołu przed pierwszą ekstruzją,
@@ -227,9 +228,15 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
     let mut z_count = 0;
     let (mut nozzle_hot, mut bed_hot, mut extruded) = (false, false, false);
     let mut retracted = 0.0f64;
+    let mut wiping = false;
     let eps = 1e-3;
     for (n, raw) in gcode.lines().enumerate() {
         let line = raw.trim();
+        match line {
+            ";WIPE_START" => wiping = true,
+            ";WIPE_END" => wiping = false,
+            _ => {}
+        }
         if let Some(z) = line.strip_prefix(";Z:") {
             z_count += 1;
             match z.parse::<f64>() {
@@ -312,7 +319,7 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
                         err(n, line, "extrusion while retracted");
                     }
                 } else if de < -1e-9 {
-                    if d > 0.0 {
+                    if d > 0.0 && !wiping {
                         err(n, line, "negative E during an XY move");
                     }
                     retracted -= de;

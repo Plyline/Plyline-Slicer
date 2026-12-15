@@ -649,6 +649,244 @@ fn travel_inside_island_without_retraction() {
     assert!(on * 2 < off && on <= layers + 10, "retrakcje: {on} vs {off}, warstwy {layers}");
 }
 
+/// Wartość słowa G-code (`X12.5`).
+fn gword(code: &str, c: char) -> Option<f64> {
+    code.split_whitespace().skip(1).find_map(|w| w.strip_prefix(c)).and_then(|v| v.parse().ok())
+}
+
+/// Przyspieszenie ustawione poleceniem (Klipper `SET_VELOCITY_LIMIT ACCEL=`, Marlin `M204 S`).
+fn accel_cmd(code: &str) -> Option<f64> {
+    if let Some(rest) = code.strip_prefix("SET_VELOCITY_LIMIT") {
+        return rest.split_whitespace().find_map(|w| w.strip_prefix("ACCEL=")).and_then(|v| v.parse().ok());
+    }
+    if code.starts_with("M204") { gword(code, 'S') } else { None }
+}
+
+/// Przyspieszenie w chwili każdej ekstruzji (wg `;TYPE:`), przejazdów i liczba poleceń
+/// powtarzających bieżącą wartość.
+fn accels_by_role(text: &str) -> (std::collections::BTreeMap<String, Vec<f64>>, Vec<f64>, usize) {
+    let mut by_role: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+    let (mut travel, mut redundant) = (Vec::new(), 0);
+    let (mut role, mut accel, mut layer) = (String::new(), f64::NAN, 0usize);
+    for line in text.lines() {
+        if let Some(t) = line.strip_prefix(";TYPE:") {
+            role = t.to_string();
+        } else if line.starts_with(";LAYER_CHANGE") {
+            layer += 1;
+        }
+        let code = line.split(';').next().unwrap_or("").trim();
+        if let Some(a) = accel_cmd(code) {
+            if a == accel {
+                redundant += 1;
+            }
+            accel = a;
+        } else if code.starts_with("G0 ") && layer > 1 {
+            travel.push(accel);
+        } else if code.starts_with("G1 ") && gword(code, 'E').is_some_and(|e| e > 0.0) && gword(code, 'X').is_some() {
+            let key = if layer == 1 { "first layer".to_string() } else { role.clone() };
+            by_role.entry(key).or_default().push(accel);
+        }
+    }
+    (by_role, travel, redundant)
+}
+
+#[test]
+fn accelerations_per_feature() {
+    let set = [
+        ("default_acceleration", serde_json::json!(10000)),
+        ("outer_wall_acceleration", serde_json::json!(5000)),
+        ("inner_wall_acceleration", serde_json::json!(4000)),
+        ("top_surface_acceleration", serde_json::json!(2000)),
+        ("bridge_acceleration", serde_json::json!(2500)),
+        ("sparse_infill_acceleration", serde_json::json!(8000)),
+        ("internal_solid_infill_acceleration", serde_json::json!(0)),
+        ("travel_acceleration", serde_json::json!(12000)),
+        ("initial_layer_acceleration", serde_json::json!(1000)),
+    ];
+    let want = [
+        ("first layer", 1000.0),
+        ("External perimeter", 5000.0),
+        ("Perimeter", 4000.0),
+        ("Top solid infill", 2000.0),
+        ("Internal bridge infill", 2500.0),
+        ("Internal infill", 8000.0),
+        // 0 = domyślne.
+        ("Solid infill", 10000.0),
+    ];
+    let mesh = cube(20.0, (100.0, 100.0));
+    for (printer, flavor, cmd) in
+        [("creality.k1.0.4", "klipper", "SET_VELOCITY_LIMIT ACCEL="), ("creality.k1.0.4", "marlin2", "M204 S")]
+    {
+        let mut s = set.to_vec();
+        s.push(("gcode_flavor", serde_json::json!(flavor)));
+        let cfg = config(printer, &s);
+        let r = slicer::slice(&mesh, &cfg).unwrap();
+        let text = gcode::generate(&r, &cfg, &job()).text;
+        assert!(text.contains(cmd), "{flavor}: brak {cmd}");
+        let (by_role, travel, redundant) = accels_by_role(&text);
+        for (role, a) in want {
+            let got = by_role.get(role).unwrap_or_else(|| panic!("{flavor}: brak {role}: {:?}", by_role.keys()));
+            assert!(got.iter().all(|g| *g == a), "{flavor} {role}: {a} vs {got:?}");
+        }
+        assert!(!travel.is_empty() && travel.iter().all(|a| *a == 12000.0), "{flavor} przejazdy: {travel:?}");
+        assert_eq!(redundant, 0, "{flavor}: powtórzone polecenia przyspieszenia");
+    }
+}
+
+#[test]
+fn machine_limits_at_start() {
+    let mesh = cube(10.0, (100.0, 100.0));
+    let start_of = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&mesh, &cfg).unwrap();
+        let t = gcode::generate(&r, &cfg, &job()).text;
+        // Tylko część przed pierwszą warstwą.
+        t[..t.find(";LAYER_CHANGE").unwrap()].to_string()
+    };
+    let k = start_of(&[
+        ("machine_square_corner_velocity", serde_json::json!(8)),
+        ("machine_min_cruise_ratio", serde_json::json!(30)),
+    ]);
+    assert!(k.contains("SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8 MINIMUM_CRUISE_RATIO=0.3"), "{k}");
+    // Po makrze startowym (nie nadpisze go).
+    assert!(k.find("SQUARE_CORNER_VELOCITY").unwrap() > k.find("START_PRINT").unwrap());
+    let m = start_of(&[
+        ("gcode_flavor", serde_json::json!("marlin2")),
+        ("machine_max_jerk_x", serde_json::json!(9)),
+        ("machine_max_jerk_y", serde_json::json!(7)),
+    ]);
+    assert!(m.lines().any(|l| l.starts_with("M205 X9 Y7 ")), "{m}");
+    assert!(m.lines().any(|l| l.starts_with("M201 X20000 Y20000 ")), "{m}");
+    assert!(!m.contains("SQUARE_CORNER_VELOCITY"));
+    let off = start_of(&[("emit_machine_limits_to_gcode", serde_json::json!(false))]);
+    assert!(!off.contains("SQUARE_CORNER_VELOCITY") && !off.contains("M205"), "{off}");
+}
+
+#[test]
+fn travel_detour_limit() {
+    // Litera U: przejazdy między ramionami objeżdżają wycięcie (ok. 2× dłużej niż na wprost).
+    let u = prism(
+        &[
+            (100., 100.),
+            (140., 100.),
+            (140., 140.),
+            (130., 140.),
+            (130., 110.),
+            (110., 110.),
+            (110., 140.),
+            (100., 140.),
+        ],
+        3.0,
+    );
+    let run = |set: &[(&str, serde_json::Value)]| {
+        let cfg = config("creality.k1.0.4", set);
+        let r = slicer::slice(&u, &cfg).unwrap();
+        let t = gcode::generate(&r, &cfg, &job()).text;
+        let mut detours = 0;
+        let mut run_len = 0;
+        for l in t.lines() {
+            if l.starts_with("G0 ") {
+                run_len += 1;
+            } else if l.starts_with("G1 X") {
+                detours += usize::from(run_len > 1);
+                run_len = 0;
+            }
+        }
+        let retracts = t.lines().filter(|l| l.starts_with("G1 E-")).count();
+        (detours, retracts)
+    };
+    let (d0, r0) = run(&[]);
+    assert!(d0 > 0, "brak objazdów");
+    // Limit w mm i w % – objazd dłuższy: prosto, z retrakcją.
+    for set in
+        [("max_travel_detour_distance", serde_json::json!(2.0)), ("max_travel_detour_percent", serde_json::json!(20.0))]
+    {
+        let (d, r) = run(std::slice::from_ref(&set));
+        assert!(d < d0 && r > r0, "{set:?}: objazdy {d} vs {d0}, retrakcje {r} vs {r0}");
+    }
+    // Hojny limit – bez zmian.
+    assert_eq!(run(&[("max_travel_detour_percent", serde_json::json!(900.0))]), (d0, r0));
+}
+
+#[test]
+fn wipe_moves_back_along_the_path_while_retracting() {
+    let mesh = cube(20.0, (100.0, 100.0));
+    let set = [
+        ("wipe", serde_json::json!(true)),
+        ("wipe_distance", serde_json::json!(2.0)),
+        ("retract_before_wipe", serde_json::json!(70)),
+        ("retraction_length", serde_json::json!(0.8)),
+        ("use_relative_e", serde_json::json!(true)),
+        ("z_hop", serde_json::json!(0.4)),
+    ];
+    let cfg = config("creality.k1.0.4", &set);
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    let lines: Vec<&str> = out.text.lines().collect();
+    let (mut wipes, mut full) = (0, 0);
+    let mut extruded: Vec<(f64, f64)> = Vec::new();
+    let (mut x, mut y) = (f64::NAN, f64::NAN);
+    let mut i = 0;
+    while i < lines.len() {
+        let code = lines[i].split(';').next().unwrap_or("").trim();
+        if lines[i] == ";WIPE_START" {
+            wipes += 1;
+            // Przed wycieraniem: 70% retrakcji w miejscu.
+            let before = lines[..i].iter().rev().find(|l| l.starts_with("G1 E-")).unwrap();
+            assert!((gword(before, 'E').unwrap() + 0.56).abs() < 1e-4, "{before}");
+            let (mut len, mut e) = (0.0, 0.0);
+            i += 1;
+            let first_target = (gword(lines[i], 'X').unwrap(), gword(lines[i], 'Y').unwrap());
+            // Pierwszy cel leży na wydrukowanej drodze (wstecz).
+            assert!(
+                extruded.iter().rev().take(50).any(|p| (p.0 - first_target.0).hypot(p.1 - first_target.1) < 2.01),
+                "{first_target:?}"
+            );
+            while lines[i] != ";WIPE_END" {
+                let (nx, ny) = (gword(lines[i], 'X').unwrap(), gword(lines[i], 'Y').unwrap());
+                len += (nx - x).hypot(ny - y);
+                e += gword(lines[i], 'E').unwrap_or(0.0);
+                (x, y) = (nx, ny);
+                i += 1;
+            }
+            assert!(len <= 2.0 + 1e-2, "droga wycierania {len}");
+            // Ruch bez retrakcji za resztę – reszta po wycieraniu w miejscu.
+            let after = lines[i + 1];
+            let rest = if after.starts_with("G1 E-") { gword(after, 'E').unwrap() } else { 0.0 };
+            assert!((e + rest + 0.24).abs() < 2e-3, "retrakcja w trakcie {e} + reszta {rest}");
+            if (len - 2.0).abs() < 1e-2 {
+                full += 1;
+                assert!((e + 0.24).abs() < 2e-3, "{e}");
+            }
+            // Kolejność: wycieranie, podniesienie Z, dopiero potem przejazd.
+            let upto = lines[i + 1..].iter().position(|l| l.starts_with("G0") || l.starts_with(";WIPE_START"));
+            if let Some(k) = upto.filter(|&k| lines[i + 1 + k].starts_with("G0")) {
+                assert!(lines[i + 1..i + 1 + k].iter().any(|l| l.starts_with("G1 Z")), "{:?}", &lines[i..i + 2 + k]);
+            }
+            extruded.clear();
+        } else if code.starts_with("G0") || code.starts_with("G1") {
+            if let (Some(nx), Some(ny)) = (gword(code, 'X'), gword(code, 'Y')) {
+                if gword(code, 'E').is_some_and(|e| e > 0.0) {
+                    if extruded.is_empty() {
+                        extruded.push((x, y));
+                    }
+                    extruded.push((nx, ny));
+                }
+                (x, y) = (nx, ny);
+            }
+        }
+        i += 1;
+    }
+    let retracts = lines.iter().filter(|l| l.starts_with("G1 E-")).count();
+    assert!(wipes > 0 && wipes == retracts, "wycierania {wipes}, retrakcje {retracts}");
+    assert!(full * 2 > wipes, "pełna droga wycierania: {full} z {wipes}");
+    // Wycieranie liczy się jako ruch jałowy (czas dłuższy niż bez niego).
+    let plain = config("creality.k1.0.4", &set[1..]);
+    let t0 = gcode::generate(&slicer::slice(&mesh, &plain).unwrap(), &plain, &job()).stats;
+    assert!(out.stats.travel_s > t0.travel_s);
+    assert!((out.stats.filament_mm - t0.filament_mm).abs() < 1e-6);
+}
+
 fn r_layers(mesh: &TriangleMesh) -> usize {
     slicer::slice(mesh, &config("creality.k1.0.4", &[])).unwrap().layers.len()
 }

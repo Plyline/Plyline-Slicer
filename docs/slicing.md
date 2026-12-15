@@ -392,6 +392,7 @@ All of these can be measured and set by the [calibration wizards](calibration.md
 |---|---|---|
 | Retract only when leaving the island | `reduce_infill_retraction` | Travel moves that stay inside the model outline are made without retraction or z-hop; any string stays inside. On typical prints most retractions disappear. |
 | Avoid crossing walls | `reduce_crossing_wall` | A travel that would cross an outer wall goes around inside the model, along the shortest path past concave corners (A* search). Detours longer than about 3× the straight line become a normal travel with retraction. |
+| Max detour length | `max_travel_detour_distance`, `max_travel_detour_percent` | A detour longer than the straight travel by more than this many mm, or by more than this percentage of the straight line, is replaced by a straight travel with retraction (and z-hop). 0 = no limit (OrcaSlicer's default); with both set the stricter one applies. OrcaSlicer's `max_travel_detour_distance` (mm or %) and PrusaSlicer's `avoid_crossing_perimeters_max_detour` are imported into these. |
 
 The area allowed for travel ends at the centreline of the outer wall, so the nozzle never moves over
 the outer surface. Travel to other objects and to supports always retracts. Retraction itself is set
@@ -415,8 +416,11 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
   `support_interface_speed`, `ironing_speed`, `initial_layer_speed`, `travel_speed`.
 - **Max volumetric speed** (`filament_max_volumetric_speed`) caps the speed of every line so the
   hotend is never asked for more mm³/s than it can melt.
-- Accelerations: `default_acceleration` (0 = do not emit `M204`), `outer_wall_acceleration`,
-  `travel_acceleration`, `initial_layer_acceleration`.
+- Accelerations: `default_acceleration` (0 = do not emit acceleration commands),
+  `outer_wall_acceleration`, `inner_wall_acceleration`, `top_surface_acceleration`,
+  `bridge_acceleration`, `sparse_infill_acceleration`, `internal_solid_infill_acceleration`,
+  `travel_acceleration`, `initial_layer_acceleration` – see [G-code → Accelerations per
+  feature](gcode.md#accelerations-per-feature).
 - Cooling (filament): `fan_min_speed`, `fan_max_speed`, `overhang_fan_speed`,
   `disable_fan_first_layers`; layers shorter than **Slow down if layer time below**
   (`slow_down_layer_time`) are slowed down (not below `slow_down_min_speed`) and get the maximum fan.
@@ -429,5 +433,5 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 
 - **Print sequence** `by_object` (`print_sequence`) is not supported yet; objects are always printed
   layer by layer (the slicer reports it as an unsupported feature).
-- **Wipe while retracting** (`wipe`) and **Binary G-code** (`binary_gcode`) are not implemented yet.
+- **Binary G-code** (`binary_gcode`) is not implemented yet.
 - Unknown pattern or wall-order values fall back to `grid` / `inner_outer` with a warning.
