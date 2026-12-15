@@ -82,13 +82,21 @@ fn version_comparison() {
     assert!(is_newer("1.0.0", None));
     assert!(!is_newer("1.0.0", Some("1.0.0")));
     assert!(!is_newer("garbage", None));
+    // Ograniczenia: najwyżej 4 części, każda najwyżej 9999, same cyfry.
+    assert!(bundles::parse_version("1.2.3.4").is_some());
+    assert!(bundles::parse_version("1.2.3.4.5").is_none());
+    assert!(bundles::parse_version("9999.1").is_some());
+    assert!(bundles::parse_version("10000").is_none());
+    assert!(bundles::parse_version("18446744073709551616").is_none());
+    assert!(bundles::parse_version("1.+2").is_none());
+    assert!(bundles::parse_version("1..2").is_none());
 }
 
 #[test]
 fn index_parsing() {
     let sha = "a".repeat(64);
     let ok = format!(
-        r#"{{"format":"plyline-profiles-index","version":1,"vendors":[
+        r#"{{"format":"plyline-profiles-index","version":2,"generated":1700000000,"vendors":[
             {{"id":"prusa","version":"1.0.1","url":"prusa-1.0.1.zip","sha256":"{sha}","size":10,"changelog":"New MK4S values"}},
             {{"id":"bambu","version":"1.2","url":"https://example.com/b.zip","sha256":"{sha}","size":10,"min_app_version":"9.0.0"}}
         ]}}"#
@@ -100,10 +108,12 @@ fn index_parsing() {
     let bad = |s: &str| parse_index(s).is_err();
     assert!(bad("{}"));
     assert!(bad(r#"{"format":"other","version":1,"vendors":[]}"#));
+    assert!(bad(r#"{"format":"plyline-profiles-index","version":1,"vendors":[]}"#));
     assert!(bad(r#"{"format":"plyline-profiles-index","version":2,"vendors":[]}"#));
+    assert!(bad(r#"{"format":"plyline-profiles-index","version":2,"generated":0,"vendors":[]}"#));
     let v = |id: &str, ver: &str, sha: &str, size: u64| {
         format!(
-            r#"{{"format":"plyline-profiles-index","version":1,"vendors":[{{"id":"{id}","version":"{ver}","url":"a.zip","sha256":"{sha}","size":{size}}}]}}"#
+            r#"{{"format":"plyline-profiles-index","version":2,"generated":1700000000,"vendors":[{{"id":"{id}","version":"{ver}","url":"a.zip","sha256":"{sha}","size":{size}}}]}}"#
         )
     };
     assert!(!bad(&v("prusa", "1.0", &sha, 1)));
@@ -128,7 +138,16 @@ fn url_resolution() {
         resolve_url(idx, "prusa-1.0.1.zip").unwrap(),
         "https://github.com/o/r/releases/latest/download/prusa-1.0.1.zip"
     );
-    assert_eq!(resolve_url(idx, "https://cdn.example.com/p.zip").unwrap(), "https://cdn.example.com/p.zip");
+    // Bezwzględny adres tylko na tym samym serwerze i tym samym schemacie.
+    assert!(resolve_url(idx, "https://cdn.example.com/p.zip").is_err());
+    assert_eq!(resolve_url(idx, "https://GitHub.com/o/r/p.zip").unwrap(), "https://GitHub.com/o/r/p.zip");
+    assert!(resolve_url(idx, "http://github.com/o/r/p.zip").is_err());
+    assert!(resolve_url(idx, "https://github.com@evil.com/p.zip").is_err());
+    assert!(resolve_url(idx, "https://github.com.evil.com/p.zip").is_err());
+    assert!(resolve_url(idx, "p.zip?x=1").is_err());
+    assert!(resolve_url(idx, "%2e%2e/p.zip").is_err());
+    assert_eq!(bundles::signature_url(idx), format!("{idx}.sig"));
+    assert_eq!(bundles::signature_url("https://h/i.json?t=1"), "https://h/i.json.sig?t=1");
     assert_eq!(resolve_url("file:///C:/mirror/profiles-index.json", "a.zip").unwrap(), "file:///C:/mirror/a.zip");
     assert!(resolve_url(idx, "../../evil.zip").is_err());
     assert!(resolve_url(idx, "/abs.zip").is_err());
@@ -157,6 +176,21 @@ fn archive_safety() {
     reject(zip_of(&[("run.sh", b"echo")]), "not-json");
     reject(zip_of(&[(".hidden.json", preset)]), "hidden");
     reject(zip_of(&[("a.json", preset), ("A.json", preset)]), "case-duplicate");
+    // Nazwy urządzeń Windows (także z rozszerzeniem), kropka/spacja na końcu, znaki spoza zestawu.
+    for (i, name) in ["con.json", "NUL.json", "aux", "printer/com1.json", "lpt9.x.json", "CON .json"].iter().enumerate()
+    {
+        reject(zip_of(&[(name, preset)]), &format!("reserved{i}"));
+    }
+    reject(zip_of(&[("a.json.", preset)]), "trailing-dot");
+    reject(zip_of(&[("a.json ", preset)]), "trailing-space");
+    reject(zip_of(&[("printer./a.json", preset)]), "dir-trailing-dot");
+    reject(zip_of(&[("zażółć.json", preset)]), "non-ascii");
+    reject(zip_of(&[("a:b.json", preset)]), "colon");
+    reject(zip_of(&[("a\u{202e}nosj.json", preset)]), "bidi");
+    reject(zip_of(&[("a/b/c/d/e/f/g/h/i.json", preset)]), "too-deep");
+    assert!(bundles::safe_entry_path("com10.json").is_some());
+    assert!(bundles::safe_entry_path("console.json").is_some());
+    assert!(bundles::safe_entry_path("a/b/c/d/e/f/g/h.json").is_some());
     reject(b"not a zip".to_vec(), "garbage");
     let big = vec![b' '; (bundles::MAX_ENTRY_SIZE + 1) as usize];
     reject(zip_of(&[("big.json", &big)]), "oversized");
@@ -186,12 +220,15 @@ fn cache_overrides_bundled_only_when_newer() {
     // Nowsza wersja w pamięci – używana.
     copy_dir(&bundled.join("prusa"), &cache.join("prusa"));
     set_version(&cache.join("prusa"), "prusa", "1.0.1");
+    bundles::write_manifest(&cache, "prusa", "1.0.1", &"a".repeat(64)).unwrap();
     // Starsza – pomijana.
     copy_dir(&bundled.join("bambu"), &cache.join("bambu"));
     set_version(&cache.join("bambu"), "bambu", "0.9.0");
+    bundles::write_manifest(&cache, "bambu", "0.9.0", &"a".repeat(64)).unwrap();
     // Niezgodny identyfikator – pomijany.
     copy_dir(&bundled.join("creality"), &cache.join("creality"));
     set_version(&cache.join("creality"), "other", "9.0.0");
+    bundles::write_manifest(&cache, "creality", "9.0.0", &"a".repeat(64)).unwrap();
 
     let sources = system_sources(&bundled, Some(&cache));
     let get = |v: &str| sources.iter().find(|s| s.vendor == v).unwrap();
@@ -202,10 +239,13 @@ fn cache_overrides_bundled_only_when_newer() {
     assert_eq!(get("bambu").version.as_deref(), Some("1.0.0"));
     assert_eq!(get("bambu").cached_version.as_deref(), Some("0.9.0"));
     assert!(!get("creality").from_cache);
+    assert!(get("creality").cache_error.is_some());
+    assert!(get("prusa").cache_error.is_none());
 
     let mut lib = PresetLibrary::new();
     let (_, diags) = load_system(&mut lib, &bundled, Some(&cache));
-    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(diags[0].message.contains("creality"), "{diags:?}");
     let path = lib.get("prusa.mk4s.0.4").unwrap().path.clone().unwrap();
     assert!(path.starts_with(&cache), "{}", path.display());
     let path = lib.get("bambu.a1.0.4").unwrap().path.clone().unwrap();
@@ -259,7 +299,9 @@ fn install_verifies_and_switches_atomically() {
     assert_eq!(bundles::read_vendor_meta(&cache.join("prusa")).unwrap().version, "1.0.1");
     // Bez katalogów tymczasowych.
     let leftovers: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert_eq!(leftovers, vec![std::ffi::OsString::from("prusa")]);
+    let mut leftovers: Vec<String> = leftovers.into_iter().map(|n| n.to_string_lossy().into_owned()).collect();
+    leftovers.sort();
+    assert_eq!(leftovers, ["prusa", "prusa.manifest.json"]);
 
     // Archiwum bez presetów albo bez _vendor.json.
     let empty = zip_of(&[(VENDOR_META, br#"{"vendor":"prusa","version":"2.0"}"#)]);
@@ -271,7 +313,7 @@ fn install_verifies_and_switches_atomically() {
 #[test]
 fn bundle_tool_output() {
     let tmp = Tmp::new("build");
-    let index = build_bundles(&repo_profiles(), &tmp.0, None, Some("test".into())).unwrap();
+    let index = build_bundles(&repo_profiles(), &tmp.0, None, 1_700_000_000).unwrap();
     let ids: Vec<&str> = index.vendors.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["bambu", "creality", "generic", "prusa"]);
     let text = std::fs::read_to_string(tmp.0.join(INDEX_FILE)).unwrap();
@@ -287,7 +329,191 @@ fn bundle_tool_output() {
         install_bundle(&cache, &repo_profiles(), e, &bytes, Schema::builtin()).unwrap();
     }
     // Deterministyczne archiwa.
-    let again = build_bundles(&repo_profiles(), &tmp.0.join("again"), Some("https://x/y/"), None).unwrap();
+    let again = build_bundles(&repo_profiles(), &tmp.0.join("again"), Some("https://x/y/"), 1_700_000_001).unwrap();
     assert_eq!(again.vendors[0].sha256, index.vendors[0].sha256);
     assert_eq!(again.vendors[0].url, format!("https://x/y/{}", index.vendors[0].url));
+}
+
+#[test]
+fn cache_manifest_detects_tampering_and_reset() {
+    let tmp = Tmp::new("manifest");
+    let bundled = repo_profiles();
+    let cache = tmp.0.join("cache");
+    let src = tmp.0.join("src");
+    copy_dir(&bundled.join("prusa"), &src);
+    set_version(&src, "prusa", "1.0.1");
+    let bytes = pack_vendor_dir(&src).unwrap();
+    install_bundle(&cache, &bundled, &entry_for("prusa", "1.0.1", &bytes), &bytes, Schema::builtin()).unwrap();
+    let m: bundles::CacheManifest =
+        serde_json::from_str(&std::fs::read_to_string(bundles::manifest_path(&cache, "prusa")).unwrap()).unwrap();
+    assert_eq!(m.archive_sha256, sha256_hex(&bytes));
+    assert!(m.files.contains_key(VENDOR_META));
+    assert!(bundles::verify_cached(&cache, "prusa").is_ok());
+
+    // Zmieniony plik po instalacji – pakiet pomijany, używany wbudowany.
+    let printer = cache.join("prusa/printer/prusa.mk4s.0.4.json");
+    let mut text = std::fs::read_to_string(&printer).unwrap();
+    text.push(' ');
+    std::fs::write(&printer, text).unwrap();
+    let (sources, problems) = bundles::system_sources_checked(&bundled, Some(&cache));
+    let prusa = sources.iter().find(|s| s.vendor == "prusa").unwrap();
+    assert!(!prusa.from_cache);
+    assert!(prusa.cache_error.is_some());
+    assert_eq!(problems.len(), 1);
+    // Dodatkowy plik – też.
+    install_bundle(&cache, &bundled, &entry_for("prusa", "1.0.1", &bytes), &bytes, Schema::builtin()).unwrap();
+    assert!(system_sources(&bundled, Some(&cache)).iter().any(|s| s.vendor == "prusa" && s.from_cache));
+    std::fs::write(cache.join("prusa/printer/extra.json"), "{}").unwrap();
+    assert!(bundles::verify_cached(&cache, "prusa").is_err());
+    // Brak manifestu – pomijany.
+    std::fs::remove_file(cache.join("prusa/printer/extra.json")).unwrap();
+    std::fs::remove_file(bundles::manifest_path(&cache, "prusa")).unwrap();
+    assert!(bundles::verify_cached(&cache, "prusa").is_err());
+
+    // Powrót do wersji wbudowanej.
+    bundles::write_manifest(&cache, "prusa", "1.0.1", &sha256_hex(&bytes)).unwrap();
+    assert!(bundles::remove_cached(&cache, "prusa").unwrap());
+    assert!(!cache.join("prusa").exists());
+    assert!(!bundles::manifest_path(&cache, "prusa").exists());
+    assert!(!bundles::remove_cached(&cache, "prusa").unwrap());
+    assert!(bundles::remove_cached(&cache, "../x").is_err());
+}
+
+#[test]
+fn freshness_blocks_rollback() {
+    let entry = |id: &str, v: &str| IndexEntry {
+        id: id.into(),
+        name: None,
+        version: v.into(),
+        url: "a.zip".into(),
+        sha256: "a".repeat(64),
+        size: 1,
+        changelog: String::new(),
+        min_app_version: None,
+    };
+    let index = |generated: u64, vendors: Vec<IndexEntry>| ProfilesIndex {
+        format: bundles::INDEX_FORMAT.into(),
+        version: bundles::INDEX_VERSION,
+        generated,
+        vendors,
+    };
+    let first = index(100, vec![entry("prusa", "1.0.2"), entry("bambu", "1.0.0")]);
+    assert!(bundles::check_fresh(&first, None).is_ok());
+    let seen = bundles::remember_index(&first, None);
+    // Ten sam indeks jeszcze raz – w porządku.
+    assert!(bundles::check_fresh(&first, Some(&seen)).is_ok());
+    // Starszy indeks.
+    assert!(bundles::check_fresh(&index(99, vec![entry("prusa", "1.0.2")]), Some(&seen)).is_err());
+    // Nowszy, ale z cofniętą wersją.
+    let err = bundles::check_fresh(&index(101, vec![entry("prusa", "1.0.1")]), Some(&seen)).unwrap_err();
+    assert!(err.contains("prusa"), "{err}");
+    // Nowszy, bez producenta – wersje zapamiętane zostają.
+    let later = index(102, vec![entry("prusa", "1.0.3")]);
+    assert!(bundles::check_fresh(&later, Some(&seen)).is_ok());
+    let seen2 = bundles::remember_index(&later, Some(&seen));
+    assert_eq!(seen2.generated, 102);
+    assert_eq!(seen2.versions["bambu"], "1.0.0");
+    assert_eq!(seen2.versions["prusa"], "1.0.3");
+    assert!(bundles::check_fresh(&index(103, vec![entry("bambu", "0.9")]), Some(&seen2)).is_err());
+}
+
+#[test]
+fn signed_index_is_verified_before_parsing() {
+    use config::signing::{SecretKey, parse_public_keys};
+    let tmp = Tmp::new("signed");
+    build_bundles(&repo_profiles(), &tmp.0, None, 1_700_000_000).unwrap();
+    let key = SecretKey::from_seed(&[7; 32]);
+    let sig_path = bundles::sign_index_file(&tmp.0, &key).unwrap();
+    assert!(sig_path.ends_with("profiles-index.json.sig"));
+    let keys = parse_public_keys(&key.public().to_line("test")).unwrap();
+    let bytes = std::fs::read(tmp.0.join(INDEX_FILE)).unwrap();
+    let sig = std::fs::read(&sig_path).unwrap();
+    assert_eq!(bundles::verify_index(&bytes, Some(&sig), &keys).unwrap().vendors.len(), 4);
+    // Zmieniony indeks (np. inna suma archiwum) – odrzucony.
+    let mut evil = bytes.clone();
+    let pos = evil.windows(6).position(|w| w == b"sha256").unwrap() + 10;
+    evil[pos] = if evil[pos] == b'0' { b'1' } else { b'0' };
+    assert!(bundles::verify_index(&evil, Some(&sig), &keys).is_err());
+    // Bez kluczy – odrzucony; podpis innym kluczem – odrzucony.
+    assert!(bundles::verify_index(&bytes, Some(&sig), &[]).is_err());
+    let other = parse_public_keys(&SecretKey::from_seed(&[8; 32]).public().to_line("")).unwrap();
+    assert!(bundles::verify_index(&bytes, Some(&sig), &other).is_err());
+    // Śmieci w miejscu indeksu, poprawnie podpisane – błąd parsowania, nie panika.
+    let junk = b"\xff\xfe not json";
+    assert!(bundles::verify_index(junk, Some(key.sign(junk).as_bytes()), &keys).is_err());
+    // Bez podpisu (tylko za zgodą użytkownika) – sam odczyt.
+    assert!(bundles::verify_index(&bytes, None, &[]).is_ok());
+}
+
+#[test]
+fn package_diff_shows_changes_and_inherited_effects() {
+    use config::bundle_diff::{KeyCategory, diff_bundle};
+    let tmp = Tmp::new("diff");
+    let bundled = tmp.0.join("profiles");
+    copy_dir(&repo_profiles(), &bundled);
+    let cache = tmp.0.join("cache");
+    let user = tmp.0.join("user");
+    // Preset użytkownika dziedziczący po filamencie generic.
+    let mut lib = PresetLibrary::new();
+    let _ = load_system(&mut lib, &bundled, None);
+    let parent = lib
+        .iter()
+        .find(|p| {
+            p.file.id.starts_with("generic.") && p.file.kind == config::PresetType::Filament && p.file.instantiable
+        })
+        .map(|p| p.file.id.clone())
+        .unwrap();
+    std::fs::create_dir_all(user.join("filament")).unwrap();
+    std::fs::write(
+        user.join("filament/user.filament.mine.json"),
+        format!(r#"{{"schema":1,"id":"user.filament.mine","type":"filament","name":"Mine","inherits":"{parent}"}}"#),
+    )
+    .unwrap();
+
+    // Nowa wersja pakietu generic: zmieniona temperatura rodzica, nowy preset z G-code M500.
+    let src = tmp.0.join("src");
+    copy_dir(&bundled.join("generic"), &src);
+    set_version(&src, "generic", "9.0.0");
+    let parent_file = std::fs::read_dir(src.join("filament"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+            j["id"] == parent.as_str()
+        })
+        .unwrap();
+    let mut j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&parent_file).unwrap()).unwrap();
+    j["settings"]["nozzle_temperature"] = serde_json::json!([299]);
+    j["settings"]["filament_start_gcode"] = serde_json::json!("M104 S200\nM500 ; store\nM502");
+    std::fs::write(&parent_file, j.to_string()).unwrap();
+    std::fs::write(
+        src.join("filament/generic.filament.extra.json"),
+        format!(
+            r#"{{"schema":1,"id":"generic.filament.extra","type":"filament","name":"Extra","inherits":"{parent}"}}"#
+        ),
+    )
+    .unwrap();
+    let bytes = pack_vendor_dir(&src).unwrap();
+    let entry = entry_for("generic", "9.0.0", &bytes);
+    let staged = bundles::stage_bundle(&cache, &bundled, &entry, &bytes, Schema::builtin()).unwrap();
+    let d = diff_bundle(&staged.dir, "generic", &bundled, &cache, Some(&user));
+    staged.discard();
+    assert!(!cache.exists() || std::fs::read_dir(&cache).unwrap().next().is_none(), "staging left behind");
+
+    assert_eq!(d.vendor, "generic");
+    assert!(d.added.iter().any(|p| p.id == "generic.filament.extra"), "{:?}", d.added);
+    let changed = d.changed.iter().find(|p| p.id == parent).unwrap();
+    let temp = changed.keys.iter().find(|k| k.key == "nozzle_temperature").unwrap();
+    assert_eq!(temp.category, Some(KeyCategory::Temperature));
+    assert_eq!(temp.new, Some(serde_json::json!([299])));
+    assert!(changed.keys.iter().any(|k| k.key == "filament_start_gcode" && k.category == Some(KeyCategory::Gcode)));
+    // Preset użytkownika i presety innych producentów dziedziczące po zmienionym rodzicu.
+    let mine = d.affected.iter().find(|p| p.id == "user.filament.mine").unwrap();
+    assert!(mine.user);
+    assert!(mine.keys.iter().any(|k| k.key == "nozzle_temperature"));
+    assert!(d.affected.iter().all(|p| !p.id.starts_with("generic.")));
+    let codes: Vec<&str> = d.firmware.iter().map(|h| h.code.as_str()).collect();
+    assert!(codes.contains(&"M500") && codes.contains(&"M502"), "{codes:?}");
+    assert!(d.removed.is_empty());
 }

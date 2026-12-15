@@ -1,14 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Aktualizacje presetów producentów (sprawdzanie, instalacja po zgodzie, ustawienia źródła)
-     i migawki konfiguracji (ręczne, lista, przywracanie). Część menedżera presetów. -->
+<!-- Aktualizacje presetów producentów (sprawdzanie, przegląd zmian, instalacja po zgodzie, powrót
+     do presetów wbudowanych, ustawienia źródła) i migawki konfiguracji (ręczne, lista,
+     przywracanie). Część menedżera presetów. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { fade } from "svelte/transition";
   import { ask } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
+  import PresetUpdateReview from "./PresetUpdateReview.svelte";
   import { api } from "./api";
-  import type { ConfigSnapshot, PresetSelection, PresetUpdate, PresetUpdatesInfo } from "./api";
+  import type { ConfigSnapshot, PresetSelection, PresetUpdate, PresetUpdatePreview, PresetUpdatesInfo, VendorSource } from "./api";
   import { i18n, t, tn } from "./i18n.svelte";
+  import { isInsecureSource, updateRef } from "./presetUpdates";
 
   interface Props {
     selection: PresetSelection;
@@ -22,8 +25,10 @@
   let info = $state<PresetUpdatesInfo | null>(null);
   let updates = $state<PresetUpdate[] | null>(null);
   let chosen = $state<string[]>([]);
+  let previews = $state<PresetUpdatePreview[] | null>(null);
   let snapshots = $state<ConfigSnapshot[]>([]);
   let urlDraft = $state("");
+  let unsignedDraft = $state(false);
   let busy = $state(false);
   let error = $state("");
   let message = $state("");
@@ -44,6 +49,7 @@
   async function refresh() {
     info = await api.presetUpdatesInfo();
     urlDraft = info.custom_url ?? "";
+    unsignedDraft = info.allow_unsigned;
     snapshots = await api.listSnapshots();
   }
   onMount(() => run(refresh));
@@ -58,38 +64,64 @@
         return;
       }
       updates = r.updates;
+      previews = null;
       chosen = r.updates.map((u) => u.id);
       if (!r.updates.length) message = t("All vendor presets are up to date.");
     });
   }
 
-  async function install() {
+  /** Krok zgody: pobranie wybranych pakietów i pokazanie różnic presetów. */
+  function review() {
     const list = (updates ?? []).filter((u) => chosen.includes(u.id));
     if (!list.length) return;
+    run(async () => {
+      previews = await api.previewPresetUpdates(list.map(updateRef));
+    });
+  }
+
+  async function install() {
+    const list = (previews ?? []).filter((p) => !p.error).map((p) => p.update);
+    if (!list.length) return;
+    const firmware = (previews ?? []).some((p) => p.diff?.firmware.length);
     const lines = list.map((u) => `• ${u.name} ${u.current ?? "–"} → ${u.version}`);
     const ok = await ask(
-      `${tn(list.length, "Install {n} preset update?|Install {n} preset updates?")}\n\n${lines.join("\n")}\n\n${t("A snapshot of your configuration is taken first, so you can go back.")}`,
-      { title: t("Preset updates"), kind: "info", okLabel: t("Install"), cancelLabel: t("Cancel") },
+      `${tn(list.length, "Install {n} preset update?|Install {n} preset updates?")}\n\n${lines.join("\n")}\n\n${firmware ? t("WARNING: the update contains G-code that changes printer firmware settings.") + "\n\n" : ""}${t("A snapshot of your configuration is taken first, so you can go back.")}`,
+      { title: t("Preset updates"), kind: firmware ? "warning" : "info", okLabel: t("Install"), cancelLabel: t("Cancel") },
     );
     if (!ok) return;
     await run(async () => {
-      const r = await api.installPresetUpdates(
-        list.map((u) => u.id),
-        $state.snapshot(selection),
-      );
+      const r = await api.installPresetUpdates(list.map(updateRef), $state.snapshot(selection));
       await onchanged();
       await refresh();
       const done = new Set(r.installed.map((u) => u.id));
       updates = (updates ?? []).filter((u) => !done.has(u.id));
+      previews = null;
       if (r.installed.length) message = tn(r.installed.length, "Installed {n} preset update|Installed {n} preset updates");
       if (r.errors.length) error = r.errors.join("\n");
     });
   }
 
-  function saveSettings(auto: boolean, url: string | null) {
+  async function resetVendor(v: VendorSource) {
+    const ok = await ask(
+      `${t("Remove the installed update of {vendor} and use the presets bundled with the app ({version})?", { vendor: v.name ?? v.vendor, version: v.bundled_version ?? "–" })}\n\n${t("A snapshot of your configuration is taken first, so you can go back.")}`,
+      { title: t("Reset to bundled presets"), kind: "warning", okLabel: t("Reset"), cancelLabel: t("Cancel") },
+    );
+    if (!ok) return;
+    await run(async () => {
+      await api.resetVendorPresets(v.vendor, $state.snapshot(selection));
+      await onchanged();
+      await refresh();
+      updates = null;
+      previews = null;
+      message = t("Bundled presets restored");
+    });
+  }
+
+  function saveSettings(auto: boolean, url: string | null, allowUnsigned: boolean) {
     run(async () => {
-      info = await api.presetUpdatesSettings(auto, url);
+      info = await api.presetUpdatesSettings(auto, url, allowUnsigned);
       urlDraft = info.custom_url ?? "";
+      unsignedDraft = info.allow_unsigned;
       message = t("Settings saved");
     });
   }
@@ -103,8 +135,12 @@
   }
 
   async function restore(s: ConfigSnapshot) {
+    const missing = s.not_included ?? [];
+    const notIncluded = missing.length
+      ? `\n\n${tn(missing.length, "{n} file in your preset folder is not part of this snapshot and will not be restored:|{n} files in your preset folder are not part of this snapshot and will not be restored:")}\n${missing.slice(0, 10).join("\n")}${missing.length > 10 ? "\n…" : ""}`
+      : "";
     const ok = await ask(
-      `${t("Restore the snapshot from {date}?", { date: fmtDate(s.created) })}\n\n${t("Your presets and installed preset updates are replaced by the ones from the snapshot. The current state is saved as a new snapshot first.")}`,
+      `${t("Restore the snapshot from {date}?", { date: fmtDate(s.created) })}\n\n${t("Your presets and installed preset updates are replaced by the ones from the snapshot. The current state is saved as a new snapshot first, and the current folders are kept as backups (….bak-…, the last 3).")}${notIncluded}`,
       { title: t("Restore snapshot"), kind: "warning", okLabel: t("Restore"), cancelLabel: t("Cancel") },
     );
     if (!ok) return;
@@ -112,7 +148,9 @@
       const r = await api.restoreSnapshot(s.id, $state.snapshot(selection));
       await onrestore(r.restored.selection ?? {});
       await refresh();
-      message = t("Snapshot restored");
+      message = r.kept.length
+        ? `${t("Snapshot restored")} · ${t("previous folders kept as: {list}", { list: r.kept.join(", ") })}`
+        : t("Snapshot restored");
     });
   }
 
@@ -121,7 +159,9 @@
       ? t("Before installing preset updates")
       : s.reason === "before_restore"
         ? t("Before restoring a snapshot")
-        : t("Taken manually");
+        : s.reason === "before_reset"
+          ? t("Before resetting vendor presets")
+          : t("Taken manually");
   const fmtDate = (sec: number) => new Date(sec * 1000).toLocaleString(i18n.code, { dateStyle: "medium", timeStyle: "short" });
   const kb = (b: number) => `${Math.max(1, Math.round(b / 1024))} kB`;
   const toggle = (id: string) => (chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
@@ -143,11 +183,36 @@
             {#if v.from_cache}
               <span class="badge" title={t("Bundled with the app: {version}", { version: v.bundled_version ?? "–" })}>{t("updated")}</span>
             {/if}
+            {#if v.cache_error}
+              <span class="badge bad" title={v.cache_error}>{t("installed update ignored")}</span>
+            {/if}
+            {#if v.from_cache || v.cache_error}
+              <button class="link" disabled={busy} onclick={() => resetVendor(v)} title={t("Remove the installed update and use the presets bundled with the app")}>
+                {t("Reset to bundled")}
+              </button>
+            {/if}
           </div>
         {/each}
       </div>
+      {#if !info.configured}
+        <div class="callout warn">
+          <Icon name="info" size={15} />
+          <span>{t("Online preset updates are not configured in this build (no signing key). Updates from the default source are disabled.")}</span>
+        </div>
+      {/if}
     {/if}
-    {#if updates?.length}
+    {#if previews}
+      <div class="updates" in:fade={{ duration: 140 }}>
+        <span class="sub">{t("Review the changes before installing:")}</span>
+        <PresetUpdateReview {previews} />
+        <div class="row-end">
+          <button class="small ghost" disabled={busy} onclick={() => (previews = null)}>{t("Back")}</button>
+          <button class="primary small with-icon" onclick={install} disabled={busy || !previews.some((p) => !p.error)}>
+            <Icon name="export" size={14} />{t("Install reviewed updates")}
+          </button>
+        </div>
+      </div>
+    {:else if updates?.length}
       <div class="updates" in:fade={{ duration: 140 }}>
         {#each updates as u (u.id)}
           <label class="update">
@@ -159,25 +224,45 @@
           </label>
         {/each}
         <div class="row-end">
-          <button class="primary small with-icon" onclick={install} disabled={busy || !chosen.length}>
-            <Icon name="export" size={14} />{t("Install selected")}
+          <button class="primary small with-icon" onclick={review} disabled={busy || !chosen.length}>
+            <Icon name="search" size={14} />{t("Review changes…")}
           </button>
         </div>
       </div>
     {/if}
     {#if info}
       <label class="check">
-        <input type="checkbox" checked={info.auto} disabled={busy} onchange={(e) => saveSettings(e.currentTarget.checked, info?.custom_url ?? null)} />
+        <input type="checkbox" checked={info.auto} disabled={busy} onchange={(e) => saveSettings(e.currentTarget.checked, info?.custom_url ?? null, info?.allow_unsigned ?? false)} />
         {t("Check for preset updates at startup (at most once a day)")}
       </label>
       <div class="source">
         <span class="sub">{t("Update source")}</span>
         <input type="url" bind:value={urlDraft} placeholder={info.default_url} aria-label={t("Update source")} spellcheck="false" />
-        <button class="small" disabled={busy || urlDraft === (info.custom_url ?? "")} onclick={() => saveSettings(info?.auto ?? true, urlDraft || null)}>{t("Save")}</button>
+        <button
+          class="small"
+          disabled={busy || (urlDraft === (info.custom_url ?? "") && unsignedDraft === info.allow_unsigned)}
+          onclick={() => saveSettings(info?.auto ?? true, urlDraft || null, !!urlDraft && unsignedDraft)}>{t("Save")}</button
+        >
         {#if info.custom_url}
-          <button class="small ghost" disabled={busy} onclick={() => saveSettings(info?.auto ?? true, null)}>{t("Default")}</button>
+          <button class="small ghost" disabled={busy} onclick={() => saveSettings(info?.auto ?? true, null, false)}>{t("Default")}</button>
         {/if}
       </div>
+      <label class="check">
+        <input type="checkbox" bind:checked={unsignedDraft} disabled={busy || !urlDraft} />
+        {t("Allow an unsigned custom source")}
+      </label>
+      {#if urlDraft && unsignedDraft}
+        <div class="callout err">
+          <Icon name="warning" size={15} />
+          <span>{t("Unsigned: anyone who can change files on this source (or, over http://, anyone on the network path) can push G-code to your printer. Use only a source you control.")}</span>
+        </div>
+      {/if}
+      {#if isInsecureSource(urlDraft)}
+        <div class="callout warn">
+          <Icon name="warning" size={15} />
+          <span>{t("http:// is not encrypted – it works only with the unsigned option. Prefer https:// or file://.")}</span>
+        </div>
+      {/if}
     {/if}
   </section>
 
@@ -270,6 +355,23 @@
     border-radius: 8px;
     background: var(--chip);
     font-size: 12px;
+  }
+  .badge.bad {
+    background: rgba(239, 107, 107, 0.16);
+    color: var(--danger);
+  }
+  .link {
+    padding: 0 2px;
+    background: none;
+    border: none;
+    color: var(--accent);
+    font-size: 11.5px;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .link:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .badge {
     padding: 1px 6px;

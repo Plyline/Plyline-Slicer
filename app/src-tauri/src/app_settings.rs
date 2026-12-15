@@ -2,7 +2,9 @@
 //! Ustawienia aplikacji poza presetami (`settings.json` w danych aplikacji): zatwierdzone
 //! skrypty przetwarzania końcowego, folder kopii presetów w Git i aktualizacje presetów producentów.
 
+use config::bundles::IndexSeen;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -22,6 +24,13 @@ pub struct AppSettings {
     /// Ostatnie sprawdzenie aktualizacji presetów (sekundy od epoki Unix).
     #[serde(default)]
     pub preset_updates_last_check: Option<u64>,
+    /// Zgoda na niepodpisany indeks z własnego źródła (domyślnie wymagany podpis).
+    #[serde(default)]
+    pub preset_updates_allow_unsigned: bool,
+    /// Ostatnio przyjęty indeks każdego źródła (adres → czas i wersje) – ochrona przed
+    /// podsunięciem starszego indeksu.
+    #[serde(default)]
+    pub preset_index_seen: BTreeMap<String, IndexSeen>,
 }
 
 fn enabled() -> bool {
@@ -36,6 +45,8 @@ impl Default for AppSettings {
             preset_updates_auto: true,
             preset_updates_url: None,
             preset_updates_last_check: None,
+            preset_updates_allow_unsigned: false,
+            preset_index_seen: BTreeMap::new(),
         }
     }
 }
@@ -73,6 +84,11 @@ mod tests {
         s.data.git_backup_dir = Some("/tmp/x".into());
         s.data.preset_updates_auto = false;
         s.data.preset_updates_url = Some("file:///mirror/profiles-index.json".into());
+        s.data.preset_updates_allow_unsigned = true;
+        s.data.preset_index_seen.insert(
+            "https://x/i.json".into(),
+            IndexSeen { generated: 5, versions: BTreeMap::from([("prusa".into(), "1.0.1".into())]) },
+        );
         s.save().unwrap();
         assert_eq!(SettingsStore::load(path).data, s.data);
         let _ = std::fs::remove_dir_all(&dir);
@@ -82,6 +98,7 @@ mod tests {
     fn preset_updates_default_on_for_old_files() {
         let old: AppSettings = serde_json::from_str(r#"{"approved_post_process":[]}"#).unwrap();
         assert!(old.preset_updates_auto);
+        assert!(!old.preset_updates_allow_unsigned);
         assert!(AppSettings::default().preset_updates_auto);
     }
 }

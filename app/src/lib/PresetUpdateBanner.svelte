@@ -1,14 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Pasek „nowe wersje presetów producentów”: sprawdzanie przy starcie (najwyżej raz dziennie,
-     do wyłączenia w menedżerze presetów), opis zmian, instalacja dopiero po potwierdzeniu.
-     Błędy sieci przy starcie są pomijane (bez nękania). -->
+     do wyłączenia w menedżerze presetów), opis zmian, przegląd różnic presetów (G-code,
+     temperatury, limity, polecenia firmware) i instalacja dopiero po potwierdzeniu dokładnie
+     przejrzanych pakietów. Błędy sieci przy starcie są pomijane (bez nękania). -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api } from "$lib/api";
-  import type { PresetSelection, PresetUpdate } from "$lib/api";
+  import type { PresetSelection, PresetUpdate, PresetUpdatePreview } from "$lib/api";
   import { t, tn } from "$lib/i18n.svelte";
   import Icon from "$lib/Icon.svelte";
+  import PresetUpdateReview from "$lib/PresetUpdateReview.svelte";
+  import { updateRef } from "$lib/presetUpdates";
 
   interface Props {
     selection: PresetSelection;
@@ -22,6 +25,7 @@
   let busy = $state(false);
   let message = $state("");
   let notes = $state(false);
+  let previews = $state<PresetUpdatePreview[] | null>(null);
 
   const key = (u: PresetUpdate) => `${u.id}@${u.version}`;
   function skipped(): string[] {
@@ -43,23 +47,38 @@
       .catch(() => {});
   });
 
+  /** Krok zgody: różnice presetów przed instalacją. */
+  async function review() {
+    busy = true;
+    message = "";
+    try {
+      previews = await api.previewPresetUpdates(updates.map(updateRef));
+      notes = false;
+    } catch (e) {
+      message = String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function install() {
-    const lines = updates.map((u) => `• ${u.name} ${u.current ?? "–"} → ${u.version}`);
+    const list = (previews ?? []).filter((p) => !p.error).map((p) => p.update);
+    if (!list.length) return;
+    const firmware = (previews ?? []).some((p) => p.diff?.firmware.length);
+    const lines = list.map((u) => `• ${u.name} ${u.current ?? "–"} → ${u.version}`);
     const ok = await ask(
-      `${tn(updates.length, "Install {n} preset update?|Install {n} preset updates?")}\n\n${lines.join("\n")}\n\n${t("A snapshot of your configuration is taken first, so you can go back.")}`,
-      { title: t("Preset updates"), kind: "info", okLabel: t("Install"), cancelLabel: t("Cancel") },
+      `${tn(list.length, "Install {n} preset update?|Install {n} preset updates?")}\n\n${lines.join("\n")}\n\n${firmware ? t("WARNING: the update contains G-code that changes printer firmware settings.") + "\n\n" : ""}${t("A snapshot of your configuration is taken first, so you can go back.")}`,
+      { title: t("Preset updates"), kind: firmware ? "warning" : "info", okLabel: t("Install"), cancelLabel: t("Cancel") },
     );
     if (!ok) return;
     busy = true;
     message = "";
     try {
-      const r = await api.installPresetUpdates(
-        updates.map((u) => u.id),
-        $state.snapshot(selection),
-      );
+      const r = await api.installPresetUpdates(list.map(updateRef), $state.snapshot(selection));
       await oninstalled();
       const done = new Set(r.installed.map((u) => u.id));
       updates = updates.filter((u) => !done.has(u.id));
+      previews = null;
       message = r.errors.length
         ? r.errors.join("; ")
         : tn(r.installed.length, "Installed {n} preset update|Installed {n} preset updates");
@@ -74,6 +93,7 @@
   function skip() {
     localStorage.setItem(SKIP, JSON.stringify([...new Set([...skipped(), ...updates.map(key)])]));
     updates = [];
+    previews = null;
   }
 </script>
 
@@ -92,8 +112,13 @@
           <Icon name="chevron" size={13} />{t("What's new")}
         </button>
       {/if}
-      {#if updates.length}
-        <button class="primary small with-icon" disabled={busy} onclick={install}><Icon name="export" size={14} />{t("Install…")}</button>
+      {#if updates.length && previews}
+        <button class="primary small with-icon" disabled={busy || !previews.some((p) => !p.error)} onclick={install}>
+          <Icon name="export" size={14} />{t("Install reviewed updates")}
+        </button>
+        <button class="small ghost" disabled={busy} onclick={() => (previews = null)}>{t("Back")}</button>
+      {:else if updates.length}
+        <button class="primary small with-icon" disabled={busy} onclick={review}><Icon name="search" size={14} />{t("Review changes…")}</button>
         <button class="small ghost" disabled={busy} onclick={skip}>{t("Skip these versions")}</button>
       {/if}
       <button
@@ -103,13 +128,16 @@
         aria-label={t("Remind me later")}
         onclick={() => {
           updates = [];
+          previews = null;
           message = "";
         }}
       >
         <Icon name="close" size={14} />
       </button>
     </span>
-    {#if notes && updates.length}
+    {#if previews && updates.length}
+      <div class="notes review"><PresetUpdateReview {previews} /></div>
+    {:else if notes && updates.length}
       <div class="notes">
         {#each updates as u (u.id)}
           <p><b>{u.name} {u.version}</b>{#if u.changelog}<br />{u.changelog}{/if}</p>
@@ -202,5 +230,9 @@
   }
   .notes p {
     margin: 4px 0;
+  }
+  .notes.review {
+    max-height: min(60vh, 520px);
+    white-space: normal;
   }
 </style>

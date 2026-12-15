@@ -53,6 +53,8 @@ pub(crate) struct AppState {
     pub(crate) settings: Mutex<app_settings::SettingsStore>,
     pub(crate) printers: printers::Store,
     pub(crate) farm: farm::Store,
+    /// Szereguje instalację aktualizacji presetów, migawki, przywracanie i automatyczne sprawdzanie.
+    pub(crate) update_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -899,6 +901,7 @@ pub fn run() {
                 settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
+                update_lock: tokio::sync::Mutex::new(()),
             });
             farm::start(app.handle().clone());
             Ok(())
@@ -940,7 +943,9 @@ pub fn run() {
             vendor_updates::preset_updates_info,
             vendor_updates::preset_updates_settings,
             vendor_updates::check_preset_updates,
+            vendor_updates::preview_preset_updates,
             vendor_updates::install_preset_updates,
+            vendor_updates::reset_vendor_presets,
             snapshots::list_snapshots,
             snapshots::take_snapshot,
             snapshots::restore_snapshot,

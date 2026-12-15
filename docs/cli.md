@@ -83,7 +83,8 @@ plyline-cli presets list [--kind printer|printer_model|filament|process] [--all]
 plyline-cli presets validate [--strict]
 plyline-cli presets compatible --printer creality.k1.0.4
 plyline-cli presets show generic.process.0.20.0.4
-plyline-cli presets bundle --out dist/profiles [--base-url https://example.com/presets]
+plyline-cli presets bundle --out dist/profiles [--base-url https://example.com/presets] [--sign-key <FILE>] [--generated <UNIX-SECONDS>]
+plyline-cli presets keygen --out <DIR outside the repository>
 ```
 
 | Subcommand | What it does |
@@ -92,7 +93,8 @@ plyline-cli presets bundle --out dist/profiles [--base-url https://example.com/p
 | `validate` | Checks every preset against the schema (unknown keys, types, ranges, inheritance, formulas). Exit code 1 on errors; with `--strict` also on warnings. |
 | `compatible` | Filaments and processes whose `compatible` condition matches the printer. |
 | `show` | One preset with inheritance expanded: the chain, tags, condition and every value with the preset it comes from. |
-| `bundle` | Builds the files for [online preset updates](presets.md#preset-updates): one `<vendor>-<version>.zip` per vendor folder of `profiles/` (version from its `_vendor.json`) and `profiles-index.json` with versions, SHA-256 checksums, sizes and change notes. Archive addresses in the index are relative to the index unless `--base-url` is given. Presets are validated first; errors stop the build. The archives are deterministic (same input – same checksum). |
+| `bundle` | Builds the files for [online preset updates](presets.md#preset-updates): one `<vendor>-<version>.zip` per vendor folder of `profiles/` (version from its `_vendor.json`) and `profiles-index.json` with versions, SHA-256 checksums, sizes and change notes. Archive addresses in the index are relative to the index unless `--base-url` is given. Presets are validated first; errors stop the build. The archives are deterministic (same input – same checksum). `--base-url` must point to the same host as the index (the app refuses archives elsewhere). **Signing:** with `--sign-key <FILE>` (a key from `keygen`) – or, without it, the key file's text in the `PLYLINE_UPDATE_KEY` environment variable – the index is signed and `profiles-index.json.sig` is written next to it; without a key a warning is printed and the index is unsigned (the app rejects it from the default source). `--generated` sets the index time in Unix seconds (default: `SOURCE_DATE_EPOCH`, otherwise now); it must grow from release to release, because the app rejects an index older than the newest one it has seen. File names in vendor folders are limited to `A–Z a–z 0–9 . _ -` and space. |
+| `keygen` | Generates an Ed25519 key pair for signing preset updates: `plyline-update.key` (secret, created with owner-only permissions on Unix) and `plyline-update.pub` (one line to add to `profiles/update-keys.pub`). Refuses a folder inside a Git repository and never overwrites existing files. See [Signing keys](presets.md#signing-keys). |
 
 ## `config`
 

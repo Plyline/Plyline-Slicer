@@ -1,0 +1,6 @@
+# Public keys trusted for online vendor preset updates (Ed25519, one per line).
+# The app embeds this file at build time and verifies profiles-index.json.sig with these keys
+# before reading the index. With no key here, updates from the default source are disabled
+# ("updates not configured"). Generate a key pair with `plyline-cli presets keygen --out <dir>`
+# (outside the repository) and paste the line from plyline-update.pub below. Keep an old key
+# listed while releases signed with it are still current (key rotation). See docs/presets.md.
