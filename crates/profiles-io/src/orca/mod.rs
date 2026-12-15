@@ -43,6 +43,8 @@ pub enum App {
     #[default]
     Orca,
     Prusa,
+    /// Cura (import w module [`crate::cura`]).
+    Cura,
 }
 
 impl App {
@@ -51,12 +53,14 @@ impl App {
         match self {
             App::Orca => "orca",
             App::Prusa => "prusa",
+            App::Cura => "cura",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             App::Orca => "OrcaSlicer",
             App::Prusa => "PrusaSlicer",
+            App::Cura => "Cura",
         }
     }
 }
@@ -108,6 +112,9 @@ pub struct UserPresetEntry {
 pub struct PresetRef {
     pub kind: Kind,
     pub name: String,
+    /// Program źródłowy; `Some(App::Cura)` – profil albo drukarka z plików Cury.
+    #[serde(default)]
+    pub app: Option<App>,
 }
 
 /// Wszystkie presety Orca z podanych źródeł.
@@ -789,6 +796,7 @@ pub(crate) fn preset_file(app: App, kind: PresetType, name: &str) -> PresetFile 
     f.tags = vec![match app {
         App::Orca => "source:orca".into(),
         App::Prusa => "source:prusaslicer".into(),
+        App::Cura => "source:cura".into(),
     }];
     f
 }
@@ -931,7 +939,7 @@ mod tests {
         assert!(r.presets.iter().any(|p| p.name == "Mój PETG"));
         // Jawnie, bez drukarki: pasuje do każdej drukarki.
         let opts = ImportOptions {
-            user_presets: Some(vec![PresetRef { kind: Kind::Filament, name: "Mój PETG".into() }]),
+            user_presets: Some(vec![PresetRef { kind: Kind::Filament, name: "Mój PETG".into(), app: None }]),
             ..Default::default()
         };
         let r = import(&lib, schema, &opts, &HashMap::new());

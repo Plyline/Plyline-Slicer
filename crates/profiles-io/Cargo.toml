@@ -1,6 +1,6 @@
 [package]
 name = "profiles-io"
-description = "Import presetów z innych slicerów (OrcaSlicer: profile systemowe .opc/JSON i presety użytkownika)"
+description = "Import presetów z innych slicerów (OrcaSlicer: profile systemowe .opc/JSON i presety użytkownika, PrusaSlicer, Cura: .curaprofile/.inst.cfg/.def.json)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

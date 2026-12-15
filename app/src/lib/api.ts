@@ -337,7 +337,7 @@ export function formatTime(s: number): string {
 }
 
 /** Program, z którego pochodzi preset do importu. */
-export type ImportApp = "orca" | "prusa";
+export type ImportApp = "orca" | "prusa" | "cura";
 
 export interface OrcaPrinter {
   app: ImportApp;
@@ -349,7 +349,8 @@ export interface OrcaPrinter {
 
 export interface OrcaUserPreset {
   app: ImportApp;
-  kind: "filament" | "process";
+  /** "machine" – drukarka z definicji Cury (`.def.json`). */
+  kind: "filament" | "process" | "machine";
   name: string;
   source: string;
   inherits: string | null;
@@ -446,7 +447,7 @@ export const api = {
     files: string[],
     printers: string[],
     includeLibrary: boolean,
-    userPresets: { kind: string; name: string }[],
+    userPresets: { kind: string; name: string; app: ImportApp }[],
   ) => invoke<OrcaImported>("orca_import", { dir, files, printers, includeLibrary, userPresets }),
   // ---------- drukarki fizyczne ----------
   listPrinters: () => invoke<PrinterView[]>("list_printers"),
@@ -681,7 +682,7 @@ export interface FoundPrinter {
   kind: PrinterKind;
   host: string;
   name: string;
-  /** Bambu Lab: numer seryjny. */
+  /** Bambu Lab: numer seryjny, Repetier-Server: slug drukarki. */
   user: string | null;
 }
 
