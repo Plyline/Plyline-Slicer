@@ -8,6 +8,9 @@
 //! albo rodzaj drukarki przy wysyłce) i `SLIC3R_<KLUCZ>` z wartościami konfiguracji.
 
 use config::{Entry, ResolvedConfig, Value};
+use std::fs::{File, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -192,20 +195,31 @@ impl PostProcess {
         if self.is_empty() {
             return Ok(gcode.to_vec());
         }
-        let tmp = TempFile::new()?;
-        std::fs::write(&tmp.0, gcode).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
+        let dir = PrivateDir::new()?;
+        let tmp = TempFile::create(&dir.0, gcode)?;
         self.run_on_file(&tmp.0, output_name, host)?;
         std::fs::read(&tmp.0).map_err(|e| format!("{}: {e}", tmp.0.display()))
     }
 
     /// Zapisuje G-code do `dest` po przetworzeniu skryptami. Przy błędzie skryptu plik
-    /// docelowy nie powstaje (ani nie jest nadpisywany).
+    /// docelowy nie powstaje (ani nie jest nadpisywany). Plik roboczy powstaje obok celu
+    /// (zamiana nazwy jest wtedy atomowa), a gdy się nie da – w prywatnym katalogu tymczasowym.
     pub fn export(&self, gcode: &[u8], dest: &Path) -> Result<(), String> {
         if self.is_empty() {
             return std::fs::write(dest, gcode).map_err(|e| format!("{}: {e}", dest.display()));
         }
-        let tmp = TempFile::new()?;
-        std::fs::write(&tmp.0, gcode).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
+        let parent = match dest.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let mut private = None;
+        let tmp = match TempFile::create(&parent, gcode) {
+            Ok(t) => t,
+            Err(_) => {
+                let dir = private.insert(PrivateDir::new()?);
+                TempFile::create(&dir.0, gcode)?
+            }
+        };
         self.run_on_file(&tmp.0, &dest.display().to_string(), HOST_FILE)?;
         if std::fs::rename(&tmp.0, dest).is_err() {
             // Inny dysk – kopia.
@@ -215,18 +229,84 @@ impl PostProcess {
     }
 }
 
-/// Plik tymczasowy `.gcode` usuwany przy porzuceniu.
+/// Losowa liczba do nazw plików tymczasowych (losowe klucze `RandomState` z biblioteki
+/// standardowej, licznik, czas i numer procesu).
+fn random_token() -> u64 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    h.write_u128(nanos);
+    h.finish()
+}
+
+/// Tworzy nowy plik (nigdy istniejący ani dowiązanie – `create_new`), w Unixie z prawami 0600.
+pub fn create_new_file(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Nowy plik o losowej nazwie `.plyline-pp-<losowe><ext>` w `dir`; przy kolizji – inna nazwa.
+pub fn create_temp_in(dir: &Path, ext: &str) -> std::io::Result<(PathBuf, File)> {
+    for _ in 0..64 {
+        let path = dir.join(format!(".plyline-pp-{:016x}{ext}", random_token()));
+        match create_new_file(&path) {
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free temporary file name"))
+}
+
+/// Prywatny katalog tymczasowy (`create_dir`, w Unixie 0700) usuwany przy porzuceniu.
+struct PrivateDir(PathBuf);
+
+impl PrivateDir {
+    fn new() -> Result<Self, String> {
+        let base = std::env::temp_dir();
+        for _ in 0..64 {
+            let dir = base.join(format!("plyline-pp-{:016x}", random_token()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&dir) {
+                Ok(()) => return Ok(PrivateDir(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            }
+        }
+        Err(i18n::tr!("cannot create a temporary folder in {dir}", dir = base.display()))
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Plik tymczasowy usuwany przy porzuceniu.
 struct TempFile(PathBuf);
 
 impl TempFile {
-    fn new() -> Result<Self, String> {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let nanos =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(TempFile(dir.join(format!("plyline-pp-{}-{n}-{}.gcode", std::process::id(), nanos % 1_000_000_000))))
+    /// Nowy plik `.gcode` w `dir` z treścią `data`.
+    fn create(dir: &Path, data: &[u8]) -> Result<Self, String> {
+        let (path, mut f) = create_temp_in(dir, ".gcode").map_err(|e| format!("{}: {e}", dir.display()))?;
+        let tmp = TempFile(path);
+        f.write_all(data).and_then(|()| f.flush()).map_err(|e| format!("{}: {e}", tmp.0.display()))?;
+        Ok(tmp)
     }
 }
 
@@ -264,11 +344,11 @@ fn run_one(
         return Ok(());
     }
     let program = args.remove(0);
-    // Wyjście skryptu do pliku obok G-code: bez ryzyka zablokowania potoku.
-    let log_path = PathBuf::from(format!("{}.log", gcode.display()));
-    let log = std::fs::File::create(&log_path).map_err(|e| fail(format!("{}: {e}", log_path.display())))?;
-    let log_err = log.try_clone().map_err(|e| fail(e.to_string()))?;
+    // Wyjście skryptu do nowego pliku obok G-code: bez ryzyka zablokowania potoku.
+    let log_dir = gcode.parent().unwrap_or(Path::new("."));
+    let (log_path, log) = create_temp_in(log_dir, ".log").map_err(|e| fail(format!("{}: {e}", log_dir.display())))?;
     let _log_guard = TempFile(log_path.clone());
+    let log_err = log.try_clone().map_err(|e| fail(e.to_string()))?;
     let mut cmd = Command::new(&program);
     cmd.args(&args)
         .arg(gcode)
@@ -360,6 +440,45 @@ mod tests {
         assert_eq!(env_name("layer_height"), "SLIC3R_LAYER_HEIGHT");
         assert_eq!(env_value(&Value::List(vec![Value::Float(0.4), Value::Float(0.6)])), "0.4,0.6");
         assert_eq!(env_value(&Value::Bool(true)), "1");
+    }
+
+    #[test]
+    fn temp_files_are_new_and_never_reuse_existing_paths() {
+        let dir = PrivateDir::new().unwrap();
+        let existing = dir.0.join("taken.gcode");
+        std::fs::write(&existing, "keep").unwrap();
+        let err = create_new_file(&existing).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep");
+
+        let (a, _) = create_temp_in(&dir.0, ".gcode").unwrap();
+        let (b, _) = create_temp_in(&dir.0, ".gcode").unwrap();
+        assert_ne!(a, b);
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with(".plyline-pp-"));
+        let t = TempFile::create(&dir.0, b"G28\n").unwrap();
+        assert_eq!(std::fs::read(&t.0).unwrap(), b"G28\n");
+        let p = t.0.clone();
+        drop(t);
+        assert!(!p.exists());
+        let d = dir.0.clone();
+        drop(dir);
+        assert!(!d.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn temp_file_does_not_follow_symlinks_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = PrivateDir::new().unwrap();
+        assert_eq!(std::fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777, 0o700);
+        let target = dir.0.join("target");
+        std::fs::write(&target, "keep").unwrap();
+        let link = dir.0.join("link.gcode");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(create_new_file(&link).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        let (p, _) = create_temp_in(&dir.0, ".gcode").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

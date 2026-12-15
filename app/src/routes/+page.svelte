@@ -352,10 +352,14 @@
   function setValue(key: string, v: unknown) {
     changes = { ...changes, [key]: v };
   }
-  /** Zmiana wpisana w edytorze ustawień. Skrypty przetwarzania końcowego wpisane przez
-   *  użytkownika są od razu zatwierdzane (bez pytania przy zapisie G-code). */
+  /** Zmiana wpisana w edytorze ustawień. Skrypty przetwarzania końcowego są zatwierdzane od
+   *  razu tylko, gdy poprzedni tekst był pusty albo już zatwierdzony (użytkownik zmienia skrypt,
+   *  któremu ufa); zmieniony skrypt z obcego presetu wymaga potwierdzenia przy zapisie G-code. */
   function editValue(key: string, v: unknown) {
-    if (key === "post_process" && typeof v === "string") api.approvePostProcess(v).catch(() => {});
+    if (key === "post_process" && typeof v === "string") {
+      const prev = key in changes ? changes[key] : value(key);
+      api.approvePostProcessEdit(typeof prev === "string" ? prev : "", v).catch(() => {});
+    }
     setValue(key, v);
   }
   function resetValue(key: string) {

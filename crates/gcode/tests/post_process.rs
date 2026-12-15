@@ -52,6 +52,16 @@ fn slow_script(dir: &Path) -> String {
     }
 }
 
+/// Pliki tymczasowe aplikacji pozostawione w katalogu.
+fn stray_files(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".plyline-pp-"))
+        .collect()
+}
+
 fn env() -> Vec<(String, String)> {
     vec![("SLIC3R_LAYER_HEIGHT".into(), "0.2".into())]
 }
@@ -65,6 +75,8 @@ fn script_appends_and_export_writes_result() {
     let text = std::fs::read_to_string(&dest).unwrap();
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     assert_eq!(lines, ["G28", "; post-processed for File 0.2", "; post-processed for File 0.2"]);
+    // Plik roboczy (obok celu) i dziennik skryptu zostały usunięte.
+    assert_eq!(stray_files(&tmp.0), Vec::<String>::new());
 
     // Przy wysyłce: wynik w pamięci, host = rodzaj drukarki.
     let out = pp.process_bytes(b"G28\n", "cube.gcode", "Moonraker").unwrap();
@@ -80,6 +92,7 @@ fn failing_script_leaves_no_output() {
     assert!(err.contains("3"), "{err}");
     assert!(err.contains("something went wrong"), "{err}");
     assert!(!dest.exists());
+    assert_eq!(stray_files(&tmp.0), Vec::<String>::new());
 
     // Brak programu.
     let pp = PostProcess::new(vec!["plyline-no-such-program-xyz".into()], env());

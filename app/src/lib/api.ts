@@ -410,6 +410,9 @@ export const api = {
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
   postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
+  /** Zatwierdza skrypt zmieniony w edytorze tylko, gdy poprzedni był pusty albo zatwierdzony. */
+  approvePostProcessEdit: (previous: string, script: string) =>
+    invoke<boolean>("approve_post_process_edit", { previous, script }),
   // ---------- menedżer presetów i kreator ----------
   userPresets: () => invoke<UserPresetInfo[]>("user_presets"),
   renamePreset: (id: string, name: string) => invoke<void>("rename_preset", { id, name }),

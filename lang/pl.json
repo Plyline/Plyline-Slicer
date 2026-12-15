@@ -1394,5 +1394,20 @@
   "timed out after {s} s": "przekroczono limit czasu ({s} s)",
   "unterminated quote": "niezamknięty cudzysłów",
   "Version and back up your presets in a Git repository": "Wersjonowanie i kopia presetów w repozytorium Git",
-  "warning: the configuration has post-processing scripts – skipped (run them with --allow-post-process):\n{scripts}": "ostrzeżenie: konfiguracja zawiera skrypty przetwarzania końcowego – pominięte (uruchom je z --allow-post-process):\n{scripts}"
+  "warning: the configuration has post-processing scripts – skipped (run them with --allow-post-process):\n{scripts}": "ostrzeżenie: konfiguracja zawiera skrypty przetwarzania końcowego – pominięte (uruchom je z --allow-post-process):\n{scripts}",
+  "{dir} contains a Git repository that was not created by Plyline – choose an empty folder or one created by Plyline for the backup": "{dir} zawiera repozytorium Git, którego nie utworzył Plyline – wybierz na kopię pusty folder albo folder utworzony przez Plyline",
+  "{dir} is not empty – choose an empty folder or one created by Plyline for the backup": "{dir} nie jest pusty – wybierz na kopię pusty folder albo folder utworzony przez Plyline",
+  "{dir} must be a folder (not a link)": "{dir} musi być folderem (nie dowiązaniem)",
+  "{dir} must be an empty folder": "{dir} musi być pustym folderem",
+  "{file} is not a regular file": "{file} nie jest zwykłym plikiem",
+  "{file} is too large": "{file} jest za duży",
+  "{file}: .gitattributes files are not allowed in the backup folder – remove the file": "{file}: pliki .gitattributes są niedozwolone w folderze kopii – usuń ten plik",
+  "{file}: links are skipped": "{file}: dowiązania są pomijane",
+  "cannot create a temporary folder in {dir}": "nie można utworzyć folderu tymczasowego w {dir}",
+  "the Git remote address `{key}` is not allowed": "adres zdalnego repozytorium Git `{key}` jest niedozwolony",
+  "the Git repository in {dir} has the setting `{key}` in .git/config, which Plyline does not allow (it could run programs) – remove it or choose another folder": "repozytorium Git w {dir} ma w .git/config ustawienie `{key}`, na które Plyline nie pozwala (mogłoby uruchamiać programy) – usuń je albo wybierz inny folder",
+  "the post-processing scripts contain invisible or control characters ({chars}) – they cannot be approved; retype the scripts in the settings editor": "skrypty przetwarzania końcowego zawierają znaki niewidoczne lub sterujące ({chars}) – nie można ich zatwierdzić; wpisz skrypty ponownie w edytorze ustawień",
+  "The post-processing scripts contain invisible or control characters ({chars}), which can make the text look different from what runs. They cannot be approved – retype the scripts in the settings editor.": "Skrypty przetwarzania końcowego zawierają znaki niewidoczne lub sterujące ({chars}), przez które tekst może wyglądać inaczej niż to, co zostanie uruchomione. Nie można ich zatwierdzić – wpisz skrypty ponownie w edytorze ustawień.",
+  "The post-processing setting has {n} commands – too many to review in this dialog (limit {max}). Check the scripts in the settings editor, clear the field and paste or type them again to approve them.": "Ustawienie przetwarzania końcowego ma {n} poleceń – za dużo, by je przejrzeć w tym oknie (limit {max}). Sprawdź skrypty w edytorze ustawień, wyczyść pole i wklej lub wpisz je ponownie, aby je zatwierdzić.",
+  "the remote name `{name}` is not allowed (use letters, digits, . _ -)": "nazwa zdalnego repozytorium `{name}` jest niedozwolona (użyj liter, cyfr, . _ -)"
 }
