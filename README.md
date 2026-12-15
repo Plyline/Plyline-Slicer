@@ -46,12 +46,14 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   PrusaSlicer-style metadata; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
   fitting (`G2`/`G3`); normal, slope and spiral z-hop with height and top/bottom-surface conditions;
   the full configuration embedded at the end of the file; **post-processing scripts** (PrusaSlicer
-  compatible `SLIC3R_*` environment, one-time confirmation of scripts from untrusted presets).
+  compatible `SLIC3R_*` environment, one-time confirmation of scripts from untrusted presets, scripts
+  with hidden Unicode/control characters refused).
   → [G-code](docs/gcode.md)
 - **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
   **OrcaSlicer** and **PrusaSlicer**; a **preset manager** (rename, duplicate, delete, export/import,
-  **backup to a Git repository** with commit-on-change, push and restore) and a **first-start setup
+  **backup to a Git repository** with commit-on-change, push and restore – in an empty or
+  Plyline-created folder, with repository hooks and unsafe Git settings blocked) and a **first-start setup
   wizard** (language, printers, import, network printer).
   → [Presets](docs/presets.md)
 - **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS,

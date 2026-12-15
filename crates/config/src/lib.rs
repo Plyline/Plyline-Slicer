@@ -11,7 +11,7 @@ pub mod schema;
 pub mod value;
 
 pub use diag::{ConfigError, Diagnostic, Severity};
-pub use library::{Preset, PresetLibrary, write_preset};
+pub use library::{Preset, PresetLibrary, preset_file_stem, write_preset};
 pub use preset::{FlatPreset, Origin, PresetFile, PresetType};
 pub use resolve::{Entry, Layer, Resolved, ResolvedConfig, Selection, Source, UserLayer, resolve};
 pub use schema::{Kind, Level, Schema, SettingDef};

@@ -140,22 +140,41 @@ the number of stored settings and the date of the last change; presets selected 
 installed on your computer (from [git-scm.com](https://git-scm.com) or your package manager); without
 it the app says so and does nothing.
 
-- **Back up to Git…** asks for a folder the first time and remembers it. If the folder is not a Git
-  repository yet, it runs `git init` there. All your printer, filament and process presets are then
-  written as `printer/<id>.json`, `filament/<id>.json` and `process/<id>.json` (files of presets you
-  have deleted are removed), followed by `git add -A` and
+- **Back up to Git…** asks for a folder the first time and remembers it. The folder must be
+  **empty** or one that Plyline created earlier: in an empty folder the app runs `git init` and adds a
+  `.plyline-backup` marker file (committed with the presets, it lists the files the app wrote). All
+  your printer, filament and process presets are then written as `printer/<id>.json`,
+  `filament/<id>.json` and `process/<id>.json` (when two ids map to the same file name, the second
+  gets `-2`, `-3`…). Files of presets you have deleted are removed – only files listed in the marker,
+  so anything else you put in the folder stays. Then the app runs `git add -A` and
   `git commit -m "Presets backup <date and time UTC>"`. When nothing has changed since the last
   backup no commit is made, so the history only contains real changes. If Git has no user configured,
   the commit is made as `Plyline <plyline@localhost>` (passed with `-c` for this one command, your Git
   configuration is not changed). **Change folder…** picks another folder.
+- **Folder requirements (safety).** Git settings inside a repository can run programs, so the app
+  refuses a folder that:
+  - is not empty and has no Git repository yet, or has a repository without the `.plyline-backup`
+    marker (choose an empty folder instead);
+  - has a `.git/config` with anything other than the basic repository settings, `user.name` /
+    `user.email`, `remote.<name>.url` / `pushurl` / `fetch` and `branch.<name>.remote` / `merge`
+    (for example `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `filter.*`,
+    `credential.*`, `include.*`, `url.*` or `http.*` settings are refused);
+  - contains a `.gitattributes` file anywhere, or uses a symbolic link for `printer/`, `filament/` or
+    `process/`.
+
+  Every `git` command also runs with the repository's hooks and file-system monitor switched off
+  (`core.hooksPath` points to an empty folder of the app, `core.fsmonitor=false`) and with the
+  `ext::` transport disabled. Local commands ignore the system-wide Git configuration; your own
+  user configuration (`~/.gitconfig`: identity, credential helper, SSH settings) is used as usual.
 - **Push** appears when the repository has a remote (`git remote add origin <url>`). It runs
-  `git push` (setting the upstream branch on the first push). The app never pushes on its own – only
+  `git push` (setting the upstream branch on the first push; the remote name may only contain
+  letters, digits, `.`, `_` and `-`). The app never pushes on its own – only
   when you click the button. Authentication is handled by Git (credential manager, SSH keys); the app
   cannot answer a password prompt.
 - **Restore from Git folder…** imports the presets from such a folder (for example a clone of your
   backup repository on another computer) in the same way as **Import…**: identical presets are
   skipped, presets whose id or name is already taken are added under a new name, and unreadable
-  files are listed.
+  files are listed. Symbolic links and files larger than 2 MB are skipped.
 
 Post-processing scripts in restored presets must be confirmed once before they run (see
 [Post-processing scripts](gcode.md#post-processing-scripts)).

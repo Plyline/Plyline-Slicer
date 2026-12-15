@@ -203,11 +203,28 @@ python3 /home/me/scripts/add_timelapse.py --frames 30
   existing file at the destination is left untouched.
 
 **Safety.** A script can run any program with your permissions, so the app only runs scripts you
-trust. Scripts you type in the settings editor are trusted at once. Scripts that come from a system
-preset, an imported OrcaSlicer/PrusaSlicer preset, an imported preset file or a Git backup restore
-are shown in a confirmation dialog the first time you save or send; after you allow them, the
-SHA-256 hash of the script text is remembered in `settings.json` in the app data folder and the
-same scripts run without asking again. Any change to the script text needs a new confirmation.
+trust:
+
+- Scripts you type into an **empty** post-processing field, or changes to scripts you had already
+  approved, are trusted at once (when you leave the field).
+- Scripts that come from a system preset, an imported OrcaSlicer/PrusaSlicer preset, an imported
+  preset file or a Git backup restore – and edits to such scripts that you have not approved yet –
+  are shown in a confirmation dialog the first time you save or send. After you allow them, the
+  SHA-256 hash of the script text is remembered in `settings.json` in the app data folder and the
+  same scripts run without asking again. Any change to the script text needs a new confirmation.
+- In the dialog, characters that could hide what really runs are shown as visible codes: control
+  characters and invisible Unicode characters as `\u{202E}`, a tab as `\t`, more than three spaces
+  in a row as `␣×N`, and lines longer than 200 characters are cut with `… (+N chars)`.
+- Scripts containing control characters (other than tab) or invisible Unicode formatting
+  characters – text-direction overrides and isolates (U+202A–U+202E, U+2066–U+2069, U+200E,
+  U+200F, U+061C), zero-width characters (U+200B–U+200D, U+2060, U+FEFF), Unicode line/paragraph
+  separators and similar – **cannot be approved at all**; retype the scripts in the settings
+  editor.
+- More than 20 commands cannot be approved in the dialog: check the scripts in the settings
+  editor, clear the field and paste or type them again.
+- While the scripts run, the G-code is written to a new, randomly named temporary file (created
+  exclusively, never reusing an existing file or link) next to the destination – so the final
+  rename is atomic – or, when sending, in a private temporary folder.
 
 `post_process` is imported from OrcaSlicer (a list of commands) and PrusaSlicer (one text with a
 command per line). The command-line tool only runs the scripts with `--allow-post-process`

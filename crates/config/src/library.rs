@@ -405,13 +405,46 @@ fn collect_json(dir: &Path, out: &mut Vec<PathBuf>, diags: &mut Vec<Diagnostic>)
     }
 }
 
-/// Zapisuje preset jako `<dir>/<typ>/<id>.json` i zwraca ścieżkę.
+/// Największy plik presetu czytany przy sprawdzaniu, do którego presetu należy plik.
+const MAX_PRESET_FILE: u64 = 2 * 1024 * 1024;
+
+/// Bezpieczna nazwa pliku (bez rozszerzenia) dla identyfikatora presetu.
+pub fn preset_file_stem(id: &str) -> String {
+    id.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect()
+}
+
+/// Czy `path` to zwykły plik (nie dowiązanie) z presetem o identyfikatorze `id`.
+fn holds_preset(path: &Path, id: &str) -> bool {
+    use std::io::Read;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    if !meta.is_file() || meta.len() > MAX_PRESET_FILE {
+        return false;
+    }
+    let mut text = String::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_PRESET_FILE).read_to_string(&mut text));
+    read.is_ok() && PresetFile::from_json(text.trim_start_matches('\u{feff}')).is_ok_and(|p| p.id == id)
+}
+
+/// Zapisuje preset jako `<dir>/<typ>/<id>.json` i zwraca ścieżkę. Gdy ta nazwa jest zajęta
+/// przez inny preset (różne identyfikatory dające tę samą bezpieczną nazwę, także przy
+/// systemie plików bez rozróżniania wielkości liter), dowiązanie albo katalog – wybiera
+/// `<id>-2.json`, `<id>-3.json`… Dowiązań symbolicznych nie nadpisuje.
 pub fn write_preset(dir: &Path, file: &PresetFile) -> std::io::Result<PathBuf> {
-    let safe: String =
-        file.id.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    let safe = preset_file_stem(&file.id);
     let sub = dir.join(file.kind.to_string());
     std::fs::create_dir_all(&sub)?;
-    let path = sub.join(format!("{safe}.json"));
-    std::fs::write(&path, file.to_json_pretty() + "\n")?;
-    Ok(path)
+    for n in 1..=1000u32 {
+        let name = if n == 1 { format!("{safe}.json") } else { format!("{safe}-{n}.json") };
+        let path = sub.join(name);
+        let free = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(e),
+            Ok(_) => holds_preset(&path, &file.id),
+        };
+        if free {
+            std::fs::write(&path, file.to_json_pretty() + "\n")?;
+            return Ok(path);
+        }
+    }
+    Err(std::io::Error::other(format!("{}: no free file name for {}", sub.display(), file.id)))
 }

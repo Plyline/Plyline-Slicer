@@ -804,6 +804,7 @@ pub fn run() {
             preset_git::git_restore,
             post_process::post_process_check,
             post_process::approve_post_process,
+            post_process::approve_post_process_edit,
             create_calibration,
             list_languages,
             set_language,
