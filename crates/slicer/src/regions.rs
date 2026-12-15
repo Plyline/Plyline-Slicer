@@ -679,6 +679,8 @@ pub(crate) mod tests {
             bottom_pattern: SolidPattern::Lines,
             infill_angle: 45.0,
             infill_overlap: 0.15,
+            infill_anchor: (400.0, true),
+            infill_anchor_max: (20.0, false),
             seam: Seam::Aligned,
             resolution: 0.0125,
             elephant_foot: 0.0,

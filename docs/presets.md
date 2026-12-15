@@ -447,7 +447,8 @@ How the values are converted:
   overhang support → 0°), support distances, interface layers (`support_roof_height ÷ layer height`) and
   line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none; a raft is not
   supported); `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
-  `ironing_*`; `inset_direction`; `xy_offset` and `xy_offset_layer_0` (→ elephant-foot compensation);
+  `ironing_*`; `inset_direction`; `zig_zaggify_infill` (*Connect Infill Lines*, only when set in the
+  profile: on → `infill_anchor_max` = `1000`, off → `0`); `xy_offset` and `xy_offset_layer_0` (→ elephant-foot compensation);
   `magic_spiralize`; `print_sequence`; prime tower. Retraction (`retraction_amount`, speeds, z-hop,
   minimum travel) is stored as **filament overrides**; other printer settings in a profile are only
   imported with a printer definition.

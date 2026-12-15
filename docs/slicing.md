@@ -337,12 +337,46 @@ height, honeycomb stacks into vertical cells.
 | `honeycomb` | Hexagons. Very stiff, slower. |
 | `concentric` | Loops parallel to the walls. |
 
-Sparse infill lines are printed in nearest-end order and neighbouring lines are **connected along
-the boundary** of the infill area, like OrcaSlicer's / PrusaSlicer's infill anchors: a straight
-connector when it stays close to the wall, otherwise a connector that follows the edge around
-corners (up to two line spacings, at most 15 mm). A connector that would pass the end of another
-line (and so be printed over it, or under its start) is not used. Longer gaps are travels. The same edge connectors
-join internal solid infill lines (up to three line widths).
+### Infill anchors
+
+The ends of sparse infill lines lie on the boundary of the infill area, next to the inner wall. As
+in OrcaSlicer / PrusaSlicer (`Fill::connect_infill`), the `grid`, `cubic`, `gyroid` and `honeycomb`
+patterns tie these ends to the wall with **anchors** – pieces of extrusion running along the
+boundary:
+
+| Setting | Key | Default | Notes |
+|---|---|---|---|
+| Sparse infill anchor length | `infill_anchor` | `400%` | Longest open anchor at one line end: mm (`2`) or % of the infill line spacing, as in OrcaSlicer's code (`infill_line_width` − layer height·(1 − π/4) at the nominal layer height; `400%` ≈ 1.59 mm for 0.45 mm lines and 0.24 mm layers). `0` = no open anchors. Never longer than `infill_anchor_max`. |
+| Maximum infill anchor length | `infill_anchor_max` | `20` | Neighbouring ends are joined along the boundary if that segment is shorter than this (mm or % of the line spacing). `0` = lines are neither joined nor anchored; `1000` or more = the old long connectors (below). |
+
+All line directions of a layer are handled together. The boundary gaps between neighbouring line
+ends are taken from the shortest: a gap shorter than `infill_anchor_max` joins the two lines into
+one path (never closing a loop); a longer one gets an anchor of up to `infill_anchor` from each side
+instead. An end left without a free neighbour gets an anchor towards the longer free side of the
+boundary. A join or anchor never runs over another infill line (closer than 0.8 line width) – it
+stops before it. The anchored paths are then printed in nearest-end order; gaps between them are
+travels.
+
+**Anchors vs. long connectors.** Before anchors, every pair of neighbouring lines of one direction
+was connected along the boundary up to two line spacings (at most 15 mm) away; this is still used
+with `infill_anchor_max` ≥ 1000 (each direction as its own zigzag, a straight connector when it stays
+close to the wall, a connector that would pass the end of another line is not used). Those
+connectors double up a narrow band next to the inner wall: on a 15 % grid they were about a quarter
+of the whole sparse infill path. The short anchors keep each line end bonded to the wall – the
+part that carries load from the infill into the walls – with roughly half of that extra material and
+time (on the test part: 43.5 m → 20.6 m of boundary extrusion (OrcaSlicer: 20.9 m), −1 m filament, −4 min, fewer travels). The
+long connectors only add a little stiffness to the outer edge of the infill; for parts loaded
+through the walls the anchors are enough, `0` is the cheapest and weakest choice.
+
+The `lines` pattern ignores the anchor lengths, as in OrcaSlicer and PrusaSlicer
+(`fill_surface_by_lines`): neighbouring lines are connected along the boundary in a zigzag, except
+with `infill_anchor_max` = 0 (no connections). `concentric` has no line ends. Internal solid infill
+lines are joined by edge connectors of up to three line widths regardless of these settings.
+
+Imports: OrcaSlicer and PrusaSlicer use the same keys and value format (`400%`, `20`; PrusaSlicer's
+defaults are `600%` / `50`). Cura's *Connect Infill Lines* (`zig_zaggify_infill`), when set in a
+profile, maps to `infill_anchor_max` = `1000` (on: lines joined along the wall without a limit) or
+`0` (off: lines end at the wall).
 
 ### Infill strength options
 

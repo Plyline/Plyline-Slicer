@@ -117,10 +117,10 @@ pub struct LineGroup {
 }
 
 /// Rozmiar komórki siatek wyszukiwania (brzeg, końce linii) [mm].
-const GRID_CELL_MM: f64 = 1.0;
+pub(crate) const GRID_CELL_MM: f64 = 1.0;
 
 /// Odległość punktu od odcinka (jednostki całkowite).
-fn seg_dist(q: Point, a: Point, b: Point) -> f64 {
+pub(crate) fn seg_dist(q: Point, a: Point, b: Point) -> f64 {
     let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
     let (qx, qy) = ((q.x - a.x) as f64, (q.y - a.y) as f64);
     let l2 = dx * dx + dy * dy;
@@ -128,13 +128,13 @@ fn seg_dist(q: Point, a: Point, b: Point) -> f64 {
     (qx - t * dx).hypot(qy - t * dy)
 }
 
-fn cell_of(p: Point, cell: i64) -> (i64, i64) {
+pub(crate) fn cell_of(p: Point, cell: i64) -> (i64, i64) {
     (p.x.div_euclid(cell), p.y.div_euclid(cell))
 }
 
 /// Brzeg obszaru linii z siatką odcinków: wyszukiwanie punktu na brzegu nie przegląda
 /// wszystkich odcinków.
-struct EdgeIndex<'a> {
+pub(crate) struct EdgeIndex<'a> {
     edges: &'a [Polygon],
     cell: i64,
     /// Komórka → (wielokąt, odcinek) przechodzące przez nią lub obok (sąsiednie komórki).
@@ -142,7 +142,7 @@ struct EdgeIndex<'a> {
 }
 
 impl<'a> EdgeIndex<'a> {
-    fn new(edges: &'a [Polygon]) -> Self {
+    pub(crate) fn new(edges: &'a [Polygon]) -> Self {
         let cell = scaled(GRID_CELL_MM).max(1);
         let mut cells: HashMap<(i64, i64), Vec<(u32, u32)>> = HashMap::new();
         let mut keys = Vec::new();
@@ -176,7 +176,7 @@ impl<'a> EdgeIndex<'a> {
 
     /// Położenie punktu na brzegu: (wielokąt, odcinek), gdy punkt leży na nim (z dokładnością
     /// `tol`, mniejszą niż pół komórki); przy kilku – najbliższy, potem pierwszy.
-    fn on_edge(&self, q: Point, tol: f64) -> Option<(usize, usize)> {
+    pub(crate) fn on_edge(&self, q: Point, tol: f64) -> Option<(usize, usize)> {
         let mut best: Option<(f64, u32, u32)> = None;
         for &(pi, i) in self.cells.get(&cell_of(q, self.cell)).map_or(&[][..], |v| v.as_slice()) {
             let pts = &self.edges[pi as usize].points;
@@ -303,7 +303,7 @@ impl EndIndex {
 }
 
 /// Upraszczanie łamanej (Douglas–Peucker) z tolerancją `tol` (jednostki całkowite); końce zostają.
-fn douglas_peucker(pts: &[Point], tol: f64) -> Vec<Point> {
+pub(crate) fn douglas_peucker(pts: &[Point], tol: f64) -> Vec<Point> {
     let n = pts.len();
     if n <= 2 {
         return pts.to_vec();

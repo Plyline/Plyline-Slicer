@@ -91,6 +91,10 @@ pub struct Params {
     pub infill_angle: f64,
     /// 0..1 szerokości linii
     pub infill_overlap: f64,
+    /// Kotwica rzadkiego wypełnienia (`infill_anchor`): (mm albo % odstępu linii, czy %).
+    pub infill_anchor: (f64, bool),
+    /// Najdłuższe połączenie linii wzdłuż brzegu (`infill_anchor_max`), jak wyżej.
+    pub infill_anchor_max: (f64, bool),
     pub seam: Seam,
     pub resolution: f64,
     pub elephant_foot: f64,
@@ -593,6 +597,23 @@ impl Params {
             density: pct("bridge_density", 1.0),
             internal_density: pct("internal_bridge_density", 1.0),
         };
+        // Kotwice rzadkiego wypełnienia: „mm” albo „%” odstępu linii (domyślne jak w Orce).
+        let mut anchor_len = |key: &str, default: (f64, bool)| {
+            let t = text(cfg, key);
+            if t.trim().is_empty() {
+                return default;
+            }
+            crate::anchor::parse_length(&t).unwrap_or_else(|| {
+                unsupported.push(i18n::tr!(
+                    "`{key}` = `{value}` is not a length in mm or % (default used)",
+                    key = key,
+                    value = t
+                ));
+                default
+            })
+        };
+        let infill_anchor = anchor_len("infill_anchor", (400.0, true));
+        let infill_anchor_max = anchor_len("infill_anchor_max", (20.0, false));
 
         Params {
             layer_height: num(cfg, "layer_height"),
@@ -612,6 +633,8 @@ impl Params {
             bottom_pattern: solid("bottom_surface_pattern"),
             infill_angle: num(cfg, "infill_direction"),
             infill_overlap: (num(cfg, "infill_wall_overlap") / 100.0).clamp(0.0, 1.0),
+            infill_anchor,
+            infill_anchor_max,
             seam,
             resolution: num(cfg, "resolution"),
             elephant_foot: num(cfg, "elephant_foot_compensation"),

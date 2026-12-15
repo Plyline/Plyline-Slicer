@@ -5,6 +5,7 @@
 //! → wypełnienie → skirt i brim → kolejność ścieżek i szew.
 
 pub mod adaptive;
+pub mod anchor;
 pub mod arachne;
 pub mod calib;
 pub mod fuzzy;
@@ -29,7 +30,7 @@ pub mod tree;
 
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
-use core_geom::{ExPolygon, Point, Polygon, Vec3, scaled};
+use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
 use mesh::TriangleMesh;
 use params::{Brim, Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
@@ -511,30 +512,52 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
     // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
     // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
     let s = spacing(p.infill_width, p.layer_height);
+    let anchors = anchor::AnchorOpts::new(p.infill_anchor, p.infill_anchor_max, s, w);
+    // Linie wzoru (zestawy kierunków) z obszaru `region`. Kotwice jak w Orce / PrusaSlicerze
+    // (`anchor::connect`, wszystkie kierunki razem); `infill_anchor_max` ≥ 1000 mm – dawne łączniki
+    // wzdłuż brzegu, każdy kierunek osobnym zygzakiem (do 2 odstępów linii, najwyżej 15 mm).
+    let mut emit = |sets: Vec<Vec<Polyline>>, region: &[ExPolygon], gap: f64, anchored: bool| {
+        if anchored && !anchors.unlimited() {
+            let lines = anchor::connect(sets.concat(), &edge_loops(region), anchors);
+            plan.ordered_lines.push(LineGroup {
+                monotonic: false,
+                role: Role::SparseInfill,
+                width: w,
+                lines,
+                link_area: Vec::new(),
+                max_link_mm: 0.0,
+                edges: Vec::new(),
+            });
+            return;
+        }
+        let link_area = edge_band(region, s, w);
+        for lines in sets {
+            // Rzadkie wypełnienie: kolejność najbliższego końca (nie rząd po rzędzie) – mniej
+            // powrotów przez całą wyspę; sąsiednie linie łączone wzdłuż brzegu (`edges`).
+            plan.ordered_lines.push(LineGroup {
+                monotonic: false,
+                role: Role::SparseInfill,
+                width: w,
+                lines,
+                link_area: link_area.clone(),
+                // `infill_anchor_max` = 0: linie bez łączenia (PrusaSlicer: „0 (not anchored)”).
+                max_link_mm: if anchors.anchor_max > 0.0 { (2.0 * gap).min(15.0) } else { 0.0 },
+                edges: edge_loops(region),
+            });
+        }
+    };
     match p.sparse_pattern {
         SparsePattern::Lines | SparsePattern::Grid => {
-            // Siatka = dwa kierunki, każdy drukowany osobnym zygzakiem.
             let (gap_mm, angles) = if p.sparse_pattern == SparsePattern::Lines {
                 (s / density, vec![angle])
             } else {
                 (2.0 * s / density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
             };
             let region = inset(area, w);
-            let link_area = edge_band(&region, s, w);
-            for angle in angles {
-                let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
-                // Rzadkie wypełnienie: kolejność najbliższego końca (nie rząd po rzędzie) – mniej
-                // powrotów przez całą wyspę; sąsiednie linie łączone wzdłuż brzegu (`edges`).
-                plan.ordered_lines.push(LineGroup {
-                    monotonic: false,
-                    role: Role::SparseInfill,
-                    width: w,
-                    lines,
-                    link_area: link_area.clone(),
-                    max_link_mm: (2.0 * gap_mm).min(15.0),
-                    edges: edge_loops(&region),
-                });
-            }
+            let sets = angles.into_iter().map(|a| infill::lines(&region, scaled(gap_mm), a, 0)).collect();
+            // Linie (rectilinear) łączy zygzak bez kotwic – jak `fill_surface_by_lines` w Orce i
+            // PrusaSlicerze; siatka – kotwice (`fill_surface_by_multilines` + `connect_infill`).
+            emit(sets, &region, gap_mm, p.sparse_pattern == SparsePattern::Grid);
         }
         SparsePattern::Concentric => {
             plan.loops.push((Role::SparseInfill, w, infill::concentric(area, scaled(s / density))));
@@ -542,18 +565,7 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
         SparsePattern::Cubic => {
             let region = inset(area, w);
             let gap = 3.0 * s / density;
-            let link_area = edge_band(&region, s, w);
-            for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
-                plan.ordered_lines.push(LineGroup {
-                    monotonic: false,
-                    role: Role::SparseInfill,
-                    width: w,
-                    lines,
-                    link_area: link_area.clone(),
-                    max_link_mm: (2.0 * gap).min(15.0),
-                    edges: edge_loops(&region),
-                });
-            }
+            emit(infill::cubic(&region, scaled(gap), base_angle, ctx.z), &region, gap, true);
         }
         SparsePattern::Gyroid | SparsePattern::Honeycomb => {
             let region = inset(area, w);
@@ -566,16 +578,7 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
                 let side = 4.0 / (1.5 * 3f64.sqrt()) * s / density;
                 (infill::honeycomb(&region, side, w), side)
             };
-            let link_area = edge_band(&region, s, w);
-            plan.ordered_lines.push(LineGroup {
-                monotonic: false,
-                role: Role::SparseInfill,
-                width: w,
-                lines,
-                link_area,
-                max_link_mm: (2.0 * gap).min(15.0),
-                edges: edge_loops(&region),
-            });
+            emit(vec![lines], &region, gap, true);
         }
     }
 }

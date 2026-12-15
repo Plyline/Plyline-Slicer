@@ -353,6 +353,7 @@ const COMPOSITE: &[&str] = &[
     "machine_center_is_zero",
     "machine_gcode_flavor",
     "retraction_combing",
+    "zig_zaggify_infill",
     "cool_fan_enabled",
     "cool_fan_speed",
     "cool_fan_speed_0",
@@ -716,6 +717,13 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
             None => _ = m.out.failed.insert("machine_gcode_flavor".into(), format!("value `{v}` has no equivalent")),
         }
     }
+    // „Connect Infill Lines”: Cura łączy końce linii wypełnienia wzdłuż ściany bez limitu długości
+    // (u nas `infill_anchor_max` ≥ 1000 – łączniki wzdłuż brzegu), wyłączone – linie kończą się
+    // przy ścianie bez łączenia i bez kotwic (`infill_anchor_max` = 0). Tylko jawnie ustawione:
+    // domyślna Cury zależy od wzoru, a nasza (kotwice jak w Orce) leży między tymi skrajnościami.
+    if let Some(v) = m.val("zig_zaggify_infill") {
+        m.put("infill_anchor_max", json!(if v.truthy() { "1000" } else { "0" }));
+    }
     if let Some(v) = m.text("retraction_combing") {
         m.put("reduce_infill_retraction", json!(v != "off"));
     }
@@ -842,6 +850,7 @@ mod tests {
             ("inset_direction", "outside_in"),
             ("support_line_distance", "2.4"),
             ("wall_0_wipe_dist", "0.2"),
+            ("zig_zaggify_infill", "True"),
         ]);
         let v = &m.values;
         assert_eq!((v["brim_type"].clone(), v["skirt_loops"].clone()), (json!("none"), json!(0)));
@@ -857,6 +866,9 @@ mod tests {
         assert_eq!(v["elephant_foot_compensation"], json!(0.2));
         assert_eq!(v["wall_sequence"], json!("outer_inner"));
         assert_eq!(v["support_base_pattern_spacing"], json!(2.0));
+        assert_eq!(v["infill_anchor_max"], json!("1000"));
+        assert_eq!(mapped(&[("zig_zaggify_infill", "False")]).values["infill_anchor_max"], json!("0"));
+        assert!(!mapped(&[("infill_pattern", "grid")]).values.contains_key("infill_anchor_max"));
         assert_eq!(m.unmapped, ["wall_0_wipe_dist"]);
     }
 

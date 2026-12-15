@@ -697,7 +697,9 @@ fn travel_inside_island_without_retraction() {
     ]);
     let on = count(&[]);
     let layers = r_layers(&outer);
-    assert!(on * 2 < off && on <= layers + 10, "retrakcje: {on} vs {off}, warstwy {layers}");
+    // Kotwice wypełnienia łączą linie w kilka łamanych na warstwę – bez ograniczania retrakcji
+    // zostaje ich jeszcze co najmniej pół na warstwę więcej.
+    assert!(on + layers / 2 < off && on <= layers + 10, "retrakcje: {on} vs {off}, warstwy {layers}");
 }
 
 /// Wartość słowa G-code (`X12.5`).
@@ -1533,4 +1535,31 @@ fn travel_after_wipe_starts_where_it_was_checked() {
     assert!(wipes_on > 0 && wipes_off > 0);
     assert!(back_on > 0, "z omijaniem ścian: {back_on} z {wipes_on}");
     assert_eq!(back_off, 0);
+}
+
+#[test]
+fn infill_anchors_shorten_sparse_infill() {
+    // Kostka 30 mm, siatka 15%: kotwice (domyślne jak w Orce, 400% / 20 mm) zamiast długich
+    // łączników wzdłuż brzegu skracają wypełnienie; `infill_anchor_max` ≥ 1000 – dawne łączniki,
+    // 0 – linie bez łączenia (najkrótsze, najwięcej ścieżek).
+    let c = cube(30.0, (100.0, 100.0));
+    let sparse = |set: &[(&str, serde_json::Value)]| {
+        let mut set = set.to_vec();
+        set.push(("sparse_infill_pattern", serde_json::json!("grid")));
+        set.push(("sparse_infill_density", serde_json::json!(15)));
+        let r = slicer::slice(&c, &config("creality.k1.0.4", &set)).unwrap();
+        let paths: Vec<_> =
+            r.layers.iter().flat_map(|l| &l.paths).filter(|p| p.role == slicer::Role::SparseInfill).collect();
+        (paths.iter().map(|p| p.length_mm()).sum::<f64>(), paths.len())
+    };
+    let (anchored, n_anchored) = sparse(&[]);
+    let (legacy, _) = sparse(&[("infill_anchor_max", serde_json::json!("1000"))]);
+    let (none, n_none) = sparse(&[("infill_anchor_max", serde_json::json!("0"))]);
+    let (no_open, _) = sparse(&[("infill_anchor", serde_json::json!("0"))]);
+    let (long_mm, _) = sparse(&[("infill_anchor", serde_json::json!("3"))]);
+    assert!(none < no_open && no_open < anchored && anchored < legacy, "{none} {no_open} {anchored} {legacy}");
+    // 3 mm > 400% × 0,45 mm: dłuższe kotwice.
+    assert!(long_mm > anchored, "{long_mm} vs {anchored}");
+    // Połączenia wzdłuż brzegu łączą linie w mniej ścieżek.
+    assert!(n_anchored * 2 < n_none, "{n_anchored} vs {n_none}");
 }

@@ -309,6 +309,11 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             }
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
+        // Długość „mm albo %” (kotwice wypełnienia): zostaje tekst, np. „400%” albo „20”.
+        VKind::String if matches!(def.key.as_str(), "infill_anchor" | "infill_anchor_max") => match number(&text) {
+            Some((x, pct)) if x >= 0.0 => json!(if pct { format!("{x}%") } else { format!("{x}") }),
+            _ => return Err(i18n::tr!("`{text}` is not a length in mm or %", text = text)),
+        },
         VKind::String => json!(text),
         // Polecenia systemu, nie G-code – bez zamiany zmiennych.
         VKind::Gcode if def.key == "post_process" => json!(text),
@@ -648,6 +653,42 @@ mod tests {
         assert_eq!(prusa.settings["infill_combination"], json!(true));
         assert_eq!(prusa.settings["infill_combination_max_layer_height"].as_f64(), Some(0.3));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn infill_anchor_import() {
+        let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {
+            pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+        };
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Orca: te same klucze, procent szerokości linii albo mm.
+        let orca = process(
+            schema,
+            App::Orca,
+            "o",
+            &flat(&[("infill_anchor", "400%"), ("infill_anchor_max", "20")]),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(orca.settings["infill_anchor"], json!("400%"));
+        assert_eq!(orca.settings["infill_anchor_max"], json!("20"));
+        // PrusaSlicer: domyślne 600% / 50 mm, „1000” = bez limitu.
+        let prusa = process(
+            schema,
+            App::Prusa,
+            "p",
+            &flat(&[("infill_anchor", "2.5"), ("infill_anchor_max", "1000")]),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(prusa.settings["infill_anchor"], json!("2.5"));
+        assert_eq!(prusa.settings["infill_anchor_max"], json!("1000"));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+        // Niepoprawna wartość – ostrzeżenie, zostaje nasza domyślna.
+        let bad = process(schema, App::Orca, "b", &flat(&[("infill_anchor", "abc")]), 0.4, &mut report);
+        assert!(!bad.settings.contains_key("infill_anchor"));
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
     }
 
     #[test]
