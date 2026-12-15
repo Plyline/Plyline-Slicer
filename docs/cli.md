@@ -24,7 +24,9 @@ Preset ids are listed by `presets list`.
 
 ## `slice`
 
-Slices one STL model to G-code. The model is centred on the bed unless `--keep-position` is given.
+Slices one model – STL, OBJ, 3MF or STEP (`.step` / `.stp`) – to G-code. A file with several
+objects (bodies) is sliced as one model, with the objects in their positions from the file. The
+model is centred on the bed unless `--keep-position` is given.
 
 ```sh
 plyline-cli slice model.stl --printer prusa.mk4s.0.4 \
@@ -107,9 +109,10 @@ configuration as JSON. Exit code 1 if the configuration has errors.
 
 ```sh
 plyline-cli mesh model.stl
+plyline-cli mesh part.step
 ```
 
-Triangle and vertex count, dimensions, volume, surface area and a watertightness check (open,
+Accepts the same formats as `slice` (all objects of the file together). Triangle and vertex count, dimensions, volume, surface area and a watertightness check (open,
 non-manifold, flipped edges and degenerate triangles).
 
 ## `schema`

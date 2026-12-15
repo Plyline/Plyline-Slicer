@@ -51,9 +51,9 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Model (STL) information.
+    /// Model information (STL, OBJ, 3MF or STEP).
     Mesh { file: PathBuf },
-    /// Slice an STL model to G-code.
+    /// Slice a model (STL, OBJ, 3MF or STEP) to G-code; several objects are sliced together as placed in the file.
     Slice {
         file: PathBuf,
         #[arg(long)]
@@ -264,6 +264,20 @@ fn print_timings(
     }
 }
 
+/// Wczytuje model (STL, OBJ, 3MF, STEP) jako jedną siatkę: kilka obiektów pliku
+/// zostaje razem, w położeniach z pliku. Ostrzeżenia konwersji idą na stderr.
+fn load_model(file: &Path) -> Result<mesh::TriangleMesh, String> {
+    let (objects, warnings) = mesh::load_with_warnings(file)?;
+    for w in &warnings {
+        eprintln!("{w}");
+    }
+    let all = mesh::primitives::merge(objects.iter().map(|(_, m)| m));
+    if all.is_empty() {
+        return Err(tr!("the file contains no triangles"));
+    }
+    Ok(all)
+}
+
 /// Wiersz „etykieta: wartość” z wyrównaniem wartości do kolumny.
 /// Zapis G-code, z przetwarzaniem końcowym tylko po `--allow-post-process`.
 fn write_gcode(path: &Path, text: &str, cfg: &ResolvedConfig, allow: bool) -> Result<(), String> {
@@ -448,8 +462,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             println!("{}", serde_json::to_string_pretty(&defs).map_err(|e| e.to_string())?);
         }
         Cmd::Mesh { file } => {
-            let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
+            let mesh = load_model(file)?;
             let bb = mesh.bounding_box().expect("non-empty mesh");
             let s = mesh.stats();
             let size = bb.size();
@@ -496,8 +509,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 return Err(tr!("configuration contains errors"));
             }
             let t_load = std::time::Instant::now();
-            let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let mut mesh = mesh::stl::parse(&bytes).map_err(|e| e.to_string())?;
+            let mut mesh = load_model(file)?;
             if !keep_position {
                 let bx = cfg.f64("bed_size_x").unwrap_or(0.0);
                 let by = cfg.f64("bed_size_y").unwrap_or(0.0);

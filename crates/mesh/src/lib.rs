@@ -4,19 +4,33 @@
 pub mod obj;
 pub mod paint;
 pub mod primitives;
+#[cfg(feature = "step")]
+pub mod step;
 pub mod stl;
 pub mod threemf;
 
-/// Wczytuje model z pliku STL, OBJ lub 3MF. 3MF może zawierać kilka obiektów.
+/// Wczytuje model z pliku STL, OBJ, 3MF lub STEP. 3MF i STEP mogą zawierać kilka obiektów.
 pub fn load(path: &std::path::Path) -> Result<Vec<(String, TriangleMesh)>, String> {
+    load_with_warnings(path).map(|(objects, _)| objects)
+}
+
+/// Rozszerzenia plików modeli obsługiwane przez [`load`] (małymi literami).
+pub const MODEL_EXTENSIONS: &[&str] =
+    if cfg!(feature = "step") { &["stl", "obj", "3mf", "step", "stp"] } else { &["stl", "obj", "3mf"] };
+
+/// Jak [`load`], ale zwraca też ostrzeżenia konwersji (np. nieprzekształcone ściany STEP).
+#[allow(clippy::type_complexity)]
+pub fn load_with_warnings(path: &std::path::Path) -> Result<(Vec<(String, TriangleMesh)>, Vec<String>), String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     match ext.as_str() {
-        "stl" => Ok(vec![(name, stl::parse(&bytes).map_err(|e| e.to_string())?)]),
-        "obj" => Ok(vec![(name, obj::parse(&String::from_utf8_lossy(&bytes))?)]),
-        "3mf" => threemf::parse(&bytes),
-        _ => Err(i18n::tr!("unsupported format `.{ext}` (supported: STL, OBJ, 3MF)", ext = ext)),
+        "stl" => Ok((vec![(name, stl::parse(&bytes).map_err(|e| e.to_string())?)], Vec::new())),
+        "obj" => Ok((vec![(name, obj::parse(&String::from_utf8_lossy(&bytes))?)], Vec::new())),
+        "3mf" => Ok((threemf::parse(&bytes)?, Vec::new())),
+        #[cfg(feature = "step")]
+        "step" | "stp" => step::parse(&bytes, &name).map(|r| (r.objects, r.warnings)),
+        _ => Err(i18n::tr!("unsupported format `.{ext}` (supported: STL, OBJ, 3MF, STEP)", ext = ext)),
     }
 }
 
