@@ -113,7 +113,6 @@ struct S {
     slow_time: f64,
     slow_min: f64,
     /// Z-hop: wysokość, rodzaj i warunki (filament 1).
-    lift: LiftCfg,
     retract_min_travel: f64,
     retract_layer_change: bool,
     speed: HashMap<Role, f64>,
@@ -167,6 +166,8 @@ struct Tool {
     deretract_speed: f64,
     filament_start: String,
     filament_end: String,
+    /// Z-hop tego filamentu (filament może nadpisać ustawienia drukarki).
+    lift: LiftCfg,
 }
 
 impl Tool {
@@ -189,6 +190,14 @@ impl Tool {
             deretract_speed: if f("deretraction_speed") > 0.0 { f("deretraction_speed") } else { retract_speed },
             filament_start: s("filament_start_gcode"),
             filament_end: s("filament_end_gcode"),
+            lift: LiftCfg {
+                height: f("z_hop"),
+                kind: LiftKind::parse(&s("z_hop_types")),
+                enforce: lift::Enforce::parse(&s("retract_lift_enforce")),
+                above: f("retract_lift_above"),
+                below: f("retract_lift_below"),
+                slope_deg: f("travel_slope"),
+            },
         }
     }
 }
@@ -226,14 +235,6 @@ impl S {
             fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
             slow_time: f("slow_down_layer_time"),
             slow_min: f("slow_down_min_speed"),
-            lift: LiftCfg {
-                height: f("z_hop"),
-                kind: LiftKind::parse(&s("z_hop_types")),
-                enforce: lift::Enforce::parse(&s("retract_lift_enforce")),
-                above: f("retract_lift_above"),
-                below: f("retract_lift_below"),
-                slope_deg: f("travel_slope"),
-            },
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
             speed,
@@ -366,6 +367,9 @@ struct Emitter<'a> {
     top: Option<TopCells>,
     /// Bieżąca warstwa to pierwsza.
     first_layer: bool,
+    /// Nadpisania bieżącej warstwy (zakresy wysokości, ustawienia obiektu) – obowiązują też po
+    /// zmianie narzędzia w środku warstwy.
+    layer_ov: slicer::LayerOverrides,
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -386,7 +390,12 @@ impl Emitter<'_> {
             self.line(fend.trim_end());
         }
         let next_tool = self.s.tools[next.min(self.s.tools.len() - 1)].clone();
-        let new_temp = if li == 0 { next_tool.t_nozzle0 } else { next_tool.t_nozzle };
+        let ov = self.layer_ov.clone();
+        let new_temp = if li == 0 {
+            next_tool.t_nozzle0
+        } else {
+            ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(next_tool.t_nozzle)
+        };
         let old_temp = self.st.nozzle;
         let vars: [(&str, Value); 8] = [
             ("previous_extruder", Value::Int(prev as i64)),
@@ -431,11 +440,12 @@ impl Emitter<'_> {
         if !fstart.trim().is_empty() {
             self.line(fstart.trim_end());
         }
-        if next_tool.pa > 0.0 || self.st.pa.is_some() {
-            self.set_pa(next_tool.pa);
+        let pa = ov.pressure_advance.unwrap_or(next_tool.pa);
+        if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
+            self.set_pa(pa);
         }
-        self.st.retract_len = next_tool.retract_len;
-        self.st.retract_speed = next_tool.retract_speed;
+        self.st.retract_len = ov.retraction_length.unwrap_or(next_tool.retract_len);
+        self.st.retract_speed = ov.retraction_speed.unwrap_or(next_tool.retract_speed);
         if self.st.z.is_finite() {
             let zz = self.st.z;
             self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
@@ -594,11 +604,11 @@ impl Emitter<'_> {
             && self.st.retract_len > 0.0
         {
             self.retract();
-            self.s.lift.height_at(self.st.z, self.first_layer, || over_top(self))
+            self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self))
         } else {
             0.0
         };
-        let kind = match self.s.lift.kind {
+        let kind = match self.tool().lift.kind {
             LiftKind::Auto if over_top(self) => LiftKind::Slope,
             LiftKind::Auto => LiftKind::Normal,
             k => k,
@@ -637,7 +647,7 @@ impl Emitter<'_> {
     /// do `z + hop` (krótka trasa – na całej długości), dalej na tej wysokości.
     fn slope_travel(&mut self, route: &[(f64, f64)], z: f64, hop: f64, f: f64) {
         let total: f64 = route.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
-        let ramp = (hop / self.s.lift.slope_tan()).min(total).max(1e-6);
+        let ramp = (hop / self.tool().lift.slope_tan()).min(total).max(1e-6);
         let mut done = 0.0;
         for w in route.windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -665,7 +675,7 @@ impl Emitter<'_> {
     /// promień z kąta `travel_slope`; okrąg styczny do kierunku przejazdu (do `toward`).
     fn spiral_lift(&mut self, to_z: f64, toward: (f64, f64)) {
         let dz = to_z - self.st.z;
-        let r = (dz / (2.0 * PI * self.s.lift.slope_tan())).clamp(0.05, 5.0);
+        let r = (dz / (2.0 * PI * self.tool().lift.slope_tan())).clamp(0.05, 5.0);
         let (dx, dy) = (toward.0 - self.st.x, toward.1 - self.st.y);
         let d = dx.hypot(dy);
         let (ux, uy) = if d > 1e-9 { (dx / d, dy / d) } else { (1.0, 0.0) };
@@ -809,6 +819,7 @@ impl Emitter<'_> {
         }
         // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
         let ov = &layer.overrides;
+        self.layer_ov = ov.clone();
         if li >= 1 {
             let target = ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(self.tool().t_nozzle);
             if target != self.st.nozzle {
@@ -828,7 +839,10 @@ impl Emitter<'_> {
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
         self.first_layer = li == 0;
-        let need_top = s.lift.height > 0.0 && (s.lift.enforce.needs_top() || s.lift.kind == LiftKind::Auto);
+        let need_top = s
+            .tools
+            .iter()
+            .any(|t| t.lift.height > 0.0 && (t.lift.enforce.needs_top() || t.lift.kind == LiftKind::Auto));
         self.top = need_top.then(|| TopCells::from_layer(layer));
 
         for path in &layer.paths {
@@ -1132,6 +1146,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         force_pa,
         top: None,
         first_layer: false,
+        layer_ov: Default::default(),
     };
 
     // Definicje obiektów przed G-code startowym: KAMP (adaptacyjna siatka, Smart Park)
@@ -1223,6 +1238,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             force_pa,
             top: None,
             first_layer: false,
+            layer_ov: Default::default(),
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);

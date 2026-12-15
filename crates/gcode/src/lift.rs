@@ -57,7 +57,7 @@ impl Enforce {
     }
 }
 
-/// Ustawienia z-hopu (filament 1).
+/// Ustawienia z-hopu jednego filamentu.
 #[derive(Debug, Clone, Copy)]
 pub struct LiftCfg {
     pub height: f64,

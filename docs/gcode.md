@@ -161,7 +161,8 @@ overridden by the filament):
 Top surfaces are taken from the top-solid infill and ironing paths of the current layer (a 1 mm grid
 including the line width). Orca's `filament_*` overrides of these keys and PrusaSlicer's
 `retract_lift_top` (`Only on top` / `All surfaces`) and `travel_ramping_lift` (→ `slope`) are
-imported. The time estimator includes the ramps and helices.
+imported. With several filaments each one uses its own values (after a tool change the lift of the
+new filament applies). The time estimator includes the ramps and helices.
 
 ## Embedded configuration
 

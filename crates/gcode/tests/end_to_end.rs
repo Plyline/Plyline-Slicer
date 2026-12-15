@@ -938,3 +938,73 @@ fn combined_infill_keeps_the_amount_of_material() {
     let (off, on) = (fil(false), fil(true));
     assert!((on / off - 1.0).abs() < 0.02, "bez łączenia {off:.0} mm, z łączeniem {on:.0} mm");
 }
+
+#[test]
+fn range_temperature_survives_a_tool_change_mid_layer() {
+    // Dwa filamenty, zmiana co warstwę; zakres 5–10 mm z temperaturą 237 °C – po każdej zmianie
+    // narzędzia w tym zakresie dalej 237, a nie temperatura z presetu filamentu.
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config_fils("creality.k1.0.4", &fils, &[]);
+    let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
+    let range = config_fils("creality.k1.0.4", &fils, &[("nozzle_temperature", serde_json::json!(237))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject {
+            mesh: &a,
+            config: None,
+            ranges: vec![slicer::HeightRange { from_z: 5.0, to_z: 10.0, config: &range }],
+            paint: None,
+        },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    let t = gcode::generate(&r, &cfg, &job()).text;
+    let layers: Vec<&str> = t.split(";LAYER_CHANGE").collect();
+    assert!(t.contains("M104 S237"), "zakres ustawia 237 °C");
+    for l in &layers[28..48] {
+        for line in l.lines().filter(|l| l.starts_with("M104 S") || l.starts_with("M109 S")) {
+            assert!(line.ends_with("S237"), "{line} w zakresie 237 °C");
+        }
+    }
+}
+
+#[test]
+fn z_hop_follows_the_active_filament() {
+    // PLA: z-hop drukarki 0.2 mm; PETG (generic) nadpisuje z_hop na 0.4 mm.
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config_fils("creality.k1.0.4", &fils, &[]);
+    let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
+    // Obiekt PETG z dwóch kostek: przejazd między nimi wymaga retrakcji i z-hopu.
+    let a = mesh::primitives::merge([&cube(10.0, (100.0, 100.0)), &cube(10.0, (100.0, 130.0))]);
+    let b = mesh::primitives::merge([&cube(10.0, (130.0, 100.0)), &cube(10.0, (130.0, 130.0))]);
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    let t = gcode::generate(&r, &cfg, &job()).text;
+    let parts: Vec<&str> = t.split(";LAYER_CHANGE").collect();
+    // Filament aktywny na początku warstwy: ostatnie T przed nią.
+    let tool_of = |s: &str| {
+        s.lines().filter_map(|l| l.trim().strip_prefix('T').and_then(|n| n.parse::<usize>().ok())).next_back()
+    };
+    let mut tool = parts[..20].iter().rev().find_map(|p| tool_of(p));
+    // Największe podniesienie nad wysokością warstwy dla każdego filamentu.
+    let (mut base, mut hop) = (f64::INFINITY, [0.0f64; 2]);
+    for line in parts[20].lines() {
+        let w = line.split(';').next().unwrap_or("").trim();
+        if let Some(n) = w.strip_prefix('T').and_then(|n| n.parse().ok()) {
+            tool = Some(n);
+        }
+        if !(w.starts_with("G0") || w.starts_with("G1")) {
+            continue;
+        }
+        if let Some(z) = w.split_whitespace().find_map(|p| p.strip_prefix('Z')).and_then(|z| z.parse::<f64>().ok()) {
+            base = base.min(z);
+            if let Some(tl) = tool {
+                hop[tl] = hop[tl].max(z - base);
+            }
+        }
+    }
+    assert!((hop[0] - 0.2).abs() < 0.02 && (hop[1] - 0.4).abs() < 0.02, "z-hop PLA/PETG: {hop:?}");
+}
