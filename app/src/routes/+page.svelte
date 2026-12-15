@@ -50,7 +50,7 @@
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
 
-  const MODEL_EXT = ["stl", "obj", "3mf"];
+  const MODEL_EXT = ["stl", "obj", "3mf", "step", "stp"];
   const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = $derived([
     { id: "quality", label: t("Quality"), categories: ["process.quality"] },
     { id: "strength", label: t("Strength"), categories: ["process.walls", "process.infill"] },
@@ -159,7 +159,7 @@
 
   function plateName() {
     const base = objects.length === 1 ? objects[0].name : objects.length ? t("{name}_and_others", { name: objects[0].name }) : t("plate");
-    return base.replace(/\.(stl|obj|3mf)$/i, "");
+    return base.replace(/\.(stl|obj|3mf|step|stp)$/i, "");
   }
   let lastDir = "";
 
@@ -544,7 +544,7 @@
   async function addFiles(paths: string[]) {
     const models = paths.filter((p) => MODEL_EXT.includes(p.split(".").pop()?.toLowerCase() ?? ""));
     if (models.length === 0) {
-      notice = t("Supported files: STL, OBJ, 3MF");
+      notice = t("Supported files: STL, OBJ, 3MF, STEP");
       return;
     }
     busy = t("Loading…");
@@ -644,7 +644,7 @@
     const res = await open({
       multiple: true,
       defaultPath: lastDir || undefined,
-      filters: [{ name: t("3D models (STL, OBJ, 3MF)"), extensions: [...MODEL_EXT, ...MODEL_EXT.map((e) => e.toUpperCase())] }],
+      filters: [{ name: t("3D models (STL, OBJ, 3MF, STEP)"), extensions: [...MODEL_EXT, ...MODEL_EXT.map((e) => e.toUpperCase())] }],
     });
     const paths = Array.isArray(res) ? res : res ? [res] : [];
     if (paths.length) await addFiles(paths);
@@ -1274,7 +1274,7 @@
 
         {#if objects.length === 0 && !busy}
           <div class="empty">
-            <p>{t("Drag an STL, OBJ or 3MF file onto the window")}</p>
+            <p>{t("Drag an STL, OBJ, 3MF or STEP file onto the window")}</p>
             <button class="primary" onclick={pickFiles}>{t("Add model…")}</button>
           </div>
         {/if}
@@ -1312,7 +1312,7 @@
         </div>
       {/if}
 
-      {#if dragging}<div class="drop">{t("Drop STL / OBJ / 3MF files")}</div>{/if}
+      {#if dragging}<div class="drop">{t("Drop STL / OBJ / 3MF / STEP files")}</div>{/if}
       {#if busy}<div class="busy">{busy}</div>{/if}
       {#if notice}
         <div class="notice">

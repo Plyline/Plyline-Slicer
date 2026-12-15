@@ -214,23 +214,29 @@ struct LoadedModel {
 /// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
 /// Wczytany obiekt: nazwa, siatka, stan z projektu, malowanie.
 type LoadedMesh = (String, mesh::TriangleMesh, Option<project::ObjectState>, mesh::paint::FacetPaint);
-type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>);
+/// Obiekty, ustawienia projektu i ostrzeżenia dotyczące całego pliku (np. konwersji STEP).
+type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>, Vec<String>);
 
 fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if !is_3mf {
-        return Ok((mesh::load(p)?.into_iter().map(|(n, m)| (n, m, None, Default::default())).collect(), None));
+        let (objects, warnings) = mesh::load_with_warnings(p)?;
+        return Ok((objects.into_iter().map(|(n, m)| (n, m, None, Default::default())).collect(), None, warnings));
     }
     let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let archive = mesh::threemf::read(&bytes)?;
     if let Some((settings, objs)) = project::read_project(&archive)? {
         let meshes =
             archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.state), it.paint)).collect();
-        return Ok((meshes, Some(settings)));
+        return Ok((meshes, Some(settings), Vec::new()));
     }
     // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI);
     // kolejność trójkątów zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
-    Ok((archive.items.into_iter().map(|it| (it.name.clone(), it.placed_mesh(), None, it.paint)).collect(), None))
+    Ok((
+        archive.items.into_iter().map(|it| (it.name.clone(), it.placed_mesh(), None, it.paint)).collect(),
+        None,
+        Vec::new(),
+    ))
 }
 
 /// Kładzie siatkę na stole, zapamiętuje ją pod nowym id i zwraca opis dla GUI.
@@ -326,11 +332,11 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
     })
 }
 
-/// Wczytuje plik STL, OBJ albo 3MF (3MF może dać kilka obiektów).
+/// Wczytuje plik STL, OBJ, 3MF albo STEP (3MF i STEP mogą dać kilka obiektów).
 #[tauri::command]
 async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<LoadedModel> {
     let p = PathBuf::from(&path);
-    let (loaded, project) =
+    let (loaded, project, file_warnings) =
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -342,6 +348,8 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
     if out.is_empty() {
         return Err(i18n::tr!("the file contains no triangles"));
     }
+    // Ostrzeżenia całego pliku pokazujemy raz, przy pierwszym obiekcie.
+    out[0].warnings.splice(0..0, file_warnings);
     Ok(LoadedModel { objects: out, project })
 }
 
@@ -624,7 +632,7 @@ fn startup_args() -> StartupArgs {
         .iter()
         .filter(|a| {
             let l = a.to_lowercase();
-            [".stl", ".obj", ".3mf"].iter().any(|e| l.ends_with(e))
+            mesh::MODEL_EXTENSIONS.iter().any(|e| l.ends_with(&format!(".{e}")))
         })
         .cloned()
         .collect();

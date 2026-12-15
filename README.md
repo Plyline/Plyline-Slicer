@@ -2,7 +2,7 @@
 
 **An open-source FDM slicer for desktop 3D printing – written in Rust, with a Tauri + Svelte interface.**
 
-Plyline Slicer (short: Plyline) turns STL, OBJ and 3MF models into G-code for FDM printers and sends
+Plyline Slicer (short: Plyline) turns STL, OBJ, 3MF and STEP models into G-code for FDM printers and sends
 the result straight to the printer. The slicing engine, G-code generator and printer connections are
 Rust crates; the desktop app is a Tauri 2 shell with a Svelte 5 frontend and a Three.js preview. The
 layout follows the familiar Prepare / Preview / Device workflow of OrcaSlicer and Bambu Studio.
@@ -66,6 +66,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   plain JSON files. → [Translations](docs/translations.md)
 - **3MF projects** – models, positions, presets and unsaved setting changes in one file that
   PrusaSlicer, OrcaSlicer and Bambu Studio can also open (geometry).
+- **STEP import** – CAD files (`.step` / `.stp`, AP203 / AP214 / AP242) are tessellated on load,
+  with units and assembly placements; each body becomes an object. Pure Rust, no CAD kernel needed.
+  → [Using the app](docs/getting-started.md#step-files)
 
 <table>
 <tr>
@@ -162,7 +165,7 @@ and `import orca|prusa`. See [docs/cli.md](docs/cli.md) for all options.
 ```
 crates/
   core-geom     2D/3D geometry, integer (nanometre) coordinates for layers, polygon clipping (Clipper2)
-  mesh          triangle meshes, STL / OBJ / 3MF reading and writing, watertightness checks
+  mesh          triangle meshes, STL / OBJ / 3MF reading and writing, STEP import, watertightness checks
   config        settings schema, presets, inheritance, override stack, formula language
   slicer        slicing engine: layers, walls, infill, supports, calibration models
   gcode         G-code generator, templates, thumbnails, object labels, time estimation

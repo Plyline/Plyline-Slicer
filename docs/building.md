@@ -131,7 +131,7 @@ than absolute values.
 | Path | Contents |
 |---|---|
 | `crates/core-geom` | Geometry: 3D in `f64` mm, 2D in integer nanometres; polygons, ExPolygons, polylines, bounding boxes; offsets and boolean operations via Clipper2. |
-| `crates/mesh` | `TriangleMesh`, STL (binary/ASCII), OBJ, 3MF (components in separate `.model` files as in Bambu/Orca projects, transforms, units; writing), watertightness statistics, generated primitives (cuboid, prism, cylinder, UV sphere) for tests and benchmarks. |
+| `crates/mesh` | `TriangleMesh`, STL (binary/ASCII), OBJ, 3MF (components in separate `.model` files as in Bambu/Orca projects, transforms, units; writing), STEP import (`step.rs`, cargo feature `step`, on by default: B-rep tessellation with the pure-Rust `truck` crates, AP242 tessellated geometry, assemblies, units), watertightness statistics, generated primitives (cuboid, prism, cylinder, UV sphere) for tests and benchmarks. |
 | `crates/config` | Settings schema (`schema/settings.json`), preset files, library with inheritance and compatibility, the resolver (override stack with sources), expression language for formulas, conditions and templates. |
 | `crates/slicer` | Slicing engine: layers, adaptive layers, walls, brick layers, medial axis (thin walls, gap fill), region classification, infill patterns, supports and tree supports, prime tower, travel planning, path ordering and seams, calibration models. |
 | `crates/gcode` | G-code generator, templates, thumbnails (software renderer, PNG/QOI), object labels, metadata, time estimation; golden G-code regression tests (`tests/golden.rs`, `tests/golden/`) and benchmarks (`benches/pipeline.rs`). |

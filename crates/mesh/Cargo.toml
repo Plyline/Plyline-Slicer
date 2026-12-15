@@ -1,6 +1,6 @@
 [package]
 name = "mesh"
-description = "Siatki trójkątów: wczytywanie STL/OBJ/3MF, statystyki, kontrola poprawności"
+description = "Siatki trójkątów: wczytywanie STL/OBJ/3MF/STEP, statystyki, kontrola poprawności"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,3 +12,15 @@ thiserror.workspace = true
 i18n.workspace = true
 zip.workspace = true
 quick-xml.workspace = true
+truck-stepio = { version = "0.3", optional = true }
+truck-meshalgo = { version = "0.4", default-features = false, features = ["tessellation"], optional = true }
+rayon = { workspace = true, optional = true }
+
+[features]
+default = ["step"]
+# Import STEP (AP203/AP214/AP242) przez czysto rustowe crate'y truck i ruststep (Apache-2.0).
+step = ["dep:truck-stepio", "dep:truck-meshalgo", "dep:rayon"]
+
+[dev-dependencies]
+truck-modeling = "0.6"
+truck-stepio = "0.3"

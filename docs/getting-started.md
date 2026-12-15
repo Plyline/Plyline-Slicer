@@ -53,9 +53,10 @@ not open again by itself.
    in the right panel (see [Presets](presets.md)). The pencil button on a card edits that preset in
    a dialog; the import (arrow) button on the *Printer* card imports printers from OrcaSlicer or
    PrusaSlicer, and the list button next to it opens the [preset manager](presets.md#preset-manager).
-2. **Add models** – *Add model…* (Ctrl+O) or drag STL, OBJ or 3MF files onto the window. A 3MF with
-   several objects (including Bambu Studio / OrcaSlicer projects whose parts live in separate
-   `.model` files) is loaded as several objects.
+2. **Add models** – *Add model…* (Ctrl+O) or drag STL, OBJ, 3MF or STEP files onto the window. A
+   3MF with several objects (including Bambu Studio / OrcaSlicer projects whose parts live in
+   separate `.model` files) is loaded as several objects; so is a STEP file with several bodies
+   (see [STEP files](#step-files)).
 3. **Arrange** – select an object and move, rotate or scale it with the gizmo (W / E / S), lay it on
    a face (F, then click the face) or let the program arrange all objects (A). Objects always rest
    on the bed; objects outside the printable area are reported before slicing. Optionally paint
@@ -67,6 +68,24 @@ not open again by itself.
    time, weight and layer count.
 6. **Export G-code…** saves the file; **Send to printer…** uploads it to a connected printer
    (optionally starting the print) or adds it to the [job queue](farm.md).
+
+## STEP files
+
+STEP files (`.step`, `.stp`) from CAD programs – Fusion, SolidWorks, Onshape, FreeCAD, CATIA,
+Shapr3D and others – are opened like any other model. The exact CAD surfaces (B-rep) are converted
+to triangles on load with a chordal deviation of 0.02–0.05 mm (finer for small models), which is
+well below what an FDM printer can reproduce.
+
+- **Bodies and assemblies** – every solid body becomes a separate object, named after its part
+  in the file; a part used several times in an assembly is loaded once per use. Positions and
+  rotations from the assembly are applied to each body before the objects are arranged on the bed.
+- **Units** – millimetres, centimetres, metres and inches are converted to millimetres.
+- **Tessellated AP242 files** (e.g. CATIA “tessellated” exports) are read directly.
+- **Limitations** – STEP files that contain only drawings, wireframes or point clouds cannot be
+  loaded. Unusual surface types (e.g. offset surfaces) are skipped, and some complex surfaces
+  (threads, fillets on free-form surfaces) may come out with small gaps: the app then reports
+  how many faces could not be converted, or that the mesh is not watertight. Colours and PMI
+  (dimensions, tolerances) are ignored.
 
 ## Painting seams and supports
 
@@ -168,6 +187,6 @@ marks unsaved changes, and the app asks before closing with unsaved changes. **O
 plyline.exe model.stl [more models…] [--slice] [--device] [--help=<setting_key>|--help=#<topic>]
 ```
 
-Models given on the command line are added to the plate; `--slice` slices immediately, `--device`
+Models given on the command line (STL, OBJ, 3MF or STEP) are added to the plate; `--slice` slices immediately, `--device`
 opens the Device tab and `--help=` opens the help at a setting (e.g. `--help=brick_layers`) or a
 topic (e.g. `--help=#supports`).

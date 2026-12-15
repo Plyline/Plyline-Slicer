@@ -22,3 +22,7 @@ Zależności (licencje własne, zgodne z AGPL-3.0):
   dekodowanie obrazu H.264 kamer Bambu Lab X1/H2D; kompilowany ze źródeł, bez
   binariów Cisco (licencja patentowa Cisco obejmuje tylko ich binaria)
 - jpeg-encoder (MIT / Apache-2.0 i IJG)
+- truck (truck-stepio, truck-meshalgo, truck-geometry, truck-topology, truck-modeling,
+  truck-polymesh, truck-base; Apache-2.0, RICOS Co. Ltd.) i ruststep (Apache-2.0) –
+  import plików STEP: odczyt geometrii B-rep i triangulacja
+- spade (MIT / Apache-2.0) – triangulacja Delaunaya używana przez truck-meshalgo
