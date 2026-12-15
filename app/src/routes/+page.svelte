@@ -64,7 +64,7 @@
     SliceSummary,
   } from "$lib/api";
   import type { Bed, PlateObject } from "$lib/scene";
-  import { arrange, bedRect, emptyChannel, fitsBed, freeSpot, newPaint, paintCount, paintFromSets, paintToSets, placement } from "$lib/scene";
+  import { arrange, bedRect, emptyChannel, fitsBed, freeSpot, maxColorState, newPaint, paintCount, paintFromSets, paintToSets, placement } from "$lib/scene";
   import type { ObjectPaint } from "$lib/scene";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
@@ -1505,6 +1505,9 @@
     return { seam, support, color };
   });
 
+  /** Najwyższy pomalowany numer filamentu na płycie. */
+  const maxPaintedColor = $derived(objects.reduce((m, o) => Math.max(m, maxColorState(o.paint)), 0));
+
   // ---------- cofanie malowania ----------
   /** Krok historii malowania: malowanie obiektów przed i po zmianie (obiekty malowania są niezmienne). */
   type PaintStep = { id: number; before: ObjectPaint | undefined; after: ObjectPaint | undefined }[];
@@ -1932,6 +1935,7 @@
             hasSelection={selected.length > 0}
             onclear={clearPaint}
             {filamentColors}
+            maxColor={maxPaintedColor}
             bind:paintColor
             bind:colorTool
             bind:fillAngle

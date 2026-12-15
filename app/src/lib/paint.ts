@@ -51,13 +51,16 @@ export function splitChildren(t: Tri, sides: number, special: number): number[][
   ];
 }
 
-/** Największy zapisywalny stan (numer filamentu). */
-export const MAX_STATE = 33;
+/**
+ * Największy zapisywalny stan (numer filamentu) – Bambu Studio `MAX_FILAMENT_COUNT`
+ * (32 filamenty fizyczne + 64 mieszane).
+ */
+export const MAX_STATE = 96;
 
 /**
  * Odczyt tekstu `TriangleSelector` (pierwszy półbajt to ostatni znak); null – uszkodzony.
- * `extended` – zachowuje stany powyżej 2 (kolory: 0b1100, potem `stan − 3` albo 0b1111 i `stan − 18`),
- * inaczej stają się 0.
+ * `extended` – zachowuje stany powyżej 2 (kolory: 0b1100, potem półbajty 0b1111 – każdy dodaje 15 –
+ * i reszta `stan − 3 − 15·k`, jak w Bambu Studio; do stanu 32 to zapis OrcaSlicera), inaczej stają się 0.
  */
 export function parseTree(text: string, extended = false): PaintNode | null {
   const nib: number[] = [];
@@ -74,12 +77,15 @@ export function parseTree(text: string, extended = false): PaintNode | null {
     if (!sides) {
       if ((code & 12) === 12) {
         // Numer filamentu (malowanie kolorów).
-        if (pos >= nib.length) return null;
-        let n = nib[pos++];
-        if (n === 15) {
+        let n = 3;
+        for (;;) {
           if (pos >= nib.length) return null;
-          n = nib[pos++] + 18;
-        } else n += 3;
+          const d = nib[pos++];
+          n += d;
+          if (d !== 15) break;
+          if (n > 255) return null;
+        }
+        if (n > 255) return null;
         return extended ? n : 0;
       }
       return code >> 2;
@@ -106,10 +112,10 @@ export function encodeTree(t: PaintNode): string {
     if (typeof n === "number") {
       if (n <= 2) nib.push(n << 2);
       else {
-        const v = Math.min(n, MAX_STATE);
+        let v = Math.min(n, MAX_STATE) - 3;
         nib.push(12);
-        if (v <= 17) nib.push(v - 3);
-        else nib.push(15, v - 18);
+        for (; v >= 15; v -= 15) nib.push(15);
+        nib.push(v);
       }
       return;
     }
@@ -227,26 +233,46 @@ export function paintSphere(n: PaintNode, t: Tri, c: ArrayLike<number>, r2: numb
   return simplify({ sides, special, c: c2 });
 }
 
-/** Sąsiedzi trójkątów (po wspólnych krawędziach; -1 = brak) dla trójkątów `positions` (9 liczb na trójkąt). */
+/**
+ * Sąsiedzi trójkątów (po wspólnych krawędziach; -1 = brak) dla trójkątów `positions` (9 liczb na trójkąt).
+ * Wierzchołki o tych samych współrzędnych są scalane (sortowanie), krawędzie mają klucze liczbowe.
+ * Krawędź wspólna dla więcej niż dwóch trójkątów (niemanifold) nie łączy żadnego z nich.
+ */
 export function triangleNeighbors(positions: ArrayLike<number>): Int32Array {
   const n = Math.floor(positions.length / 9);
   const out = new Int32Array(n * 3).fill(-1);
-  const key = (i: number, v: number) => {
-    const o = i * 9 + v * 3;
-    return `${positions[o]},${positions[o + 1]},${positions[o + 2]}`;
-  };
-  const edges = new Map<string, number>();
+  const nv = n * 3;
+  const order = new Uint32Array(nv);
+  for (let i = 0; i < nv; i++) order[i] = i;
+  const cmp = (a: number, b: number) =>
+    positions[a * 3] - positions[b * 3] || positions[a * 3 + 1] - positions[b * 3 + 1] || positions[a * 3 + 2] - positions[b * 3 + 2];
+  order.sort(cmp);
+  const id = new Uint32Array(nv);
+  let cur = -1;
+  for (let k = 0; k < nv; k++) {
+    if (k === 0 || cmp(order[k - 1], order[k]) !== 0) cur++;
+    id[order[k]] = cur;
+  }
+  const count = cur + 1;
+  const first = new Map<number, number>();
+  const second = new Map<number, number>();
+  const multi = new Set<number>();
   for (let i = 0; i < n; i++) {
     for (let e = 0; e < 3; e++) {
-      const a = key(i, e), b = key(i, (e + 1) % 3);
-      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const j = edges.get(k);
-      if (j === undefined) edges.set(k, i * 3 + e);
-      else {
-        out[i * 3 + e] = Math.floor(j / 3);
-        out[j] = i;
-      }
+      const a = id[i * 3 + e], b = id[i * 3 + ((e + 1) % 3)];
+      if (a === b) continue;
+      const key = a < b ? a * count + b : b * count + a;
+      const h = i * 3 + e;
+      if (!first.has(key)) first.set(key, h);
+      else if (!second.has(key)) second.set(key, h);
+      else multi.add(key);
     }
+  }
+  for (const [key, h2] of second) {
+    if (multi.has(key)) continue;
+    const h1 = first.get(key)!;
+    out[h1] = Math.floor(h2 / 3);
+    out[h2] = Math.floor(h1 / 3);
   }
   return out;
 }
@@ -262,7 +288,10 @@ function normalOf(p: ArrayLike<number>, i: number): [number, number, number] {
 
 /**
  * Inteligentne wypełnienie (jak „Smart fill” PrusaSlicera): trójkąty połączone z `start`
- * krawędziami, przez które normalna zmienia się najwyżej o `maxAngle` stopni.
+ * krawędziami, przez które normalna zmienia się najwyżej o `maxAngle` stopni. Jak
+ * `TriangleSelector::seed_fill_select_triangles` w PrusaSlicerze, OrcaSlicerze i Bambu Studio
+ * porównywane są normalne sąsiednich trójkątów (nie trójkąta startowego), więc wypełnienie
+ * przechodzi po łagodnie zakrzywionej powierzchni.
  */
 export function smartFill(positions: ArrayLike<number>, neighbors: Int32Array, start: number, maxAngle: number): number[] {
   const n = Math.floor(positions.length / 9);

@@ -9,8 +9,10 @@
 //! jako tekst `TriangleSelector` (atrybuty `slic3rpe:custom_supports` / `slic3rpe:custom_seam`
 //! PrusaSlicera i `paint_supports` / `paint_seam` OrcaSlicera / Bambu Studio; kolory –
 //! `slic3rpe:mmu_segmentation` / `paint_color`), więc podział przenosi się między programami
-//! w obie strony. Stany powyżej 2 mają zapis rozszerzony: półbajt `0b1100`, potem `stan − 3`
-//! (3..=17) albo `0b1111` i `stan − 18` (jak `TriangleSelector::serialize` w OrcaSlicerze).
+//! w obie strony. Stany powyżej 2 mają zapis rozszerzony: półbajt `0b1100`, potem tyle półbajtów
+//! `0b1111`, ile pełnych 15 mieści się w `stan − 3`, i reszta (jak `TriangleSelector::serialize`
+//! w Bambu Studio; dla stanów do 32 to ten sam zapis co w OrcaSlicerze: `0b1111` i `stan − 18`,
+//! do 16 – co w PrusaSlicerze).
 
 use crate::TriangleMesh;
 use core_geom::Vec3;
@@ -23,8 +25,9 @@ pub const ENFORCER: u8 = 1;
 /// Zablokowane (bez szwu / bez podpór).
 pub const BLOCKER: u8 = 2;
 
-/// Największy stan koloru (numer filamentu) możliwy do zapisania.
-pub const MAX_STATE: u8 = 33;
+/// Największy stan koloru (numer filamentu) możliwy do zapisania (Bambu Studio
+/// `MAX_FILAMENT_COUNT`: 32 filamenty fizyczne + 64 mieszane).
+pub const MAX_STATE: u8 = 96;
 
 /// Największa głębokość drzewa podziału przy odczycie (ochrona przed uszkodzonym plikiem).
 const MAX_DEPTH: usize = 48;
@@ -95,16 +98,21 @@ impl Tree {
         let sides = code & 0b11;
         if sides == 0 {
             let state = if code & 0b1100 == 0b1100 {
-                let next = *nibbles.get(*pos)?;
-                *pos += 1;
-                let n = if next == 0b1111 {
-                    // Numer stanu w kolejnym półbajcie – musi istnieć (ucięty tekst = uszkodzony).
-                    let more = *nibbles.get(*pos)?;
+                // Każdy półbajt 0b1111 dodaje 15; numer kończy pierwszy inny półbajt, który musi
+                // istnieć (ucięty tekst = uszkodzony).
+                let mut n: u32 = 3;
+                loop {
+                    let next = *nibbles.get(*pos)?;
                     *pos += 1;
-                    more + 18
-                } else {
-                    next + 3
-                };
+                    n += next as u32;
+                    if next != 0b1111 {
+                        break;
+                    }
+                    if n > u8::MAX as u32 {
+                        return None;
+                    }
+                }
+                let n = u8::try_from(n).ok()?;
                 if extended { n } else { NONE }
             } else {
                 code >> 2
@@ -129,14 +137,13 @@ impl Tree {
                 Tree::Leaf(s) if *s <= 2 => out.push(s << 2),
                 // Stany rozszerzone: znacznik 0b1100 i numer w kolejnych półbajtach.
                 Tree::Leaf(s) => {
-                    let s = (*s).min(MAX_STATE);
+                    let mut n = (*s).min(MAX_STATE) - 3;
                     out.push(0b1100);
-                    if s <= 17 {
-                        out.push(s - 3);
-                    } else {
+                    while n >= 15 {
                         out.push(0b1111);
-                        out.push(s - 18);
+                        n -= 15;
                     }
+                    out.push(n);
                 }
                 Tree::Split { sides, special, children } => {
                     out.push(sides | (if *sides == 3 { 0 } else { special << 2 }));
@@ -255,10 +262,14 @@ pub struct FacetPaint {
 
 impl FacetPaint {
     pub fn is_empty(&self) -> bool {
-        self.seam.iter().all(|&s| s == NONE)
-            && self.support.iter().all(|&s| s == NONE)
-            && !self.seam_split.values().chain(self.support_split.values()).any(Tree::has_paint)
-            && !self.has_color()
+        !self.has_seam_or_support() && !self.has_color()
+    }
+
+    /// Czy pomalowano szew albo podpory (bez kolorów).
+    pub fn has_seam_or_support(&self) -> bool {
+        self.seam.iter().any(|&s| s != NONE)
+            || self.support.iter().any(|&s| s != NONE)
+            || self.seam_split.values().chain(self.support_split.values()).any(Tree::has_paint)
     }
 
     /// Czy jakiś trójkąt ma pomalowany kolor.
@@ -505,9 +516,18 @@ mod tests {
         assert_eq!(Tree::Leaf(4).encode(), "1C");
         // Stan 18: C, F, 0 → „0FC”.
         assert_eq!(Tree::Leaf(18).encode(), "0FC");
-        for s in [0u8, 1, 2, 3, 5, 16, 17, 18, 25] {
+        for s in [0u8, 1, 2, 3, 5, 16, 17, 18, 25, 32, 33, 47, 48, 63, 64, 96] {
             assert_eq!(Tree::parse_color(&Tree::Leaf(s).encode()), Some(Tree::Leaf(s)), "{s}");
         }
+        // Stan 33 = 3 + 15 + 15 + 0: C, F, F, 0 (Bambu Studio); 32 = 3 + 15 + 14: C, F, E
+        // (OrcaSlicer: F i 32 − 18).
+        assert_eq!(Tree::Leaf(33).encode(), "0FFC");
+        assert_eq!(Tree::Leaf(32).encode(), "EFC");
+        assert_eq!(Tree::Leaf(47).encode(), "EFFC");
+        assert_eq!(Tree::Leaf(48).encode(), "0FFFC");
+        assert_eq!(Tree::parse_color("0FFFC"), Some(Tree::Leaf(48)));
+        // Za długi ciąg 0b1111 (stan > 255) – uszkodzony.
+        assert_eq!(Tree::parse_color(&format!("0{}C", "F".repeat(20))), None);
         let t = Tree::Split {
             sides: 3,
             special: 0,
@@ -521,6 +541,11 @@ mod tests {
         p.set_tree(Channel::Color, 3, t);
         p.set_tree(Channel::Color, 0, Tree::Leaf(2));
         assert!(p.has_color() && !p.is_empty());
+        // Same kolory: bez przenoszenia szwu / podpór na warstwy.
+        assert!(!p.has_seam_or_support());
+        p.set_tree(Channel::Seam, 1, Tree::Leaf(ENFORCER));
+        assert!(p.has_seam_or_support());
+        p.set_tree(Channel::Seam, 1, Tree::Leaf(NONE));
         assert_eq!(p.colors(), vec![1, 2, 4, 20]);
         assert_eq!(p.color, vec![2]);
     }

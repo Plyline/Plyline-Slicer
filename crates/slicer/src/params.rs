@@ -404,6 +404,24 @@ impl RammingProfile {
     }
 }
 
+/// Pas rammingu wspólny dla wszystkich filamentów (szerokość linii `lw` wieży): najszerszy
+/// i najrzadszy z profili, długość z największej objętości – ramming każdego filamentu
+/// (wyciskany linią szerokości pasa) mieści się w całości.
+pub fn ram_lane_params(lw: f64, profiles: impl IntoIterator<Item = RammingProfile>) -> Option<RamParams> {
+    profiles.into_iter().fold(None, |acc: Option<RamParams>, r| {
+        let width = lw * r.width_pct / 100.0;
+        let lane = RamParams { width, step: width * r.step_pct / 100.0, volume: r.volume() };
+        Some(match acc {
+            None => lane,
+            Some(a) => RamParams {
+                width: a.width.max(lane.width),
+                step: a.step.max(lane.step),
+                volume: a.volume.max(lane.volume),
+            },
+        })
+    })
+}
+
 /// Czy przed zmianą filamentu jest ramming: jedna dysza dla wielu filamentów, włączony
 /// `enable_filament_ramming` i nie Bambu (AMS tnie i przepłukuje filament sam).
 pub fn ramming_enabled(cfg: &ResolvedConfig) -> bool {
@@ -670,13 +688,7 @@ impl Params {
                     volume: num(cfg, "prime_volume").max(0.0),
                     ram: if ramming_enabled(cfg) {
                         let lw = num(cfg, "infill_line_width").max(0.1);
-                        (0..cfg.extruders)
-                            .filter_map(|e| ramming_profile(cfg, e))
-                            .map(|r| {
-                                let width = lw * r.width_pct / 100.0;
-                                RamParams { width, step: width * r.step_pct / 100.0, volume: r.volume() }
-                            })
-                            .max_by(|a, b| (a.volume / a.width * a.step).total_cmp(&(b.volume / b.width * b.step)))
+                        ram_lane_params(lw, (0..cfg.extruders).filter_map(|e| ramming_profile(cfg, e)))
                     } else {
                         None
                     },

@@ -386,7 +386,7 @@ G1 E-7.9 F1620
 G1 X140.2 E5 F6600                  ; cooling moves (filament_cooling_moves)
 G1 X131.5 E-5 F...
 ...
-G1 E-2 F2000                        ; to the parking position
+G1 E2 F2000                         ; to the parking position (all unload moves: −parking_pos_retraction)
 T1                                  ; or the tool change G-code
 G1 X131.5 Y112.4 F...               ; back to the lane
 ; CP TOOLCHANGE LOAD
@@ -399,7 +399,10 @@ Each 0.25 s step of the ramming profile extrudes `speed × 0.25` mm³ along the 
 feed rate (lane width × layer height), so the total ramming volume is the sum of the profile speeds
 × 0.25 s (about 20.6 mm³ for PrusaSlicer's default profile). Ramming E counts as used filament;
 the unload / load moves do not. `filament_toolchange_delay` adds `G4 S<n>` (and its time to the
-estimate). With the `bambu` flavor or without the prime tower no ramming is generated.
+estimate). The unload moves add up to exactly −`parking_pos_retraction` (with PrusaSlicer's defaults
+91.5 + 5/2 mm to the cooling tube, then 2 mm forward to the parking position at 92 mm), and the
+load moves to `parking_pos_retraction` + `extra_loading_move`. With the `bambu` flavor or without
+the prime tower no ramming is generated.
 
 ## Print time estimation
 

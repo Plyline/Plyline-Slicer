@@ -89,7 +89,13 @@ fn cut(t: &Tri, z: f64) -> Option<(Point, Point)> {
 
 /// Część trójkąta między płaszczyznami z0 i z1 rzutowana na XY.
 fn slab(t: &Tri, z0: f64, z1: f64) -> Option<Polygon> {
-    let mut poly: Vec<Vec3> = t.v.to_vec();
+    slab_xy(&t.v, z0, z1)
+}
+
+/// Część trójkąta `v` między płaszczyznami z0 i z1 rzutowana na XY (CCW; None – pusta albo
+/// o zerowym polu rzutu).
+pub(crate) fn slab_xy(v: &[Vec3; 3], z0: f64, z1: f64) -> Option<Polygon> {
+    let mut poly: Vec<Vec3> = v.to_vec();
     for (limit, keep_above) in [(z0, true), (z1, false)] {
         let inside = |p: &Vec3| if keep_above { p.z >= limit } else { p.z <= limit };
         let mut next = Vec::with_capacity(poly.len() + 2);

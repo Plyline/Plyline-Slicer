@@ -625,6 +625,8 @@ struct Group<'a> {
     params: RegionParams,
     /// Obiekt z malowaniem kolorów (indeks w `objects`) – grupa dzielona na regiony filamentów.
     color: Option<usize>,
+    /// Obiekt malowany, z którego pochodzi grupa (regiony jednego obiektu są rozłączne).
+    family: Option<usize>,
 }
 
 impl RegionParams {
@@ -635,6 +637,15 @@ impl RegionParams {
             Params { tools, ..q.clone() }
         };
         RegionParams { base: set(&self.base), ranges: self.ranges.iter().map(|(a, b, q)| (*a, *b, set(q))).collect() }
+    }
+
+    /// Czy wszystkie linie obiektu (ściany, wypełnienia) mają filament `tool` – wtedy
+    /// [`RegionParams::recolored`] niczego nie zmienia.
+    fn uniform(&self, tool: usize) -> bool {
+        std::iter::once(&self.base).chain(self.ranges.iter().map(|r| &r.2)).all(|q| {
+            let t = &q.tools;
+            t.object == tool && t.wall == tool && t.sparse == tool && t.solid == tool
+        })
     }
 }
 
@@ -708,6 +719,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         p.unsupported.iter().map(|u| i18n::tr!("not supported: {what}", what = u)).collect();
     let extruders = p.extruders;
     let mut bad_tool = p.tools.clamp(extruders);
+    let mut spiral_color = false;
 
     // Kompensacja skurczu filamentu: każdy obiekt skalowany względem środka swojej podstawy.
     let grown: Vec<Option<TriangleMesh>> = objects
@@ -771,7 +783,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         if m.is_empty() {
             continue;
         }
-        let colored = o.paint.is_some_and(|pt| pt.has_color()) && !p.spiral;
+        let painted_color = o.paint.is_some_and(|pt| pt.has_color());
+        spiral_color |= painted_color && p.spiral;
+        let colored = painted_color && !p.spiral;
         if o.config.is_none() && o.ranges.is_empty() && !colored {
             plain.push(m);
             continue;
@@ -786,7 +800,15 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             bad_tool |= rp.tools.clamp(extruders);
             ranges.push((r.from_z + dz, r.to_z + dz, rp));
         }
-        groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges }, color: colored.then_some(oi) });
+        groups.push(Group {
+            meshes: vec![m],
+            params: RegionParams { base, ranges },
+            color: colored.then_some(oi),
+            family: colored.then_some(oi),
+        });
+    }
+    if spiral_color {
+        warnings.push(i18n::tr!("spiral vase: colour painting is ignored – the object is printed with one filament"));
     }
     if bad_tool {
         warnings.push(i18n::tr!(
@@ -797,7 +819,12 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     if !plain.is_empty() {
         groups.insert(
             0,
-            Group { meshes: plain, params: RegionParams { base: p.clone(), ranges: Vec::new() }, color: None },
+            Group {
+                meshes: plain,
+                params: RegionParams { base: p.clone(), ranges: Vec::new() },
+                color: None,
+                family: None,
+            },
         );
     }
 
@@ -850,7 +877,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     let painted: Vec<(&TriangleMesh, &mesh::paint::FacetPaint)> = objects
         .iter()
         .zip(&meshes)
-        .filter_map(|(o, m)| o.paint.filter(|pt| !pt.is_empty()).map(|pt| (*m, pt)))
+        .filter_map(|(o, m)| o.paint.filter(|pt| pt.has_seam_or_support()).map(|pt| (*m, pt)))
         .collect();
     let paint_layers =
         if painted.is_empty() { Vec::new() } else { paint::layers(&painted, &specs, support_settings.width / 2.0) };
@@ -914,6 +941,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         };
         let seg = mmu::segment(&inp);
         let object_tool = base.tools.object;
+        let own_uniform = groups[gi].params.uniform(object_tool);
         let outline = std::sync::Arc::new(std::mem::take(&mut group_slices[gi]));
         let mut by_tool: std::collections::BTreeMap<usize, Vec<Vec<ExPolygon>>> = Default::default();
         let mut own: Vec<Vec<ExPolygon>> = vec![Vec::new(); n];
@@ -927,7 +955,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                 } else {
                     state as usize - 1
                 };
-                let slot = if tool == object_tool {
+                // Region w kolorze filamentu obiektu zostaje w grupie obiektu tylko wtedy, gdy
+                // wszystkie jej linie mają ten filament (jak przy innych kolorach).
+                let slot = if state == 0 || (tool == object_tool && own_uniform) {
                     &mut own[li]
                 } else {
                     &mut by_tool.entry(tool).or_insert_with(|| vec![Vec::new(); n])[li]
@@ -938,7 +968,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         group_slices[gi] = own.into_iter().map(|l| clip::union(&l)).collect();
         for (tool, layers) in by_tool {
             let params = groups[gi].params.recolored(tool);
-            groups.push(Group { meshes: Vec::new(), params, color: None });
+            groups.push(Group { meshes: Vec::new(), params, color: None, family: Some(oi) });
             group_slices.push(layers.into_iter().map(|l| clip::union(&l)).collect());
             outlines.push(Some(outline.clone()));
         }
@@ -966,12 +996,18 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             .collect()
     };
     if groups.len() > 1 {
-        let overlap = (0..n).any(|li| {
-            (0..groups.len()).any(|a| {
-                (a + 1..groups.len())
-                    .any(|b| clip::area_mm2(&clip::intersection(&group_slices[a][li], &group_slices[b][li])) > 0.01)
-            })
-        });
+        // Regiony kolorów jednego obiektu są rozłączne z założenia – bez sprawdzania.
+        let pairs: Vec<(usize, usize)> = (0..groups.len())
+            .flat_map(|a| (a + 1..groups.len()).map(move |b| (a, b)))
+            .filter(|&(a, b)| groups[a].family.is_none() || groups[a].family != groups[b].family)
+            .collect();
+        let overlap = !pairs.is_empty()
+            && (0..n).into_par_iter().any(|li| {
+                pairs.iter().any(|&(a, b)| {
+                    let (ga, gb) = (&group_slices[a][li], &group_slices[b][li]);
+                    !ga.is_empty() && !gb.is_empty() && clip::area_mm2(&clip::intersection(ga, gb)) > 0.01
+                })
+            });
         if overlap {
             warnings.push(i18n::tr!("objects with different settings overlap – the shared part will be printed twice"));
         }
