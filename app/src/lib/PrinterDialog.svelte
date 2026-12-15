@@ -52,7 +52,9 @@
   function pick(f: FoundPrinter) {
     kind = f.kind;
     host = f.host;
-    if (f.user) serial = f.user;
+    // Bambu Lab: numer seryjny, Repetier-Server: slug drukarki serwera.
+    if (f.user && f.kind === "repetier") slug = f.user;
+    else if (f.user) serial = f.user;
     if (!name.trim()) name = f.name;
     found = null;
     result = null;
