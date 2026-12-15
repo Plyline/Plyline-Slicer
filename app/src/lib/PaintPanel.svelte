@@ -17,6 +17,8 @@
     onclear: (what: "seam" | "support" | "color") => void;
     /** Kolory filamentów projektu (`#RRGGBB`, indeks = numer − 1). */
     filamentColors: string[];
+    /** Najwyższy pomalowany numer filamentu na płycie (ostrzeżenie, gdy drukarka ma mniej). */
+    maxColor: number;
     /** Malowanie kolorów: filament (1 = pierwszy, 0 = gumka), narzędzie, kąt wypełnienia [°]. */
     paintColor: number;
     colorTool: ColorTool;
@@ -34,6 +36,7 @@
     hasSelection,
     onclear,
     filamentColors,
+    maxColor,
     paintColor = $bindable(),
     colorTool = $bindable(),
     fillAngle = $bindable(),
@@ -105,6 +108,11 @@
       ? t("Click a model face: the surface around it up to the angle gets the filament. Shift erases.")
       : t("Click or drag over a model. Shift erases, dragging off the model rotates the view. Ctrl+Z undoes a stroke.")}
   </p>
+  {#if maxColor > filamentColors.length}
+    <p class="warn" role="alert">
+      <Icon name="warning" size={13} />{t("Painted filament {n} exceeds the number of filaments ({count}) – the last filament will be used", { n: maxColor, count: filamentColors.length })}
+    </p>
+  {/if}
   <div class="buttons">
     <button disabled={!hasSelection || !painted.seam} onclick={() => onclear("seam")}><Icon name="trash" size={14} />{t("Clear seam")}</button>
     <button disabled={!hasSelection || !painted.support} onclick={() => onclear("support")}><Icon name="trash" size={14} />{t("Clear supports")}</button>
@@ -315,6 +323,15 @@
     margin: 8px 0 0;
     font-size: 11.5px;
     line-height: 1.4;
+  }
+  .warn {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    margin: 8px 0 0;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--warn);
   }
   .buttons {
     display: flex;

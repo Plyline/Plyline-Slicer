@@ -151,6 +151,19 @@ function colorTrees(c: PaintChannel): [number, string][] {
   return out.sort((a, b) => a[0] - b[0]);
 }
 
+/** Najwyższy pomalowany numer filamentu (0 = brak malowania kolorów). */
+export function maxColorState(p: ObjectPaint | undefined): number {
+  if (!p?.color) return 0;
+  let m = 0;
+  for (let i = 0; i < p.color.whole.length; i++) if (p.color.whole[i] > m) m = p.color.whole[i];
+  const walk = (n: PaintNode) => {
+    if (typeof n === "number") m = Math.max(m, n);
+    else n.c.forEach(walk);
+  };
+  for (const t of p.color.split.values()) walk(t);
+  return m;
+}
+
 /** Liczba trójkątów z malowaniem (w całości albo częściowo) w każdym kanale. */
 export function paintCount(p: ObjectPaint | undefined): { seam: number; support: number; color: number } {
   if (!p) return { seam: 0, support: 0, color: 0 };

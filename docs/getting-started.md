@@ -125,14 +125,18 @@ PrusaSlicer's *Multimaterial painting* and OrcaSlicer's *Color painting*):
   dashed **Erase** swatch (back to the object's own filament);
 - **Brush** paints with the sphere brush like the other modes (Shift erases);
 - **Smart fill** paints with one click the surface around the clicked face, spreading over edges
-  where the surface bends by at most **Angle** (0–90°) – a flat face, a whole cylinder side, a
-  rounded area;
-- **Clear colours** removes the colour paint of the selected objects.
+  where the surface bends by at most **Angle** (0–90°) between neighbouring faces (as in
+  PrusaSlicer / OrcaSlicer) – a flat face, a whole cylinder side, a rounded area; it does not cross
+  non-manifold edges;
+- **Clear colours** removes the colour paint of the selected objects;
+- a warning appears when the plate has paint with a filament number above the number of filaments
+  (the last filament is used for it).
 
 Painted areas are shown in the filament colours, under the seam and support paint. Strokes and fills
 are steps of the same paint history (Ctrl+Z / Ctrl+Y). Colours are saved in the project and in 3MF
 for PrusaSlicer (`slic3rpe:mmu_segmentation`) and OrcaSlicer / Bambu Studio (`paint_color`), and read
-from both. How the colours become printed regions: [Multi-material printing](multi-material.md#colour-painting).
+from both (filament numbers up to 96, encoded like Bambu Studio; OrcaSlicer reads up to 32 and
+PrusaSlicer up to 16). How the colours become printed regions: [Multi-material printing](multi-material.md#colour-painting).
 
 ## Settings panel
 

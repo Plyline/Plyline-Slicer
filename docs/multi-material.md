@@ -36,21 +36,28 @@ segmentation, a simplified version of PrusaSlicer's `MultiMaterialSegmentation`)
 - a painted piece takes a band of the inside of the layer up to **Painted colour depth**
   (`mmu_segmented_region_max_width`, 3 mm by default; 0 = up to the middle of the model, like
   PrusaSlicer's default). At corners neighbouring faces split the inside along the bisector of the
-  angle, and in thin parts a band reaches at most halfway through, so the opposite face keeps its
-  own colour;
+  angle (at very sharp corners each face's band ends square). In a thin wall the band goes through
+  the whole wall, unless the opposite face is painted with another colour – then each takes half
+  (at least one line width);
 - a painted top surface colours the layers below it to the top shell thickness, a painted bottom
-  the layers above it to the bottom shell thickness;
+  the layers above it to the bottom shell thickness; on a sloped surface each layer gets only the
+  part of the surface that lies within that thickness above (top) or below (bottom) it;
 - with a limited depth, the core of an island gets the filament that covers most of its outline
   (a fully painted model is printed fully in that filament); **Painted colour interlocking depth**
   (`mmu_segmented_region_interlocking_depth`) makes the band shallower on every other layer so the
   colours interlock;
-- regions narrower than a line return to the object's filament.
+- pieces of a region narrower than a line – including leftovers of the object's filament between
+  bands – join the neighbouring region with the longest common border, so there are no holes and
+  no fragments too narrow to print; parts of the model that are themselves thinner than a line keep
+  their colour.
 
 Each region gets its own walls and infill, all in its filament (painting overrides the walls / infill
 filaments below). Top and bottom surfaces and shells follow the whole object, not the region
-borders, so there is no extra solid infill where the colours meet inside the model. Colour 1 on an
-object whose filament is 1 changes nothing; a filament number above the number of filaments uses the
-last one (with a warning). Spiral vase mode ignores colour paint.
+borders, so there is no extra solid infill where the colours meet inside the model. Painting the
+object's own filament prints the painted region (walls and infill) fully in it, like any other
+colour – so with all lines of the object in that filament it changes nothing. A filament number
+above the number of filaments uses the last one (the Paint panel and the slicer warn about it).
+Spiral vase mode ignores colour paint (with a warning).
 
 ## Filament per feature
 
@@ -91,16 +98,20 @@ sequence (`WipeTower::toolchange_Unload` / `toolchange_Load`):
 
 1. **Ramming** – the old filament is extruded along a lane at the start of the change's band on the
    tower, with the volumetric speeds of `filament_ramming_parameters` (one value per 0.25 s; the
-   first two numbers are the lane's line width and spacing in % of the tower line). The tower gets
-   deeper by the lanes it needs.
+   first two numbers are the lane's line width and spacing in % of the tower line). One lane size
+   serves all filaments: the widest line and spacing of their profiles and a length for the largest
+   ramming volume, so every filament's ramming fits (a ramming cut short would be reported). The
+   tower gets deeper by the lanes it needs.
 2. **Unloading** – 15 mm at `filament_unloading_speed_start`, then the rest of the way to the
    cooling tube (`cooling_tube_retraction` + `cooling_tube_length` / 2) at `filament_unloading_speed`,
    slowing down to 50 % and 30 %.
 3. **Cooling** – `filament_cooling_moves` moves of ± `cooling_tube_length`, accelerating from
    `filament_cooling_initial_speed` to `filament_cooling_final_speed`, while the head moves along the
-   lane.
-4. Optional pause `filament_toolchange_delay`, then the filament is parked
-   (`parking_pos_retraction`).
+   lane and back to where it started (X at most 50 mm/s).
+4. Optional pause `filament_toolchange_delay`, then the filament is parked: the whole unload
+   retracts exactly `parking_pos_retraction` (the last move goes from the cooling tube to the
+   parking position, as PrusaSlicer's `retract(-cooling_tube_length/2 + parking_pos_retraction -
+   cooling_tube_retraction)`).
 5. The tool change G-code / `T<n>`, then **loading** of the new filament by
    `parking_pos_retraction` + `extra_loading_move` (20 % at `filament_loading_speed_start`, 70 % at
    `filament_loading_speed`, 10 % slowly), and the normal purge.

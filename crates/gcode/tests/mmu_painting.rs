@@ -182,3 +182,197 @@ fn ramming_before_change_on_single_nozzle_printer() {
     let r = slice(&m, &paint, &bambu);
     assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| !p.ramming));
 }
+
+/// Wartość słowa `X` / `E` linii G-code.
+fn word(l: &str, c: char) -> Option<f64> {
+    l.split_whitespace().find(|w| w.starts_with(c)).and_then(|w| w[1..].parse().ok())
+}
+
+/// Bloki wyładowania po rammingu (od końca rammingu do polecenia T): linie bez ruchu w Y.
+fn unload_blocks(t: &str) -> Vec<Vec<&str>> {
+    t.split("; CP TOOLCHANGE UNLOAD")
+        .skip(1)
+        .map(|b| {
+            b.lines()
+                .skip(1)
+                .skip_while(|l| l.starts_with("G1 X") && l.contains(" Y"))
+                .take_while(|l| !l.starts_with('T'))
+                .filter(|l| l.starts_with("G1"))
+                .collect()
+        })
+        .collect()
+}
+
+fn ramming_cfg(extra: &[(&str, serde_json::Value)]) -> ResolvedConfig {
+    let mut set = vec![
+        ("single_extruder_multi_material", serde_json::json!(true)),
+        ("enable_filament_ramming", serde_json::json!(true)),
+    ];
+    set.extend(extra.iter().cloned());
+    config(&set)
+}
+
+#[test]
+fn unload_retracts_exactly_to_parking_position() {
+    // Wyciągnięcie do rurki, ruchy chłodzące i odstawienie łącznie = −parking_pos_retraction
+    // (PrusaSlicer `WipeTower::toolchange_Unload`); ładowanie = parking + extra_loading_move.
+    let profiles: [(f64, f64, f64, f64); 4] =
+        [(91.5, 5.0, 92.0, -2.0), (40.0, 10.0, 92.0, -9.0), (0.0, 0.0, 85.0, 0.0), (0.0, 0.0, 0.0, 5.0)];
+    let (m, paint) = painted_cube();
+    for (ctr, ctl, park, extra) in profiles {
+        let cfg = ramming_cfg(&[
+            ("cooling_tube_retraction", serde_json::json!(ctr)),
+            ("cooling_tube_length", serde_json::json!(ctl)),
+            ("parking_pos_retraction", serde_json::json!(park)),
+            ("extra_loading_move", serde_json::json!(extra)),
+        ]);
+        let r = slice(&m, &paint, &cfg);
+        let out = gcode::generate(&r, &cfg, &job());
+        let blocks = unload_blocks(&out.text);
+        assert_eq!(blocks.len(), out.stats.tool_changes);
+        for b in &blocks {
+            let e: f64 = b.iter().filter_map(|l| word(l, 'E')).sum();
+            assert!((e + park).abs() < 1e-3, "{ctr}/{ctl}/{park}: E {e}\n{}", b.join("\n"));
+        }
+        // Ładowanie po zmianie: parking + extra_loading_move.
+        for load in out.text.split("; CP TOOLCHANGE LOAD").skip(1) {
+            let e: f64 = load
+                .lines()
+                .skip(1)
+                .take_while(|l| l.starts_with("G1 E") || (l.starts_with("G1 X") && !l.contains(" Y")))
+                .filter_map(|l| word(l, 'E'))
+                .sum();
+            assert!((e - (park + extra)).abs() < 1e-3, "{ctr}/{ctl}/{park}: load E {e}");
+        }
+    }
+}
+
+#[test]
+fn cooling_moves_return_to_start_x() {
+    // Szybkie ruchy chłodzące (X ograniczony do 50 mm/s) – tam i z powrotem na tę samą odległość.
+    let cfg = ramming_cfg(&[
+        ("filament_cooling_initial_speed", serde_json::json!(40.0)),
+        ("filament_cooling_final_speed", serde_json::json!(80.0)),
+    ]);
+    let (m, paint) = painted_cube();
+    let r = slice(&m, &paint, &cfg);
+    let out = gcode::generate(&r, &cfg, &job());
+    let t = &out.text;
+    let mut checked = 0;
+    for block in t.split("; CP TOOLCHANGE UNLOAD").skip(1) {
+        let lines: Vec<&str> = block.lines().skip(1).take_while(|l| !l.starts_with('T')).collect();
+        let x0 =
+            lines.iter().take_while(|l| l.starts_with("G1 X") && l.contains(" Y")).filter_map(|l| word(l, 'X')).last();
+        let cooling: Vec<f64> =
+            lines.iter().filter(|l| l.starts_with("G1 X") && !l.contains(" Y")).filter_map(|l| word(l, 'X')).collect();
+        let (Some(x0), Some(&last)) = (x0, cooling.last()) else { continue };
+        assert_eq!(cooling.len(), 8);
+        assert!((last - x0).abs() < 1e-3, "x0 {x0}, after cooling {last}: {cooling:?}");
+        // Każdy ruch „tam” kończy się w tym samym miejscu (ta sama odległość od x0).
+        assert!((cooling[0] - x0).abs() > 1.0);
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn ramming_lane_fits_every_filament_profile() {
+    // Filament 2: większa objętość rammingu przy gęstszych rzędach – pas musi zmieścić
+    // cały jego ramming (wcześniej pas był dobierany z profilu filamentu 1).
+    let mut lib = PresetLibrary::new();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    let mut sel = Selection::new(
+        "creality.k1.0.4",
+        &["generic.filament.pla", "generic.filament.pla"],
+        Some("generic.process.0.20.0.4"),
+    );
+    sel.user_layers.push(UserLayer {
+        label: "test".into(),
+        values: [
+            ("single_extruder_multi_material".to_string(), serde_json::json!(true)),
+            ("enable_filament_ramming".to_string(), serde_json::json!(true)),
+        ]
+        .into_iter()
+        .collect(),
+        extruder: None,
+    });
+    sel.user_layers.push(UserLayer {
+        label: "f2".into(),
+        values: [(
+            "filament_ramming_parameters".to_string(),
+            serde_json::json!("120 50 12 12 12 12 12 12 12 12 12 12 12 12"),
+        )]
+        .into_iter()
+        .collect(),
+        extruder: Some(1),
+    });
+    let cfg = resolve(&lib, Schema::builtin(), &sel).unwrap();
+    assert!(!cfg.has_errors(), "{:?}", cfg.diagnostics);
+    let vol2 = slicer::params::ramming_profile(&cfg, 1).unwrap().volume();
+    assert!((vol2 - 36.0).abs() < 1e-9);
+    let (m, paint) = painted_cube();
+    let r = slice(&m, &paint, &cfg);
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(!out.warnings.iter().any(|w| w.contains("ramming")), "{:?}", out.warnings);
+    // Ramming filamentu 2 (przed zmianą T1 → T0) w całości.
+    let fil_area = std::f64::consts::PI * 1.75f64.powi(2) / 4.0;
+    let mut seen = false;
+    for block in out.text.split("; CP TOOLCHANGE UNLOAD").skip(1) {
+        let next = block.lines().find(|l| l.starts_with('T')).unwrap_or("");
+        if next.trim() != "T0" {
+            continue;
+        }
+        let e: f64 = block
+            .lines()
+            .skip(1)
+            .take_while(|l| l.starts_with("G1 X") && l.contains(" Y"))
+            .filter_map(|l| word(l, 'E'))
+            .sum();
+        assert!((e * fil_area - vol2).abs() < 0.05 * vol2, "{} mm³", e * fil_area);
+        seen = true;
+    }
+    assert!(seen);
+}
+
+#[test]
+fn object_filament_colour_prints_all_lines_with_it() {
+    // Ściany obiektu filamentem 2 (`wall_filament`), ściana x = 120 pomalowana filamentem 1
+    // (filament obiektu): jak przy innych kolorach – cały region, łącznie ze ścianami, filamentem 1.
+    let cfg = config(&[("wall_filament", serde_json::json!(2))]);
+    let m = cube(20.0, (100.0, 100.0));
+    let mut paint = FacetPaint::default();
+    for i in 0..m.triangles.len() {
+        if m.triangle(i).iter().all(|v| (v.x - 120.0).abs() < 1e-9) {
+            FacetPaint::set(&mut paint.color, i, 1);
+        }
+    }
+    let r = slice(&m, &paint, &cfg);
+    let layer = &r.layers[r.layers.len() / 2];
+    let walls = |tool: usize| -> Vec<f64> {
+        layer
+            .paths
+            .iter()
+            .filter(|p| p.extruder == tool && p.role == Role::OuterWall)
+            .flat_map(|p| &p.points)
+            .map(|p| unscaled(p.x))
+            .collect()
+    };
+    assert!(walls(0).iter().any(|&x| x > 119.7), "{:?}", walls(0));
+    assert!(walls(0).iter().all(|&x| x > 116.9));
+    assert!(walls(1).iter().any(|&x| x < 100.3));
+    // Regiony jednego obiektu nie są zgłaszane jako nakładające się obiekty.
+    assert!(!r.warnings.iter().any(|w| w.contains("overlap")), "{:?}", r.warnings);
+}
+
+#[test]
+fn spiral_vase_warns_that_colours_are_ignored() {
+    let cfg = config(&[("spiral_mode", serde_json::json!(true))]);
+    let (m, paint) = painted_cube();
+    let r = slice(&m, &paint, &cfg);
+    assert_eq!(r.used_extruders(), vec![0]);
+    assert!(r.warnings.iter().any(|w| w.contains("colour painting is ignored")), "{:?}", r.warnings);
+    // Bez wazy: bez tego ostrzeżenia i bez fragmentów za wąskich z segmentacji.
+    let r = slice(&m, &paint, &config(&[]));
+    assert!(!r.warnings.iter().any(|w| w.contains("colour painting") || w.contains("too narrow")), "{:?}", r.warnings);
+}

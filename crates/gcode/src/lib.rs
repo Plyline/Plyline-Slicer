@@ -435,6 +435,8 @@ struct State {
     /// Po rammingu: zakres X pasa rammingu na wieży (wyładowanie i ładowanie filamentu
     /// z ruchem wzdłuż pasa).
     rammed: Option<(f64, f64)>,
+    /// Liczba rammingów uciętych, bo pas na wieży był za krótki.
+    ram_cut: usize,
 }
 
 struct Emitter<'a> {
@@ -596,6 +598,25 @@ impl Emitter<'_> {
         self.st.x = x;
     }
 
+    /// Ruch E o `de` [mm] trwający `time` [s] połączony z ruchem w X dokładnie do `x`.
+    fn e_move_timed_x(&mut self, x: f64, de: f64, time: f64) {
+        if de.abs() < 1e-6 {
+            return;
+        }
+        let time = time.max(1e-3);
+        let dist = (x - self.st.x).abs();
+        if dist < 1e-3 {
+            self.e_move(de, de.abs() / time);
+            return;
+        }
+        let e = self.e_word(de);
+        let f = dist / time;
+        self.line(&format!("G1 X{} E{e} F{}", num(x, 3), num(f * 60.0, 0)));
+        self.st.f = f;
+        self.push_block(x - self.st.x, 0.0, 0.0, de, f, false);
+        self.st.x = x;
+    }
+
     /// Ramming na pasie wieży: stary filament wyciskany odcinkami po 0,25 s z prędkościami
     /// objętościowymi profilu (`filament_ramming_parameters`), wzdłuż punktów ścieżki.
     fn ram(&mut self, path: &ExtrusionPath) {
@@ -613,7 +634,11 @@ impl Emitter<'_> {
             let speed = v / area;
             let mut left = v * slicer::params::RAMMING_STEP_S / area;
             while left > 1e-6 {
-                let Some(&(tx, ty)) = pts.get(next) else { break 'steps };
+                let Some(&(tx, ty)) = pts.get(next) else {
+                    // Pas za krótki na profil rammingu – reszta pominięta.
+                    self.st.ram_cut += 1;
+                    break 'steps;
+                };
                 let d = ((tx - self.st.x).powi(2) + (ty - self.st.y).powi(2)).sqrt();
                 if d <= left + 1e-9 {
                     self.extrude_to(tx, ty, per_mm, speed);
@@ -637,6 +662,8 @@ impl Emitter<'_> {
         let (ctr, ctl, park) =
             (self.s.cooling_tube_retraction, self.s.cooling_tube_length, self.s.parking_pos_retraction);
         self.forget_wipe_path();
+        // Ile filamentu już wyciągnięto (do rurki chłodzącej); ruchy chłodzące wracają na to samo.
+        let mut withdrawn = 0.0;
         if ctr != 0.0 || ctl != 0.0 {
             // 15 mm na początku (koniec rammingu), reszta coraz wolniej.
             let total = ctr + ctl / 2.0 - 15.0;
@@ -644,23 +671,31 @@ impl Emitter<'_> {
             self.e_move(-0.7 * total, u.unloading_speed);
             self.e_move(-0.2 * total, 0.5 * u.unloading_speed);
             self.e_move(-0.1 * total, 0.3 * u.unloading_speed);
+            withdrawn = ctr + ctl / 2.0;
         }
         if u.cooling_moves > 0 && ctl > 0.0 {
             let x0 = self.st.x;
             let turn = if xr - x0 > x0 - xl { xr } else { xl };
             let inc = (u.cooling_final_speed - u.cooling_initial_speed) / (2.0 * u.cooling_moves as f64 - 1.0).max(1.0);
             for i in 0..u.cooling_moves {
-                let speed = u.cooling_initial_speed + inc * 2.0 * i as f64;
-                self.e_move_x(turn, ctl, speed);
-                self.e_move_x(x0, -ctl, speed + inc);
+                let speed = (u.cooling_initial_speed + inc * 2.0 * i as f64).max(0.01);
+                let back = (speed + inc).max(0.01);
+                // Ruch tam i z powrotem na tę samą odległość (X najwyżej 50 mm/s w obu), więc
+                // głowica wraca dokładnie do x0.
+                let (t1, t2) = (ctl / speed, ctl / back);
+                let dist = (turn - x0).abs().min(50.0 * t1.min(t2));
+                let x1 = x0 + dist * (turn - x0).signum();
+                self.e_move_timed_x(x1, ctl, t1);
+                self.e_move_timed_x(x0, -ctl, t2);
             }
         }
         if u.delay > 0.0 {
             self.line(&format!("G4 S{}", num(u.delay, 0)));
             self.st.extra_s += u.delay;
         }
-        // Do pozycji parkowania.
-        self.e_move(-ctl / 2.0 + park - ctr, 2000.0 / 60.0);
+        // Do pozycji parkowania: łącznie (z wyciągnięciem powyżej) `parking_pos_retraction`
+        // (PrusaSlicer: `retract(-cooling_tube_length/2 + parking_pos_retraction - cooling_tube_retraction)`).
+        self.e_move(withdrawn - park, 2000.0 / 60.0);
         self.st.retracted = true;
         self.st.retracted_len = 0.0;
     }
@@ -1518,6 +1553,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
             wipe_path: VecDeque::new(),
             wipe_len: 0.0,
             rammed: None,
+            ram_cut: 0,
         },
         objects: &labels,
         out: String::new(),
@@ -1742,6 +1778,12 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
         extruders: if multi { per.clone() } else { Vec::new() },
         tool_changes: em.st.tool_changes,
     };
+    if em.st.ram_cut > 0 {
+        warnings.push(i18n::trn!(
+            em.st.ram_cut,
+            "{n} ramming was cut short – the ramming lane on the prime tower is too short|{n} rammings were cut short – the ramming lane on the prime tower is too short"
+        ));
+    }
     if em.st.tool_changes > 0 && s.toolchange.trim().is_empty() {
         warnings.push(i18n::trn!(
             em.st.tool_changes,
