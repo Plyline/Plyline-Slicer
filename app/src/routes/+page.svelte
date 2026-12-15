@@ -26,6 +26,7 @@
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
   import PresetManager from "$lib/PresetManager.svelte";
+  import { confirmPostProcess } from "$lib/postProcess";
   import SetupWizard from "$lib/SetupWizard.svelte";
   import { api, at, first, formatTime, ROLE_INFO, WIZARD_KINDS } from "$lib/api";
   import type {
@@ -350,6 +351,12 @@
   // ---------- presety: edycja ----------
   function setValue(key: string, v: unknown) {
     changes = { ...changes, [key]: v };
+  }
+  /** Zmiana wpisana w edytorze ustawień. Skrypty przetwarzania końcowego wpisane przez
+   *  użytkownika są od razu zatwierdzane (bez pytania przy zapisie G-code). */
+  function editValue(key: string, v: unknown) {
+    if (key === "post_process" && typeof v === "string") api.approvePostProcess(v).catch(() => {});
+    setValue(key, v);
   }
   function resetValue(key: string) {
     const { [key]: _, ...rest } = changes;
@@ -794,6 +801,7 @@
     });
     if (!path) return;
     try {
+      if (!(await confirmPostProcess())) return;
       await api.saveGcode(path);
       notice = t("Saved {path}", { path });
     } catch (e) {
@@ -1203,7 +1211,7 @@
             diagnostics={config.diagnostics}
             {changes}
             presetNames={names}
-            onchange={setValue}
+            onchange={editValue}
             onreset={resetValue}
             onhelp={(k) => (help = k)}
             categories={PROCESS_TABS.find((pt) => pt.id === processTab)?.categories}
@@ -1483,7 +1491,7 @@
       diagnostics={config.diagnostics}
       {changes}
       presetNames={names}
-      onchange={setValue}
+      onchange={editValue}
       onreset={resetValue}
       onhelp={(k) => (help = k)}
     />

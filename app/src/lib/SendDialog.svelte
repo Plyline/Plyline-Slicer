@@ -7,6 +7,7 @@
   import { listen } from "@tauri-apps/api/event";
   import type { PrinterView } from "./api";
   import { t, tn } from "./i18n.svelte";
+  import { confirmPostProcess } from "./postProcess";
 
   interface Props {
     printers: PrinterView[];
@@ -46,6 +47,7 @@
     sending = true;
     error = "";
     try {
+      if (!(await confirmPostProcess())) return;
       await api.farmEnqueue({
         name,
         preset: slicedPreset || null,
@@ -81,6 +83,7 @@
       progress = { sent: e.payload.sent, total: e.payload.total, rate: dt > 0.2 ? e.payload.sent / dt : 0 };
     });
     try {
+      if (!(await confirmPostProcess())) return;
       await api.sendToPrinter(id, name, start, estimatedS, filamentMm);
       onsent(printer, start);
     } catch (e) {

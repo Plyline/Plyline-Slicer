@@ -44,6 +44,7 @@ plyline-cli slice model.stl --printer creality.k1.0.4 --filament generic.filamen
 | `-o, --output <FILE>` | Output file. Default: next to the model with the `.gcode` extension. |
 | `--keep-position` | Keep the model's coordinates instead of centring it on the bed. |
 | `--timings` | Also print how long each stage took: loading the model, the slicing engine broken down into its stages (preparation, mesh slicing, perimeters, surface classification, infill and paths, supports, skirt/prime tower/path order/travel), G-code generation and writing the file. |
+| `--allow-post-process` | Run the `post_process` scripts of the configuration on the output file (see [Post-processing scripts](gcode.md#post-processing-scripts)). Without it the scripts are skipped with a warning – presets may come from untrusted sources and scripts run arbitrary programs. A failing script is an error and no file is written. |
 
 The tool prints the layer count, the estimated print time (and travel time), filament usage
 (m, g, cm³, per filament), the number of filament changes, the cost and the slicing time, plus any
@@ -68,6 +69,7 @@ plyline-cli calib pa --start 0 --end 0.1 --step 0.005 --printer creality.k1.0.4 
 | `--printer`, `--filament`, `--process`, `--set` | As in `slice`. |
 | `-o, --output <FILE>` | G-code file (required). |
 | `--stl <FILE>` | Also save the mesh (without the height ranges). |
+| `--allow-post-process` | As in `slice`. |
 
 It prints the instructions for evaluating the print and a table of values with the place to find
 each of them (section heights or tile names). The measurement wizards are only available in the app.

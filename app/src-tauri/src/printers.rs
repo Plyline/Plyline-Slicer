@@ -220,6 +220,20 @@ pub async fn send_to_printer(
         g.as_ref().ok_or_else(|| i18n::tr!("slice the plate first"))?.clone().into_bytes()
     };
     let name = gcode_name(&filename);
+    // Wysyłany jest G-code po skryptach przetwarzania końcowego (host = rodzaj drukarki).
+    let pp = crate::post_process::approved(&state)?;
+    let data = if pp.is_empty() {
+        data
+    } else {
+        let host = {
+            let store = state.printers.lock().map_err(|e| e.to_string())?;
+            store.entries().iter().find(|e| e.id == id).map(|e| format!("{:?}", e.kind)).unwrap_or_default()
+        };
+        let out_name = name.clone();
+        tauri::async_runtime::spawn_blocking(move || pp.process_bytes(&data, &out_name, &host))
+            .await
+            .map_err(|e| e.to_string())??
+    };
     let p = link(&state, &id)?;
     // Postęp do okna wysyłki (najwyżej co 1% albo co 200 ms, żeby nie zalać interfejsu zdarzeniami).
     let last = Arc::new(Mutex::new((0u64, std::time::Instant::now())));

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Menedżer presetów użytkownika: lista drukarek / filamentów / procesów, zmiana nazwy, kopia,
-     usuwanie, eksport i import pakietu (.json), folder presetów; grupowanie i sortowanie. -->
+     usuwanie, eksport i import pakietu (.json), folder presetów, kopia w Git; grupowanie i sortowanie. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { flip } from "svelte/animate";
@@ -9,7 +9,7 @@
   import PresetDialog from "./PresetDialog.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "./api";
-  import type { PresetType, UserPresetInfo } from "./api";
+  import type { GitBackupInfo, PresetType, UserPresetInfo } from "./api";
   import { i18n, t, tn } from "./i18n.svelte";
 
   type Kind = Extract<PresetType, "printer" | "filament" | "process">;
@@ -222,6 +222,52 @@
     run(() => api.revealPresetsFolder());
   }
 
+  // ---------- kopia w Git ----------
+  let gitOpen = $state(false);
+  let git = $state<GitBackupInfo | null>(null);
+
+  async function toggleGit() {
+    gitOpen = !gitOpen;
+    if (gitOpen && !git) await run(async () => void (git = await api.gitBackupInfo()));
+  }
+  async function pickFolder(title: string): Promise<string | null> {
+    const d = await open({ directory: true, title, defaultPath: git?.dir ?? undefined });
+    return typeof d === "string" ? d : null;
+  }
+  /** Kopia do zapamiętanego folderu (albo wybranego, gdy `choose` lub brak zapamiętanego). */
+  async function backupGit(choose = false) {
+    const dir = !choose && git?.dir ? git.dir : await pickFolder(t("Folder for the preset backup (Git repository)"));
+    if (!dir) return;
+    await run(async () => {
+      const r = await api.gitBackup(dir);
+      git = { dir: r.dir, has_remote: r.has_remote };
+      message = r.committed
+        ? tn(r.presets, "Backed up {n} preset to Git|Backed up {n} presets to Git")
+        : t("Nothing changed since the last backup – no new commit.");
+    });
+  }
+  async function pushGit() {
+    const dir = git?.dir;
+    if (!dir) return;
+    await run(async () => {
+      await api.gitPush(dir);
+      message = t("The backup was pushed to the remote repository.");
+    });
+  }
+  async function restoreGit() {
+    const dir = await pickFolder(t("Restore presets from a Git backup folder"));
+    if (!dir) return;
+    await run(async () => {
+      const r = await api.gitRestore(dir);
+      await changed();
+      const first = list.find((p) => p.id === r.imported[0]);
+      if (first) kind = first.kind as Kind;
+      picked = r.imported;
+      message = tn(r.imported.length, "Imported {n} preset|Imported {n} presets");
+      if (r.skipped.length) error = `${t("Skipped:")} ${r.skipped.join("; ")}`;
+    });
+  }
+
   const fmtDate = (s: number | null) =>
     s == null
       ? ""
@@ -257,7 +303,32 @@
       <button class="small with-icon" onclick={reveal} title={t("Open the folder with your preset files")}>
         <Icon name="folder" size={14} />{t("Show folder")}
       </button>
+      <button class="small with-icon" class:active={gitOpen} onclick={toggleGit} aria-expanded={gitOpen} title={t("Version and back up your presets in a Git repository")}>
+        <Icon name="history" size={14} />{t("Git backup")}
+      </button>
     </div>
+
+    {#if gitOpen}
+      <div class="git-bar" in:fade={{ duration: 140 }}>
+        <span class="git-dir sub" title={git?.dir ?? ""}>
+          {git?.dir ? t("Folder: {dir}", { dir: git.dir }) : t("No backup folder chosen yet.")}
+        </span>
+        <button class="small with-icon" onclick={() => backupGit()} disabled={busy} title={t("Copy all your presets into the folder and commit the changes")}>
+          <Icon name="save" size={14} />{t("Back up to Git…")}
+        </button>
+        {#if git?.dir}
+          <button class="small" onclick={() => backupGit(true)} disabled={busy}>{t("Change folder…")}</button>
+        {/if}
+        {#if git?.has_remote}
+          <button class="small with-icon" onclick={pushGit} disabled={busy} title={t("Run git push in the backup folder")}>
+            <Icon name="upload" size={14} />{t("Push")}
+          </button>
+        {/if}
+        <button class="small with-icon" onclick={restoreGit} disabled={busy} title={t("Import presets from a backup folder (identical presets are skipped)")}>
+          <Icon name="import" size={14} />{t("Restore from Git folder…")}
+        </button>
+      </div>
+    {/if}
 
     <div class="list">
       {#if loading}
@@ -572,5 +643,22 @@
   }
   .grow {
     flex: 1;
+  }
+  .git-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--field);
+    border: 1px solid var(--card-line);
+    border-radius: 11px;
+  }
+  .git-dir {
+    flex: 1;
+    min-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

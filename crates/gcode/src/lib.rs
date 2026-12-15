@@ -6,6 +6,7 @@ pub mod arc;
 pub mod estimate;
 pub mod lift;
 pub mod objects;
+pub mod post_process;
 pub mod small_area;
 pub mod template;
 pub mod thumbnail;

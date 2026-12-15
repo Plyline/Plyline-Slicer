@@ -248,6 +248,11 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         ("small_area_infill_flow_compensation_model", Value::String(s)) => {
             s.split('\n').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
         }
+        // Skrypty: Orca – lista tekstów, PrusaSlicer – tekst z wierszami (albo lista).
+        ("post_process", Value::Array(a)) => {
+            a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+        }
+        ("post_process", Value::String(s)) => s.trim().to_string(),
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
@@ -297,6 +302,8 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
         VKind::String => json!(text),
+        // Polecenia systemu, nie G-code – bez zamiany zmiennych.
+        VKind::Gcode if def.key == "post_process" => json!(text),
         VKind::Gcode => json!(convert_gcode(&text)),
         VKind::Enum => {
             let mapped = enum_value(&def.key, &text)
@@ -565,6 +572,20 @@ mod tests {
             convert(&pctx, def("retract_lift_enforce"), &json!(["Top and Bottom"])).unwrap(),
             json!("top_and_bottom")
         );
+    }
+
+    #[test]
+    fn post_process_scripts() {
+        let schema = Schema::builtin();
+        let ctx = Ctx { schema, owner: PresetType::Process, nozzle: 0.4, preset: "p" };
+        let def = schema.get("post_process").unwrap();
+        // Orca: lista tekstów; zmienne w nawiasach zostają (to nie G-code).
+        assert_eq!(
+            convert(&ctx, def, &json!(["/usr/bin/python3 /opt/a.py [x]", "", "\"C:\\b c\\run.exe\" -v"])).unwrap(),
+            json!("/usr/bin/python3 /opt/a.py [x]\n\"C:\\b c\\run.exe\" -v")
+        );
+        // PrusaSlicer: tekst z wierszami.
+        assert_eq!(convert(&ctx, def, &json!("a.exe\nb.exe\n")).unwrap(), json!("a.exe\nb.exe"));
     }
 
     #[test]

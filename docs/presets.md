@@ -132,6 +132,33 @@ the number of stored settings and the date of the last change; presets selected 
   file from the profiles folder): identical presets are skipped, presets whose id or name is already
   taken get a new one, and presets whose base preset is missing are reported and skipped.
 - **Show folder** opens the user presets folder in the file manager.
+- **Git backup** versions your presets in a Git repository (see below).
+
+### Backing up presets to Git
+
+**Git backup** in the preset manager opens a bar with the backup actions. It uses the `git` program
+installed on your computer (from [git-scm.com](https://git-scm.com) or your package manager); without
+it the app says so and does nothing.
+
+- **Back up to Git…** asks for a folder the first time and remembers it. If the folder is not a Git
+  repository yet, it runs `git init` there. All your printer, filament and process presets are then
+  written as `printer/<id>.json`, `filament/<id>.json` and `process/<id>.json` (files of presets you
+  have deleted are removed), followed by `git add -A` and
+  `git commit -m "Presets backup <date and time UTC>"`. When nothing has changed since the last
+  backup no commit is made, so the history only contains real changes. If Git has no user configured,
+  the commit is made as `Plyline <plyline@localhost>` (passed with `-c` for this one command, your Git
+  configuration is not changed). **Change folder…** picks another folder.
+- **Push** appears when the repository has a remote (`git remote add origin <url>`). It runs
+  `git push` (setting the upstream branch on the first push). The app never pushes on its own – only
+  when you click the button. Authentication is handled by Git (credential manager, SSH keys); the app
+  cannot answer a password prompt.
+- **Restore from Git folder…** imports the presets from such a folder (for example a clone of your
+  backup repository on another computer) in the same way as **Import…**: identical presets are
+  skipped, presets whose id or name is already taken are added under a new name, and unreadable
+  files are listed.
+
+Post-processing scripts in restored presets must be confirmed once before they run (see
+[Post-processing scripts](gcode.md#post-processing-scripts)).
 
 ## Importing from OrcaSlicer and PrusaSlicer
 

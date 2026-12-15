@@ -75,6 +75,9 @@ enum Cmd {
         /// Print the duration of each slicing stage.
         #[arg(long)]
         timings: bool,
+        /// Run the `post_process` scripts from the configuration (they execute arbitrary programs).
+        #[arg(long)]
+        allow_post_process: bool,
     },
     /// Calibration model sliced straight to G-code (height ranges as in the app).
     Calib {
@@ -100,6 +103,9 @@ enum Cmd {
         /// Also save the mesh (STL) – without height ranges.
         #[arg(long)]
         stl: Option<PathBuf>,
+        /// Run the `post_process` scripts from the configuration (they execute arbitrary programs).
+        #[arg(long)]
+        allow_post_process: bool,
     },
     /// Settings schema as JSON.
     Schema,
@@ -259,6 +265,22 @@ fn print_timings(
 }
 
 /// Wiersz „etykieta: wartość” z wyrównaniem wartości do kolumny.
+/// Zapis G-code, z przetwarzaniem końcowym tylko po `--allow-post-process`.
+fn write_gcode(path: &Path, text: &str, cfg: &ResolvedConfig, allow: bool) -> Result<(), String> {
+    let mut pp = gcode::post_process::PostProcess::from_config(cfg);
+    if !pp.is_empty() && !allow {
+        eprintln!(
+            "{}",
+            tr!(
+                "warning: the configuration has post-processing scripts – skipped (run them with --allow-post-process):\n{scripts}",
+                scripts = pp.script_text()
+            )
+        );
+        pp = gcode::post_process::PostProcess::default();
+    }
+    pp.export(text.as_bytes(), path)
+}
+
 fn row(label: &str, width: usize, value: impl std::fmt::Display) {
     println!("{:<width$}{value}", format!("{label}:"));
 }
@@ -463,7 +485,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 );
             }
         }
-        Cmd::Slice { file, printer, filament, process, set, output, keep_position, timings } => {
+        Cmd::Slice { file, printer, filament, process, set, output, keep_position, timings, allow_post_process } => {
             let lib = load_library(&cli)?;
             let sel = selection(printer, filament, process, set)?;
             let cfg = resolve(&lib, schema, &sel).map_err(|e| e.to_string())?;
@@ -505,7 +527,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let elapsed = t0.elapsed();
             let path = output.clone().unwrap_or_else(|| file.with_extension("gcode"));
             let t_write = std::time::Instant::now();
-            std::fs::write(&path, &out.text).map_err(|e| format!("{}: {e}", path.display()))?;
+            write_gcode(&path, &out.text, &cfg, *allow_post_process)?;
             let write_time = t_write.elapsed();
             for w in result.warnings.iter().chain(&out.warnings) {
                 eprintln!("{}", tr!("warning: {msg}", msg = w));
@@ -557,7 +579,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 );
             }
         }
-        Cmd::Calib { kind, start, end, step, printer, filament, process, set, output, stl } => {
+        Cmd::Calib { kind, start, end, step, printer, filament, process, set, output, stl, allow_post_process } => {
             use slicer::calib::{CalibKind, CalibRequest};
             let kind = match kind.as_str() {
                 "temperature" | "temp" => CalibKind::Temperature,
@@ -641,7 +663,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 ..Default::default()
             };
             let out = gcode::generate(&result, &cfg, &job);
-            std::fs::write(output, &out.text).map_err(|e| format!("{}: {e}", output.display()))?;
+            write_gcode(output, &out.text, &cfg, *allow_post_process)?;
             if let Some(p) = stl {
                 let mut all = mesh::TriangleMesh::default();
                 for m in &meshes {
