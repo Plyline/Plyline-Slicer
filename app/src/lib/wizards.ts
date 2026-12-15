@@ -27,6 +27,8 @@ export interface WizardResult {
   details: string[];
   warnings: string[];
   error?: string;
+  /** Kreator wymiarów: skala osi X i Y (zmierzone / zadane, bez błędu konturu) – do kalibracji osi. */
+  axisScale?: { x: number; y: number };
 }
 
 const LONG = 60;
@@ -107,6 +109,7 @@ export function computeWizard(
       const s = (x.s + y.s) / 2;
       const c = (x.c + y.c) / 2;
       const sz = val("z")! / HEIGHT;
+      out.axisScale = { x: x.s, y: y.s };
       out.details.push(
         t("Scale X {sx}, Y {sy}, Z {sz}; contour {c} per side (X {cx}, Y {cy}).", {
           sx: pct(x.s),
