@@ -155,13 +155,57 @@ Notes:
 - An object with modifiers is marked ⚙ in the object list. If objects with different settings
   overlap, the common part is printed twice and the app warns about it.
 
+## Plates
+
+A project can hold several plates, like in OrcaSlicer and Bambu Studio. Each plate is one print:
+its own objects on a full copy of the bed. The plates lie next to each other in the 3D view (a grid
+with a gap of 1/5 of the bed size, as in Orca); every plate has its bed grid and a header at its back
+left corner with the plate name, the number of objects and small buttons:
+
+- **Plate N** – makes the plate *active* and moves the camera to it. Slicing, the preview, *Export
+  G-code…* and *Send to printer…* always work on the active plate (its objects, in the coordinates of
+  its bed). The active plate has an accent outline and the print-volume box. Clicking an object or an
+  empty spot of another plate's bed also makes that plate active.
+- **Slice** – slices this plate. **Arrange** – arranges only this plate. **Lock** – *Arrange all
+  plates* leaves a locked plate as it is. **Delete** – removes the plate together with its objects
+  (with a question if it has any); later plates move one number down.
+
+**Add plate** is in the toolbar and in the *Objects* card. To move an object to another plate, drag it
+onto that plate's bed (on release it belongs to the plate under its centre; dropped in the gap it
+stays on its plate and is reported as outside the print area), or pick the plate in the small *P1,
+P2…* list of the object row (with several objects selected, all of them move; the target plate is
+arranged). The object list is grouped by plate.
+
+**Arrange** (A) arranges the active plate; **Arrange all plates** (Shift+A) arranges every unlocked
+plate and moves objects that do not fit onto further plates, adding plates as needed (up to 36).
+
+Slice results are kept per plate: switching back to a plate that has not changed (objects and
+settings) shows its preview and G-code at once, without slicing it again. With more than one plate
+the header also has **Slice all plates** and **Export all plates…**, which saves one G-code file per
+plate (`name_plate_1.gcode`, `name_plate_2.gcode`, …); plates with objects outside the print area are
+skipped with a notice. A single G-code export of the active plate is named `…_plate_N` too.
+
 ## Projects
 
 **Save** (Ctrl+S, *save as*: Ctrl+Shift+S) writes a 3MF project: meshes with their transforms in the
 standard `<build>` section, plus `Metadata/slicer_project.json` with the selected presets, unsaved
 setting changes, object modifiers, layer height profiles, extra filaments and a thumbnail; seam and support paint is stored
 on the mesh triangles. PrusaSlicer, OrcaSlicer and Bambu Studio can open the geometry (and the
-paint) of such a project. A dot next to *Save* and in the window title
+paint) of such a project.
+
+With several [plates](#plates) the project JSON stores the plates (name, lock) and each object's
+plate, with its position relative to that plate's bed. For OrcaSlicer / Bambu Studio the objects in
+`<build>` stand on their plates in Orca's plate grid, and `Metadata/model_settings.config` lists the
+plates (`<plate>` with `plater_id`, `plater_name`, `locked` and `<model_instance>` entries with
+`object_id` / `instance_id`, the format of Orca's `bbs_3mf.cpp`). A project with a single plate is
+saved exactly as before; older projects open as one plate. PrusaSlicer has a single bed, so it shows
+the objects of further plates next to its bed.
+
+Opening an **OrcaSlicer / Bambu Studio project with several plates** creates the same plates: each
+object goes to the plate listed in `model_settings.config`, placed relative to that plate's bed (the
+plate grid is computed from the bed size in `Metadata/project_settings.config`, `printable_area`).
+If an object of a plate does not fit the current printer's bed, that plate is arranged. When the
+current project already has objects, the file's plates are added after the existing ones. A dot next to *Save* and in the window title
 marks unsaved changes, and the app asks before closing with unsaved changes. **Open…**
 (Ctrl+Shift+O) loads a project; if its presets are missing, the current ones are used.
 
@@ -173,12 +217,13 @@ marks unsaved changes, and the app asks before closing with unsaved changes. **O
 | Ctrl+O | Add model |
 | Ctrl+S / Ctrl+Shift+S | Save project / save as |
 | Ctrl+Shift+O | Open project |
-| Ctrl+R | Slice plate |
+| Ctrl+R | Slice the active plate |
 | W / E / S / F | Move / rotate / scale / lay on face |
 | P | Paint seam and supports |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z (Paint tool) | Undo / redo a paint stroke |
-| A | Arrange objects |
-| Ctrl+A, Esc | Select all, deselect |
+| A | Arrange the active plate |
+| Shift+A | Arrange all plates (objects that do not fit go to new plates) |
+| Ctrl+A, Esc | Select all objects of the active plate, deselect |
 | Ctrl+D, Delete | Duplicate, delete selection |
 | ↑ / ↓ (preview) | Previous / next layer |
 | ← / → (preview) | Move the nozzle along the toolpaths of the layer |

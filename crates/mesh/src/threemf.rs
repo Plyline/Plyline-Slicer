@@ -237,6 +237,83 @@ pub struct BuildItem {
     pub paint: FacetPaint,
     /// Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu), pusty = brak.
     pub layer_profile: Vec<f64>,
+    /// Płyta (od 0) z `Metadata/model_settings.config` Orca / Bambu Studio; `None` = bez płyt.
+    pub plate: Option<u32>,
+}
+
+/// Płyta projektu Orca / Bambu Studio (`<plate>` w `Metadata/model_settings.config`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlateMeta {
+    pub name: String,
+    pub locked: bool,
+}
+
+/// Plik z płytami i przypisaniem obiektów w projektach Orca / Bambu Studio.
+pub const ORCA_MODEL_SETTINGS: &str = "Metadata/model_settings.config";
+
+/// Płyta odczytana z `model_settings.config`: numer `plater_id` (od 1), metadane i elementy
+/// `<model_instance>` jako (id obiektu 3MF z `<build>`, numer kopii tego obiektu od 0).
+struct OrcaPlate {
+    id: i64,
+    meta: PlateMeta,
+    instances: Vec<(String, usize)>,
+}
+
+/// Płyty z `Metadata/model_settings.config` (format `bbs_3mf.cpp` OrcaSlicera / Bambu Studio):
+/// `<plate>` z `<metadata key="plater_id" value="N"/>`, `plater_name`, `locked` i elementami
+/// `<model_instance>` z kluczami `object_id` (id `<object>` wskazywanego przez `<build>`)
+/// i `instance_id` (numer kopii obiektu). Wynik posortowany wg `plater_id`.
+fn parse_orca_plates(xml: &str) -> Vec<OrcaPlate> {
+    let mut reader = Reader::from_str(xml);
+    let mut plates = Vec::new();
+    let mut plate: Option<OrcaPlate> = None;
+    let mut instance: Option<(Option<String>, Option<usize>)> = None;
+    // Uszkodzony plik: płyty, które udało się odczytać.
+    while let Ok(ev) = reader.read_event() {
+        match ev {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let empty = matches!(ev, Event::Empty(_));
+                match local(e.name().into_inner()) {
+                    "plate" if !empty => {
+                        plate = Some(OrcaPlate { id: 0, meta: PlateMeta::default(), instances: Vec::new() })
+                    }
+                    "model_instance" if plate.is_some() && !empty => instance = Some((None, None)),
+                    "metadata" => {
+                        let a = attrs(e);
+                        let (Some(key), Some(value)) = (a.get("key"), a.get("value")) else { continue };
+                        if let Some(inst) = instance.as_mut() {
+                            match key.as_str() {
+                                "object_id" => inst.0 = Some(value.trim().to_string()),
+                                "instance_id" => inst.1 = value.trim().parse().ok(),
+                                _ => {}
+                            }
+                        } else if let Some(p) = plate.as_mut() {
+                            match key.as_str() {
+                                "plater_id" => p.id = value.trim().parse().unwrap_or(0),
+                                "plater_name" => p.meta.name = value.clone(),
+                                "locked" => p.meta.locked = value.trim() == "true",
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(ref e) => match local(e.name().into_inner()) {
+                "model_instance" => {
+                    if let (Some(p), Some((Some(obj), Some(k)))) = (plate.as_mut(), instance.take()) {
+                        p.instances.push((obj, k));
+                    }
+                }
+                "plate" => plates.extend(plate.take()),
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    plates.sort_by_key(|p| p.id);
+    plates
 }
 
 /// Profil wysokości warstw w plikach PrusaSlicera i Orca / Bambu Studio: linie
@@ -293,6 +370,8 @@ impl BuildItem {
 /// Pliki `.model` i pozostałe pliki archiwum (np. metadane projektu).
 pub struct Archive {
     pub items: Vec<BuildItem>,
+    /// Płyty projektu Orca / Bambu Studio (puste = plik bez płyt); `BuildItem::plate` to indeks tej listy.
+    pub plates: Vec<PlateMeta>,
     /// Pliki spoza `.model` (ścieżka bez wiodącego `/` → zawartość), do 16 MiB każdy.
     pub extra: HashMap<String, Vec<u8>>,
 }
@@ -333,6 +412,8 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
         }
     }
     let prusa_index = |id: &str| prusa_object_index(&files[&root], &root, id);
+    let orca_plates =
+        extra.get(ORCA_MODEL_SETTINGS).map(|b| parse_orca_plates(&String::from_utf8_lossy(b))).unwrap_or_default();
     // Plik niezgodny z numeracją PrusaSlicera (numer bez obiektu modelu) – numeracja wg
     // identyfikatora zasobu, a gdy go brak – kolejnego numeru obiektu.
     let prusa_by_index = {
@@ -343,6 +424,12 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
     let mut items = Vec::new();
     let s = files[&root].scale;
     for (n, (id, m)) in files[&root].build.iter().enumerate() {
+        // Numer kopii obiektu (kolejne elementy <build> z tym samym obiektem), jak `instance_id` w Orca.
+        let copy = files[&root].build[..n].iter().filter(|(other, _)| other == id).count();
+        let plate = orca_plates
+            .iter()
+            .position(|p| p.instances.iter().any(|(obj, k)| obj == id && *k == copy))
+            .map(|p| p as u32);
         let mut tris = Vec::new();
         let mut paint = FacetPaint::default();
         // Siatka w jednostkach pliku przeliczona na mm, bez transformacji elementu.
@@ -371,12 +458,26 @@ pub fn read(bytes: &[u8]) -> Result<Archive, String> {
         };
         let layer_profile =
             profiles_prusa.get(&prusa_key).or_else(|| profiles_orca.get(&ordinal)).cloned().unwrap_or_default();
-        items.push(BuildItem { name, mesh: TriangleMesh::from_triangle_soup(tris), transform, paint, layer_profile });
+        items.push(BuildItem {
+            name,
+            mesh: TriangleMesh::from_triangle_soup(tris),
+            transform,
+            paint,
+            layer_profile,
+            plate,
+        });
     }
     if items.is_empty() {
         return Err(i18n::tr!("3MF file contains no meshes"));
     }
-    Ok(Archive { items, extra })
+    // Obiekty spoza wszystkich płyt (np. plik zmieniony innym programem) trafiają na pierwszą.
+    let plates: Vec<PlateMeta> = orca_plates.into_iter().map(|p| p.meta).collect();
+    if !plates.is_empty() {
+        for it in &mut items {
+            it.plate.get_or_insert(0);
+        }
+    }
+    Ok(Archive { items, plates, extra })
 }
 
 /// Numer obiektu modelu PrusaSlicera (od 1) dla elementu `<build>` wskazującego obiekt `id`:
@@ -407,6 +508,41 @@ fn xml_escape(s: &str) -> String {
 /// `<build>` o podanej transformacji, plus dodatkowe pliki (ścieżka → zawartość).
 /// Plik `Metadata/thumbnail.png` (jeśli jest) staje się miniaturą pakietu.
 pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    write_with_plates(items, &[], extra)
+}
+
+/// `Metadata/model_settings.config` z płytami jak w Orca / Bambu Studio: `<plate>` z `plater_id`
+/// (od 1), `plater_name`, `locked` i `<model_instance>` (`object_id` = id `<object>` z `<build>`,
+/// `instance_id` = 0, bo każdy obiekt ma jeden element `<build>`).
+pub fn format_orca_plates(items: &[BuildItem], plates: &[PlateMeta]) -> String {
+    use std::fmt::Write as _;
+    let count = items.iter().filter_map(|it| it.plate).map(|p| p as usize + 1).max().unwrap_or(0).max(plates.len());
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    for p in 0..count {
+        let meta = plates.get(p).cloned().unwrap_or_default();
+        out.push_str("  <plate>\n");
+        let _ = writeln!(out, "    <metadata key=\"plater_id\" value=\"{}\"/>", p + 1);
+        let _ = writeln!(out, "    <metadata key=\"plater_name\" value=\"{}\"/>", xml_escape(&meta.name));
+        let _ = writeln!(out, "    <metadata key=\"locked\" value=\"{}\"/>", meta.locked);
+        for (i, _) in items.iter().enumerate().filter(|(_, it)| it.plate == Some(p as u32)) {
+            out.push_str("    <model_instance>\n");
+            let _ = writeln!(out, "      <metadata key=\"object_id\" value=\"{}\"/>", i + 1);
+            out.push_str("      <metadata key=\"instance_id\" value=\"0\"/>\n");
+            out.push_str("    </model_instance>\n");
+        }
+        out.push_str("  </plate>\n");
+    }
+    out.push_str("</config>\n");
+    out
+}
+
+/// Jak [`write`], a przy obiektach z płytami (`BuildItem::plate`) także
+/// `Metadata/model_settings.config` z płytami dla Orca / Bambu Studio.
+pub fn write_with_plates(
+    items: &[BuildItem],
+    plates: &[PlateMeta],
+    extra: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, String> {
     use std::fmt::Write as _;
     use std::io::Write as _;
     let mut model = String::from(
@@ -475,6 +611,11 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
     put("3D/3dmodel.model", model.as_bytes())?;
     for (p, data) in extra {
         put(p, data)?;
+    }
+    if (!plates.is_empty() || items.iter().any(|it| it.plate.is_some()))
+        && !extra.iter().any(|(e, _)| e == ORCA_MODEL_SETTINGS)
+    {
+        put(ORCA_MODEL_SETTINGS, format_orca_plates(items, plates).as_bytes())?;
     }
     // Profil wysokości warstw dla PrusaSlicera i Orca (ten sam format, różne nazwy plików).
     let profiles = format_layer_profiles(items);
@@ -584,6 +725,7 @@ mod tests {
                 transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 50., 60., 0.],
                 paint: Default::default(),
                 layer_profile: Vec::new(),
+                plate: None,
             },
             BuildItem {
                 name: "druga".into(),
@@ -598,6 +740,7 @@ mod tests {
                     p
                 },
                 layer_profile: vec![0.0, 0.2, 5.0, 0.1, 10.0, 0.28],
+                plate: None,
             },
         ];
         let bytes = write(&items, &[("Metadata/slicer_project.json".into(), b"{\"v\":1}".to_vec())]).unwrap();
@@ -710,5 +853,82 @@ object_id=2|0;0.15;2;0.25
         assert!(a.items[1].layer_profile.is_empty());
         // Profil z jednym punktem PrusaSlicer odrzuca – my też.
         assert!(super::parse_layer_profiles("object_id=1|0;0.2").is_empty());
+    }
+
+    /// Płyty z `Metadata/model_settings.config` (format OrcaSlicera / Bambu Studio, `bbs_3mf.cpp`):
+    /// `object_id` to id `<object>` z `<build>`, `instance_id` – numer kopii tego obiektu.
+    #[test]
+    fn reads_orca_plates_with_instances() {
+        let model = format!(
+            r#"<model unit="millimeter"><metadata name="Application">BambuStudio-01.09.00.00</metadata><resources>
+<object id="2" name="a"><mesh>{TETRA}</mesh></object><object id="4" name="b"><mesh>{TETRA}</mesh></object></resources>
+<build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 100 0"/><item objectid="4" transform="1 0 0 0 1 0 0 0 1 400 120 0"/>
+<item objectid="4" transform="1 0 0 0 1 0 0 0 1 420 130 0"/></build></model>"#
+        );
+        let config = r#"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <object id="2"><metadata key="name" value="a"/></object>
+  <plate>
+    <metadata key="plater_id" value="2"/>
+    <metadata key="plater_name" value="Second &amp; last"/>
+    <metadata key="locked" value="true"/>
+    <model_instance>
+      <metadata key="object_id" value="4"/>
+      <metadata key="instance_id" value="1"/>
+      <metadata key="identify_id" value="77"/>
+    </model_instance>
+    <model_instance>
+      <metadata key="object_id" value="4"/>
+      <metadata key="instance_id" value="0"/>
+    </model_instance>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="1"/>
+    <metadata key="plater_name" value=""/>
+    <metadata key="locked" value="false"/>
+    <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="0"/>
+    </model_instance>
+  </plate>
+</config>"#;
+        let a = super::read(&make(&[("3D/3dmodel.model", &model), (super::ORCA_MODEL_SETTINGS, config)])).unwrap();
+        assert_eq!(a.plates.len(), 2);
+        assert_eq!(a.plates[0], super::PlateMeta { name: String::new(), locked: false });
+        assert_eq!(a.plates[1], super::PlateMeta { name: "Second & last".into(), locked: true });
+        let plates: Vec<_> = a.items.iter().map(|it| it.plate).collect();
+        assert_eq!(plates, vec![Some(0), Some(1), Some(1)]);
+        // Plik bez płyt: brak przypisania.
+        let a = super::read(&make(&[("3D/3dmodel.model", &model)])).unwrap();
+        assert!(a.plates.is_empty() && a.items.iter().all(|it| it.plate.is_none()));
+    }
+
+    #[test]
+    fn writes_orca_plates_and_reads_them_back() {
+        use super::{BuildItem, PlateMeta, read, write_with_plates};
+        let tetra = super::read(&make(&[(
+            "3D/3dmodel.model",
+            &format!(r#"<model><resources><object id="1"><mesh>{TETRA}</mesh></object></resources><build><item objectid="1"/></build></model>"#),
+        )]))
+        .unwrap()
+        .items
+        .remove(0)
+        .mesh;
+        let item =
+            |plate| BuildItem { name: "t".into(), mesh: tetra.clone(), plate: Some(plate), ..Default::default() };
+        let items = vec![item(2), item(0), item(2)];
+        let plates = vec![PlateMeta::default(), PlateMeta { name: "<B>".into(), locked: true }];
+        let bytes = write_with_plates(&items, &plates, &[]).unwrap();
+        let back = read(&bytes).unwrap();
+        // Płyta 3 bez metadanych, płyta 2 pusta, ale zapisana.
+        assert_eq!(back.plates.len(), 3);
+        assert_eq!(back.plates[1], plates[1]);
+        assert_eq!(back.items.iter().map(|it| it.plate).collect::<Vec<_>>(), vec![Some(2), Some(0), Some(2)]);
+        let text = String::from_utf8_lossy(&back.extra[super::ORCA_MODEL_SETTINGS]).to_string();
+        assert!(text.contains(r#"<metadata key="plater_id" value="3"/>"#), "{text}");
+        assert!(text.contains(r#"<metadata key="object_id" value="3"/>"#), "{text}");
+        // Bez płyt plik nie powstaje.
+        let bytes = super::write(&[BuildItem { plate: None, ..item(0) }], &[]).unwrap();
+        assert!(!read(&bytes).unwrap().extra.contains_key(super::ORCA_MODEL_SETTINGS));
     }
 }

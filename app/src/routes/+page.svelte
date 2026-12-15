@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Główne okno: zakładki „Przygotuj” i „Podgląd” (układ jak w OrcaSlicer). -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -30,6 +30,9 @@
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
   import PresetManager from "$lib/PresetManager.svelte";
+  import PlateBar from "$lib/PlateBar.svelte";
+  import type { PlateInfo } from "$lib/plates";
+  import { MAX_PLATES, packPlates, plateAfterRemove, plateFileName, plateOrigin } from "$lib/plates";
   import { confirmPostProcess } from "$lib/postProcess";
   import SetupWizard from "$lib/SetupWizard.svelte";
   import { api, at, first, formatTime, ROLE_INFO, sameAsPreset, WIZARD_KINDS } from "$lib/api";
@@ -117,6 +120,14 @@
 
   // ---------- płyta ----------
   let objects = $state<PlateObject[]>([]);
+  /** Płyty projektu (jak w OrcaSlicer); obiekt należy do płyty `o.plate`. */
+  let plates = $state<PlateInfo[]>([{ name: "", locked: false }]);
+  /** Płyta aktywna: cięcie, podgląd, eksport i wysyłka. */
+  let activePlate = $state(0);
+  const plateOf = (o: PlateObject) => o.plate ?? 0;
+  const plateObjects = $derived(objects.filter((o) => plateOf(o) === activePlate));
+  /** Lista obiektów pogrupowana wg płyt. */
+  const listed = $derived(objects.toSorted((a, b) => plateOf(a) - plateOf(b)));
   let selected = $state<number[]>([]);
   let tool = $state<Tool>("move");
   let paintMode = $state<PaintMode>("seam");
@@ -165,14 +176,22 @@
     }
   }
 
-  function plateName() {
-    const base = objects.length === 1 ? objects[0].name : objects.length ? t("{name}_and_others", { name: objects[0].name }) : t("plate");
+  /** Nazwa pliku z obiektów płyty (domyślnie aktywnej). */
+  function plateName(p = activePlate) {
+    const list = objects.filter((o) => plateOf(o) === p);
+    const base = list.length === 1 ? list[0].name : list.length ? t("{name}_and_others", { name: list[0].name }) : t("plate");
     return base.replace(/\.(stl|obj|3mf|step|stp)$/i, "");
+  }
+  /** Nazwa G-code aktywnej płyty: przy kilku płytach z numerem płyty (`_plate_N`). */
+  function gcodeName() {
+    return plates.length > 1 ? plateFileName(plateName(), activePlate).replace(/\.gcode$/i, "") : plateName();
   }
   let lastDir = "";
 
   const selectedObject = $derived(selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined);
-  const outside = $derived(objects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
+  /** Obiekty poza stołem swojej płyty (wszystkie płyty / płyta aktywna). */
+  const outsideAll = $derived(objects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
+  const outside = $derived(plateObjects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
 
   // ---------- cięcie i podgląd ----------
   let sliced = $state<SliceSummary | null>(null);
@@ -301,15 +320,41 @@
       });
   });
 
-  // Każda zmiana ustawień albo płyty unieważnia wynik cięcia.
-  const plateKey = $derived(
-    objects.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0},${o.layer_profile?.join(";") ?? ""}`).join("|"),
-  );
+  // Każda zmiana ustawień albo obiektów płyty unieważnia wynik jej cięcia. Wyniki płyt są
+  // zapamiętane z kluczem (ustawienia + obiekty płyty): powrót na płytę bez zmian nie tnie jej od nowa.
+  const settingsKey = $derived(JSON.stringify([printer, filaments, slotChanges, process, changes]));
+  function plateKeyOf(p: number) {
+    const list = objects.filter((o) => plateOf(o) === p);
+    const objs = list.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0},${o.layer_profile?.join(";") ?? ""},${JSON.stringify(o.changes ?? {})},${JSON.stringify(o.ranges ?? [])},${o.name}`);
+    return `${settingsKey}#${p}#${objs.join("|")}`;
+  }
+  const sliceKey = $derived(plateKeyOf(activePlate));
+  /** Wyniki cięcia płyt (G-code płyty trzyma backend: `cachePlateGcode` / `usePlateGcode`). */
+  const sliceCache = new Map<number, { key: string; summary: SliceSummary; printer: string }>();
+  function clearSliceCache() {
+    sliceCache.clear();
+    api.clearPlateGcode().catch(() => {});
+  }
   $effect(() => {
-    void [printer, JSON.stringify(filaments), JSON.stringify(slotChanges), process, JSON.stringify(changes), plateKey];
-    sliced = null;
-    autoFailed = false;
-    sliceGen++;
+    const k = sliceKey, p = activePlate;
+    untrack(() => {
+      autoFailed = false;
+      sliceGen++;
+      const hit = sliceCache.get(p);
+      if (!hit || hit.key !== k) {
+        sliced = null;
+        return;
+      }
+      if (sliced === hit.summary) return;
+      sliced = null;
+      const gen = sliceGen;
+      api
+        .usePlateGcode(p)
+        .then((ok) => {
+          if (ok && gen === sliceGen) showSliced(hit.summary, hit.printer, true);
+        })
+        .catch(() => {});
+    });
   });
 
   // W podglądzie płyta jest cięta automatycznie po każdej zmianie (z krótką zwłoką,
@@ -393,7 +438,7 @@
 
   async function addCalibration(model: CalibModel, title: string) {
     calibOpen = false;
-    if (objects.length) {
+    if (plateObjects.length) {
       const clear = await ask(t("Remove the current objects from the plate? A calibration model is best printed alone."), {
         title: t("Calibration"),
         kind: "warning",
@@ -401,8 +446,9 @@
         cancelLabel: t("Keep them"),
       });
       if (clear) {
-        api.removeObjects(objects.map((o) => o.id)).catch(() => {});
-        objects = [];
+        const gone = plateObjects.map((o) => o.id);
+        api.removeObjects(gone).catch(() => {});
+        objects = objects.filter((o) => !gone.includes(o.id));
         clearPaintHistory();
         // Nowa płyta: zakres warstw od zera do końca.
         layerCount = 0;
@@ -421,11 +467,12 @@
       scale: [1, 1, 1],
       changes: l.state?.changes ?? {},
       ranges: l.state?.ranges ?? [],
+      plate: activePlate,
     }));
-    const all = [...objects, ...added];
+    const all = [...plateObjects, ...added];
     const spots = arrange(all, bed);
     all.forEach((o, i) => Object.assign(o, spots[i]));
-    objects = all;
+    objects = [...objects.filter((o) => plateOf(o) !== activePlate), ...all];
     selected = added.map((o) => o.id);
     sliced = null;
     tab = "prepare";
@@ -528,7 +575,8 @@
   let savedState = $state("[]");
   const projectState = $derived(
     JSON.stringify([
-      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? [], o.paint?.rev ?? 0, o.layer_profile ?? []]),
+      objects.map((o) => [o.id, o.name, o.x, o.y, o.rot, o.scale, o.changes ?? {}, o.ranges ?? [], o.paint?.rev ?? 0, o.layer_profile ?? [], plateOf(o)]),
+      plates,
       printer,
       filament,
       extra,
@@ -592,6 +640,14 @@
         preset_names: {},
         changes: $state.snapshot(changes),
         extra_filaments: $state.snapshot(extra),
+        // Jedna płyta: zapis jak w projektach sprzed płyt.
+        plates:
+          plates.length > 1
+            ? plates.map((pl, i) => {
+                const o = plateOrigin(i, plates.length, bedRect(bed));
+                return { name: pl.name, locked: pl.locked, origin: [o.x, o.y] as [number, number] };
+              })
+            : undefined,
       };
       const objs = objects.map((o) => ({
         id: o.id,
@@ -605,6 +661,7 @@
         matrix: Array.from(placement(o).matrix.elements),
         paint: paintToSets(o.paint),
         layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
+        plate: plateOf(o) || undefined,
       }));
       await api.saveProject(path, settings, objs);
       projectPath = path;
@@ -664,6 +721,8 @@
     notice = "";
     const warnings: string[] = [];
     const added: PlateObject[] = [];
+    /** Obiekty z projektu Orca / Bambu Studio z płytami (z zapisanym położeniem). */
+    const platedIds = new Set<number>();
     let opened = false;
     for (const path of models) {
       try {
@@ -686,6 +745,9 @@
           if (objects.length) api.removeObjects(objects.map((o) => o.id)).catch(() => {});
           objects = [];
           clearPaintHistory();
+          clearSliceCache();
+          plates = (res.project.plates?.length ? res.project.plates : [{}]).map((pl) => ({ name: pl.name ?? "", locked: !!pl.locked }));
+          activePlate = 0;
           // Nowa płyta: zakres warstw od zera do końca.
           layerCount = 0;
           layerLo = 0;
@@ -710,14 +772,44 @@
               ranges: l.state?.ranges ?? [],
               paint: paintFromSets(l.paint, l.triangles),
               layer_profile: l.state?.layer_profile?.length ? l.state.layer_profile : undefined,
+              plate: Math.min(l.state?.plate ?? 0, plates.length - 1),
             });
           }
           projectPath = path;
           opened = true;
           continue;
         }
+        // Projekt Orca / Bambu Studio z płytami: płyty dopisane do projektu (pusty projekt je przejmuje),
+        // obiekty na swoich płytach w zapisanym miejscu.
+        const filePlates = res.plates ?? [];
+        let plateBase = activePlate;
+        if (filePlates.length) {
+          const empty = !objects.length && !added.length;
+          plateBase = empty ? 0 : plates.length;
+          const fresh = filePlates.map((pl) => ({ name: pl.name ?? "", locked: !!pl.locked }));
+          plates = (empty ? fresh : [...plates, ...fresh]).slice(0, MAX_PLATES);
+          activePlate = plateBase;
+        }
         for (const l of res.objects) {
           warnings.push(...l.warnings);
+          if (filePlates.length && l.state) {
+            platedIds.add(l.id);
+            added.push({
+              id: l.id,
+              name: l.name,
+              positions: new Float32Array(l.positions),
+              triangles: l.triangles,
+              volume_cm3: l.volume_cm3,
+              x: l.state.x,
+              y: l.state.y,
+              rot: [0, 0, 0],
+              scale: [1, 1, 1],
+              paint: paintFromSets(l.paint, l.triangles),
+              layer_profile: l.layer_profile?.length ? l.layer_profile : undefined,
+              plate: Math.min(plateBase + (l.state.plate ?? 0), plates.length - 1),
+            });
+            continue;
+          }
           const o: PlateObject = {
             id: l.id,
             name: l.name,
@@ -730,8 +822,9 @@
             scale: [1, 1, 1],
             paint: paintFromSets(l.paint, l.triangles),
             layer_profile: l.layer_profile?.length ? l.layer_profile : undefined,
+            plate: activePlate,
           };
-          Object.assign(o, freeSpot([...objects, ...added], o, bed));
+          Object.assign(o, freeSpot([...objects, ...added].filter((x) => plateOf(x) === activePlate), o, bed));
           added.push(o);
         }
       } catch (e) {
@@ -739,11 +832,17 @@
       }
     }
     if (added.length) {
-      const all = [...objects, ...added];
-      // Kilka obiektów naraz albo wyjście poza stół → rozmieść wszystkie (projekt zachowuje układ).
-      if (!opened && (added.length > 1 || added.some((o) => !fitsBed(placement(o), bed)))) {
-        const spots = arrange(all, bed);
-        all.forEach((o, i) => Object.assign(o, spots[i]));
+      let all = [...objects, ...added];
+      // Kilka obiektów naraz albo wyjście poza stół → rozmieść płytę (projekt i płyty z Orca
+      // zachowują układ; płyta z Orca z obiektem poza stołem – np. inny wymiar stołu – jest rozmieszczana).
+      if (!opened) {
+        for (const p of new Set(added.map(plateOf))) {
+          const mine = added.filter((o) => plateOf(o) === p);
+          const kept = mine.some((o) => platedIds.has(o.id));
+          if (kept ? mine.some((o) => !fitsBed(placement(o), bed)) : mine.length > 1 || mine.some((o) => !fitsBed(placement(o), bed))) {
+            all = arrangeIn(all, p);
+          }
+        }
       }
       objects = all;
       selected = added.map((o) => o.id);
@@ -891,23 +990,128 @@
     for (const o of src) {
       const id = await api.duplicateObject(o.id);
       const c = { ...o, id, name: t("{name} (copy)", { name: o.name }) };
-      Object.assign(c, freeSpot([...objects, ...copies], c, bed));
+      Object.assign(c, freeSpot([...objects, ...copies].filter((x) => plateOf(x) === plateOf(o)), c, bed));
       copies.push(c);
     }
     if (!copies.length) return;
     let all = [...objects, ...copies];
-    if (copies.some((c) => !fitsBed(placement(c), bed))) {
-      const spots = arrange(all, bed);
-      all = all.map((o, i) => ({ ...o, ...spots[i] }));
-    }
+    for (const p of new Set(copies.filter((c) => !fitsBed(placement(c), bed)).map(plateOf))) all = arrangeIn(all, p);
     objects = all;
     selected = copies.map((c) => c.id);
   }
 
-  function arrangeAll() {
-    if (!objects.length) return;
-    const spots = arrange(objects, bed);
-    objects = objects.map((o, i) => ({ ...o, ...spots[i] }));
+  /** Obiekty z rozmieszczoną płytą `p` (pozostałe bez zmian). */
+  function arrangeIn(list: PlateObject[], p: number): PlateObject[] {
+    const idx = list.flatMap((o, i) => (plateOf(o) === p ? [i] : []));
+    const spots = arrange(idx.map((i) => list[i]), bed);
+    const out = [...list];
+    idx.forEach((i, k) => (out[i] = { ...list[i], ...spots[k] }));
+    return out;
+  }
+
+  /** Rozmieszcza obiekty płyty (domyślnie aktywnej). */
+  function arrangePlate(p = activePlate) {
+    if (!objects.some((o) => plateOf(o) === p)) return;
+    objects = arrangeIn(objects, p);
+  }
+
+  /** Rozmieszcza obiekty wszystkich niezablokowanych płyt; co się nie mieści, trafia na kolejne płyty. */
+  function arrangeAllPlates() {
+    const free = plates.flatMap((pl, i) => (pl.locked ? [] : [i]));
+    const movable = objects.filter((o) => !plates[plateOf(o)]?.locked);
+    if (!movable.length || !free.length) return;
+    const boxes = movable.map((o) => {
+      const pl = placement(o);
+      return { w: pl.max.x - pl.min.x, d: pl.max.y - pl.min.y };
+    });
+    const spots = packPlates(boxes, bedRect(bed), 6, free, plates.length);
+    const needed = Math.max(plates.length, ...spots.map((s) => s.plate + 1));
+    if (needed > MAX_PLATES) {
+      notice = t("The objects need more than {max} plates.", { max: MAX_PLATES });
+      return;
+    }
+    const spotOf = new Map(movable.map((o, i) => [o.id, spots[i]]));
+    objects = objects.map((o) => {
+      const s = spotOf.get(o.id);
+      return s ? { ...o, x: s.x, y: s.y, plate: s.plate } : o;
+    });
+    if (needed > plates.length) {
+      plates = [...plates, ...Array.from({ length: needed - plates.length }, () => ({ name: "", locked: false }))];
+      notice = tn(needed, "Objects spread over {n} plate|Objects spread over {n} plates");
+    }
+  }
+
+  // ---------- płyty ----------
+  /** Kamera na aktywną płytę (po zmianie płyty albo układu płyt). */
+  async function fitPlate() {
+    await tick();
+    viewport?.fitPlate();
+  }
+
+  function addPlate() {
+    if (plates.length >= MAX_PLATES) return;
+    plates = [...plates, { name: "", locked: false }];
+    activePlate = plates.length - 1;
+    selected = [];
+    fitPlate();
+  }
+
+  /** Płyta `p` staje się aktywna; `fit` – kamera na nią (wybór z nagłówka albo listy). */
+  function selectPlate(p: number, fit = true) {
+    if (p === activePlate || p < 0 || p >= plates.length) return;
+    activePlate = p;
+    selected = selected.filter((id) => objects.some((o) => o.id === id && plateOf(o) === p));
+    if (fit) fitPlate();
+  }
+
+  /** Tnie wskazaną płytę (najpierw staje się aktywna). */
+  async function slicePlate(p: number) {
+    selectPlate(p);
+    await tick();
+    await slice();
+  }
+
+  function toggleLock(p: number) {
+    plates = plates.map((pl, i) => (i === p ? { ...pl, locked: !pl.locked } : pl));
+  }
+
+  /** Usuwa płytę razem z jej obiektami; dalsze płyty przesuwają się o jedną. */
+  async function deletePlate(p: number) {
+    if (plates.length < 2) return;
+    const gone = objects.filter((o) => plateOf(o) === p).map((o) => o.id);
+    if (gone.length) {
+      const ok = await ask(tn(gone.length, "Delete plate {plate} and its {n} object?|Delete plate {plate} and its {n} objects?", { plate: p + 1 }), {
+        title: t("Delete plate"),
+        kind: "warning",
+        okLabel: t("Delete"),
+        cancelLabel: t("Cancel"),
+      });
+      if (!ok) return;
+      api.removeObjects(gone).catch(() => {});
+    }
+    objects = objects.flatMap((o) => {
+      const n = plateAfterRemove(plateOf(o), p);
+      return n === null ? [] : [n === plateOf(o) ? o : { ...o, plate: n }];
+    });
+    selected = selected.filter((id) => !gone.includes(id));
+    const prune = (h: PaintStep[]) => h.map((s) => s.filter((e) => !gone.includes(e.id))).filter((s) => s.length);
+    paintUndo = prune(paintUndo);
+    paintRedo = prune(paintRedo);
+    plates = plates.filter((_, i) => i !== p);
+    activePlate = Math.min(plateAfterRemove(activePlate, p) ?? Math.max(0, p - 1), plates.length - 1);
+    // Numery płyt się zmieniły: zapamiętane wyniki cięcia nie pasują.
+    clearSliceCache();
+    fitPlate();
+  }
+
+  /** Przenosi zaznaczone obiekty na płytę `p` (rozmieszcza tę płytę). */
+  function moveToPlate(ids: number[], p: number) {
+    if (p < 0 || p >= plates.length) return;
+    const moving = objects.filter((o) => ids.includes(o.id) && plateOf(o) !== p);
+    if (!moving.length) return;
+    let all = objects.map((o) => (moving.some((m) => m.id === o.id) ? { ...o, plate: p } : o));
+    all = arrangeIn(all, p);
+    objects = all;
   }
 
   function centerSelected() {
@@ -918,21 +1122,22 @@
   function onselect(id: number | null, additive: boolean) {
     if (id === null) selected = additive ? selected : [];
     else if (additive) selected = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id];
-    else selected = [id];
+    else {
+      selected = [id];
+      // Wskazany obiekt innej płyty: jego płyta staje się aktywna.
+      const o = objects.find((x) => x.id === id);
+      if (o && plateOf(o) !== activePlate) activePlate = plateOf(o);
+    }
   }
 
   // ---------- cięcie ----------
-  const canSlice = $derived(objects.length > 0 && !busy && errors.length === 0 && outside.length === 0);
+  const canSlice = $derived(plateObjects.length > 0 && !busy && errors.length === 0 && outside.length === 0);
 
-  async function slice() {
-    if (!canSlice || !printer) return;
-    busy = t("Slicing…");
-    slicing = true;
-    notice = "";
-    const started = performance.now();
-    const gen = sliceGen;
-    try {
-      const placed = objects.map((o) => ({
+  /** Obiekty płyty `p` dla backendu (współrzędne względem stołu płyty). */
+  function placedFor(p: number) {
+    return objects
+      .filter((o) => plateOf(o) === p)
+      .map((o) => ({
         id: o.id,
         name: o.name,
         matrix: Array.from(placement(o).matrix.elements),
@@ -941,24 +1146,46 @@
         paint: paintToSets(o.paint),
         layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
       }));
-      const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
+  }
+
+  /** Pokazuje wynik cięcia aktywnej płyty (zakres warstw jak po ponownym cięciu). */
+  function showSliced(s: SliceSummary, by: string, restored = false) {
+    // Zakres warstw wybrany suwakiem zostaje po ponownym cięciu (przycięty do nowej liczby warstw);
+    // zakres „do końca” rośnie razem z modelem. Wynik innej płyty – od zera do końca.
+    stopLayerAnimation(); // przywraca docelowy zakres, jeśli animacja trwała
+    if (restored) {
+      layerCount = 0;
+      layerLo = 0;
+    }
+    const n = s.layers.length;
+    // Wybór użytkownika (bez przycięcia do liczby warstw): po zmniejszeniu i ponownym
+    // zwiększeniu modelu zakres wraca do wybranej warstwy, a nie skacze na szczyt.
+    if (layerCount === 0) wantHi = Infinity;
+    else if (layerHi !== lastHi) wantHi = layerHi >= layerCount - 1 ? Infinity : layerHi;
+    layerHi = Math.min(wantHi, n - 1);
+    lastHi = layerHi;
+    layerLo = Math.min(layerLo, layerHi);
+    layerCount = n;
+    sliced = s;
+    slicedPrinter = by;
+    move = -1;
+  }
+
+  async function slice() {
+    if (!canSlice || !printer) return;
+    busy = t("Slicing…");
+    slicing = true;
+    notice = "";
+    const started = performance.now();
+    const gen = sliceGen;
+    const p = activePlate, key = sliceKey, by = printer;
+    try {
+      const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
       // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
       if (gen !== sliceGen) return;
-      // Zakres warstw wybrany suwakiem zostaje po ponownym cięciu (przycięty do nowej liczby warstw);
-      // zakres „do końca” rośnie razem z modelem.
-      stopLayerAnimation(); // przywraca docelowy zakres, jeśli animacja trwała
-      const n = s.layers.length;
-      // Wybór użytkownika (bez przycięcia do liczby warstw): po zmniejszeniu i ponownym
-      // zwiększeniu modelu zakres wraca do wybranej warstwy, a nie skacze na szczyt.
-      if (layerCount === 0) wantHi = Infinity;
-      else if (layerHi !== lastHi) wantHi = layerHi >= layerCount - 1 ? Infinity : layerHi;
-      layerHi = Math.min(wantHi, n - 1);
-      lastHi = layerHi;
-      layerLo = Math.min(layerLo, layerHi);
-      layerCount = n;
-      sliced = s;
-      slicedPrinter = printer;
-      move = -1;
+      await api.cachePlateGcode(p).catch(() => {});
+      sliceCache.set(p, { key, summary: s, printer: by });
+      showSliced(s, by);
       if (animPending && tab === "preview") {
         animPending = false;
         playLayerAnimation();
@@ -982,9 +1209,94 @@
     }
   }
 
+  /** Tnie płytę `p`, jeśli nie ma aktualnego wyniku, i ustawia jej G-code jako bieżący. */
+  async function ensurePlateSliced(p: number) {
+    const key = plateKeyOf(p);
+    const hit = sliceCache.get(p);
+    if (hit && hit.key === key && (await api.usePlateGcode(p))) return;
+    const by = printer;
+    const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
+    if (plateKeyOf(p) !== key) throw new Error(t("plate {n} changed while slicing", { n: p + 1 }));
+    await api.cachePlateGcode(p);
+    sliceCache.set(p, { key, summary: s, printer: by });
+  }
+
+  /** Płyty z obiektami gotowe do cięcia; o pozostałych komunikat. */
+  function sliceablePlates(skipped: string[]): number[] {
+    return plates.flatMap((_, p) => {
+      const list = objects.filter((o) => plateOf(o) === p);
+      if (!list.length) return [];
+      if (list.some((o) => !fitsBed(placement(o), bed))) {
+        skipped.push(t("plate {n}: objects outside the print area", { n: p + 1 }));
+        return [];
+      }
+      return [p];
+    });
+  }
+
+  /** Tnie kolejne płyty (wyniki zostają zapamiętane); `each` – np. zapis G-code płyty. */
+  async function slicePlates(each?: (p: number) => Promise<boolean>): Promise<number> {
+    if (busy || !printer || errors.length) return 0;
+    const skipped: string[] = [];
+    const list = sliceablePlates(skipped);
+    let done = 0;
+    slicing = true;
+    notice = "";
+    try {
+      for (const [k, p] of list.entries()) {
+        busy = t("Slicing plate {n} ({i} of {count})…", { n: p + 1, i: k + 1, count: list.length });
+        await ensurePlateSliced(p);
+        if (each && !(await each(p))) break;
+        done++;
+      }
+    } catch (e) {
+      skipped.push(t("Slicing failed: {error}", { error: String(e) }));
+    } finally {
+      busy = "";
+      slicing = false;
+      // Bieżący G-code (eksport, wysyłka) i podgląd – znów aktywnej płyty.
+      const hit = sliceCache.get(activePlate);
+      if (hit && hit.key === sliceKey && (await api.usePlateGcode(activePlate).catch(() => false))) {
+        if (sliced !== hit.summary) showSliced(hit.summary, hit.printer, true);
+      } else sliced = null;
+    }
+    notice = skipped.join("; ");
+    return done;
+  }
+
+  async function sliceAllPlates() {
+    const n = await slicePlates();
+    if (n && !notice) notice = tn(n, "Sliced {n} plate|Sliced {n} plates");
+  }
+
+  /** Eksport G-code każdej płyty do osobnego pliku `nazwa_plate_N.gcode`. */
+  async function exportAllPlates() {
+    const path = await saveDialog({
+      defaultPath: `${lastDir ? lastDir + "\\" : ""}${projectName.replace(/\.3mf$/i, "") || plateName(0)}.gcode`,
+      filters: [{ name: "G-code", extensions: ["gcode"] }],
+    });
+    if (!path) return;
+    const saved: string[] = [];
+    let error = "";
+    await slicePlates(async (p) => {
+      try {
+        if (!(await confirmPostProcess())) return false;
+        const file = plateFileName(path, p);
+        await api.saveGcode(file);
+        saved.push(file.split(/[\\/]/).pop() ?? file);
+        return true;
+      } catch (e) {
+        error = t("G-code save error: {error}", { error: String(e) });
+        return false;
+      }
+    });
+    const msg = [saved.length ? t("Saved {list}", { list: saved.join(", ") }) : "", error, notice].filter(Boolean);
+    notice = msg.join("; ");
+  }
+
   async function exportGcode() {
     if (!sliced) return;
-    const base = plateName();
+    const base = gcodeName();
     const path = await saveDialog({
       defaultPath: `${lastDir ? lastDir + "\\" : ""}${base}.gcode`,
       filters: [{ name: "G-code", extensions: ["gcode"] }],
@@ -1040,10 +1352,11 @@
     else if (tool === "paint" && e.ctrlKey && k === "z") (e.shiftKey ? redoPaint : undoPaint)();
     else if (tool === "paint" && e.ctrlKey && k === "y") redoPaint();
     else if (k === "delete" || k === "backspace") removeSelected();
-    else if (e.ctrlKey && k === "a") selected = objects.map((o) => o.id);
+    else if (e.ctrlKey && k === "a") selected = plateObjects.map((o) => o.id);
     else if (e.ctrlKey && k === "d") duplicateSelected();
     else if (k === "escape") selected = [];
-    else if (k === "a") arrangeAll();
+    else if (k === "a" && e.shiftKey) arrangeAllPlates();
+    else if (k === "a") arrangePlate();
     else if (k === "w") tool = "move";
     else if (k === "e") tool = "rotate";
     else if (k === "s" && !e.ctrlKey) tool = "scale";
@@ -1203,7 +1516,13 @@
         <Icon name="slice" size={16} stroke={2.2} />
         <span>{slicing ? t("Slicing…") : t("Slice plate")}</span>
       </button>
+      {#if plates.length > 1}
+        <button class="hbtn" onclick={sliceAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Slice all plates")} aria-label={t("Slice all plates")}><Icon name="layers" /></button>
+      {/if}
       <button class="hbtn" onclick={exportGcode} disabled={!sliced || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
+      {#if plates.length > 1}
+        <button class="hbtn" onclick={exportAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Export all plates (one G-code file per plate)…")} aria-label={t("Export all plates…")}><Icon name="folder" /></button>
+      {/if}
       <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!sliced || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
     </div>
     <div class="winctl">
@@ -1340,13 +1659,19 @@
       <section class="card objects rise" style:animation-delay="120ms">
         <div class="card-head">
           <h3>{t("Objects")} <span class="count-muted">{objects.length}</span></h3>
+          <button class="icon" title={t("Add plate")} onclick={addPlate} disabled={plates.length >= MAX_PLATES} aria-label={t("Add plate")}><Icon name="plus" size={15} /></button>
         </div>
         {#if objects.length === 0}
           <div class="sub">{t("No objects. Add a model or drag a file onto the window.")}</div>
         {:else}
           <ul>
-            {#each objects as o (o.id)}
+            {#each listed as o, i (o.id)}
               {@const pl = placement(o)}
+              {#if plates.length > 1 && (i === 0 || plateOf(listed[i - 1]) !== plateOf(o))}
+                <li class="plate-row" class:active={plateOf(o) === activePlate}>
+                  <button class="plate-name" onclick={() => selectPlate(plateOf(o))}>{plates[plateOf(o)]?.name || t("Plate {n}", { n: plateOf(o) + 1 })}</button>
+                </li>
+              {/if}
               {@const ok = fitsBed(pl, bed)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
@@ -1363,6 +1688,11 @@
                     onchange={(e) => setObjectFilament(o.id, Number(e.currentTarget.value))}
                   >
                     {#each filaments as _, n (n)}<option value={n + 1}>{n + 1}</option>{/each}
+                  </select>
+                {/if}
+                {#if plates.length > 1}
+                  <select class="obj-plate" title={t("Move to plate")} value={plateOf(o)} onchange={(e) => moveToPlate(selected.includes(o.id) ? selected : [o.id], Number(e.currentTarget.value))}>
+                    {#each plates as _, n (n)}<option value={n}>{t("P{n}", { n: n + 1 })}</option>{/each}
                   </select>
                 {/if}
                 <button class="icon obj-del" title={t("Remove")} aria-label={t("Remove")} onclick={() => { selected = [o.id]; removeSelected(); }}><Icon name="trash" size={14} /></button>
@@ -1438,20 +1768,42 @@
         {showSeams}
         {showRetracts}
         {onselect}
+        plateCount={plates.length}
+        {activePlate}
+        onplate={(i) => selectPlate(i, false)}
         onchange={changeObject}
         onpaint={(id, paint) => commitPaint([{ id, paint }])}
         modelColors={filamentColors}
         {paintMode}
         {brush}
         {layerColors}
-      />
+      >
+        {#snippet plateHeader(i: number)}
+          <PlateBar
+            index={i}
+            name={plates[i]?.name ?? ""}
+            active={i === activePlate}
+            locked={!!plates[i]?.locked}
+            objects={objects.filter((o) => plateOf(o) === i).length}
+            canDelete={plates.length > 1}
+            disabled={!!busy}
+            onselect={() => selectPlate(i)}
+            onslice={() => slicePlate(i)}
+            onarrange={() => arrangePlate(i)}
+            onlock={() => toggleLock(i)}
+            ondelete={() => deletePlate(i)}
+          />
+        {/snippet}
+      </Viewport>
 
       {#if tab === "prepare"}
         <div class="toolbar rise">
           <button onclick={pickFiles} title={t("Add model (Ctrl+O)")} aria-label={t("Add model (Ctrl+O)")}><Icon name="plus" /></button>
           <button onclick={removeSelected} disabled={!selected.length} title={t("Remove (Delete)")} aria-label={t("Remove (Delete)")}><Icon name="trash" /></button>
           <button onclick={duplicateSelected} disabled={!selected.length} title={t("Copy (Ctrl+D)")} aria-label={t("Copy (Ctrl+D)")}><Icon name="copy" /></button>
-          <button onclick={arrangeAll} disabled={!objects.length} title={t("Arrange (A)")} aria-label={t("Arrange (A)")}><Icon name="arrange" /></button>
+          <button onclick={() => arrangePlate()} disabled={!plateObjects.length} title={t("Arrange (A)")} aria-label={t("Arrange (A)")}><Icon name="arrange" /></button>
+          <button onclick={arrangeAllPlates} disabled={!objects.length} title={t("Arrange all plates – objects that do not fit go to new plates (Shift+A)")} aria-label={t("Arrange all plates")}><Icon name="layers" /></button>
+          <button onclick={addPlate} disabled={plates.length >= MAX_PLATES} title={t("Add plate")} aria-label={t("Add plate")}><Icon name="top" /></button>
           <span class="sep"></span>
           {#each TOOLS as tl (tl.id)}
             <button class:active={tool === tl.id} onclick={() => (tool = tl.id)} title={`${tl.label} (${tl.key})`} aria-label={tl.label}><Icon name={tl.icon} /></button>
@@ -1517,8 +1869,8 @@
           </div>
         {/if}
 
-        {#if outside.length}
-          <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outside.join(", ") })}</div>
+        {#if outsideAll.length}
+          <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outsideAll.join(", ") })}</div>
         {/if}
       {:else if sliced && previewGeom}
         <PreviewPanel
@@ -1540,7 +1892,7 @@
         />
       {:else if !busy}
         <div class="empty">
-          {#if objects.length === 0}
+          {#if plateObjects.length === 0}
             <p>{t("The plate is empty.")}</p>
           {:else if outside.length}
             <p>{t("First place all objects on the bed.")}</p>
@@ -1675,7 +2027,7 @@
 {#if sendOpen && sliced}
   <SendDialog
     printers={physical}
-    filename={plateName()}
+    filename={gcodeName()}
     slicedPreset={slicedPrinter}
     presetNames={names}
     initial={devicePrinter}
@@ -2115,6 +2467,31 @@
   }
   .link:hover {
     color: var(--accent-hi);
+  }
+  .objects li.plate-row,
+  .objects li.plate-row:hover {
+    padding: 6px 4px 2px;
+    background: none;
+  }
+  .plate-name {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .plate-row.active .plate-name {
+    color: var(--accent);
+  }
+  .obj-plate {
+    width: 50px;
+    padding: 2px 4px;
+    flex: none;
   }
   .obj-fil {
     width: 46px;

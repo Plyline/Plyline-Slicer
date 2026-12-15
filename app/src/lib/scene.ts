@@ -26,6 +26,8 @@ export interface PlateObject {
   paint?: ObjectPaint;
   /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu na stole). */
   layer_profile?: number[];
+  /** Płyta obiektu (od 0, brak = 0); `x`, `y` są względem stołu tej płyty. */
+  plate?: number;
 }
 
 /** Stan trójkąta: brak / wymuszone / zablokowane (jak w PrusaSlicerze). */

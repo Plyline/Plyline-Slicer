@@ -4,6 +4,10 @@
 //! ze stanem aplikacji (presety, zmiany ustawień, położenie, obrót i skala obiektów).
 //! Malowanie szwu i podpór jest zapisane przy trójkątach siatki w atrybutach PrusaSlicera
 //! i Orca (`slic3rpe:custom_seam` / `paint_seam`, `slic3rpe:custom_supports` / `paint_supports`).
+//!
+//! Płyty: każdy obiekt należy do jednej płyty (`plate`, od 0), położenie w JSON jest względem
+//! stołu tej płyty. W `<build>` obiekty stoją jak w Orca / Bambu Studio – płyty w siatce
+//! (`plate_origin`), a `Metadata/model_settings.config` przypisuje je do płyt.
 
 use crate::{AppState, CmdResult};
 use indexmap::IndexMap;
@@ -127,6 +131,100 @@ pub struct ObjectState {
     /// Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layer_profile: Vec<f64>,
+    /// Płyta obiektu (od 0); położenie `x`, `y` jest względem stołu tej płyty.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub plate: u32,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// Płyta projektu (kolejność = numer płyty).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProjectPlate {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Zablokowana: „Rozmieść wszystko” jej nie zmienia.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Położenie płyty w widoku (przesunięcie stołu w `<build>`); tylko przy zapisie z GUI.
+    #[serde(default, skip_serializing)]
+    pub origin: [f64; 2],
+}
+
+/// Odstęp między płytami w Orca / Bambu Studio (`LOGICAL_PART_PLATE_GAP`): 1/5 wymiaru stołu.
+pub const PLATE_GAP: f64 = 0.2;
+
+/// Liczba kolumn siatki płyt (`compute_colum_count` w Orca): ⌈√n⌉.
+pub fn plate_columns(count: usize) -> usize {
+    let mut c = (count as f64).sqrt().round() as usize;
+    if c * c < count {
+        c += 1;
+    }
+    c.max(1)
+}
+
+/// Przesunięcie płyty `index` z `count` płyt o stole `w` × `d` mm, jak `compute_shape_position`
+/// w Orca: kolumny w prawo, rzędy w stronę −Y, odstęp 1/5 wymiaru stołu.
+pub fn plate_origin(index: usize, count: usize, w: f64, d: f64) -> [f64; 2] {
+    let cols = plate_columns(count.max(index + 1));
+    let (row, col) = (index / cols, index % cols);
+    [col as f64 * w * (1.0 + PLATE_GAP), -(row as f64) * d * (1.0 + PLATE_GAP)]
+}
+
+/// Wymiary stołu z `Metadata/project_settings.config` projektu Orca / Bambu Studio
+/// (`printable_area`: punkty `"XxY"`), potrzebne do położenia płyt.
+pub fn orca_plate_size(archive: &mesh::threemf::Archive) -> Option<(f64, f64)> {
+    let raw = archive.extra.get("Metadata/project_settings.config")?;
+    let json: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let pts: Vec<(f64, f64)> = json
+        .get("printable_area")?
+        .as_array()?
+        .iter()
+        .filter_map(|p| {
+            let (x, y) = p.as_str()?.split_once('x')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .collect();
+    let (min_x, max_x) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (min_y, max_y) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let (w, d) = (max_x - min_x, max_y - min_y);
+    (w.is_finite() && d.is_finite() && w > 0.0 && d > 0.0).then_some((w, d))
+}
+
+/// Stół przyjmowany, gdy projekt Orca nie podaje `printable_area` (Bambu Lab X1 / P1).
+const DEFAULT_PLATE: (f64, f64) = (256.0, 256.0);
+
+/// Położenie obiektów obcego projektu z płytami (Orca / Bambu Studio): płyta i środek obrysu
+/// XY względem stołu tej płyty. `None` dla pliku bez płyt (np. PrusaSlicer).
+pub fn plated_states(archive: &mesh::threemf::Archive) -> Vec<Option<ObjectState>> {
+    if archive.plates.is_empty() {
+        return vec![None; archive.items.len()];
+    }
+    let (w, d) = orca_plate_size(archive).unwrap_or(DEFAULT_PLATE);
+    let count = archive.plates.len();
+    archive
+        .items
+        .iter()
+        .map(|it| {
+            let plate = it.plate.unwrap_or(0);
+            let bb = it.placed_mesh().bounding_box()?;
+            let [ox, oy] = plate_origin(plate as usize, count, w, d);
+            Some(ObjectState {
+                placement: ObjectPlacement {
+                    x: (bb.min.x + bb.max.x) / 2.0 - ox,
+                    y: (bb.min.y + bb.max.y) / 2.0 - oy,
+                    rot: [0.0; 3],
+                    scale: [1.0; 3],
+                },
+                changes: IndexMap::new(),
+                ranges: Vec::new(),
+                layer_profile: Vec::new(),
+                plate,
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +249,9 @@ pub struct ProjectSettings {
     /// Filamenty 2., 3.… (wydruk wielokolorowy).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_filaments: Vec<ExtraFilament>,
+    /// Płyty projektu (puste = jedna płyta, jak w projektach sprzed płyt).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plates: Vec<ProjectPlate>,
 }
 
 /// Kolejny filament płyty: preset i kolor.
@@ -202,15 +303,26 @@ pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Resu
             ..state.clone()
         })
         .collect();
+    // Kilka płyt: obiekty w <build> przesunięte o położenie płyty (jak w Orca) i przypisane do płyt.
+    let plated = settings.plates.len() > 1 || states.iter().any(|s| s.plate > 0);
     let items: Vec<mesh::threemf::BuildItem> = meshes
         .iter()
         .zip(&states)
-        .map(|((name, m, mat, _, paint), state)| mesh::threemf::BuildItem {
-            name: name.clone(),
-            mesh: m.clone(),
-            transform: to_3mf(mat),
-            paint: paint.clone(),
-            layer_profile: state.layer_profile.clone(),
+        .map(|((name, m, mat, _, paint), state)| {
+            let mut transform = to_3mf(mat);
+            if plated {
+                let [ox, oy] = settings.plates.get(state.plate as usize).map(|p| p.origin).unwrap_or_default();
+                transform[9] += ox;
+                transform[10] += oy;
+            }
+            mesh::threemf::BuildItem {
+                name: name.clone(),
+                mesh: m.clone(),
+                transform,
+                paint: paint.clone(),
+                layer_profile: state.layer_profile.clone(),
+                plate: plated.then_some(state.plate),
+            }
         })
         .collect();
     let json = ProjectJson {
@@ -219,30 +331,46 @@ pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Resu
         settings: settings.clone(),
         objects: meshes
             .iter()
-            .zip(states)
+            .zip(states.iter().cloned())
             .map(|((name, _, _, _, _), state)| ProjectObject { name: name.clone(), state })
             .collect(),
     };
     let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
-    // Miniatura płyty (podgląd w eksploratorze plików i w innych slicerach).
+    // Miniatura pierwszej płyty z obiektami (podgląd w eksploratorze plików i w innych slicerach).
     let mut plate = mesh::TriangleMesh::default();
-    for it in &items {
+    let first = states.iter().map(|s| s.plate).min().unwrap_or(0);
+    for ((_, m, mat, _, _), state) in meshes.iter().zip(&states) {
+        if state.plate != first {
+            continue;
+        }
         let base = plate.vertices.len() as u32;
-        plate.vertices.extend(it.mesh.vertices.iter().map(|v| {
-            let m = &it.transform;
+        let tr = to_3mf(mat);
+        plate.vertices.extend(m.vertices.iter().map(|v| {
+            let m = &tr;
             core_geom::Vec3::new(
                 v.x * m[0] + v.y * m[3] + v.z * m[6] + m[9],
                 v.x * m[1] + v.y * m[4] + v.z * m[7] + m[10],
                 v.x * m[2] + v.y * m[5] + v.z * m[8] + m[11],
             )
         }));
-        plate.triangles.extend(it.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+        plate.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
     }
     if !plate.triangles.is_empty() {
         let img = gcode::thumbnail::render(&plate, 256, 256, [0xE8, 0x8A, 0x2E]);
         extra.push(("Metadata/thumbnail.png".into(), gcode::thumbnail::encode_png(&img)));
     }
-    mesh::threemf::write(&items, &extra)
+    let plates: Vec<mesh::threemf::PlateMeta> = if plated {
+        let count = settings.plates.len().max(states.iter().map(|s| s.plate as usize + 1).max().unwrap_or(1));
+        (0..count)
+            .map(|i| {
+                let p = settings.plates.get(i).cloned().unwrap_or_default();
+                mesh::threemf::PlateMeta { name: p.name, locked: p.locked }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    mesh::threemf::write_with_plates(&items, &plates, &extra)
 }
 
 /// Odczytuje metadane projektu, jeśli plik pochodzi z tej aplikacji i pasuje do obiektów.
@@ -334,6 +462,7 @@ mod tests {
             preset_names: IndexMap::new(),
             changes,
             extra_filaments: vec![ExtraFilament { preset: "generic.filament.petg".into(), colour: "#E53935".into() }],
+            plates: Vec::new(),
         };
         let pl = ObjectPlacement { x: 120.0, y: 80.0, rot: [0.0, 0.0, 45.0], scale: [1.0, 1.0, 2.0] };
         let mut mat = [0.0; 16];
@@ -350,6 +479,7 @@ mod tests {
             changes: obj_changes,
             ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
             layer_profile: vec![0.0, 0.2, 4.0, 0.12, 10.0, 0.2],
+            plate: 0,
         };
         let paint = PaintSets {
             seam: vec![1],
@@ -393,12 +523,14 @@ mod tests {
             preset_names: IndexMap::new(),
             changes: IndexMap::new(),
             extra_filaments: Vec::new(),
+            plates: Vec::new(),
         };
         let state = ObjectState {
             placement: ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
             changes: IndexMap::new(),
             ranges: Vec::new(),
             layer_profile: vec![8.0, 0.1, 0.0, 0.2, 4.0, -0.3, f64::NAN, 0.1, 9.0],
+            plate: 0,
         };
         let mut mat = [0.0; 16];
         mat[0] = 1.0;
@@ -411,5 +543,204 @@ mod tests {
         assert_eq!(archive.items[0].layer_profile, clean);
         let (_, objs) = read_project(&archive).unwrap().unwrap();
         assert_eq!(objs[0].state.layer_profile, clean);
+    }
+
+    fn settings_with(plates: Vec<ProjectPlate>) -> ProjectSettings {
+        ProjectSettings {
+            printer: "p".into(),
+            filament: "f".into(),
+            process: "q".into(),
+            preset_names: IndexMap::new(),
+            changes: IndexMap::new(),
+            extra_filaments: Vec::new(),
+            plates,
+        }
+    }
+
+    fn at(x: f64, y: f64, plate: u32) -> ([f64; 16], ObjectState) {
+        let mut mat = [0.0; 16];
+        mat[0] = 1.0;
+        mat[5] = 1.0;
+        mat[10] = 1.0;
+        mat[15] = 1.0;
+        mat[12] = x;
+        mat[13] = y;
+        let state = ObjectState {
+            placement: ObjectPlacement { x, y, rot: [0.0; 3], scale: [1.0; 3] },
+            changes: IndexMap::new(),
+            ranges: Vec::new(),
+            layer_profile: Vec::new(),
+            plate,
+        };
+        (mat, state)
+    }
+
+    #[test]
+    fn plate_grid_matches_orca() {
+        assert_eq!((1..=10).map(plate_columns).collect::<Vec<_>>(), vec![1, 2, 2, 2, 3, 3, 3, 3, 3, 4]);
+        assert_eq!(plate_origin(0, 1, 256.0, 256.0), [0.0, 0.0]);
+        // Dwie płyty obok siebie, trzecia w drugim rzędzie (w stronę −Y), odstęp 1/5 stołu.
+        let [x, y] = plate_origin(1, 3, 250.0, 200.0);
+        assert!((x - 300.0).abs() < 1e-9 && y == 0.0);
+        let [x, y] = plate_origin(2, 3, 250.0, 200.0);
+        assert!(x == 0.0 && (y + 240.0).abs() < 1e-9);
+    }
+
+    /// Projekt z płytami: płyty i przypisanie obiektów wracają w JSON, położenie jest względem
+    /// płyty, a w <build> i `model_settings.config` obiekty stoją na płytach jak w Orca.
+    #[test]
+    fn project_roundtrip_keeps_plates() {
+        let plates = vec![
+            ProjectPlate { name: String::new(), locked: false, origin: [0.0, 0.0] },
+            ProjectPlate { name: "Spare parts".into(), locked: true, origin: [300.0, 0.0] },
+            ProjectPlate { name: String::new(), locked: false, origin: [0.0, -240.0] },
+        ];
+        let (m1, s1) = at(100.0, 80.0, 0);
+        let (m2, s2) = at(50.0, 60.0, 1);
+        let (m3, s3) = at(120.0, 100.0, 2);
+        let meshes = vec![
+            ("a".to_string(), cube(), m1, s1.clone(), Default::default()),
+            ("b".to_string(), cube(), m2, s2.clone(), Default::default()),
+            ("c".to_string(), cube(), m3, s3.clone(), Default::default()),
+        ];
+        let bytes = build_project(&meshes, &settings_with(plates.clone())).unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        let (s, objs) = read_project(&archive).unwrap().unwrap();
+        assert_eq!(s.plates.len(), 3);
+        assert_eq!(s.plates[1].name, "Spare parts");
+        assert!(s.plates[1].locked);
+        // Położenie płyty w widoku nie trafia do JSON.
+        assert_eq!(s.plates[1].origin, [0.0, 0.0]);
+        assert_eq!(objs.iter().map(|o| o.state.clone()).collect::<Vec<_>>(), vec![s1, s2, s3]);
+        // Orca / Bambu Studio: płyty i obiekty przesunięte o położenie płyty.
+        assert_eq!(archive.plates.len(), 3);
+        assert_eq!(archive.plates[1].name, "Spare parts");
+        assert_eq!(archive.items.iter().map(|it| it.plate).collect::<Vec<_>>(), vec![Some(0), Some(1), Some(2)]);
+        assert_eq!(archive.items[1].transform[9], 350.0);
+        assert_eq!(archive.items[2].transform[10], -140.0);
+        // Ten sam plik czytany jak obcy projekt Orca daje te same płyty i położenia.
+        let foreign = plated_states(&archive);
+        assert_eq!(foreign[1].as_ref().map(|s| s.plate), Some(1));
+    }
+
+    /// Projekt z jedną płytą (także sprzed płyt) zapisuje się jak dotąd – bez pliku płyt Orca.
+    #[test]
+    fn single_plate_project_has_no_orca_plates() {
+        let (m, st) = at(100.0, 80.0, 0);
+        let bytes =
+            build_project(&[("a".into(), cube(), m, st, Default::default())], &settings_with(Vec::new())).unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        assert!(!archive.extra.contains_key(mesh::threemf::ORCA_MODEL_SETTINGS));
+        let raw = String::from_utf8_lossy(&archive.extra[PROJECT_FILE]).to_string();
+        assert!(!raw.contains("plate"), "{raw}");
+        let (s, objs) = read_project(&archive).unwrap().unwrap();
+        assert!(s.plates.is_empty());
+        assert_eq!(objs[0].state.plate, 0);
+    }
+
+    /// Ręcznie przygotowany projekt w formacie Bambu Studio / OrcaSlicer (`bbs_3mf.cpp`):
+    /// obiekty z siatkami w osobnym pliku, dwie płyty w `model_settings.config`, stół 220 × 200
+    /// w `project_settings.config`. Obiekty trafiają na płyty z położeniem względem ich stołu.
+    #[test]
+    fn imports_orca_project_with_plates() {
+        use std::io::Write;
+        let tetra = r#"<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices>
+<triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2"/></triangles>"#;
+        let root = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">
+ <metadata name="Application">OrcaSlicer-2.3.0</metadata>
+ <resources>
+  <object id="2" p:UUID="00000001-61cb-4c03-9d28-80fed5dfa1dc" type="model">
+   <components><component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 -5 -5 0"/></components>
+  </object>
+  <object id="4" p:UUID="00000002-61cb-4c03-9d28-80fed5dfa1dc" type="model">
+   <components><component p:path="/3D/Objects/object_2.model" objectid="3" transform="1 0 0 0 1 0 0 0 1 -5 -5 0"/></components>
+  </object>
+ </resources>
+ <build>
+  <item objectid="2" transform="1 0 0 0 1 0 0 0 1 110 100 0" printable="1"/>
+  <item objectid="4" transform="1 0 0 0 1 0 0 0 1 324 90 0" printable="1"/>
+  <item objectid="4" transform="1 0 0 0 1 0 0 0 1 60 -170 0" printable="1"/>
+ </build>
+</model>"#;
+        let part = |id: u32| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="{id}" type="model"><mesh>{tetra}</mesh></object></resources></model>"#
+            )
+        };
+        let config = r#"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <object id="2">
+    <metadata key="name" value="Cube"/>
+    <metadata key="extruder" value="1"/>
+    <part id="1" subtype="normal_part"><metadata key="name" value="Cube"/></part>
+  </object>
+  <object id="4">
+    <metadata key="name" value="Pin"/>
+    <part id="3" subtype="normal_part"><metadata key="name" value="Pin"/></part>
+  </object>
+  <plate>
+    <metadata key="plater_id" value="1"/>
+    <metadata key="plater_name" value=""/>
+    <metadata key="locked" value="false"/>
+    <metadata key="thumbnail_file" value="Metadata/plate_1.png"/>
+    <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="0"/>
+      <metadata key="identify_id" value="122"/>
+    </model_instance>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="2"/>
+    <metadata key="plater_name" value="Pins"/>
+    <metadata key="locked" value="true"/>
+    <model_instance>
+      <metadata key="object_id" value="4"/>
+      <metadata key="instance_id" value="0"/>
+      <metadata key="identify_id" value="140"/>
+    </model_instance>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="3"/>
+    <metadata key="plater_name" value=""/>
+    <metadata key="locked" value="false"/>
+    <model_instance>
+      <metadata key="object_id" value="4"/>
+      <metadata key="instance_id" value="1"/>
+      <metadata key="identify_id" value="141"/>
+    </model_instance>
+  </plate>
+</config>"#;
+        let settings = r#"{ "printable_area": ["0x0", "220x0", "220x200", "0x200"], "printer_model": "Some printer" }"#;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            for (name, body) in [
+                ("3D/3dmodel.model", root.to_string()),
+                ("3D/Objects/object_1.model", part(1)),
+                ("3D/Objects/object_2.model", part(3)),
+                ("Metadata/model_settings.config", config.to_string()),
+                ("Metadata/project_settings.config", settings.to_string()),
+            ] {
+                z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(body.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let archive = mesh::threemf::read(&buf.into_inner()).unwrap();
+        assert!(read_project(&archive).unwrap().is_none());
+        assert_eq!(orca_plate_size(&archive), Some((220.0, 200.0)));
+        assert_eq!(archive.plates.len(), 3);
+        assert_eq!(archive.plates[1].name, "Pins");
+        let states: Vec<ObjectState> = plated_states(&archive).into_iter().map(Option::unwrap).collect();
+        assert_eq!(states.iter().map(|s| s.plate).collect::<Vec<_>>(), vec![0, 1, 2]);
+        // Płyta 2 zaczyna się w x = 220 · 1.2 = 264, płyta 3 (drugi rząd) w y = −200 · 1.2 = −240.
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} != {b}");
+        near(states[0].placement.x, 110.0 - 5.0 + 5.0);
+        near(states[0].placement.y, 100.0);
+        near(states[1].placement.x, 324.0 - 264.0);
+        near(states[1].placement.y, 90.0);
+        near(states[2].placement.x, 60.0);
+        near(states[2].placement.y, -170.0 + 240.0);
     }
 }
