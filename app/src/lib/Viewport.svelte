@@ -7,7 +7,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
   import type { Bed, ObjectPaint, PaintChannel, PlateObject } from "./scene";
-  import { copyChannel, fitsBed, getNode, newPaint, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
+  import { copyChannel, fitsBed, getNode, newPaint, paintCount, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
   import { forEachLeaf, paintSphere } from "./paint";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
@@ -35,7 +35,7 @@
     onselect: (id: number | null, additive: boolean) => void;
     onchange: (id: number, change: ObjectChange) => void;
     /** Zakończone pociągnięcie pędzlem: nowe malowanie obiektu (jeden krok cofania). */
-    onpaint?: (id: number, paint: ObjectPaint) => void;
+    onpaint?: (id: number, paint: ObjectPaint | undefined) => void;
     /** Kolor filamentu (`#RRGGBB`, także z kanałem alfa); pusty = kolor motywu. */
     /** Kolor każdego filamentu (indeks = numer filamentu − 1). */
     modelColors?: string[];
@@ -340,12 +340,14 @@
   }
 
   /** Pociągnięcie pędzlem: kopie kanałów obiektu (zatwierdzane przy puszczeniu przycisku). */
-  let stroke: ({ id: number; erase: boolean; changed: boolean } & PaintState) | null = null;
+  let stroke: ({ id: number; erase: boolean; changed: boolean; mode: typeof paintMode } & PaintState) | null = null;
   let ring: THREE.Mesh | undefined;
   let hoverFrame = 0;
 
   /** Kanały i stany, które ustawia pędzel w bieżącym trybie. */
-  function brushTargets(s: PaintState & { erase: boolean }): [PaintChannel, number][] {
+  function brushTargets(s: PaintState & { erase: boolean; mode: typeof paintMode }): [PaintChannel, number][] {
+    // Tryb z początku pociągnięcia: tylko jego kanały są skopiowane (reszta współdzielona).
+    const paintMode = s.mode;
     if (s.erase) {
       const out: [PaintChannel, number][] = [];
       if (paintMode === "seam" || paintMode === "erase") out.push([s.seam, PAINT_NONE]);
@@ -361,6 +363,16 @@
     ];
   }
 
+  let overlayFrame = 0;
+  /** Przebudowa nakładki malowania najwyżej raz na klatkę (pełny przebieg po trójkątach jest kosztowny). */
+  function scheduleOverlay(o: PlateObject, m: THREE.Mesh) {
+    if (overlayFrame) return;
+    overlayFrame = requestAnimationFrame(() => {
+      overlayFrame = 0;
+      if (stroke && stroke.id === o.id) syncOverlay(o, m, stroke);
+    });
+  }
+
   function applyBrush(hit: THREE.Intersection) {
     if (!stroke || hit.faceIndex == null) return;
     const o = objects.find((x) => x.id === stroke!.id);
@@ -374,7 +386,7 @@
         setNode(ch, hit.faceIndex, state);
         stroke.changed = true;
       }
-      syncOverlay(o, m, stroke);
+      scheduleOverlay(o, m);
       return;
     }
     const p = o.positions;
@@ -407,7 +419,7 @@
         stroke.changed = true;
       }
     }
-    syncOverlay(o, m, stroke);
+    scheduleOverlay(o, m);
   }
 
   /** Okrąg pędzla na powierzchni modelu pod kursorem. */
@@ -546,7 +558,20 @@
     if (!hit || !o) return;
     // Pociągnięcie na modelu zamiast obracania widoku.
     const n = o.positions.length / 9;
-    stroke = { id: o.id, seam: copyChannel(o.paint?.seam, n), support: copyChannel(o.paint?.support, n), erase: ev.shiftKey, changed: false };
+    // Kopia tylko kanałów, które ten tryb pędzla zmienia; pozostały jest współdzielony z poprzednim
+    // stanem (kanały są niezmienne) – historia cofania nie trzyma podwójnych kopii.
+    const erase = ev.shiftKey;
+    const touchSeam = paintMode === "seam" || paintMode === "erase";
+    const touchSupport = paintMode !== "seam";
+    const keep = (c: PaintChannel | undefined, touch: boolean) => (touch || !c ? copyChannel(c, n) : c);
+    stroke = {
+      id: o.id,
+      seam: keep(o.paint?.seam, touchSeam),
+      support: keep(o.paint?.support, touchSupport),
+      erase,
+      changed: false,
+      mode: paintMode,
+    };
     if (orbit) orbit.enabled = false;
     renderer?.domElement.setPointerCapture(ev.pointerId);
     applyBrush(hit);
@@ -573,7 +598,9 @@
       if (orbit) orbit.enabled = true;
       onselect(s.id, false);
       if (!s.changed) return;
-      const paint = newPaint(s.seam, s.support);
+      const p = newPaint(s.seam, s.support);
+      const c = paintCount(p);
+      const paint = c.seam + c.support ? p : undefined;
       if (onpaint) onpaint(s.id, paint);
       else onchange(s.id, { paint });
       return;

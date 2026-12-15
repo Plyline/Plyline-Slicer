@@ -311,6 +311,7 @@
       if (clear) {
         api.removeObjects(objects.map((o) => o.id)).catch(() => {});
         objects = [];
+        clearPaintHistory();
       }
     }
     const added: PlateObject[] = model.objects.map((l) => ({
@@ -572,6 +573,7 @@
           }
           if (objects.length) api.removeObjects(objects.map((o) => o.id)).catch(() => {});
           objects = [];
+          clearPaintHistory();
           added.length = 0;
           selected = [];
           sliced = null;
@@ -695,6 +697,10 @@
     objects = objects.filter((o) => !ids.includes(o.id));
     selected = [];
     api.removeObjects(ids).catch(() => {});
+    // Kroki malowania usuniętych obiektów nie mają już czego zmieniać.
+    const prune = (h: PaintStep[]) => h.map((s) => s.filter((e) => !ids.includes(e.id))).filter((s) => s.length);
+    paintUndo = prune(paintUndo);
+    paintRedo = prune(paintRedo);
   }
 
   async function duplicateSelected() {
@@ -815,7 +821,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "F1") return openHelp(e);
     if (help !== null) return;
-    if (dialog || printerDialog || sendOpen) return;
+    if (dialog || printerDialog || sendOpen || calibOpen || measureOpen) return;
     const k = e.key.toLowerCase();
     // Zapis działa także w trakcie edycji pola ustawienia.
     if (e.ctrlKey && k === "s") {
@@ -823,7 +829,12 @@
       saveProject(e.shiftKey);
       return;
     }
-    if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
+    // W polach tekstowych skróty należą do pola; suwak, pole wyboru itp. nie blokują cofania.
+    const target = e.target as HTMLElement | null;
+    const typing = target?.closest(
+      'textarea, select, [contenteditable], input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"])',
+    );
+    if (typing) return;
     if (e.ctrlKey && e.shiftKey && k === "o") openProject();
     else if (e.ctrlKey && k === "o") pickFiles();
     else if (e.ctrlKey && k === "r") slice();
@@ -905,6 +916,11 @@
       const e = step.find((x) => x.id === o.id);
       return e ? { ...o, paint: e[side] } : o;
     });
+  }
+
+  function clearPaintHistory() {
+    paintUndo = [];
+    paintRedo = [];
   }
 
   function undoPaint() {
