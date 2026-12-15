@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ustawienia aplikacji poza presetami (`settings.json` w danych aplikacji): zatwierdzone
-//! skrypty przetwarzania końcowego i folder kopii presetów w Git.
+//! skrypty przetwarzania końcowego, folder kopii presetów w Git i aktualizacje presetów producentów.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AppSettings {
     /// Skróty SHA-256 tekstów skryptów `post_process`, które użytkownik zatwierdził.
     #[serde(default)]
@@ -13,6 +13,31 @@ pub struct AppSettings {
     /// Folder repozytorium kopii presetów.
     #[serde(default)]
     pub git_backup_dir: Option<String>,
+    /// Sprawdzanie aktualizacji presetów producentów przy starcie (najwyżej raz dziennie).
+    #[serde(default = "enabled")]
+    pub preset_updates_auto: bool,
+    /// Własny adres indeksu aktualizacji presetów (brak – domyślny z wydań GitHub).
+    #[serde(default)]
+    pub preset_updates_url: Option<String>,
+    /// Ostatnie sprawdzenie aktualizacji presetów (sekundy od epoki Unix).
+    #[serde(default)]
+    pub preset_updates_last_check: Option<u64>,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        AppSettings {
+            approved_post_process: Vec::new(),
+            git_backup_dir: None,
+            preset_updates_auto: true,
+            preset_updates_url: None,
+            preset_updates_last_check: None,
+        }
+    }
 }
 
 pub struct SettingsStore {
@@ -46,8 +71,17 @@ mod tests {
         assert_eq!(s.data, AppSettings::default());
         s.data.approved_post_process.push("abc".into());
         s.data.git_backup_dir = Some("/tmp/x".into());
+        s.data.preset_updates_auto = false;
+        s.data.preset_updates_url = Some("file:///mirror/profiles-index.json".into());
         s.save().unwrap();
         assert_eq!(SettingsStore::load(path).data, s.data);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preset_updates_default_on_for_old_files() {
+        let old: AppSettings = serde_json::from_str(r#"{"approved_post_process":[]}"#).unwrap();
+        assert!(old.preset_updates_auto);
+        assert!(AppSettings::default().preset_updates_auto);
     }
 }

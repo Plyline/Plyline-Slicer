@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Pakiety presetów producentów: indeks, wersje, archiwa, instalacja do pamięci, wybór źródła.
+
+use config::bundles::{
+    self, INDEX_FILE, IndexEntry, ProfilesIndex, VENDOR_META, available_updates, build_bundles, compare_versions,
+    extract_bundle, install_bundle, is_newer, load_system, pack_vendor_dir, parse_index, resolve_url, sha256_hex,
+    system_sources,
+};
+use config::{PresetLibrary, Schema};
+use std::cmp::Ordering;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+fn repo_profiles() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles")
+}
+
+struct Tmp(PathBuf);
+impl Tmp {
+    fn new(tag: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("plyline-bundles-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+}
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+fn set_version(dir: &Path, vendor: &str, version: &str) {
+    let text = format!("{{\"vendor\": \"{vendor}\", \"version\": \"{version}\", \"changelog\": \"v{version}\"}}");
+    std::fs::write(dir.join(VENDOR_META), text).unwrap();
+}
+
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut z = zip::ZipWriter::new(&mut buf);
+    let opt = zip::write::SimpleFileOptions::default();
+    for (name, data) in entries {
+        z.start_file(*name, opt).unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap();
+    buf.into_inner()
+}
+
+fn entry_for(id: &str, version: &str, bytes: &[u8]) -> IndexEntry {
+    IndexEntry {
+        id: id.into(),
+        name: None,
+        version: version.into(),
+        url: format!("{id}-{version}.zip"),
+        sha256: sha256_hex(bytes),
+        size: bytes.len() as u64,
+        changelog: String::new(),
+        min_app_version: None,
+    }
+}
+
+#[test]
+fn version_comparison() {
+    assert_eq!(compare_versions("1.0.1", "1.0.0"), Some(Ordering::Greater));
+    assert_eq!(compare_versions("1.10", "1.9.9"), Some(Ordering::Greater));
+    assert_eq!(compare_versions("v2", "2.0.0"), Some(Ordering::Equal));
+    assert_eq!(compare_versions("1.0.0-beta", "1.0.0"), Some(Ordering::Equal));
+    assert_eq!(compare_versions("1.0", "x"), None);
+    assert!(is_newer("1.0.0", None));
+    assert!(!is_newer("1.0.0", Some("1.0.0")));
+    assert!(!is_newer("garbage", None));
+}
+
+#[test]
+fn index_parsing() {
+    let sha = "a".repeat(64);
+    let ok = format!(
+        r#"{{"format":"plyline-profiles-index","version":1,"vendors":[
+            {{"id":"prusa","version":"1.0.1","url":"prusa-1.0.1.zip","sha256":"{sha}","size":10,"changelog":"New MK4S values"}},
+            {{"id":"bambu","version":"1.2","url":"https://example.com/b.zip","sha256":"{sha}","size":10,"min_app_version":"9.0.0"}}
+        ]}}"#
+    );
+    let index = parse_index(&ok).unwrap();
+    assert_eq!(index.vendors.len(), 2);
+    assert_eq!(index.vendors[0].changelog, "New MK4S values");
+
+    let bad = |s: &str| parse_index(s).is_err();
+    assert!(bad("{}"));
+    assert!(bad(r#"{"format":"other","version":1,"vendors":[]}"#));
+    assert!(bad(r#"{"format":"plyline-profiles-index","version":2,"vendors":[]}"#));
+    let v = |id: &str, ver: &str, sha: &str, size: u64| {
+        format!(
+            r#"{{"format":"plyline-profiles-index","version":1,"vendors":[{{"id":"{id}","version":"{ver}","url":"a.zip","sha256":"{sha}","size":{size}}}]}}"#
+        )
+    };
+    assert!(!bad(&v("prusa", "1.0", &sha, 1)));
+    assert!(bad(&v("../x", "1.0", &sha, 1)));
+    assert!(bad(&v("Prusa", "1.0", &sha, 1)));
+    assert!(bad(&v("prusa", "new", &sha, 1)));
+    assert!(bad(&v("prusa", "1.0", "abc", 1)));
+    assert!(bad(&v("prusa", "1.0", &sha, 0)));
+    assert!(bad(&v("prusa", "1.0", &sha, 1 << 40)));
+
+    // Dostępne aktualizacje: nowsze od zainstalowanej wersji, z pominięciem zbyt nowych dla aplikacji.
+    let installed = system_sources(&repo_profiles(), None);
+    let ups = available_updates(&index, &installed, "0.1.0");
+    assert_eq!(ups.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["prusa"]);
+    assert_eq!(available_updates(&index, &installed, "9.0.0").len(), 2);
+}
+
+#[test]
+fn url_resolution() {
+    let idx = "https://github.com/o/r/releases/latest/download/profiles-index.json";
+    assert_eq!(
+        resolve_url(idx, "prusa-1.0.1.zip").unwrap(),
+        "https://github.com/o/r/releases/latest/download/prusa-1.0.1.zip"
+    );
+    assert_eq!(resolve_url(idx, "https://cdn.example.com/p.zip").unwrap(), "https://cdn.example.com/p.zip");
+    assert_eq!(resolve_url("file:///C:/mirror/profiles-index.json", "a.zip").unwrap(), "file:///C:/mirror/a.zip");
+    assert!(resolve_url(idx, "../../evil.zip").is_err());
+    assert!(resolve_url(idx, "/abs.zip").is_err());
+    assert!(resolve_url(idx, "ftp://x/a.zip").is_err());
+    assert!(resolve_url(idx, "javascript://x").is_err());
+    assert!(resolve_url(idx, "file:///etc/passwd").is_err());
+    assert!(resolve_url("file:///m/profiles-index.json", "file:///m/a.zip").is_ok());
+}
+
+#[test]
+fn archive_safety() {
+    let tmp = Tmp::new("safety");
+    let preset = br#"{"schema":1,"id":"x","type":"process","name":"x"}"#;
+    let reject = |bytes: Vec<u8>, tag: &str| {
+        let dest = tmp.0.join(tag);
+        std::fs::create_dir_all(&dest).unwrap();
+        let r = extract_bundle(&bytes, &dest);
+        assert!(r.is_err(), "{tag} should be rejected");
+        assert!(!tmp.0.join("evil.json").exists());
+    };
+    reject(zip_of(&[("../evil.json", preset)]), "dotdot");
+    reject(zip_of(&[("a/../../evil.json", preset)]), "nested-dotdot");
+    reject(zip_of(&[("/evil.json", preset)]), "absolute");
+    reject(zip_of(&[("C:/evil.json", preset)]), "drive");
+    reject(zip_of(&[("a\\..\\evil.json", preset)]), "backslash");
+    reject(zip_of(&[("run.sh", b"echo")]), "not-json");
+    reject(zip_of(&[(".hidden.json", preset)]), "hidden");
+    reject(zip_of(&[("a.json", preset), ("A.json", preset)]), "case-duplicate");
+    reject(b"not a zip".to_vec(), "garbage");
+    let big = vec![b' '; (bundles::MAX_ENTRY_SIZE + 1) as usize];
+    reject(zip_of(&[("big.json", &big)]), "oversized");
+
+    let link = {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut z = zip::ZipWriter::new(&mut buf);
+        z.add_symlink("link.json", "../../etc/passwd", zip::write::SimpleFileOptions::default()).unwrap();
+        z.finish().unwrap();
+        buf.into_inner()
+    };
+    reject(link, "symlink");
+
+    let dest = tmp.0.join("ok");
+    std::fs::create_dir_all(&dest).unwrap();
+    assert_eq!(extract_bundle(&zip_of(&[("process/x.json", preset)]), &dest).unwrap(), 1);
+    assert!(dest.join("process/x.json").is_file());
+}
+
+#[test]
+fn cache_overrides_bundled_only_when_newer() {
+    let tmp = Tmp::new("override");
+    let bundled = tmp.0.join("profiles");
+    copy_dir(&repo_profiles(), &bundled);
+    let cache = tmp.0.join("cache");
+
+    // Nowsza wersja w pamięci – używana.
+    copy_dir(&bundled.join("prusa"), &cache.join("prusa"));
+    set_version(&cache.join("prusa"), "prusa", "1.0.1");
+    // Starsza – pomijana.
+    copy_dir(&bundled.join("bambu"), &cache.join("bambu"));
+    set_version(&cache.join("bambu"), "bambu", "0.9.0");
+    // Niezgodny identyfikator – pomijany.
+    copy_dir(&bundled.join("creality"), &cache.join("creality"));
+    set_version(&cache.join("creality"), "other", "9.0.0");
+
+    let sources = system_sources(&bundled, Some(&cache));
+    let get = |v: &str| sources.iter().find(|s| s.vendor == v).unwrap();
+    assert!(get("prusa").from_cache);
+    assert_eq!(get("prusa").version.as_deref(), Some("1.0.1"));
+    assert_eq!(get("prusa").bundled_version.as_deref(), Some("1.0.0"));
+    assert!(!get("bambu").from_cache);
+    assert_eq!(get("bambu").version.as_deref(), Some("1.0.0"));
+    assert_eq!(get("bambu").cached_version.as_deref(), Some("0.9.0"));
+    assert!(!get("creality").from_cache);
+
+    let mut lib = PresetLibrary::new();
+    let (_, diags) = load_system(&mut lib, &bundled, Some(&cache));
+    assert!(diags.is_empty(), "{diags:?}");
+    let path = lib.get("prusa.mk4s.0.4").unwrap().path.clone().unwrap();
+    assert!(path.starts_with(&cache), "{}", path.display());
+    let path = lib.get("bambu.a1.0.4").unwrap().path.clone().unwrap();
+    assert!(path.starts_with(&bundled));
+}
+
+#[test]
+fn install_verifies_and_switches_atomically() {
+    let tmp = Tmp::new("install");
+    let bundled = repo_profiles();
+    let cache = tmp.0.join("cache");
+    let schema = Schema::builtin();
+
+    let src = tmp.0.join("src-prusa");
+    copy_dir(&bundled.join("prusa"), &src);
+    set_version(&src, "prusa", "1.0.1");
+    let bytes = pack_vendor_dir(&src).unwrap();
+    let entry = entry_for("prusa", "1.0.1", &bytes);
+
+    // Zła suma kontrolna.
+    let mut wrong = entry.clone();
+    wrong.sha256 = "0".repeat(64);
+    let err = install_bundle(&cache, &bundled, &wrong, &bytes, schema).unwrap_err();
+    assert!(err.contains("SHA-256"), "{err}");
+    assert!(!cache.join("prusa").exists());
+    // Zły rozmiar.
+    let mut short = entry.clone();
+    short.size += 1;
+    assert!(install_bundle(&cache, &bundled, &short, &bytes, schema).is_err());
+    // Wersja w archiwum inna niż w indeksie.
+    let other = IndexEntry { version: "1.0.2".into(), ..entry.clone() };
+    assert!(install_bundle(&cache, &bundled, &other, &bytes, schema).is_err());
+
+    let meta = install_bundle(&cache, &bundled, &entry, &bytes, schema).unwrap();
+    assert_eq!(meta.version, "1.0.1");
+    let s = system_sources(&bundled, Some(&cache));
+    assert!(s.iter().any(|s| s.vendor == "prusa" && s.from_cache));
+
+    // Preset z błędem schematu – odrzucony, poprzednia wersja zostaje.
+    let broken = tmp.0.join("src-broken");
+    copy_dir(&src, &broken);
+    set_version(&broken, "prusa", "1.0.2");
+    let printer = broken.join("printer/prusa.mk4s.0.4.json");
+    let text = std::fs::read_to_string(&printer).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json["settings"]["nozzle_diameter"] = serde_json::json!("wide");
+    std::fs::write(&printer, json.to_string()).unwrap();
+    let bytes2 = pack_vendor_dir(&broken).unwrap();
+    let entry2 = entry_for("prusa", "1.0.2", &bytes2);
+    assert!(install_bundle(&cache, &bundled, &entry2, &bytes2, schema).is_err());
+    assert_eq!(bundles::read_vendor_meta(&cache.join("prusa")).unwrap().version, "1.0.1");
+    // Bez katalogów tymczasowych.
+    let leftovers: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(leftovers, vec![std::ffi::OsString::from("prusa")]);
+
+    // Archiwum bez presetów albo bez _vendor.json.
+    let empty = zip_of(&[(VENDOR_META, br#"{"vendor":"prusa","version":"2.0"}"#)]);
+    assert!(install_bundle(&cache, &bundled, &entry_for("prusa", "2.0", &empty), &empty, schema).is_err());
+    let nometa = zip_of(&[("printer/x.json", br#"{"schema":1,"id":"x","type":"printer","name":"x"}"#)]);
+    assert!(install_bundle(&cache, &bundled, &entry_for("prusa", "2.0", &nometa), &nometa, schema).is_err());
+}
+
+#[test]
+fn bundle_tool_output() {
+    let tmp = Tmp::new("build");
+    let index = build_bundles(&repo_profiles(), &tmp.0, None, Some("test".into())).unwrap();
+    let ids: Vec<&str> = index.vendors.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["bambu", "creality", "generic", "prusa"]);
+    let text = std::fs::read_to_string(tmp.0.join(INDEX_FILE)).unwrap();
+    let parsed: ProfilesIndex = parse_index(&text).unwrap();
+    assert_eq!(parsed, index);
+    for e in &index.vendors {
+        let bytes = std::fs::read(tmp.0.join(&e.url)).unwrap();
+        assert_eq!(bytes.len() as u64, e.size);
+        assert_eq!(sha256_hex(&bytes), e.sha256);
+        assert!(!e.changelog.is_empty());
+        // Archiwum da się zainstalować (wersja równa wbudowanej, ale instalacja i tak przechodzi walidację).
+        let cache = tmp.0.join("cache");
+        install_bundle(&cache, &repo_profiles(), e, &bytes, Schema::builtin()).unwrap();
+    }
+    // Deterministyczne archiwa.
+    let again = build_bundles(&repo_profiles(), &tmp.0.join("again"), Some("https://x/y/"), None).unwrap();
+    assert_eq!(again.vendors[0].sha256, index.vendors[0].sha256);
+    assert_eq!(again.vendors[0].url, format!("https://x/y/{}", index.vendors[0].url));
+}

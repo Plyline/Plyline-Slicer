@@ -9,7 +9,9 @@ mod preset_git;
 mod preset_manager;
 mod printers;
 mod project;
+mod snapshots;
 mod updater;
+mod vendor_updates;
 
 use config::{
     Diagnostic, Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, SettingDef, UserLayer, resolve,
@@ -30,9 +32,17 @@ struct ObjectStore {
 pub(crate) struct AppState {
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
+    /// Wbudowane presety systemowe (`profiles/`).
+    pub(crate) system_dir: PathBuf,
+    /// Pamięć pakietów producentów zainstalowanych z aktualizacji.
+    pub(crate) vendor_cache: PathBuf,
+    /// Migawki konfiguracji.
+    pub(crate) snapshots_dir: PathBuf,
+    /// Pakiety producentów użyte przy ostatnim wczytaniu biblioteki.
+    pub(crate) vendors: RwLock<Vec<config::bundles::VendorSource>>,
     /// Folder dodatkowych języków (dane aplikacji).
     lang_dir: PathBuf,
-    load_diagnostics: Vec<Diagnostic>,
+    load_diagnostics: RwLock<Vec<Diagnostic>>,
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
     /// Skrypty przetwarzania końcowego z konfiguracji ostatnio pociętej płyty.
@@ -92,7 +102,7 @@ fn list_presets(state: State<AppState>) -> CmdResult<LibraryInfo> {
     presets.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
     Ok(LibraryInfo {
         presets,
-        diagnostics: state.load_diagnostics.clone(),
+        diagnostics: state.load_diagnostics.read().map_err(|e| e.to_string())?.clone(),
         user_dir: state.user_dir.display().to_string(),
     })
 }
@@ -715,6 +725,33 @@ fn startup_args() -> StartupArgs {
     }
 }
 
+impl AppState {
+    pub(crate) fn snapshot_paths(&self) -> snapshots::Paths<'_> {
+        snapshots::Paths { snapshots: &self.snapshots_dir, user_dir: &self.user_dir, vendor_cache: &self.vendor_cache }
+    }
+}
+
+/// Presety systemowe (wbudowane albo nowsze z pamięci producentów) i presety użytkownika.
+fn load_library(
+    system: &std::path::Path,
+    cache: &std::path::Path,
+    user: &std::path::Path,
+) -> (PresetLibrary, Vec<config::bundles::VendorSource>, Vec<Diagnostic>) {
+    let mut lib = PresetLibrary::new();
+    let (vendors, mut diags) = config::bundles::load_system(&mut lib, system, Some(cache));
+    diags.extend(lib.load_dir(user, Origin::User));
+    (lib, vendors, diags)
+}
+
+/// Wczytuje bibliotekę od nowa (po instalacji aktualizacji presetów albo przywróceniu migawki).
+pub(crate) fn reload_library(state: &AppState) -> CmdResult<()> {
+    let (lib, vendors, diags) = load_library(&state.system_dir, &state.vendor_cache, &state.user_dir);
+    *state.library.write().map_err(|e| e.to_string())? = lib;
+    *state.vendors.write().map_err(|e| e.to_string())? = vendors;
+    *state.load_diagnostics.write().map_err(|e| e.to_string())? = diags;
+    Ok(())
+}
+
 fn system_profiles_dir(app: &tauri::App) -> PathBuf {
     if let Some(dir) = std::env::var_os("SLICER_PROFILES") {
         return dir.into();
@@ -825,14 +862,18 @@ pub fn run() {
             std::fs::create_dir_all(&lang_dir)?;
             // Wzór pliku tłumaczenia – zawsze aktualny (nie jest wczytywany jako język).
             let _ = std::fs::write(lang_dir.join("example.json"), EXAMPLE_LANG);
-            let mut lib = PresetLibrary::new();
-            let mut diags = lib.load_dir(&system, Origin::System);
-            diags.extend(lib.load_dir(&user_dir, Origin::User));
+            let vendor_cache = data_dir.join("vendor-cache");
+            config::bundles::clean_cache(&vendor_cache);
+            let (lib, vendors, diags) = load_library(&system, &vendor_cache, &user_dir);
             app.manage(AppState {
                 library: RwLock::new(lib),
                 user_dir,
+                system_dir: system,
+                vendor_cache,
+                snapshots_dir: data_dir.join("snapshots"),
+                vendors: RwLock::new(vendors),
                 lang_dir,
-                load_diagnostics: diags,
+                load_diagnostics: RwLock::new(diags),
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
                 post_process: Mutex::new(Default::default()),
@@ -877,6 +918,13 @@ pub fn run() {
             set_language,
             updater::check_update,
             updater::install_update,
+            vendor_updates::preset_updates_info,
+            vendor_updates::preset_updates_settings,
+            vendor_updates::check_preset_updates,
+            vendor_updates::install_preset_updates,
+            snapshots::list_snapshots,
+            snapshots::take_snapshot,
+            snapshots::restore_snapshot,
             remove_objects,
             slice_model,
             adaptive_layer_profile,

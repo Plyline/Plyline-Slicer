@@ -183,6 +183,16 @@ enum PresetsCmd {
     },
     /// Show a preset with inheritance expanded.
     Show { id: String },
+    /// Build per-vendor archives (`<vendor>-<version>.zip`) and `profiles-index.json` for
+    /// online preset updates (published as release assets).
+    Bundle {
+        /// Output folder.
+        #[arg(long)]
+        out: PathBuf,
+        /// Absolute address prefix of the archives in the index (default: relative to the index).
+        #[arg(long)]
+        base_url: Option<String>,
+    },
 }
 
 fn parse_kind(s: &str) -> Result<PresetType, String> {
@@ -299,12 +309,15 @@ fn row(label: &str, width: usize, value: impl std::fmt::Display) {
     println!("{:<width$}{value}", format!("{label}:"));
 }
 
-fn load_library(cli: &Cli) -> Result<PresetLibrary, String> {
-    let system = cli
-        .profiles
+fn system_dir(cli: &Cli) -> PathBuf {
+    cli.profiles
         .clone()
         .or_else(|| std::env::var_os("SLICER_PROFILES").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("profiles"));
+        .unwrap_or_else(|| PathBuf::from("profiles"))
+}
+
+fn load_library(cli: &Cli) -> Result<PresetLibrary, String> {
+    let system = system_dir(cli);
     let mut lib = PresetLibrary::new();
     let mut diags = lib.load_dir(&system, Origin::System);
     if let Some(user) = &cli.user {
@@ -745,6 +758,21 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     println!("  {:<45} {}", p.file.id, p.file.name);
                 }
             }
+        }
+        Cmd::Presets(PresetsCmd::Bundle { out, base_url }) => {
+            let lib = load_library(&cli)?;
+            let errors: Vec<_> = lib.validate(schema).into_iter().filter(|d| d.severity == Severity::Error).collect();
+            if !errors.is_empty() {
+                for d in &errors {
+                    eprintln!("{d}");
+                }
+                return Ok(ExitCode::FAILURE);
+            }
+            let index = config::bundles::build_bundles(&system_dir(&cli), out, base_url.as_deref(), None)?;
+            for e in &index.vendors {
+                println!("{:<12} {:<10} {:>9} B  {}", e.id, e.version, e.size, e.url);
+            }
+            println!("{}", out.join(config::bundles::INDEX_FILE).display());
         }
         Cmd::Presets(PresetsCmd::Show { id }) => {
             let lib = load_library(&cli)?;

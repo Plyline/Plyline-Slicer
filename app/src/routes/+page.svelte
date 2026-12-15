@@ -23,6 +23,7 @@
   import { AUTO, systemLanguageName, i18n, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import SendDialog from "$lib/SendDialog.svelte";
   import UpdateBanner from "$lib/UpdateBanner.svelte";
+  import PresetUpdateBanner from "$lib/PresetUpdateBanner.svelte";
   import Icon from "$lib/Icon.svelte";
   import type { IconName } from "$lib/Icon.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
@@ -498,6 +499,19 @@
       [t("Imported presets"), list.filter((p) => p.origin === "user" && orca(p))],
       [t("System"), list.filter((p) => p.origin === "system" && !mine(p))],
     ].filter(([, l]) => (l as PresetSummary[]).length > 0) as [string, PresetSummary[]][];
+  }
+
+  /** Po przywróceniu migawki konfiguracji: biblioteka od nowa i zapisany wybór presetów
+   *  (tylko te, które nadal istnieją i pasują do drukarki). */
+  async function applySnapshotSelection(sel: { printer?: string; filaments?: string[]; process?: string }) {
+    await presetsChanged();
+    if (sel.printer && byId.get(sel.printer)?.kind === "printer" && sel.printer !== printer) {
+      printer = sel.printer;
+      compatible = await api.compatible(printer);
+    }
+    const first = sel.filaments?.[0];
+    if (first && compatible.filaments.includes(first)) filament = first;
+    if (sel.process && compatible.processes.includes(sel.process)) process = sel.process;
   }
 
   /** Po zmianach w menedżerze presetów: biblioteka od nowa; usunięty wybór zastępuje najbliższy
@@ -1158,6 +1172,7 @@
 
 <div class="app">
   <UpdateBanner />
+  <PresetUpdateBanner selection={{ printer, filaments, process }} oninstalled={presetsChanged} />
   <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
   <header data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
@@ -1643,6 +1658,8 @@
     printerCount={printers.length}
     onclose={() => (managerOpen = false)}
     onchanged={presetsChanged}
+    selection={{ printer, filaments, process }}
+    onrestore={applySnapshotSelection}
   />
 {/if}
 

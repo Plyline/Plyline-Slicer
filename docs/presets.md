@@ -90,6 +90,8 @@ The `profiles/` directory contains starter presets: common bases (`fdm.*.common`
 **PLA, PETG, ABS, ASA, TPU** filaments and processes **0.12 / 0.16 / 0.20 / 0.28 mm** for 0.4 mm nozzles.
 They contain approximate values (not `verified`). For real-world use import your printer's vendor
 profile from OrcaSlicer or PrusaSlicer (below). `plyline-cli presets validate` checks all presets.
+Newer versions of these packages can be installed online – see [Preset updates](#preset-updates).
+`$SLICER_PROFILES` (or `--profiles` in the CLI) points to another system preset folder.
 
 ## Saving your own presets
 
@@ -133,6 +135,9 @@ the number of stored settings and the date of the last change; presets selected 
   taken get a new one, and presets whose base preset is missing are reported and skipped.
 - **Show folder** opens the user presets folder in the file manager.
 - **Git backup** versions your presets in a Git repository (see below).
+- **Updates & snapshots** checks for and installs newer vendor presets and takes or restores
+  configuration snapshots (see [Preset updates](#preset-updates) and
+  [Configuration snapshots](#configuration-snapshots)).
 
 ### Backing up presets to Git
 
@@ -178,6 +183,92 @@ it the app says so and does nothing.
 
 Post-processing scripts in restored presets must be confirmed once before they run (see
 [Post-processing scripts](gcode.md#post-processing-scripts)).
+
+## Preset updates
+
+The bundled system presets are split into **vendor packages** – the folders of `profiles/`
+(`prusa`, `bambu`, `creality`, `generic`). Each has a `_vendor.json` with its id (the folder name),
+version and change notes:
+
+```json
+{ "vendor": "prusa", "version": "1.0.0", "name": "Prusa Research", "changelog": "…" }
+```
+
+Newer versions of a package can be installed without updating the app, similar to PrusaSlicer's
+configuration updates.
+
+- **Where updates come from.** An index file, `profiles-index.json`, lists the packages with version,
+  SHA-256 checksum, size, change notes and the address of a `.zip` archive (relative addresses are
+  resolved next to the index). The default source is the latest release of this project
+  (`https://github.com/damian5602/plyline/releases/latest/download/profiles-index.json`); while no
+  release publishes it, a check simply reports that nothing is published (HTTP 404). **Update
+  source** in the panel below accepts your own `https://`/`http://` server or a local folder
+  (`file:///C:/mirror/profiles-index.json`). The release workflow builds these files with
+  `plyline-cli presets bundle` (see [CLI](cli.md#presets)).
+- **When the app checks.** At startup at most once a day (the time of the last check is remembered,
+  also after a failed check, so an unreachable server is not asked again and again), and whenever you
+  click **Check for updates**. Startup checks never show errors. The startup check can be turned off.
+  The request only downloads the index – nothing about you or your presets is sent.
+- **Nothing is installed without your consent.** When a newer package is available, a bar at the top
+  of the window lists the packages (with **What's new** showing their change notes); **Install…** asks
+  for confirmation, **Skip these versions** hides them until a newer version appears, × hides the bar
+  until the next check.
+- **Before installing**, a [snapshot](#configuration-snapshots) of your configuration is taken.
+- **Checks.** Every archive must match the size and SHA-256 checksum from the index and is rejected as
+  a whole if any entry has a path outside the package folder (absolute, `..`, drive letters,
+  backslashes, hidden names), is a symbolic link, is not a `.json` file, is larger than 2 MB, or if
+  the archive unpacks to more than 64 MB / 10,000 files. Its `_vendor.json` must name the same vendor
+  and version as the index, and every preset is validated against the schema together with the other
+  system presets (errors reject the package). Only then is the vendor's folder replaced (unpacked
+  next to it and renamed), so a failed update leaves the previous version untouched. An index
+  downloaded over the network may not point to `file://` archives.
+- **Which version is used.** Installed packages are stored per user in the *vendor cache*
+  (`%APPDATA%\dev.plyline.app\vendor-cache\<vendor>` on Windows,
+  `~/.local/share/dev.plyline.app/vendor-cache/<vendor>` on Linux). A cached package replaces the
+  bundled one of the same vendor **only while its version is newer**; after an app update that
+  bundles a newer version, the bundled one is used again. Packages of other vendors are not affected.
+  An index entry can require a minimum app version (`min_app_version`); older apps skip it.
+
+The **Updates & snapshots** button in the preset manager shows the package versions in use (marked
+*updated* when it comes from the vendor cache), **Check for updates**, the list of available updates
+with their change notes (tick the ones to install), the startup-check switch and the update source.
+
+### Index format
+
+```json
+{
+  "format": "plyline-profiles-index",
+  "version": 1,
+  "vendors": [
+    {
+      "id": "prusa",
+      "name": "Prusa Research",
+      "version": "1.0.1",
+      "url": "prusa-1.0.1.zip",
+      "sha256": "…64 hex digits…",
+      "size": 4821,
+      "changelog": "New values for the MK4S",
+      "min_app_version": "0.2.0"
+    }
+  ]
+}
+```
+
+The archive contains the vendor folder's files (`_vendor.json`, `printer/…json`, …) at its root.
+Versions are dotted numbers (`1.2.3`, a leading `v` and a `-suffix` are ignored).
+
+## Configuration snapshots
+
+A snapshot stores your presets (the user preset folder), the installed vendor packages (the vendor
+cache) and the selected printer, filaments and process, with the time, the reason and the package
+versions. Snapshots are taken automatically before installing preset updates and before restoring
+another snapshot, and by hand with **Take snapshot** (preset manager → **Updates & snapshots**). The
+last **20** are kept, older ones are deleted.
+
+**Restore** replaces your presets and the vendor cache with the ones from the snapshot (the current
+state is saved as a new snapshot first, so a restore can be undone) and selects the presets that were
+selected then, if they are still available. Snapshots live in the `snapshots` folder of the app data
+directory (`snapshots/<id>/snapshot.json`, `profiles/`, `vendor-cache/`).
 
 ## Importing from OrcaSlicer and PrusaSlicer
 

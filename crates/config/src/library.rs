@@ -399,7 +399,9 @@ fn collect_json(dir: &Path, out: &mut Vec<PathBuf>, diags: &mut Vec<Diagnostic>)
         let path = entry.path();
         if path.is_dir() {
             collect_json(&path, out, diags);
-        } else if path.extension().is_some_and(|e| e == "json") {
+        } else if path.extension().is_some_and(|e| e == "json")
+            && path.file_name().is_none_or(|n| n != crate::bundles::VENDOR_META)
+        {
             out.push(path);
         }
     }
