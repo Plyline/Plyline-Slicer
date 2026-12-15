@@ -3228,6 +3228,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tokio",
+ "zip",
 ]
 
 [[package]]

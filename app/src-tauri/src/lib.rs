@@ -4,6 +4,7 @@
 mod app_settings;
 mod farm;
 mod orca_import;
+mod plates;
 mod post_process;
 mod preset_git;
 mod preset_manager;
@@ -45,6 +46,8 @@ pub(crate) struct AppState {
     load_diagnostics: RwLock<Vec<Diagnostic>>,
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
+    /// Wyniki cięcia kolejnych płyt projektu.
+    pub(crate) plate_gcode: plates::PlateGcode,
     /// Skrypty przetwarzania końcowego z konfiguracji ostatnio pociętej płyty.
     pub(crate) post_process: Mutex<gcode::post_process::PostProcess>,
     pub(crate) settings: Mutex<app_settings::SettingsStore>,
@@ -228,13 +231,17 @@ struct LoadedModel {
     objects: Vec<LoadedObject>,
     /// Ustawienia projektu – gdy plik to projekt zapisany tą aplikacją.
     project: Option<project::ProjectSettings>,
+    /// Płyty obcego projektu (Orca / Bambu Studio); położenie obiektów na nich jest w `state`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plates: Vec<project::ProjectPlate>,
 }
 
 /// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
 /// Wczytany obiekt: nazwa, siatka, stan z projektu, malowanie, profil wysokości warstw.
 type LoadedMesh = (String, mesh::TriangleMesh, Option<project::ObjectState>, mesh::paint::FacetPaint, Vec<f64>);
-/// Obiekty, ustawienia projektu i ostrzeżenia dotyczące całego pliku (np. konwersji STEP).
-type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>, Vec<String>);
+/// Obiekty, ustawienia projektu, ostrzeżenia dotyczące całego pliku (np. konwersji STEP)
+/// i płyty obcego projektu 3MF.
+type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>, Vec<String>, Vec<project::ProjectPlate>);
 
 fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
@@ -244,6 +251,7 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
             objects.into_iter().map(|(n, m)| (n, m, None, Default::default(), Vec::new())).collect(),
             None,
             warnings,
+            Vec::new(),
         ));
     }
     let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -255,21 +263,30 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
             .zip(objs)
             .map(|(it, o)| (o.name, it.mesh, Some(o.state), it.paint, Vec::new()))
             .collect();
-        return Ok((meshes, Some(settings), Vec::new()));
+        return Ok((meshes, Some(settings), Vec::new(), Vec::new()));
     }
-    // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI);
-    // kolejność trójkątów zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
+    // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI, a w projekcie
+    // Orca / Bambu Studio z płytami – płyta i miejsce na niej w `state`); kolejność trójkątów
+    // zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
+    let states = project::plated_states(&archive);
+    let plates = archive
+        .plates
+        .iter()
+        .map(|p| project::ProjectPlate { name: p.name.clone(), locked: p.locked, origin: [0.0; 2] })
+        .collect();
     Ok((
         archive
             .items
             .into_iter()
-            .map(|it| {
+            .zip(states)
+            .map(|(it, st)| {
                 let m = it.placed_mesh();
-                (it.name, m, None, it.paint, it.layer_profile)
+                (it.name, m, st, it.paint, it.layer_profile)
             })
             .collect(),
         None,
         Vec::new(),
+        plates,
     ))
 }
 
@@ -362,6 +379,7 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
                 })
                 .collect(),
             layer_profile: Vec::new(),
+            plate: 0,
         };
         out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &Default::default(), Vec::new()));
     }
@@ -378,7 +396,7 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
 #[tauri::command]
 async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<LoadedModel> {
     let p = PathBuf::from(&path);
-    let (loaded, project, file_warnings) =
+    let (loaded, project, file_warnings, plates) =
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -392,7 +410,7 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
     }
     // Ostrzeżenia całego pliku pokazujemy raz, przy pierwszym obiekcie.
     out[0].warnings.splice(0..0, file_warnings);
-    Ok(LoadedModel { objects: out, project })
+    Ok(LoadedModel { objects: out, project, plates })
 }
 
 /// Kopia obiektu (np. „Kopiuj” w GUI) – ta sama siatka pod nowym id.
@@ -876,6 +894,7 @@ pub fn run() {
                 load_diagnostics: RwLock::new(diags),
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
+                plate_gcode: Default::default(),
                 post_process: Mutex::new(Default::default()),
                 settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
@@ -929,6 +948,9 @@ pub fn run() {
             slice_model,
             adaptive_layer_profile,
             save_gcode,
+            plates::cache_plate_gcode,
+            plates::use_plate_gcode,
+            plates::clear_plate_gcode,
             printers::list_printers,
             printers::save_printer,
             printers::remove_printer,

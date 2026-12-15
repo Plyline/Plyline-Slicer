@@ -1,13 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Widok 3D: stół, obiekty z uchwytami (przesuń / obróć / skaluj / połóż na ścianie),
-     malowanie szwu i podpór na modelu oraz podgląd ścieżek po cięciu. Z do góry, jednostki: mm. -->
+<!-- Widok 3D: stoły płyt, obiekty z uchwytami (przesuń / obróć / skaluj / połóż na ścianie),
+     malowanie szwu i podpór na modelu oraz podgląd ścieżek po cięciu. Z do góry, jednostki: mm.
+     Płyty leżą w siatce jak w OrcaSlicer; obiekt i podgląd są przesunięte o położenie swojej płyty. -->
 <script lang="ts">
   import * as THREE from "three";
   import { untrack } from "svelte";
+  import type { Snippet } from "svelte";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
   import type { Bed, ObjectPaint, PaintChannel, PlateObject } from "./scene";
-  import { copyChannel, fitsBed, getNode, newPaint, paintCount, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
+  import { bedRect, copyChannel, fitsBed, getNode, newPaint, paintCount, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
+  import { dropOnPlate, plateOrigin } from "./plates";
   import { forEachLeaf, paintSphere } from "./paint";
   import { heightColor } from "./layerProfile";
   import type { PreviewGeometry } from "./preview";
@@ -16,7 +19,7 @@
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat" | "paint";
   /** Tryb pędzla: szew, wymuszenie podpór, blokada podpór, gumka. */
   export type PaintMode = "seam" | "enforce" | "block" | "erase";
-  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint" | "layer_profile">>;
+  export type ObjectChange = Partial<Pick<PlateObject, "x" | "y" | "rot" | "scale" | "changes" | "ranges" | "paint" | "layer_profile" | "plate">>;
   /** Kolorowanie obiektu wg wysokości warstwy (edytor zmiennej wysokości warstw): próbki co `step` mm od dołu. */
   export type LayerColors = { id: number; step: number; h: Float64Array; min: number; max: number };
 
@@ -47,6 +50,13 @@
     brush?: number;
     /** Obiekt pokolorowany wg wysokości warstw (null = zwykły kolor). */
     layerColors?: LayerColors | null;
+    /** Liczba płyt i płyta aktywna (cięcie, podgląd, kamera). */
+    plateCount?: number;
+    activePlate?: number;
+    /** Kliknięcie w pusty stół płyty. */
+    onplate?: (index: number) => void;
+    /** Nagłówek płyty (nazwa i przyciski) przy tylnym lewym rogu jej stołu. */
+    plateHeader?: Snippet<[number]>;
   }
   let {
     bed,
@@ -68,7 +78,16 @@
     paintMode = "seam",
     brush = 2,
     layerColors = null,
+    plateCount = 1,
+    activePlate = 0,
+    onplate,
+    plateHeader,
   }: Props = $props();
+
+  const rect = $derived(bedRect(bed));
+  /** Przesunięcie stołu każdej płyty względem pierwszej. */
+  const origins = $derived(Array.from({ length: Math.max(1, plateCount) }, (_, i) => plateOrigin(i, plateCount, rect)));
+  const originOf = (plate: number | undefined) => origins[plate ?? 0] ?? { x: 0, y: 0 };
 
   /** `#RRGGBB` z wartości ustawienia albo null. */
   function filamentColor(c: string): string | null {
@@ -147,22 +166,40 @@
     });
   }
 
-  // ---------- stół ----------
+  // ---------- stoły płyt ----------
+  /** Płaszczyzny stołów (do wskazania płyty kliknięciem). */
+  let bedMeshes: THREE.Mesh[] = [];
   function buildBed() {
     if (!scene) return;
     if (bedGroup) {
       scene.remove(bedGroup);
       dispose(bedGroup);
     }
-    const g = new THREE.Group();
+    const all = new THREE.Group();
+    bedMeshes = [];
+    origins.forEach((off, index) => {
+      const g = new THREE.Group();
+      g.position.set(off.x, off.y, 0);
+      const active = index === activePlate;
+      buildPlate(g, active, index);
+      all.add(g);
+    });
+    scene.add(all);
+    bedGroup = all;
+  }
+
+  /** Stół jednej płyty (w układzie płyty); aktywna ma obwódkę, obszar roboczy i osie. */
+  function buildPlate(g: THREE.Group, active: boolean, index: number) {
     const round = bed.shape === "circle";
     const [cx, cy] = round || bed.centered ? [0, 0] : [bed.x / 2, bed.y / 2];
+    const color = new THREE.Color(css("--bed"));
+    if (!active && origins.length > 1) color.multiplyScalar(0.82);
     const plate = new THREE.Mesh(
       round ? new THREE.CircleGeometry(bed.x / 2, 96) : new THREE.PlaneGeometry(bed.x, bed.y),
       // Przesunięcie głębi: płyta zawsze „za” siatką. Sama różnica 0.03 mm w Z przy
       // zakresie kamery 1–20000 mm dawała z-fighting – siatka znikała i wracała.
       new THREE.MeshStandardMaterial({
-        color: css("--bed"),
+        color,
         roughness: 0.9,
         polygonOffset: true,
         polygonOffsetFactor: 2,
@@ -171,7 +208,9 @@
     );
     plate.position.set(cx, cy, -0.01);
     plate.name = "bed";
+    plate.userData.plate = index;
     g.add(plate);
+    bedMeshes.push(plate);
 
     const minor: number[] = [];
     const major: number[] = [];
@@ -187,6 +226,16 @@
       geom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
       g.add(new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ color })));
     }
+    if (active && origins.length > 1) {
+      // Obwódka aktywnej płyty.
+      const edge = round
+        ? new THREE.EdgesGeometry(new THREE.CircleGeometry(bed.x / 2, 96))
+        : new THREE.EdgesGeometry(new THREE.PlaneGeometry(bed.x, bed.y));
+      const outline = new THREE.LineSegments(edge, new THREE.LineBasicMaterial({ color: css("--accent") }));
+      outline.position.set(cx, cy, 0.04);
+      g.add(outline);
+    }
+    if (!active) return;
     const vol = new THREE.LineSegments(
       round
         ? new THREE.EdgesGeometry(new THREE.CylinderGeometry(bed.x / 2, bed.x / 2, bed.h, 64, 1, true), 30)
@@ -199,19 +248,32 @@
     const axes = new THREE.AxesHelper(Math.min(bed.x, bed.y) * 0.12);
     axes.position.set(x0, y0, 0.05);
     g.add(axes);
-    scene.add(g);
-    bedGroup = g;
   }
 
   export function setView(name: "iso" | "top" | "front" | "fit") {
     if (!camera || !orbit) return;
     const round = bed.shape === "circle";
-    const [cx, cy] = round || bed.centered ? [0, 0] : [bed.x / 2, bed.y / 2];
+    const off = originOf(activePlate);
+    const [cx, cy] = (round || bed.centered ? [0, 0] : [bed.x / 2, bed.y / 2]).map((v, i) => v + (i ? off.y : off.x));
     const span = Math.max(bed.x, bed.y, bed.h);
     orbit.target.set(cx, cy, name === "top" ? 0 : bed.h * 0.15);
     if (name === "top") camera.position.set(cx, cy - 0.001, span * 2.2);
     else if (name === "front") camera.position.set(cx, cy - span * 2.1, bed.h * 0.4);
     else camera.position.set(cx - span * 0.35, cy - span * 1.9, span * 1.3);
+    orbit.update();
+  }
+
+  /** Kamera na aktywną płytę: ten sam kierunek patrzenia, odległość jak w widoku izometrycznym. */
+  export function fitPlate() {
+    if (!camera || !orbit) return;
+    const round = bed.shape === "circle";
+    const off = originOf(activePlate);
+    const [cx, cy] = round || bed.centered ? [0, 0] : [bed.x / 2, bed.y / 2];
+    const span = Math.max(bed.x, bed.y, bed.h);
+    const dir = camera.position.clone().sub(orbit.target);
+    if (dir.lengthSq() < 1e-9) dir.set(-0.35, -1.9, 1.3);
+    orbit.target.set(cx + off.x, cy + off.y, bed.h * 0.15);
+    camera.position.copy(orbit.target).addScaledVector(dir.normalize(), span * 2.35);
     orbit.update();
   }
 
@@ -240,6 +302,9 @@
       }
       const pl = placement(o);
       pl.matrix.decompose(m.position, m.quaternion, m.scale);
+      const off = originOf(o.plate);
+      m.position.x += off.x;
+      m.position.y += off.y;
       const mat = m.material as THREE.MeshStandardMaterial;
       const sel = selected.includes(o.id);
       const ok = fitsBed(pl, bed);
@@ -537,7 +602,14 @@
     const bp = new THREE.Vector3(), bq = new THREE.Quaternion(), bs = new THREE.Vector3();
     before.matrix.decompose(bp, bq, bs);
     if (gizmo!.mode === "translate") {
-      onchange(id, { x: o.x + (m.position.x - bp.x), y: o.y + (m.position.y - bp.y) });
+      const off = originOf(o.plate);
+      const x = o.x + (m.position.x - off.x - bp.x), y = o.y + (m.position.y - off.y - bp.y);
+      if (origins.length < 2) onchange(id, { x, y });
+      else {
+        // Upuszczony nad stołem innej płyty: obiekt przechodzi na tę płytę.
+        const d = dropOnPlate(x + off.x, y + off.y, o.plate ?? 0, origins.length, rect);
+        onchange(id, d.plate === (o.plate ?? 0) ? { x: d.x, y: d.y } : d);
+      }
     } else if (gizmo!.mode === "rotate") {
       const e = new THREE.Euler().setFromQuaternion(m.quaternion, "XYZ");
       onchange(id, { rot: [e.x, e.y, e.z].map((r) => round(THREE.MathUtils.radToDeg(r), 2)) as [number, number, number] });
@@ -589,6 +661,8 @@
     const end = move >= 0 && move < ends.length ? (move === 0 ? preview.layerStart[hi] : ends[move - 1]) : preview.layerEnd[hi];
     previewMesh.geometry.setDrawRange(preview.layerStart[lo], Math.max(0, end - preview.layerStart[lo]));
     travelLines.geometry.setDrawRange(preview.travelStart[lo], Math.max(0, preview.travelEnd[hi] - preview.travelStart[lo]));
+    const off = originOf(activePlate);
+    for (const o of [previewMesh, travelLines, seamDots, retractDots]) o?.position.set(off.x, off.y, 0);
     previewMesh.visible = mode === "preview";
     travelLines.visible = mode === "preview" && showTravel;
     for (const [dots, m, on] of [
@@ -605,7 +679,7 @@
     }
     const at = nozzleAt(preview, hi, move);
     nozzle.visible = mode === "preview" && !!at;
-    if (at) nozzle.position.set(at.x, at.y, at.z);
+    if (at) nozzle.position.set(at.x + off.x, at.y + off.y, at.z);
   }
 
   // ---------- wskazywanie myszą ----------
@@ -692,6 +766,11 @@
       onselect(id, false);
       return;
     }
+    if (id === null && onplate && origins.length > 1 && camera && renderer) {
+      // Puste miejsce na stole innej płyty: ta płyta staje się aktywna.
+      const bedHit = raycaster.intersectObjects(bedMeshes, false)[0];
+      if (bedHit && bedHit.object.userData.plate !== activePlate) onplate(bedHit.object.userData.plate as number);
+    }
     onselect(id, ev.shiftKey || ev.ctrlKey);
   }
 
@@ -756,6 +835,7 @@
       frame = requestAnimationFrame(loop);
       orbit?.update();
       if (renderer && scene && camera) renderer.render(scene, camera);
+      updateHeads();
     };
     loop();
     return () => {
@@ -775,32 +855,70 @@
     };
   });
 
+  // ---------- nagłówki płyt ----------
+  /** Położenie nagłówka każdej płyty na ekranie (px w widoku); null = poza kamerą. */
+  let heads = $state<({ x: number; y: number } | null)[]>([]);
+  const headPoint = new THREE.Vector3();
+  function updateHeads() {
+    if (!plateHeader || !camera || !host) return;
+    const w = host.clientWidth, h = host.clientHeight;
+    const next = origins.map((o) => {
+      headPoint.set(rect[0] + o.x, rect[3] + o.y, 0).project(camera!);
+      if (headPoint.z < -1 || headPoint.z > 1) return null;
+      return { x: ((headPoint.x + 1) / 2) * w, y: ((1 - headPoint.y) / 2) * h };
+    });
+    // Aktualizacja tylko po ruchu (stan Svelte zmieniany co klatkę przerysowałby nagłówki).
+    const same =
+      next.length === heads.length &&
+      next.every((p, i) => {
+        const q = heads[i];
+        return p && q ? Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5 : p === q;
+      });
+    if (!same) heads = next;
+  }
+
   let lastBedKey = "";
   $effect(() => {
     const key = `${bed.shape},${bed.x},${bed.y},${bed.h},${bed.centered}`;
+    void [origins, activePlate];
     buildBed();
     if (lastBedKey && key !== lastBedKey) setView("iso");
     lastBedKey = key;
   });
 
+
   $effect(() => {
-    void [objects, selected, mode, tool, bed, paintMode, layerColors];
+    void [objects, selected, mode, tool, bed, paintMode, layerColors, origins];
     syncObjects();
   });
 
   $effect(() => {
-    void [preview, layerLo, layerHi, move, showTravel, showSeams, showRetracts, mode];
+    void [preview, layerLo, layerHi, move, showTravel, showSeams, showRetracts, mode, activePlate, origins];
     syncPreview();
   });
 </script>
 
-<div class="view" bind:this={host}></div>
+<div class="view" bind:this={host}>
+  {#if plateHeader && mode === "prepare"}
+    {#each heads as p, i (i)}
+      {#if p}
+        <div class="plate-head" style:left="{p.x}px" style:top="{p.y}px">{@render plateHeader(i)}</div>
+      {/if}
+    {/each}
+  {/if}
+</div>
 
 <style>
   .view {
     position: absolute;
     inset: 0;
     overflow: hidden;
+  }
+  .plate-head {
+    position: absolute;
+    z-index: 1;
+    transform: translate(0, calc(-100% - 6px));
+    pointer-events: auto;
   }
   .view :global(canvas) {
     display: block;

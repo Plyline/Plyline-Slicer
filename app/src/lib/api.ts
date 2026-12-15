@@ -173,6 +173,16 @@ export interface ObjectState extends ObjectPlacement {
   ranges?: RangeSettings[];
   /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu). */
   layer_profile?: number[];
+  /** Płyta obiektu (od 0); `x`, `y` są względem stołu tej płyty. */
+  plate?: number;
+}
+
+/** Płyta projektu w pliku (kolejność = numer płyty). */
+export interface ProjectPlate {
+  name?: string;
+  locked?: boolean;
+  /** Położenie płyty w widoku (przesunięcie w `<build>` 3MF); tylko przy zapisie. */
+  origin?: [number, number];
 }
 
 export interface ObjectPlacement {
@@ -190,6 +200,8 @@ export interface ProjectSettings {
   changes: Changes;
   /** Filamenty 2., 3.… */
   extra_filaments?: ExtraFilament[];
+  /** Płyty projektu (brak = jedna płyta). */
+  plates?: ProjectPlate[];
 }
 
 export interface ExtraFilament {
@@ -201,6 +213,8 @@ export interface LoadedModel {
   objects: LoadedObject[];
   /** Ustawienia, gdy plik to projekt zapisany tym programem. */
   project: ProjectSettings | null;
+  /** Płyty obcego projektu 3MF (Orca / Bambu Studio); płyta i położenie obiektu są w `state`. */
+  plates?: ProjectPlate[];
 }
 
 export type CalibKind =
@@ -419,6 +433,11 @@ export const api = {
     p: { layerHeight: number; firstLayerHeight: number; minHeight: number; maxHeight: number; quality: number },
   ) => invoke<number[]>("adaptive_layer_profile", { id, matrix, ...p }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  /** Zapamiętuje ostatnio pocięty G-code jako wynik płyty. */
+  cachePlateGcode: (plate: number) => invoke<void>("cache_plate_gcode", { plate }),
+  /** Przywraca G-code płyty jako bieżący (eksport, wysyłka); false = płyty nie pocięto. */
+  usePlateGcode: (plate: number) => invoke<boolean>("use_plate_gcode", { plate }),
+  clearPlateGcode: () => invoke<void>("clear_plate_gcode"),
   postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
   approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
   /** Zatwierdza skrypt zmieniony w edytorze tylko, gdy poprzedni był pusty albo zatwierdzony. */

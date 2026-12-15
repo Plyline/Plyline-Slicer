@@ -35,3 +35,6 @@ profiles-io.workspace = true
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 tauri-plugin-notification = "2"
 sha2 = "0.11"
+
+[dev-dependencies]
+zip.workspace = true
