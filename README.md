@@ -34,6 +34,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   → [Supports](docs/supports.md)
 - **Per-object settings and height ranges** – different walls, infill, layer height, scarf seam or
   overhang slowdown for one object or for a slice of it. → [Using the app](docs/getting-started.md#object-modifiers-and-height-ranges)
+- **Variable layer height editor** – draw the layer height along an object's height with a brush,
+  start from the adaptive profile, smooth it; the object is coloured by layer height while editing and
+  the profile is exchanged with PrusaSlicer / OrcaSlicer 3MF files. → [Slicing](docs/slicing.md#variable-layer-height-manual)
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) with a prime tower, filaments
   per object and per feature, optional interlocking structure between touching materials. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
@@ -100,7 +103,7 @@ colours as the app's preview.
 | Page | Contents |
 |---|---|
 | [Using the app](docs/getting-started.md) | Tabs, plate, objects, modifiers, projects, keyboard shortcuts |
-| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive layers, compensations, polyholes |
+| [Slicing](docs/slicing.md) | Walls, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive and manual variable layer height, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
 | [Multi-material printing](docs/multi-material.md) | Several filaments, prime tower, interlocking structure, AMS/CFS slots |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |

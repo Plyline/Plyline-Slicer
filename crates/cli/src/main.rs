@@ -662,6 +662,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                         .map(|(r, cfg)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: cfg })
                         .collect(),
                     paint: None,
+                    layer_profile: None,
                 })
                 .collect();
             let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;

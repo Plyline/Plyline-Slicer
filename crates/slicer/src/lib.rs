@@ -9,6 +9,7 @@ pub mod calib;
 pub mod fuzzy;
 pub mod infill;
 pub mod interlock;
+pub mod layer_profile;
 pub mod medial;
 pub mod overhang;
 pub mod paint;
@@ -537,6 +538,9 @@ pub struct SliceObject<'a> {
     pub config: Option<&'a ResolvedConfig>,
     pub ranges: Vec<HeightRange<'a>>,
     pub paint: Option<&'a mesh::paint::FacetPaint>,
+    /// Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu), patrz
+    /// [`layer_profile`]; ma pierwszeństwo przed zakresami i automatyczną wysokością warstw.
+    pub layer_profile: Option<&'a [f64]>,
 }
 
 /// Parametry regionu: bazowe i zakresy wysokości (późniejszy zakres wygrywa).
@@ -560,7 +564,7 @@ struct Group<'a> {
 
 /// Tnie jedną siatkę z jedną konfiguracją.
 pub fn slice(mesh: &TriangleMesh, cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
-    slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new(), paint: None }], cfg)
+    slice_objects(&[SliceObject { mesh, config: None, ranges: Vec::new(), paint: None, layer_profile: None }], cfg)
 }
 
 /// Pas przy krawędzi obszaru linii wypełnienia rzadkiego: łączniki między końcami linii muszą
@@ -721,7 +725,27 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     let height = plate.bounding_box().map(|b| b.max.z).unwrap_or(0.0);
     // Zmienna wysokość warstw z nachylenia powierzchni całej płyty (zakresy mają pierwszeństwo).
     let adaptive = p.adaptive.as_ref().map(|a| adaptive::Adaptive::new(&plate, p.layer_height, a));
+    // Ręczne profile wysokości warstw obiektów – pierwszeństwo przed zakresami i automatem.
+    let profiles = {
+        let (min, max) = layer_profile::limits(cfg, p.layer_height);
+        let list = objects
+            .iter()
+            .zip(&meshes)
+            .filter_map(|(o, m)| {
+                let pr = layer_profile::sanitize(o.layer_profile?);
+                let bb = m.bounding_box()?;
+                Some((bb.min.z, bb.max.z, pr))
+            })
+            .collect();
+        layer_profile::Profiles::new(list, min, max)
+    };
     let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
+        if let Some(h) = profiles.at(z) {
+            if let Some(ad) = &adaptive {
+                ad.set_prev(h);
+            }
+            return Some(h);
+        }
         let ranged = groups
             .iter()
             .flat_map(|g| &g.params.ranges)

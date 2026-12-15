@@ -208,6 +208,9 @@ struct LoadedObject {
     /// Malowanie szwu i podpór z pliku 3MF (także z PrusaSlicera / Orca).
     #[serde(skip_serializing_if = "Option::is_none")]
     paint: Option<project::PaintSets>,
+    /// Profil wysokości warstw z pliku 3MF PrusaSlicera / Orca (projekt tej aplikacji ma go w `state`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    layer_profile: Vec<f64>,
 }
 
 #[derive(Serialize)]
@@ -218,8 +221,8 @@ struct LoadedModel {
 }
 
 /// Wczytuje plik: siatki z nazwami, położenia i ustawienia, jeśli to nasz projekt 3MF.
-/// Wczytany obiekt: nazwa, siatka, stan z projektu, malowanie.
-type LoadedMesh = (String, mesh::TriangleMesh, Option<project::ObjectState>, mesh::paint::FacetPaint);
+/// Wczytany obiekt: nazwa, siatka, stan z projektu, malowanie, profil wysokości warstw.
+type LoadedMesh = (String, mesh::TriangleMesh, Option<project::ObjectState>, mesh::paint::FacetPaint, Vec<f64>);
 /// Obiekty, ustawienia projektu i ostrzeżenia dotyczące całego pliku (np. konwersji STEP).
 type Loaded = (Vec<LoadedMesh>, Option<project::ProjectSettings>, Vec<String>);
 
@@ -227,19 +230,34 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     let is_3mf = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if !is_3mf {
         let (objects, warnings) = mesh::load_with_warnings(p)?;
-        return Ok((objects.into_iter().map(|(n, m)| (n, m, None, Default::default())).collect(), None, warnings));
+        return Ok((
+            objects.into_iter().map(|(n, m)| (n, m, None, Default::default(), Vec::new())).collect(),
+            None,
+            warnings,
+        ));
     }
     let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let archive = mesh::threemf::read(&bytes)?;
     if let Some((settings, objs)) = project::read_project(&archive)? {
-        let meshes =
-            archive.items.into_iter().zip(objs).map(|(it, o)| (o.name, it.mesh, Some(o.state), it.paint)).collect();
+        let meshes = archive
+            .items
+            .into_iter()
+            .zip(objs)
+            .map(|(it, o)| (o.name, it.mesh, Some(o.state), it.paint, Vec::new()))
+            .collect();
         return Ok((meshes, Some(settings), Vec::new()));
     }
     // Obcy 3MF: transformacje elementów nałożone na siatki (położenie układa GUI);
     // kolejność trójkątów zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
     Ok((
-        archive.items.into_iter().map(|it| (it.name.clone(), it.placed_mesh(), None, it.paint)).collect(),
+        archive
+            .items
+            .into_iter()
+            .map(|it| {
+                let m = it.placed_mesh();
+                (it.name, m, None, it.paint, it.layer_profile)
+            })
+            .collect(),
         None,
         Vec::new(),
     ))
@@ -252,6 +270,7 @@ fn register_mesh(
     mut m: mesh::TriangleMesh,
     obj_state: Option<project::ObjectState>,
     paint: &mesh::paint::FacetPaint,
+    layer_profile: Vec<f64>,
 ) -> Option<LoadedObject> {
     if m.is_empty() {
         return None;
@@ -291,6 +310,7 @@ fn register_mesh(
         warnings,
         state: obj_state,
         paint: (!paint.is_empty()).then(|| project::PaintSets::from_facets(paint)),
+        layer_profile: slicer::layer_profile::sanitize(&layer_profile),
     };
     objects.meshes.insert(id, m);
     Some(o)
@@ -326,8 +346,9 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
                     changes: r.changes.into_iter().collect(),
                 })
                 .collect(),
+            layer_profile: Vec::new(),
         };
-        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &Default::default()));
+        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &Default::default(), Vec::new()));
     }
     Ok(CalibModel {
         kind: c.kind,
@@ -346,8 +367,8 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (name, m, obj_state, paint) in loaded {
-        if let Some(o) = register_mesh(&mut objects, name, m, obj_state, &paint) {
+    for (name, m, obj_state, paint, profile) in loaded {
+        if let Some(o) = register_mesh(&mut objects, name, m, obj_state, &paint, profile) {
             out.push(o);
         }
     }
@@ -396,6 +417,9 @@ struct PlacedObject {
     /// Malowanie szwu i podpór (numery trójkątów siatki).
     #[serde(default)]
     paint: project::PaintSets,
+    /// Ręczny profil wysokości warstw `[z0, h0, …]` (z od dołu obiektu).
+    #[serde(default)]
+    layer_profile: Vec<f64>,
 }
 
 #[derive(Serialize)]
@@ -523,6 +547,7 @@ async fn slice_model(
     let mut merged = mesh::TriangleMesh::default();
     let mut placed_all = Vec::new();
     let mut paints: Vec<Option<mesh::paint::FacetPaint>> = Vec::new();
+    let profiles: Vec<Vec<f64>> = objects.iter().map(|o| o.layer_profile.clone()).collect();
     {
         let store = state.objects.lock().map_err(|e| e.to_string())?;
         for o in &objects {
@@ -546,9 +571,11 @@ async fn slice_model(
             .iter()
             .zip(&obj_cfgs)
             .zip(&paints)
-            .map(|((m, c), paint)| slicer::SliceObject {
+            .zip(&profiles)
+            .map(|(((m, c), paint), profile)| slicer::SliceObject {
                 mesh: m,
                 paint: paint.as_ref(),
+                layer_profile: (!profile.is_empty()).then_some(profile.as_slice()),
                 config: c.config.as_ref(),
                 ranges: c
                     .ranges
@@ -612,6 +639,33 @@ async fn slice_model(
     *state.gcode.lock().map_err(|e| e.to_string())? = Some(text);
     *state.post_process.lock().map_err(|e| e.to_string())? = post;
     Ok(summary)
+}
+
+/// Automatyczny profil wysokości warstw obiektu (przycisk „Adaptive” edytora zmiennej
+/// wysokości warstw): `[z0, h0, …]` od dołu obiektu ustawionego macierzą `matrix`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn adaptive_layer_profile(
+    state: State<'_, AppState>,
+    id: u32,
+    matrix: [f64; 16],
+    layer_height: f64,
+    first_layer_height: f64,
+    min_height: f64,
+    max_height: f64,
+    quality: f64,
+) -> CmdResult<Vec<f64>> {
+    let placed = {
+        let store = state.objects.lock().map_err(|e| e.to_string())?;
+        let m = store.meshes.get(&id).ok_or_else(|| i18n::tr!("no object {id}", id = id))?;
+        placed_mesh(m, &matrix)
+    };
+    let p = slicer::adaptive::AdaptiveParams { quality: quality.clamp(0.0, 1.0), min_height, max_height };
+    tauri::async_runtime::spawn_blocking(move || {
+        slicer::layer_profile::adaptive_profile(&placed, layer_height, first_layer_height, &p)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Zapisuje ostatni G-code (po skryptach przetwarzania końcowego, jeśli są).
@@ -820,6 +874,7 @@ pub fn run() {
             updater::install_update,
             remove_objects,
             slice_model,
+            adaptive_layer_profile,
             save_gcode,
             printers::list_printers,
             printers::save_printer,

@@ -149,6 +149,8 @@ Notes:
   (except the overhang speeds), temperatures – are always plate-wide. Temperature, pressure advance, retraction length/speed and
   flow set in a range or in object settings *are* written to the G-code from that height on; the
   calibration tests use exactly this mechanism.
+- The layer height along an object's height can also be drawn by hand: **Variable layer height**
+  in the object panel, see [Slicing → Variable layer height (manual)](slicing.md#variable-layer-height-manual).
 - An object with modifiers is marked ⚙ in the object list. If objects with different settings
   overlap, the common part is printed twice and the app warns about it.
 
@@ -156,7 +158,7 @@ Notes:
 
 **Save** (Ctrl+S, *save as*: Ctrl+Shift+S) writes a 3MF project: meshes with their transforms in the
 standard `<build>` section, plus `Metadata/slicer_project.json` with the selected presets, unsaved
-setting changes, object modifiers, extra filaments and a thumbnail; seam and support paint is stored
+setting changes, object modifiers, layer height profiles, extra filaments and a thumbnail; seam and support paint is stored
 on the mesh triangles. PrusaSlicer, OrcaSlicer and Bambu Studio can open the geometry (and the
 paint) of such a project. A dot next to *Save* and in the window title
 marks unsaved changes, and the app asks before closing with unsaved changes. **Open…**

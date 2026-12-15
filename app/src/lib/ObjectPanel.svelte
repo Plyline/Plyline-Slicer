@@ -11,8 +11,10 @@
     object: PlateObject;
     onchange: (change: ObjectChange) => void;
     oncenter: () => void;
+    /** Otwiera edytor zmiennej wysokości warstw obiektu. */
+    onlayers?: () => void;
   }
-  let { object, onchange, oncenter }: Props = $props();
+  let { object, onchange, oncenter, onlayers }: Props = $props();
 
   let uniform = $state(true);
 
@@ -106,6 +108,11 @@
     <button onclick={oncenter}><Icon name="home" size={14} />{t("Center")}</button>
     <button onclick={() => onchange({ rot: [0, 0, 0] })}><Icon name="rotate" size={14} />{t("Reset rotation")}</button>
     <button onclick={() => onchange({ scale: [1, 1, 1] })}><Icon name="scale" size={14} />{t("Scale 100%")}</button>
+    {#if onlayers}
+      <button onclick={onlayers} title={t("Edit the layer height along the object height (variable layer height)")}>
+        <Icon name="layers" size={14} />{t("Variable layer height")}{#if object.layer_profile?.length}<b class="on">•</b>{/if}
+      </button>
+    {/if}
   </div>
 </div>
 
@@ -301,6 +308,9 @@
     color: var(--text);
   }
   .buttons button:hover :global(svg) {
+    color: var(--accent);
+  }
+  .on {
     color: var(--accent);
   }
 </style>

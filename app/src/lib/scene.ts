@@ -24,6 +24,8 @@ export interface PlateObject {
   ranges?: RangeSettings[];
   /** Malowanie szwu i podpór (narzędzie „Maluj”). */
   paint?: ObjectPaint;
+  /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu na stole). */
+  layer_profile?: number[];
 }
 
 /** Stan trójkąta: brak / wymuszone / zablokowane (jak w PrusaSlicerze). */

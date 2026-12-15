@@ -124,6 +124,9 @@ pub struct ObjectState {
     pub changes: IndexMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<RangeSettings>,
+    /// Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_profile: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,11 +196,12 @@ fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
 pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Result<Vec<u8>, String> {
     let items: Vec<mesh::threemf::BuildItem> = meshes
         .iter()
-        .map(|(name, m, mat, _, paint)| mesh::threemf::BuildItem {
+        .map(|(name, m, mat, state, paint)| mesh::threemf::BuildItem {
             name: name.clone(),
             mesh: m.clone(),
             transform: to_3mf(mat),
             paint: paint.clone(),
+            layer_profile: state.layer_profile.clone(),
         })
         .collect();
     let json = ProjectJson {
@@ -335,6 +339,7 @@ mod tests {
             placement: pl.clone(),
             changes: obj_changes,
             ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
+            layer_profile: vec![0.0, 0.2, 4.0, 0.12, 10.0, 0.2],
         };
         let paint = PaintSets {
             seam: vec![1],
@@ -354,6 +359,10 @@ mod tests {
         assert_eq!(s.extra_filaments[0].colour, "#E53935");
         assert_eq!(objs[0].state, state);
         assert_eq!(objs[0].name, "kostka");
+        // Profil wysokości warstw także dla PrusaSlicera / Orca.
+        assert_eq!(archive.items[0].layer_profile, state.layer_profile);
+        assert!(archive.extra.contains_key(mesh::threemf::PRUSA_LAYER_PROFILE));
+        assert!(archive.extra.contains_key(mesh::threemf::ORCA_LAYER_PROFILE));
         // Malowanie wraca na te same trójkąty.
         assert_eq!(PaintSets::from_facets(&archive.items[0].paint), paint);
         assert_eq!(archive.items[0].transform[9], 120.0);
