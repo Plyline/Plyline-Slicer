@@ -150,7 +150,9 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
         "fuzzy_skin" if s(&v) == "all" => ("fuzzy_skin".into(), text("allwalls")),
         "fuzzy_skin_point_dist" => ("fuzzy_skin_point_distance".into(), v),
         // Arachne: u nas procent średnicy dyszy; wartość w mm (bez średnicy dyszy) – pominięta.
-        "min_bead_width" | "min_feature_size" | "wall_transition_length" if !s(&v).trim().ends_with('%') => {
+        "min_bead_width" | "min_feature_size" | "wall_transition_length" | "wall_transition_filter_deviation"
+            if !s(&v).trim().ends_with('%') =>
+        {
             return None;
         }
         // 0 = jak retrakcja; zostaje nasza wartość.
@@ -583,6 +585,12 @@ printer_variant = 0.4
         );
         assert_eq!(translate("min_bead_width", value("85%")).unwrap().0, "min_bead_width");
         assert!(translate("min_bead_width", value("0.3")).is_none());
+        // Odchyłka przejść: także procent dyszy (wartość w mm byłaby 100× za duża).
+        assert_eq!(
+            translate("wall_transition_filter_deviation", value("25%")).unwrap().0,
+            "wall_transition_filter_deviation"
+        );
+        assert!(translate("wall_transition_filter_deviation", value("0.1")).is_none());
     }
 
     #[test]

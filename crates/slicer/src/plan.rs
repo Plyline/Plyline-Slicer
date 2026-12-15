@@ -680,7 +680,7 @@ fn emit_loop(
 }
 
 /// Obwody Arachne jednej głębokości: pętle i linie od najbliższej. Pętla o zmiennej szerokości
-/// zaczyna się w szwie i jest drukowana jako kolejne ścieżki o stałej szerokości.
+/// zaczyna się w szwie i zostaje jedną ścieżką zamkniętą z szerokościami odcinków.
 fn order_wall_group(
     out: &mut Vec<ExtrusionPath>,
     g: WallGroup,
@@ -735,12 +735,21 @@ fn order_wall_group(
                 let mut pts = poly.points;
                 pts.rotate_left(start);
                 widths.rotate_left(start);
-                pts.push(pts[0]);
-                widths.push(widths[0]);
                 *pos = pts[0];
-                for (points, width) in medial::width_runs(&VarLine { points: pts, widths }, 0.025) {
-                    out.push(ExtrusionPath::new(role, points, false, width, height));
+                // Jedna ścieżka zamknięta z szerokościami odcinków (szew szalowy, odwracanie
+                // nawisów); na ścieżki stałej szerokości dzieli ją `toolpath::split_var_widths`.
+                let n = pts.len();
+                let seg_w: Vec<f64> = (0..n).map(|i| (widths[(i + n - 1) % n] + widths[i]) / 2.0).collect();
+                let (mut sw, mut sl) = (0.0, 0.0);
+                for i in 0..n {
+                    let l = pts[(i + n - 1) % n].distance_to(pts[i]);
+                    sw += seg_w[i] * l;
+                    sl += l;
                 }
+                let mean = if sl > 0.0 { sw / sl } else { (lo + hi) / 2.0 };
+                let mut path = ExtrusionPath::new(role, pts, true, mean, height);
+                path.widths = seg_w;
+                out.push(path);
             }
             Todo::Line(mut l, false) => {
                 if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {

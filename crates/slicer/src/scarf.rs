@@ -9,9 +9,14 @@ use crate::params::ScarfParams;
 use crate::toolpath::{ExtrusionPath, PointAttr};
 use core_geom::{Point, SCALE};
 
+/// Indeks odcinka (kończącego się w punkcie) na długości `s`.
+fn seg_at(pts: &[Point], cum: &[f64], s: f64) -> usize {
+    cum.partition_point(|&c| c < s).clamp(1, pts.len() - 1)
+}
+
 /// Punkt na długości `s` [mm] polilinii o długościach narastających `cum`.
 fn point_at(pts: &[Point], cum: &[f64], s: f64) -> Point {
-    let i = cum.partition_point(|&c| c < s).clamp(1, pts.len() - 1);
+    let i = seg_at(pts, cum, s);
     let (a, b) = (pts[i - 1], pts[i]);
     let len = cum[i] - cum[i - 1];
     let t = if len > 0.0 { ((s - cum[i - 1]) / len).clamp(0.0, 1.0) } else { 0.0 };
@@ -26,6 +31,13 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
     }
     let mut pts = path.points.clone();
     pts.push(pts[0]);
+    // Szerokości odcinków pętli o zmiennej szerokości (Arachne) idą z punktami.
+    let mut widths = path.widths.clone();
+    let var = widths.len() == path.points.len();
+    if var {
+        widths.push(widths[0]);
+    }
+    let mut out_w: Vec<f64> = Vec::new();
     let mut cum = vec![0.0; pts.len()];
     for i in 1..pts.len() {
         cum[i] = cum[i - 1] + pts[i - 1].distance_to(pts[i]) / SCALE;
@@ -56,6 +68,9 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
         let flow = if s > 0.0 { ramp_flow(step_of((prev + s) / 2.0)) } else { 1.0 };
         out.push(point_at(&pts, &cum, s));
         attrs.push(PointAttr { dz: dz(s), flow });
+        if var {
+            out_w.push(widths[seg_at(&pts, &cum, s)]);
+        }
         prev = s;
     }
     // 2. Reszta pętli na pełnej wysokości, do punktu startu.
@@ -63,6 +78,9 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
         if cum[i] > ramp + 1e-6 {
             out.push(pts[i]);
             attrs.push(PointAttr::default());
+            if var {
+                out_w.push(widths[i]);
+            }
         }
     }
     // 3. Drugie przejście nad rampą: przepływ dopełnia rampę do pełnej warstwy.
@@ -71,10 +89,14 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
         let flow = 1.0 - ramp_flow(step_of((prev + s) / 2.0));
         out.push(point_at(&pts, &cum, s));
         attrs.push(PointAttr { dz: 0.0, flow });
+        if var {
+            out_w.push(widths[seg_at(&pts, &cum, s)]);
+        }
         prev = s;
     }
     path.points = out;
     path.attrs = attrs;
+    path.widths = out_w;
     path.closed = false;
 }
 

@@ -207,3 +207,61 @@ fn printable_overhangs_grow_cone_under_cap() {
     assert!(width(cap - 10) < width(cap - 1));
     assert!(width(1) < 11.0, "{}", width(1));
 }
+
+/// Płytka zwężająca się z 1,15 do 0,8 mm: Arachne daje jedną pętlę o zmiennej szerokości.
+fn tapered_plate() -> TriangleMesh {
+    mesh::primitives::prism(&[(100.0, 100.0), (120.0, 100.0), (120.0, 101.15), (100.0, 100.8)], 0.0, 5.0)
+}
+
+/// Ściany zewnętrzne warstwy jako ciąg ścieżek drukowanych jedna po drugiej.
+fn outer_chain(r: &SliceResult, li: usize) -> Vec<&slicer::ExtrusionPath> {
+    let outer = walls(r, li, Role::OuterWall);
+    // Kolejne części stykają się końcami (bez przejazdu).
+    for w in outer.windows(2) {
+        assert_eq!(*w[0].points.last().unwrap(), w[1].points[0], "parts of one loop");
+    }
+    outer
+}
+
+#[test]
+fn variable_width_arachne_loop_keeps_scarf_and_fuzzy_skin() {
+    let li = 10;
+    let set = [("wall_generator", json!("arachne")), ("wall_loops", json!(2))];
+    let (plain, _) = slice("creality.k1.0.4", &set, &tapered_plate());
+    let outer = outer_chain(&plain, li);
+    let mut widths: Vec<f64> = outer.iter().map(|p| p.width).collect();
+    widths.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    assert!(widths.len() >= 3, "variable-width loop: {widths:?}");
+    assert!(outer.iter().all(|p| p.widths.is_empty()), "split into constant-width paths");
+    let first = outer[0].points[0];
+    assert_eq!(*outer.last().unwrap().points.last().unwrap(), first, "closed loop");
+    let len: f64 = outer.iter().map(|p| p.length_mm()).sum();
+
+    // Szew szalowy: rampa na początku pętli, pętla dłuższa o rampę, Z w dół na starcie.
+    let scarf =
+        [set[0].clone(), set[1].clone(), ("seam_slope_type", json!("external")), ("seam_slope_min_length", json!(5))];
+    let (r, out) = slice("creality.k1.0.4", &scarf, &tapered_plate());
+    let outer = outer_chain(&r, li);
+    assert!(outer.iter().all(|p| p.attrs.len() == p.points.len()), "attributes kept on every part");
+    assert!((outer[0].attrs[0].dz + r.layers[li].height).abs() < 1e-9);
+    let slen: f64 = outer.iter().map(|p| p.length_mm()).sum();
+    assert!((slen - len - 5.0).abs() < 0.3, "{slen} vs {len} + 5");
+    let mut sw: Vec<f64> = outer.iter().map(|p| p.width).collect();
+    sw.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    assert!(sw.len() >= 3, "widths kept with the scarf: {sw:?}");
+    assert!(out.text.lines().any(|l| l.starts_with("G1 X") && l.contains(" Z") && l.contains(" E")));
+
+    // Fuzzy skin: gęste punkty przesunięte w bok, szerokości dalej zmienne.
+    let fuzzy =
+        [set[0].clone(), set[1].clone(), ("fuzzy_skin", json!("external")), ("fuzzy_skin_point_distance", json!(0.3))];
+    let (r, _) = slice("creality.k1.0.4", &fuzzy, &tapered_plate());
+    let outer = outer_chain(&r, li);
+    let pts: usize = outer.iter().map(|p| p.points.len()).sum();
+    assert!(pts > 100, "{pts}");
+    let mut fw: Vec<f64> = outer.iter().map(|p| p.width).collect();
+    fw.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    assert!(fw.len() >= 3, "{fw:?}");
+    // Pierwsza warstwa bez fuzzy skin.
+    let p0: usize = walls(&r, 0, Role::OuterWall).iter().map(|p| p.points.len()).sum();
+    assert!(p0 < 60, "{p0}");
+}

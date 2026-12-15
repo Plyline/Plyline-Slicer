@@ -123,6 +123,11 @@ Wall order:
 
 ![Classic and Arachne walls on the tip of a tapering wedge](images/arachne-vs-classic.png)
 
+> **Default changed:** Arachne is now the default wall generator. Presets that don't set
+> `wall_generator` (built-in, saved and imported ones alike) print thin and tapering parts
+> differently than before – fewer gap-fill lines, different wall widths and filament use. Set
+> `wall_generator = classic` to keep the previous output.
+
 **Arachne** (`wall_generator = arachne`, the default – as in Cura, PrusaSlicer 2.5+ and OrcaSlicer)
 lays out the walls of each island from its skeleton instead of offsetting the outline by a fixed
 width. The island is triangulated (constrained Delaunay), the centres of the triangles give the
@@ -133,14 +138,16 @@ each point and how wide each one is:
   `inner_wall_line_width`); the remainder is spread over the innermost
   `wall_distribution_count` walls,
 - thinner parts get fewer, wider or narrower walls – one centre line below about two
-  `min_bead_width`, never thinner than `min_feature_size` (thinner parts are dropped),
+  `min_bead_width`, never thinner than `min_feature_size` (thinner parts are dropped;
+  `min_feature_size = 0` uses half the line spacing instead, so slivers are not printed),
 - where the bead count changes (a part getting thicker) the walls blend over
   `wall_transition_length`; small thickness changes within `wall_transition_filter_deviation`
   do not change the count, and corners sharper than `wall_transition_angle` get a wall that ends in
   the corner,
 - the walls become closed loops (constant or variable width) and open lines (odd counts, wall
-  ends); a variable-width wall is printed as consecutive constant-width segments with matching
-  flow.
+  ends). A variable-width loop stays one loop through seam placement, scarf seam, overhang
+  reversal and fuzzy skin, and is then printed as consecutive constant-width segments with
+  matching flow.
 
 Islands in which every wall fits at its nominal width (most of an ordinary print) are printed with
 the classic walls – exactly the same G-code in both modes. Only islands with thin or tapering parts
@@ -178,9 +185,13 @@ walls around it (on a 0.2 → 1.2 mm wedge classic lays down 107 % of the cross-
 – the tip below `min_feature_size` is left out).
 
 Limitations: Arachne is not used for brick layers, spiral vase, layers with
-`only_one_wall_top` exposed tops, or islands whose outline can't be triangulated (they fall back to
-classic walls). PrusaSlicer `min_bead_width`/`min_feature_size`/`wall_transition_length` values
-given in mm (instead of %) are not imported.
+`only_one_wall_top` exposed tops, or islands whose outline can't be triangulated. Every island's
+Arachne result is also checked – a line leaving the island (by more than half the outer wall
+width), a non-finite or implausible width, or an island that would lose its walls while keeping
+its interior – and such islands fall back to classic walls. On very spiky outlines (deep notches
+meeting in a thin neck) an Arachne wall may still cut a notch corner by up to that tolerance.
+PrusaSlicer `min_bead_width`/`min_feature_size`/`wall_transition_length`/
+`wall_transition_filter_deviation` values given in mm (instead of %) are not imported.
 
 ### Thin walls and gap fill (variable-width lines)
 

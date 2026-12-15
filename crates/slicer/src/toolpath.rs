@@ -79,6 +79,12 @@ pub struct ExtrusionPath {
     /// Atrybuty punktów (puste = brak; inaczej tyle co `points`): przesunięcie Z i mnożnik
     /// przepływu odcinka kończącego się w punkcie (szew szalowy).
     pub attrs: Vec<PointAttr>,
+    /// Szerokości odcinków [mm] (puste = stała `width`; inaczej tyle co `points`): szerokość
+    /// odcinka kończącego się w punkcie, jak w `attrs` (w ścieżce zamkniętej `widths[0]` –
+    /// odcinek zamykający). Pętla Arachne o zmiennej szerokości jest jedną ścieżką zamkniętą
+    /// (szew, szew szalowy, odwracanie nawisów); [`split_var_widths`] dzieli ją na końcu na
+    /// ścieżki o stałej szerokości, a `width` to do tego czasu szerokość średnia.
+    pub widths: Vec<f64>,
     /// Pas rammingu na wieży (jedna dysza, MMU): generator G-code wyciska tu stary filament
     /// według profilu rammingu przed jego wyciągnięciem.
     pub ramming: bool,
@@ -116,6 +122,7 @@ impl ExtrusionPath {
             overhang_speed: None,
             group: 0,
             attrs: Vec::new(),
+            widths: Vec::new(),
             ramming: false,
         }
     }
@@ -136,6 +143,78 @@ impl ExtrusionPath {
         }
         len / core_geom::SCALE
     }
+}
+
+/// Dzieli ścieżki o zmiennej szerokości (`widths`) na kolejne ścieżki otwarte o (prawie)
+/// stałej szerokości – odcinki w granicach `tolerance` mm od pierwszego odcinka grupy, szerokość
+/// grupy to średnia ważona długością (ta sama objętość). Kolejne części zaczynają się tam, gdzie
+/// kończy się poprzednia (bez przejazdu i retrakcji); atrybuty punktów (szew szalowy) idą
+/// z punktami. Pętla o jednej szerokości zostaje zamknięta.
+pub fn split_var_widths(paths: Vec<ExtrusionPath>, tolerance: f64) -> Vec<ExtrusionPath> {
+    let mut out = Vec::with_capacity(paths.len());
+    for mut path in paths {
+        let n = path.points.len();
+        if path.widths.is_empty() || path.widths.len() != n || n < 2 {
+            path.widths.clear();
+            out.push(path);
+            continue;
+        }
+        let mut pts = path.points.clone();
+        let mut ws = std::mem::take(&mut path.widths);
+        let mut attrs = path.attrs.clone();
+        let with_attrs = attrs.len() == n;
+        if path.closed {
+            pts.push(pts[0]);
+            ws.push(ws[0]);
+            if with_attrs {
+                attrs.push(attrs[0]);
+            }
+        }
+        // Grupy odcinków: (pierwszy punkt, ostatni punkt, suma szerokość·długość, długość).
+        let mut runs: Vec<(usize, usize, f64, f64)> = Vec::new();
+        let mut first_w = f64::NAN;
+        for j in 1..pts.len() {
+            let l = pts[j - 1].distance_to(pts[j]);
+            let w = ws[j];
+            if l > 0.0 && !first_w.is_nan() && (w - first_w).abs() > tolerance {
+                first_w = f64::NAN;
+                let a = runs.last().unwrap().1;
+                runs.push((a, a, 0.0, 0.0));
+            }
+            if runs.is_empty() {
+                runs.push((0, 0, 0.0, 0.0));
+            }
+            if l > 0.0 && first_w.is_nan() {
+                first_w = w;
+            }
+            let r = runs.last_mut().unwrap();
+            r.1 = j;
+            r.2 += w * l;
+            r.3 += l;
+        }
+        let mean = |r: &(usize, usize, f64, f64)| if r.3 > 0.0 { r.2 / r.3 } else { path.width };
+        if runs.len() == 1 {
+            path.width = mean(&runs[0]);
+            out.push(path);
+            continue;
+        }
+        for (k, r) in runs.iter().enumerate() {
+            let mut part = ExtrusionPath {
+                points: pts[r.0..=r.1].to_vec(),
+                attrs: if with_attrs { attrs[r.0..=r.1].to_vec() } else { Vec::new() },
+                closed: false,
+                width: mean(r),
+                ..path.clone()
+            };
+            if k > 0 {
+                part.travel_via.clear();
+                part.travel_inside = false;
+                part.retract = false;
+            }
+            out.push(part);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,5 +294,64 @@ impl SliceResult {
         v.sort_unstable();
         v.dedup();
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(widths: &[f64]) -> ExtrusionPath {
+        let pts = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let mut p = ExtrusionPath::new(
+            Role::OuterWall,
+            pts.iter().map(|&(x, y)| Point::from_mm(x, y)).collect(),
+            true,
+            0.45,
+            0.2,
+        );
+        p.widths = widths.to_vec();
+        p
+    }
+
+    #[test]
+    fn var_width_loop_splits_into_touching_runs() {
+        // Odcinek zamykający (widths[0]) i pierwszy szerszy, reszta wąska.
+        let out = split_var_widths(vec![square(&[0.6, 0.6, 0.4, 0.4])], 0.025);
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|p| !p.closed && p.widths.is_empty()));
+        assert!((out[0].width - 0.6).abs() < 1e-9 && (out[1].width - 0.4).abs() < 1e-9);
+        assert!((out[2].width - 0.6).abs() < 1e-9);
+        for w in out.windows(2) {
+            assert_eq!(*w[0].points.last().unwrap(), w[1].points[0]);
+            assert!(!w[1].retract && w[1].travel_via.is_empty());
+        }
+        assert_eq!(*out[2].points.last().unwrap(), out[0].points[0]);
+        let len: f64 = out.iter().map(ExtrusionPath::length_mm).sum();
+        assert!((len - 40.0).abs() < 1e-9);
+        // Ta sama objętość (szerokość × długość).
+        let vol: f64 = out.iter().map(|p| p.width * p.length_mm()).sum();
+        assert!((vol - 10.0 * (0.6 + 0.6 + 0.4 + 0.4)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn near_constant_loop_stays_closed() {
+        let out = split_var_widths(vec![square(&[0.50, 0.51, 0.49, 0.50])], 0.025);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].closed && out[0].widths.is_empty());
+        assert!((out[0].width - 0.5).abs() < 1e-9);
+        // Bez szerokości – bez zmian.
+        let plain = square(&[]);
+        assert_eq!(split_var_widths(vec![plain.clone()], 0.025), vec![plain]);
+    }
+
+    #[test]
+    fn attributes_follow_their_points() {
+        let mut p = square(&[0.6, 0.6, 0.4, 0.4]);
+        p.attrs = (0..4).map(|i| PointAttr { dz: -0.01 * i as f64, flow: 1.0 }).collect();
+        let out = split_var_widths(vec![p], 0.025);
+        let attrs: Vec<f64> = out.iter().flat_map(|q| q.attrs.iter().map(|a| a.dz)).collect();
+        // Punkty 0,1 | 1,2,3 | 3,0 (styki powtórzone).
+        assert_eq!(attrs, vec![0.0, -0.01, -0.01, -0.02, -0.03, -0.03, 0.0]);
     }
 }
