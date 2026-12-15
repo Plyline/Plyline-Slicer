@@ -186,6 +186,11 @@
   let layerLo = $state(0);
   let layerHi = $state(0);
   let move = $state(-1);
+  /** Liczba warstw poprzedniego wyniku (do zachowania wybranego zakresu po ponownym cięciu). */
+  let layerCount = 0;
+  const ANIM_KEY = "plyline.layerAnimation";
+  let animateLayers = $state(localStorage.getItem(ANIM_KEY) !== "0");
+  $effect(() => localStorage.setItem(ANIM_KEY, animateLayers ? "1" : "0"));
   let previewGeom = $state<PreviewGeometry | null>(null);
   let viewport: Viewport | undefined = $state();
 
@@ -290,6 +295,50 @@
     return () => clearTimeout(timer);
   });
 
+  // ---------- animacja narastania warstw przy wejściu w podgląd ----------
+  let animFrame = 0;
+  /** Wejście w podgląd przed gotowym wynikiem: animacja po zakończeniu cięcia. */
+  let animPending = false;
+  let prevTab = "";
+  function stopLayerAnimation() {
+    if (animFrame) cancelAnimationFrame(animFrame);
+    animFrame = 0;
+  }
+  /** Odsłania warstwy od `layerLo` do bieżącego `layerHi`; ruch suwaka przez użytkownika ją przerywa. */
+  function playLayerAnimation() {
+    stopLayerAnimation();
+    const to = layerHi, from = layerLo;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!animateLayers || reduced || to - from < 2) return;
+    const dur = Math.min(2600, Math.max(900, (to - from) * 18));
+    const t0 = performance.now();
+    let shown = from;
+    layerHi = from;
+    const step = (now: number) => {
+      if (layerHi !== shown) return void (animFrame = 0); // użytkownik przesunął suwak
+      const k = Math.min(1, (now - t0) / dur);
+      const eased = 1 - (1 - k) ** 3;
+      shown = from + Math.round((to - from) * eased);
+      layerHi = shown;
+      animFrame = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    animFrame = requestAnimationFrame(step);
+  }
+  $effect(() => {
+    const t = tab;
+    untrack(() => {
+      if (t === "preview" && prevTab !== "preview") {
+        if (sliced) playLayerAnimation();
+        else animPending = true;
+      }
+      if (t !== "preview") {
+        animPending = false;
+        stopLayerAnimation();
+      }
+      prevTab = t;
+    });
+  });
+
   // Geometria podglądu.
   $effect(() => {
     const s = sliced, mode = colorMode, r = $state.snapshot(roles);
@@ -313,6 +362,9 @@
         api.removeObjects(objects.map((o) => o.id)).catch(() => {});
         objects = [];
         clearPaintHistory();
+        // Nowa płyta: zakres warstw od zera do końca.
+        layerCount = 0;
+        layerLo = 0;
       }
     }
     const added: PlateObject[] = model.objects.map((l) => ({
@@ -585,6 +637,9 @@
           if (objects.length) api.removeObjects(objects.map((o) => o.id)).catch(() => {});
           objects = [];
           clearPaintHistory();
+          // Nowa płyta: zakres warstw od zera do końca.
+          layerCount = 0;
+          layerLo = 0;
           added.length = 0;
           selected = [];
           sliced = null;
@@ -772,11 +827,22 @@
       const s = await api.slice(printer, filaments, process || null, $state.snapshot(changes), placed, slotChanges);
       // Zmiana w trakcie cięcia: wynik nieaktualny, podgląd potnie płytę jeszcze raz.
       if (gen !== sliceGen) return;
+      // Zakres warstw wybrany suwakiem zostaje po ponownym cięciu (przycięty do nowej liczby warstw);
+      // zakres „do końca” rośnie razem z modelem.
+      const animTo = animFrame ? layerCount - 1 : layerHi;
+      stopLayerAnimation();
+      const n = s.layers.length;
+      const toEnd = layerCount === 0 || animTo >= layerCount - 1;
+      layerHi = toEnd ? n - 1 : Math.min(animTo, n - 1);
+      layerLo = Math.min(layerLo, layerHi);
+      layerCount = n;
       sliced = s;
       slicedPrinter = printer;
-      layerLo = 0;
-      layerHi = s.layers.length - 1;
       move = -1;
+      if (animPending && tab === "preview") {
+        animPending = false;
+        playLayerAnimation();
+      }
       tab = "preview";
       notice = s.warnings.join("; ");
       toast = {
@@ -1319,6 +1385,7 @@
           bind:showTravel
           bind:showSeams
           bind:showRetracts
+          bind:animateLayers
           bind:layerLo
           bind:layerHi
           bind:move

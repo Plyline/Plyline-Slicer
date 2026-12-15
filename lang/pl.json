@@ -1418,5 +1418,7 @@
   "the STEP file could not be read (internal error of the STEP reader)": "nie można odczytać pliku STEP (błąd wewnętrzny czytnika STEP)",
   "the STEP file has no DATA section": "plik STEP nie ma sekcji DATA",
   "the STEP file is incomplete (missing end of the DATA section)": "plik STEP jest niekompletny (brak końca sekcji DATA)",
-  "unsupported format `.{ext}` (supported: STL, OBJ, 3MF, STEP)": "nieobsługiwany format `.{ext}` (obsługiwane: STL, OBJ, 3MF, STEP)"
+  "unsupported format `.{ext}` (supported: STL, OBJ, 3MF, STEP)": "nieobsługiwany format `.{ext}` (obsługiwane: STL, OBJ, 3MF, STEP)",
+  "animation": "animacja",
+  "Layers build up one by one when you enter the preview": "Warstwy układają się jedna po drugiej po wejściu w podgląd"
 }

@@ -17,6 +17,7 @@
     showTravel: boolean;
     showSeams: boolean;
     showRetracts: boolean;
+    animateLayers: boolean;
     layerLo: number;
     layerHi: number;
     move: number;
@@ -34,6 +35,7 @@
     showTravel = $bindable(),
     showSeams = $bindable(),
     showRetracts = $bindable(),
+    animateLayers = $bindable(),
     layerLo = $bindable(),
     layerHi = $bindable(),
     move = $bindable(),
@@ -177,6 +179,7 @@
     <span>{t("Show")}</span>
     <label class="mark"><input type="checkbox" bind:checked={showSeams} /><i class="dot seam"></i>{t("seams")}</label>
     <label class="mark"><input type="checkbox" bind:checked={showRetracts} /><i class="dot retract"></i>{t("retractions")}</label>
+    <label class="mark" title={t("Layers build up one by one when you enter the preview")}><input type="checkbox" bind:checked={animateLayers} />{t("animation")}</label>
   </div>
 
   <div class="summary">

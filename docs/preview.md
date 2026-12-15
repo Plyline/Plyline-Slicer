@@ -96,6 +96,12 @@ The same numbers are written into the G-code header, so printers and hosts show 
 - The plate is sliced automatically when you open the *Preview* tab and again after every change
   made while the preview is open (settings, presets, objects). A quick series of changes produces
   a single slice; after a slicing error the app waits for the next change.
+- When you enter the preview the layers build up one by one (about 1–2.5 s). Moving the layer slider
+  stops the animation; untick **animation** under the legend to turn it off (it is also skipped when
+  the system asks for reduced motion).
+- The layer range chosen with the slider is kept when the plate is sliced again after a change; a
+  range that ends at the top layer keeps ending at the top layer. Opening a project or replacing the
+  plate resets it.
 - Use the *Layer time* mode to find layers that will be slowed down by **Slow down if layer time
   below** (`slow_down_layer_time`).
 - Use *Volumetric flow* to check that fast moves stay under the filament's
