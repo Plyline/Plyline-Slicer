@@ -193,6 +193,7 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
             lines,
             link_area,
             max_link_mm: (2.0 * gap).min(15.0),
+            edges: Vec::new(),
         });
     }
     plan.anchor = layer.footprint().first().and_then(|e| e.contour.points.first().copied()).unwrap_or_default();

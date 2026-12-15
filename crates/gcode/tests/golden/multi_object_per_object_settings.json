@@ -102,8 +102,8 @@
       "path_mm": 1157.964
     },
     "Internal infill": {
-      "filament_mm": 974.058,
-      "path_mm": 28777.901
+      "filament_mm": 978.932,
+      "path_mm": 28921.87
     },
     "Perimeter": {
       "filament_mm": 568.142,
@@ -122,7 +122,7 @@
       "path_mm": 1245.734
     }
   },
-  "travel_mm": 8982.04,
+  "travel_mm": 9037.63,
   "retractions": 213,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -137,8 +137,8 @@
       18.0
     ]
   },
-  "time_s": 1660.2,
-  "filament_mm": 2258.37,
-  "filament_g": 6.736,
+  "time_s": 1662.0,
+  "filament_mm": 2263.24,
+  "filament_g": 6.75,
   "slice_warnings": 0
 }

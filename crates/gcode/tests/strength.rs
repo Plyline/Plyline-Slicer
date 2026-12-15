@@ -238,3 +238,18 @@ fn internal_bridges_only_under_wide_roofs() {
     assert!(len > 500.0, "most wewnętrzny pod stropem: {len:.0} mm");
     assert!(len / n as f64 > 5.0, "średni ruch mostu {:.2} mm", len / n as f64);
 }
+
+#[test]
+fn sparse_infill_lines_are_connected_along_the_boundary() {
+    // Kostka z wycięciem w kształcie L: linie siatki łączone wzdłuż brzegu (także przez narożniki),
+    // więc na warstwę przypada kilka ścieżek wypełnienia zamiast jednej na linię.
+    let mesh = merge([
+        &cuboid(Vec3::new(100.0, 100.0, 0.0), Vec3::new(30.0, 30.0, 10.0)),
+        &cuboid(Vec3::new(130.0, 100.0, 0.0), Vec3::new(20.0, 10.0, 10.0)),
+    ]);
+    let (r, _) = slice(&mesh, &[("sparse_infill_pattern", json!("grid"))]);
+    let layer = r.layers.iter().find(|l| (l.z - 5.0).abs() < 0.11).unwrap();
+    let paths: Vec<_> = layer.paths.iter().filter(|p| p.role == Role::SparseInfill).collect();
+    let lines = paths.iter().map(|p| p.points.len()).sum::<usize>() / 2;
+    assert!(paths.len() <= 6, "{} ścieżek wypełnienia rzadkiego (~{lines} linii)", paths.len());
+}

@@ -132,7 +132,7 @@
       "path_mm": 867.128
     }
   },
-  "travel_mm": 4038.86,
+  "travel_mm": 3830.36,
   "retractions": 101,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -147,7 +147,7 @@
       20.0
     ]
   },
-  "time_s": 841.9,
+  "time_s": 838.4,
   "filament_mm": 1293.74,
   "filament_g": 3.859,
   "slice_warnings": 0

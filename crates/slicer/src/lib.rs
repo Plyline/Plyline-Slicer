@@ -111,6 +111,11 @@ fn contours(ex: &[ExPolygon]) -> Vec<Polygon> {
     ex.iter().map(|e| e.contour.clone()).collect()
 }
 
+/// Wszystkie pętle brzegu (kontury i otwory) – łączniki linii wypełnienia wzdłuż brzegu.
+fn edge_loops(ex: &[ExPolygon]) -> Vec<Polygon> {
+    ex.iter().flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned())).collect()
+}
+
 /// Skirt i brim na pierwszej warstwie (od zewnątrz do środka).
 fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut Vec<String>) -> Vec<ExtrusionPath> {
     let w = p.first_layer_width;
@@ -370,6 +375,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     lines,
                     link_area,
                     max_link_mm: if pattern == SolidPattern::MonotonicLines { 0.0 } else { 3.0 * w },
+                    edges: edge_loops(&region),
                 });
             }
             SolidPattern::Concentric => {
@@ -408,6 +414,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 lines,
                 link_area,
                 max_link_mm: 2.0,
+                edges: Vec::new(),
             });
         }
     }
@@ -484,13 +491,16 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             let link_area = edge_band(&region, s, w);
             for angle in angles {
                 let lines = infill::lines(&region, scaled(gap_mm), angle, 0);
+                // Rzadkie wypełnienie: kolejność najbliższego końca (nie rząd po rzędzie) – mniej
+                // powrotów przez całą wyspę; sąsiednie linie łączone wzdłuż brzegu (`edges`).
                 plan.ordered_lines.push(LineGroup {
-                    monotonic: true,
+                    monotonic: false,
                     role: Role::SparseInfill,
                     width: w,
                     lines,
                     link_area: link_area.clone(),
                     max_link_mm: (2.0 * gap_mm).min(15.0),
+                    edges: edge_loops(&region),
                 });
             }
         }
@@ -503,12 +513,13 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             let link_area = edge_band(&region, s, w);
             for lines in infill::cubic(&region, scaled(gap), base_angle, ctx.z) {
                 plan.ordered_lines.push(LineGroup {
-                    monotonic: true,
+                    monotonic: false,
                     role: Role::SparseInfill,
                     width: w,
                     lines,
                     link_area: link_area.clone(),
                     max_link_mm: (2.0 * gap).min(15.0),
+                    edges: edge_loops(&region),
                 });
             }
         }
@@ -525,12 +536,13 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             };
             let link_area = edge_band(&region, s, w);
             plan.ordered_lines.push(LineGroup {
-                monotonic: true,
+                monotonic: false,
                 role: Role::SparseInfill,
                 width: w,
                 lines,
                 link_area,
                 max_link_mm: (2.0 * gap).min(15.0),
+                edges: edge_loops(&region),
             });
         }
     }

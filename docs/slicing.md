@@ -202,9 +202,11 @@ height, honeycomb stacks into vertical cells.
 | `honeycomb` | Hexagons. Very stiff, slower. |
 | `concentric` | Loops parallel to the walls. |
 
-Straight infill lines are printed **monotonically** (each line starts only after its neighbour in
-the previous row, from the corner row onwards) and neighbouring lines are joined into zig-zags along
-the boundary where the connector stays inside the area; curved patterns go to the nearest end.
+Sparse infill lines are printed in nearest-end order and neighbouring lines are **connected along
+the boundary** of the infill area, like OrcaSlicer's / PrusaSlicer's infill anchors: a straight
+connector when it stays close to the wall, otherwise a connector that follows the edge around
+corners (up to two line spacings, at most 15 mm). Longer gaps are travels. The same edge connectors
+join internal solid infill lines (up to three line widths).
 
 ### Infill strength options
 
