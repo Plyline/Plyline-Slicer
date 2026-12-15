@@ -502,7 +502,11 @@ fn pyramid(at: (f64, f64)) -> TriangleMesh {
 fn adaptive_layers_follow_slope() {
     let pyr = pyramid((100.0, 100.0));
     let box_ = cube(10.0, (150.0, 100.0));
-    let on = config("creality.k1.0.4", &[("adaptive_layer_height", serde_json::json!(true))]);
+    // Jakość 75%: przy 50% skos 45° dostaje prawie bazowe 0.2 mm (schodek 0.7·0.2 mm).
+    let on = config(
+        "creality.k1.0.4",
+        &[("adaptive_layer_height", serde_json::json!(true)), ("adaptive_layer_quality", serde_json::json!(75))],
+    );
     let off = config("creality.k1.0.4", &[]);
     // Skos 45°: warstwy cieńsze niż bazowe 0.2 mm.
     let r = slicer::slice(&pyr, &on).unwrap();
@@ -514,7 +518,8 @@ fn adaptive_layers_follow_slope() {
     assert!(r.layers.len() < slicer::slice(&box_, &off).unwrap().layers.len());
     assert!((r.layers.last().unwrap().z - 10.0).abs() < 0.2);
     let g = gcode::generate(&r, &on, &job());
-    assert!(g.text.contains(";HEIGHT:0.25"));
+    // Do jakości 80% warstwy grubieją aż do max_layer_height drukarki.
+    assert!(g.text.contains(";HEIGHT:0.3\n"));
 }
 
 fn prism(points: &[(f64, f64)], height: f64) -> TriangleMesh {
