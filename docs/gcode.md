@@ -171,6 +171,48 @@ writes **every setting** used for slicing (after resolving presets, overrides, f
 changes), one `; key = value` per line. The file thus documents exactly how it was made and can be
 compared with another G-code with a plain diff.
 
+## Post-processing scripts
+
+*Process → Others → Post-processing scripts* (`post_process`) runs your own programs on the
+finished G-code, as in PrusaSlicer and OrcaSlicer. Each non-empty line is one command (lines starting
+with `#` are comments):
+
+```text
+python3 /home/me/scripts/add_timelapse.py --frames 30
+"C:\Program Files\Python312\python.exe" C:\scripts\fix.py
+```
+
+- The line is split into a program and arguments like a shell command line: `"…"` groups words with
+  spaces (on Linux and macOS also `'…'`, and `\` escapes the next character; on Windows `\` is kept
+  as a path separator). The program is started directly, not through a shell – to run a Python script
+  name the interpreter (`python`, `python3`) first.
+- The path of a **temporary copy of the G-code** is appended as the last argument. The script edits
+  that file in place; scripts run one after another in the order of the lines.
+- Environment variables (compatible with PrusaSlicer scripts):
+  - `SLIC3R_PP_OUTPUT_NAME` – the final file name (the full path when saving, the upload name when
+    sending to a printer),
+  - `SLIC3R_PP_HOST` – `File` when saving or queuing in the print farm, the printer type
+    (`Moonraker`, `Octoprint`, `Prusalink`, …) when sending to a printer,
+  - `SLIC3R_<KEY>` – every resolved setting, e.g. `SLIC3R_LAYER_HEIGHT=0.2`,
+    `SLIC3R_NOZZLE_DIAMETER=0.4` (per-extruder values separated by commas, booleans as `1`/`0`).
+- Scripts run when you **save** the G-code, **send** it to a printer and **add it to the print farm
+  queue** – the uploaded file is always the post-processed one. The preview and statistics show the
+  G-code before post-processing.
+- If a script cannot be started, exits with a non-zero code or runs longer than 10 minutes, the
+  error (with the last lines of the script's output) is shown and **nothing is saved or sent**; an
+  existing file at the destination is left untouched.
+
+**Safety.** A script can run any program with your permissions, so the app only runs scripts you
+trust. Scripts you type in the settings editor are trusted at once. Scripts that come from a system
+preset, an imported OrcaSlicer/PrusaSlicer preset, an imported preset file or a Git backup restore
+are shown in a confirmation dialog the first time you save or send; after you allow them, the
+SHA-256 hash of the script text is remembered in `settings.json` in the app data folder and the
+same scripts run without asking again. Any change to the script text needs a new confirmation.
+
+`post_process` is imported from OrcaSlicer (a list of commands) and PrusaSlicer (one text with a
+command per line). The command-line tool only runs the scripts with `--allow-post-process`
+(see [Command line](cli.md#slice)).
+
 ## Print time estimation
 
 The time estimate replays the generated moves through a motion planner with acceleration and

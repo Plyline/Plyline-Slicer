@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
+mod app_settings;
 mod farm;
 mod orca_import;
+mod post_process;
+mod preset_git;
 mod preset_manager;
 mod printers;
 mod project;
@@ -32,6 +35,9 @@ pub(crate) struct AppState {
     load_diagnostics: Vec<Diagnostic>,
     objects: Mutex<ObjectStore>,
     pub(crate) gcode: Mutex<Option<String>>,
+    /// Skrypty przetwarzania końcowego z konfiguracji ostatnio pociętej płyty.
+    pub(crate) post_process: Mutex<gcode::post_process::PostProcess>,
+    pub(crate) settings: Mutex<app_settings::SettingsStore>,
     pub(crate) printers: printers::Store,
     pub(crate) farm: farm::Store,
 }
@@ -524,6 +530,7 @@ async fn slice_model(
         }
     }
 
+    let post = gcode::post_process::PostProcess::from_config(&cfg);
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
     let (summary, text) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String)> {
@@ -595,14 +602,19 @@ async fn slice_model(
     .await
     .map_err(|e| e.to_string())??;
     *state.gcode.lock().map_err(|e| e.to_string())? = Some(text);
+    *state.post_process.lock().map_err(|e| e.to_string())? = post;
     Ok(summary)
 }
 
+/// Zapisuje ostatni G-code (po skryptach przetwarzania końcowego, jeśli są).
 #[tauri::command]
-fn save_gcode(state: State<AppState>, path: String) -> CmdResult<()> {
-    let g = state.gcode.lock().map_err(|e| e.to_string())?;
-    let text = g.as_ref().ok_or_else(|| i18n::tr!("slice the plate first"))?;
-    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+async fn save_gcode(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let text =
+        state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
+    let pp = post_process::approved(&state)?;
+    tauri::async_runtime::spawn_blocking(move || pp.export(text.as_bytes(), std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -756,6 +768,8 @@ pub fn run() {
                 load_diagnostics: diags,
                 objects: Mutex::new(ObjectStore::default()),
                 gcode: Mutex::new(None),
+                post_process: Mutex::new(Default::default()),
+                settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
             });
@@ -784,6 +798,12 @@ pub fn run() {
             preset_manager::setup_state,
             preset_manager::finish_setup,
             preset_manager::builtin_printers,
+            preset_git::git_backup_info,
+            preset_git::git_backup,
+            preset_git::git_push,
+            preset_git::git_restore,
+            post_process::post_process_check,
+            post_process::approve_post_process,
             create_calibration,
             list_languages,
             set_language,

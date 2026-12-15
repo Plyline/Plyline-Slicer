@@ -44,9 +44,9 @@ pub struct UserPresetInfo {
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct ImportResult {
     /// Identyfikatory dodanych presetów.
-    imported: Vec<String>,
+    pub(crate) imported: Vec<String>,
     /// Presety pominięte (np. identyczne z istniejącymi) z powodem.
-    skipped: Vec<String>,
+    pub(crate) skipped: Vec<String>,
 }
 
 fn base_of(lib: &PresetLibrary, id: &str) -> Option<String> {
@@ -286,7 +286,11 @@ fn same_content(a: &PresetFile, b: &PresetFile) -> bool {
 
 /// Dodaje presety z pakietu. Identyczne pomija, przy kolizji identyfikatora lub nazwy nadaje nowe
 /// (z poprawieniem `inherits` w obrębie pakietu); preset bez dostępnego rodzica jest pomijany.
-fn import_presets(lib: &mut PresetLibrary, user_dir: &Path, files: Vec<PresetFile>) -> Result<ImportResult, String> {
+pub(crate) fn import_presets(
+    lib: &mut PresetLibrary,
+    user_dir: &Path,
+    files: Vec<PresetFile>,
+) -> Result<ImportResult, String> {
     let mut result = ImportResult::default();
     // Kolejność: rodzice z pakietu przed dziećmi.
     let ids: HashSet<String> = files.iter().map(|f| f.id.clone()).collect();

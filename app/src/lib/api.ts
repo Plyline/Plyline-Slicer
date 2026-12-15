@@ -39,6 +39,25 @@ export interface PresetImportResult {
   skipped: string[];
 }
 
+/** Kopia presetów w Git: zapamiętany folder. */
+export interface GitBackupInfo {
+  dir: string | null;
+  has_remote: boolean;
+}
+
+export interface GitBackupResult {
+  committed: boolean;
+  presets: number;
+  has_remote: boolean;
+  dir: string;
+}
+
+/** Skrypty przetwarzania końcowego ostatnio pociętej płyty. */
+export interface PostProcessCheck {
+  script: string;
+  approved: boolean;
+}
+
 /** Stan kreatora pierwszego uruchomienia. */
 export interface SetupInfo {
   done: boolean;
@@ -389,6 +408,8 @@ export const api = {
     slotChanges: Changes[] = [],
   ) => invoke<SliceSummary>("slice_model", { printer, filaments, process, changes, objects, slotChanges }),
   saveGcode: (path: string) => invoke<void>("save_gcode", { path }),
+  postProcessCheck: () => invoke<PostProcessCheck | null>("post_process_check"),
+  approvePostProcess: (script: string) => invoke<void>("approve_post_process", { script }),
   // ---------- menedżer presetów i kreator ----------
   userPresets: () => invoke<UserPresetInfo[]>("user_presets"),
   renamePreset: (id: string, name: string) => invoke<void>("rename_preset", { id, name }),
@@ -397,6 +418,10 @@ export const api = {
   exportPresets: (ids: string[], path: string) => invoke<void>("export_presets", { ids, path }),
   importPresets: (paths: string[]) => invoke<PresetImportResult>("import_presets_file", { paths }),
   revealPresetsFolder: () => invoke<void>("reveal_presets_folder"),
+  gitBackupInfo: () => invoke<GitBackupInfo>("git_backup_info"),
+  gitBackup: (dir: string) => invoke<GitBackupResult>("git_backup", { dir }),
+  gitPush: (dir: string) => invoke<void>("git_push", { dir }),
+  gitRestore: (dir: string) => invoke<PresetImportResult>("git_restore", { dir }),
   setupState: () => invoke<SetupInfo>("setup_state"),
   finishSetup: (printers: string[]) => invoke<void>("finish_setup", { printers }),
   builtinPrinters: () => invoke<BuiltinPrinter[]>("builtin_printers"),

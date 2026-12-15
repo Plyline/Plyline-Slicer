@@ -207,6 +207,7 @@
 
     {"key": "print_sequence", "owner": "process", "type": "enum", "values": ["by_layer", "by_object"], "default": "by_layer", "category": "process.advanced", "level": "advanced", "label": {"en": "Print sequence", "pl": "Kolejność druku"}},
     {"key": "label_objects", "owner": "process", "type": "bool", "default": true, "category": "process.advanced", "level": "advanced", "label": {"en": "Label objects (EXCLUDE_OBJECT / M486)", "pl": "Etykiety obiektów (EXCLUDE_OBJECT / M486)"}},
+    {"key": "post_process", "owner": "process", "type": "gcode", "default": "", "category": "process.advanced", "level": "advanced", "label": {"en": "Post-processing scripts", "pl": "Skrypty przetwarzania końcowego"}},
     {"key": "extruder", "owner": "process", "type": "int", "min": 1, "max": 16, "default": 1, "category": "process.multimaterial", "level": "simple", "label": {"en": "Filament (object)", "pl": "Filament obiektu"}},
     {"key": "wall_filament", "owner": "process", "type": "int", "min": 0, "max": 16, "default": 0, "category": "process.multimaterial", "level": "advanced", "label": {"en": "Walls filament (0 = object filament)", "pl": "Filament ścian (0 = filament obiektu)"}},
     {"key": "sparse_infill_filament", "owner": "process", "type": "int", "min": 0, "max": 16, "default": 0, "category": "process.multimaterial", "level": "advanced", "label": {"en": "Sparse infill filament (0 = object filament)", "pl": "Filament wypełnienia (0 = filament obiektu)"}},

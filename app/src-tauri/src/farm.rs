@@ -479,9 +479,9 @@ pub fn farm_state(state: tauri::State<AppState>) -> CmdResult<FarmView> {
 /// Dodaje ostatnio pocięty G-code do kolejki (`copies` razy).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
-pub fn farm_enqueue(
+pub async fn farm_enqueue(
     app: AppHandle,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
     name: String,
     preset: Option<String>,
     target: Option<String>,
@@ -489,18 +489,30 @@ pub fn farm_enqueue(
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
-    let gcode =
+    let text =
         state.gcode.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| i18n::tr!("slice the plate first"))?;
     let name = crate::printers::gcode_name(&name);
-    let mut farm = state.farm.lock().map_err(|e| e.to_string())?;
     if target.is_none() && preset.is_none() {
         return Err(i18n::tr!("a job without a chosen printer needs a printer preset"));
     }
+    // Do kolejki trafia G-code po skryptach przetwarzania końcowego.
+    let pp = crate::post_process::approved(&state)?;
+    let data = if pp.is_empty() {
+        text.into_bytes()
+    } else {
+        let out_name = name.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            pp.process_bytes(text.as_bytes(), &out_name, gcode::post_process::HOST_FILE)
+        })
+        .await
+        .map_err(|e| e.to_string())??
+    };
+    let mut farm = state.farm.lock().map_err(|e| e.to_string())?;
     let dir = farm.dir.join("queue");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let id0 = farm.saved.next_id.max(1);
     let file = dir.join(format!("{id0}.gcode"));
-    std::fs::write(&file, gcode).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::fs::write(&file, data).map_err(|e| format!("{}: {e}", file.display()))?;
     for k in 0..copies.clamp(1, 50) as u64 {
         // Kopie współdzielą plik do wysłania – każda dostaje własną kopię na dysku,
         // bo plik jest usuwany po wysłaniu.

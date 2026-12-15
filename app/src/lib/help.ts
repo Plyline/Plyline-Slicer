@@ -480,6 +480,7 @@ export const SETTING_HELP: Record<string, string> = {
   // Zaawansowane
   get print_sequence() { return t("**by_layer** – all objects layer by layer, **by_object** – object by object (not supported yet)."); },
   get label_objects() { return t("Writes object names and outlines into the G-code: in Klipper `EXCLUDE_OBJECT_DEFINE/START/END` (object cancelling, KAMP: adaptive bed mesh, Smart Park, adaptive purge), in other firmware `M486`. See [[#metadata]]."); },
+  get post_process() { return t("Programs run on the finished G-code, one command per line (quotes as in a shell). The path of a temporary G-code file is appended as the last argument; the script edits it in place and Plyline saves or sends the result. Environment: `SLIC3R_PP_OUTPUT_NAME` (target file name), `SLIC3R_PP_HOST` (`File` or the printer type) and `SLIC3R_<KEY>` for every setting. If a script fails, nothing is saved. Scripts from system, imported or restored presets need a one-time confirmation."); },
 };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
