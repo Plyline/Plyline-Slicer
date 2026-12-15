@@ -58,7 +58,8 @@ impl AdaptiveParams {
     /// maleje do `lh` przy 100%.
     pub fn limits(&self, lh: f64) -> (f64, f64, f64) {
         let q = self.quality.clamp(0.0, 1.0);
-        let min = self.min_height.min(lh).max(0.01);
+        // Powyżej 0,01 mm: cieńsze warstwy planowanie warstw odrzuca (wróciłoby do `lh`).
+        let min = self.min_height.min(lh).max(0.011);
         let max_printer = self.max_height.max(lh);
         let max = if q <= 0.8 { max_printer } else { max_printer + (lh - max_printer) * (q - 0.8) / 0.2 };
         let (c0, c50, c100) = (max_printer, 0.7 * lh, 0.3 * lh);
@@ -69,65 +70,26 @@ impl AdaptiveParams {
 
 impl Adaptive {
     pub fn new(mesh: &TriangleMesh, lh: f64, p: &AdaptiveParams) -> Adaptive {
-        let (min, max, cusp) = p.limits(lh);
-        let top = mesh.vertices.iter().map(|v| v.z).fold(0.0_f64, f64::max);
+        Self::for_objects(&[mesh], lh, p)
+    }
+
+    /// Profil dla kilku obiektów na płycie: każdy obiekt liczony osobno (udział skosu w konturze
+    /// jego własnego przekroju), w każdym przedziale wysokości obowiązuje najcieńsza warstwa.
+    /// Mały skośny obiekt obok dużego pudełka nie ginie więc w progu udziału całej płyty.
+    pub fn for_objects(meshes: &[&TriangleMesh], lh: f64, p: &AdaptiveParams) -> Adaptive {
+        let (min, max, _) = p.limits(lh);
+        let top = meshes.iter().flat_map(|m| m.vertices.iter()).map(|v| v.z).fold(0.0_f64, f64::max);
         let n = (top / BIN).ceil() as usize + 2;
         let prev = Cell::new(f64::INFINITY);
         if max - min < 1e-9 {
             return Adaptive { allowed: vec![max; n], min, max, prev };
         }
-        // Histogram w każdym przedziale: długość konturu wymagającego danej klasy grubości.
-        let step = (max - min) / (CLASSES - 1) as f64;
-        let class = |h: f64| (((h - min) / step).floor().max(0.0) as usize).min(CLASSES - 1);
-        let mut hist = vec![0.0_f64; n * CLASSES];
-        let mut total = vec![0.0_f64; n];
-        for t in &mesh.triangles {
-            let [a, b, c] = t.map(|i| mesh.vertices[i as usize]);
-            let nrm = (b - a).cross(c - a);
-            let len = nrm.length();
-            if len < 1e-12 {
-                continue;
-            }
-            let nz = (nrm.z / len).abs();
-            if nz > 0.999 {
-                continue;
-            }
-            // Pole × sin nachylenia = długość konturu × wysokość ścianki.
-            let weight = 0.5 * len * (1.0 - nz * nz).sqrt();
-            let k = if nz < 1e-3 { CLASSES - 1 } else { class((cusp / nz).clamp(min, max)) };
-            let z0 = a.z.min(b.z).min(c.z).max(0.0);
-            let z1 = a.z.max(b.z).max(c.z).max(0.0);
-            let i0 = ((z0 / BIN).floor() as usize).min(n - 1);
-            let i1 = ((z1 / BIN).floor() as usize).min(n - 1);
-            let dz = z1 - z0;
-            for i in i0..=i1 {
-                let share = if i0 == i1 || dz < 1e-12 {
-                    1.0
-                } else {
-                    let lo = z0.max(i as f64 * BIN);
-                    let hi = z1.min((i + 1) as f64 * BIN);
-                    (hi - lo).max(0.0) / dz
-                };
-                hist[i * CLASSES + k] += weight * share;
-                total[i] += weight * share;
+        let mut raw = vec![max; n];
+        for m in meshes {
+            for (r, o) in raw.iter_mut().zip(raw_profile(m, n, lh, p)) {
+                *r = r.min(o);
             }
         }
-        let raw: Vec<f64> = (0..n)
-            .map(|i| {
-                if total[i] <= 1e-12 {
-                    return max;
-                }
-                let limit = SHARE * total[i];
-                let mut cum = 0.0;
-                for (k, w) in hist[i * CLASSES..(i + 1) * CLASSES].iter().enumerate() {
-                    cum += w;
-                    if cum > limit {
-                        return if k == CLASSES - 1 { max } else { min + k as f64 * step };
-                    }
-                }
-                max
-            })
-            .collect();
         let allowed = smooth(&raw, SMOOTH_LAYERS * lh / BIN)
             .into_iter()
             .zip(&raw)
@@ -183,6 +145,70 @@ fn smooth(v: &[f64], radius: f64) -> Vec<f64> {
                 w += k;
             }
             s / w
+        })
+        .collect()
+}
+
+/// Surowy (niewygładzony) profil dozwolonej grubości jednego obiektu w `n` przedziałach.
+fn raw_profile(mesh: &TriangleMesh, n: usize, lh: f64, p: &AdaptiveParams) -> Vec<f64> {
+    let (min, max, cusp) = p.limits(lh);
+    // Histogram w każdym przedziale: długość konturu wymagającego danej klasy grubości.
+    let step = (max - min) / (CLASSES - 1) as f64;
+    // Epsilon: `max` po zaokrągleniach ma trafić do najwyższej klasy, a nie tuż pod nią.
+    let class = |h: f64| (((h - min) / step + 1e-9).floor().max(0.0) as usize).min(CLASSES - 1);
+    let mut hist = vec![0.0_f64; n * CLASSES];
+    let mut total = vec![0.0_f64; n];
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|i| mesh.vertices[i as usize]);
+        let nrm = (b - a).cross(c - a);
+        let len = nrm.length();
+        if len < 1e-12 {
+            continue;
+        }
+        let nz = (nrm.z / len).abs();
+        if nz > 0.9999 {
+            continue;
+        }
+        // Pole × sin nachylenia = długość konturu × wysokość ścianki.
+        let weight = 0.5 * len * (1.0 - nz * nz).sqrt();
+        let k = if nz < 1e-3 { CLASSES - 1 } else { class((cusp / nz).clamp(min, max)) };
+        // Część poniżej stołu się nie liczy (waga proporcjonalnie do części nad stołem).
+        let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
+        if hi_z <= 0.0 {
+            continue;
+        }
+        let weight = if lo_z < 0.0 { weight * hi_z / (hi_z - lo_z) } else { weight };
+        let z0 = lo_z.max(0.0);
+        let z1 = hi_z;
+        let i0 = ((z0 / BIN).floor() as usize).min(n - 1);
+        let i1 = ((z1 / BIN).floor() as usize).min(n - 1);
+        let dz = z1 - z0;
+        for i in i0..=i1 {
+            let share = if i0 == i1 || dz < 1e-12 {
+                1.0
+            } else {
+                let lo = z0.max(i as f64 * BIN);
+                let hi = z1.min((i + 1) as f64 * BIN);
+                (hi - lo).max(0.0) / dz
+            };
+            hist[i * CLASSES + k] += weight * share;
+            total[i] += weight * share;
+        }
+    }
+    (0..n)
+        .map(|i| {
+            if total[i] <= 1e-12 {
+                return max;
+            }
+            let limit = SHARE * total[i];
+            let mut cum = 0.0;
+            for (k, w) in hist[i * CLASSES..(i + 1) * CLASSES].iter().enumerate() {
+                cum += w;
+                if cum > limit {
+                    return if k == CLASSES - 1 { max } else { min + k as f64 * step };
+                }
+            }
+            max
         })
         .collect()
 }
@@ -334,6 +360,31 @@ mod tests {
         let ad = Adaptive::new(&alone, 0.24, &P);
         let hs = layers(&ad, 0.2, 5.0, max);
         assert!(hs.iter().any(|&(z, h)| z > 4.0 && h < max - 0.03), "{hs:?}");
+    }
+
+    #[test]
+    fn small_sloped_object_next_to_a_tall_box_keeps_thin_layers() {
+        // Osobny mały ostrosłup 45° obok wysokiego pudełka: liczony jako własny obiekt.
+        let mut boxm = TriangleMesh::default();
+        frustum(&mut boxm, (20.0, 20.0), 20.0, 20.0, 0.0, 20.0);
+        let mut cone = TriangleMesh::default();
+        frustum(&mut cone, (60.0, 20.0), 3.0, 0.0, 0.0, 3.0);
+        let ad = Adaptive::for_objects(&[&boxm, &cone], 0.24, &P);
+        let (_, max, _) = P.limits(0.24);
+        let hs = layers(&ad, 0.2, 20.0, max);
+        assert!(hs.iter().filter(|(z, _)| (0.5..2.5).contains(z)).all(|&(_, h)| h < max - 0.03), "{hs:?}");
+        assert!(hs.iter().filter(|(z, _)| *z > 6.0).all(|&(_, h)| (h - max).abs() < 1e-9), "{hs:?}");
+    }
+
+    #[test]
+    fn geometry_below_the_bed_is_ignored() {
+        // Ostrosłup zanurzony w stole: liczy się tylko część nad z = 0 (pionowe pudełko obok).
+        let mut m = TriangleMesh::default();
+        frustum(&mut m, (20.0, 20.0), 20.0, 20.0, 0.0, 10.0);
+        frustum(&mut m, (60.0, 20.0), 40.0, 0.0, -40.0, 0.0);
+        let ad = Adaptive::new(&m, 0.24, &P);
+        let (_, max, _) = P.limits(0.24);
+        assert!(layers(&ad, 0.2, 10.0, max).iter().all(|&(_, h)| (h - max).abs() < 1e-9));
     }
 
     #[test]

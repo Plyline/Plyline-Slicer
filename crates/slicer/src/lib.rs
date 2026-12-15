@@ -720,7 +720,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     // Warstwy wspólne dla płyty; zakres z inną wysokością warstwy zmienia ją na tej wysokości.
     let height = plate.bounding_box().map(|b| b.max.z).unwrap_or(0.0);
     // Zmienna wysokość warstw z nachylenia powierzchni całej płyty (zakresy mają pierwszeństwo).
-    let adaptive = p.adaptive.as_ref().map(|a| adaptive::Adaptive::new(&plate, p.layer_height, a));
+    let adaptive = p.adaptive.as_ref().map(|a| adaptive::Adaptive::for_objects(&meshes, p.layer_height, a));
     let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
         let ranged = groups
             .iter()
