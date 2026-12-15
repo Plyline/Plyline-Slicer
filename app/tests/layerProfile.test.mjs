@@ -6,11 +6,16 @@ import {
   applyBrush,
   heightAt,
   heightColor,
+  layerLimits,
   layersOf,
+  MIN_LAYER,
+  profileAfterTransform,
   resample,
+  sameSamples,
   scaleProfile,
   smooth,
   toProfile,
+  undoShortcut,
 } from "../src/lib/layerProfile.ts";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -83,4 +88,57 @@ test("heightColor goes from blue (thin) to orange (thick)", () => {
 
 test("scaleProfile scales z only", () => {
   assert.deepEqual(scaleProfile([0, 0.1, 10, 0.2], 2), [0, 0.1, 20, 0.2]);
+});
+
+test("profileAfterTransform: scale rescales, X/Y rotation drops, Z rotation keeps", () => {
+  const p = [0, 0.2, 10, 0.1];
+  const r0 = [0, 0, 0];
+  const s1 = [1, 1, 1];
+  // Obrót wokół Z – ten sam profil (ta sama tablica), mimo zmiany wysokości z obliczeń.
+  assert.equal(profileAfterTransform(p, r0, [0, 0, 45], s1, s1, 10, 10), p);
+  assert.equal(profileAfterTransform(p, r0, [0, 0, 45], s1, s1, 10, 12), p);
+  // Obrót wokół X lub Y – profil znika.
+  assert.equal(profileAfterTransform(p, r0, [90, 0, 0], s1, s1, 10, 20), undefined);
+  assert.equal(profileAfterTransform(p, r0, [0, 30, 0], s1, s1, 10, 10), undefined);
+  assert.equal(profileAfterTransform(p, r0, [90, 0, 0], s1, [2, 2, 2], 10, 20), undefined);
+  // Skala – wysokości punktów rosną z wysokością obiektu, grubości bez zmian.
+  assert.deepEqual(profileAfterTransform(p, r0, r0, s1, [1, 1, 2], 10, 20), [0, 0.2, 20, 0.1]);
+  // Skala tylko w XY (wysokość bez zmian) – bez zmian.
+  assert.equal(profileAfterTransform(p, r0, r0, s1, [2, 2, 1], 10, 10), p);
+  assert.equal(profileAfterTransform(undefined, r0, [90, 0, 0], s1, s1, 10, 20), undefined);
+});
+
+test("layerLimits matches the slicer (layer_profile::limits)", () => {
+  assert.deepEqual(layerLimits(0.07, 0.3, 0.2), { min: 0.07, max: 0.3 });
+  // Brak minimum – 0,05; brak maksimum – wysokość warstwy.
+  assert.deepEqual(layerLimits(0, 0, 0.2), { min: 0.05, max: 0.2 });
+  // Minimum nie poniżej najcieńszej warstwy silnika; maksimum nie poniżej minimum.
+  assert.equal(layerLimits(0.01, 0.3, 0.2).min, MIN_LAYER);
+  assert.deepEqual(layerLimits(0.2, 0.1, 0.2), { min: 0.2, max: 0.2 });
+});
+
+test("sameSamples detects an unchanged chart", () => {
+  const a = resample(undefined, 10, 0.2);
+  const b = resample(undefined, 10, 0.2);
+  assert.ok(sameSamples(a, b));
+  applyBrush(b, 5, 1, 0.05, 0.05, 0.3);
+  assert.ok(!sameSamples(a, b));
+  // Pędzel przy granicy nic nie zmienia – też „bez zmian”.
+  const c = resample(undefined, 10, 0.3);
+  const d = resample(undefined, 10, 0.3);
+  applyBrush(d, 5, 1, 0.05, 0.05, 0.3);
+  assert.ok(sameSamples(c, d));
+});
+
+test("undoShortcut ignores typing, modals and dragging", () => {
+  const free = { typing: false, modal: false, dragging: false };
+  const key = (k, shift = false, ctrl = true) => ({ key: k, ctrlKey: ctrl, shiftKey: shift });
+  assert.equal(undoShortcut(key("z"), free), "undo");
+  assert.equal(undoShortcut(key("Z", true), free), "redo");
+  assert.equal(undoShortcut(key("y"), free), "redo");
+  assert.equal(undoShortcut(key("z", false, false), free), null);
+  assert.equal(undoShortcut(key("s"), free), null);
+  assert.equal(undoShortcut(key("z"), { ...free, typing: true }), null);
+  assert.equal(undoShortcut(key("z"), { ...free, modal: true }), null);
+  assert.equal(undoShortcut(key("y"), { ...free, dragging: true }), null);
 });

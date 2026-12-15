@@ -10,7 +10,8 @@
 //! zawsze `initial_layer_print_height`; w zakresie wysokości obiektu z profilem warstwy
 //! idą za profilem (przy kilku obiektach z profilem – najcieńsza z nich), przed zakresami
 //! wysokości z inną wysokością warstwy, zmienną wysokością automatyczną i `layer_height`.
-//! Wynik jest zawsze przycinany do `min_layer_height` … `max_layer_height` drukarki.
+//! Wysokość z profilu obiektu jest przycinana do `min_layer_height` … `max_layer_height`
+//! z ustawień tego obiektu (jego zmiany nałożone na ustawienia płyty).
 
 use crate::adaptive::{Adaptive, AdaptiveParams};
 use config::ResolvedConfig;
@@ -57,39 +58,52 @@ pub fn height_at(profile: &[f64], z: f64) -> Option<f64> {
     Some(profile[2 * n - 1])
 }
 
+/// Najcieńsza warstwa, jaką przyjmuje planowanie warstw (cieńsze wracają do `layer_height`,
+/// patrz [`crate::slice::layer_specs_with`]).
+pub const MIN_LAYER: f64 = 0.011;
+
 /// Najcieńsza i najgrubsza warstwa drukarki (`min_layer_height`, `max_layer_height`);
 /// brakujące lub błędne wartości zastępuje rozsądnymi granicami wokół `layer_height`.
+/// Minimum nie schodzi poniżej [`MIN_LAYER`].
 pub fn limits(cfg: &ResolvedConfig, layer_height: f64) -> (f64, f64) {
-    let min = cfg.f64("min_layer_height").filter(|v| *v > 0.0).unwrap_or(0.05).max(0.01);
+    let min = cfg.f64("min_layer_height").filter(|v| *v > 0.0).unwrap_or(0.05).max(MIN_LAYER);
     let max = cfg.f64("max_layer_height").filter(|v| *v > 0.0).unwrap_or(layer_height.max(min));
     (min, max.max(min))
 }
 
-/// Warstwy obiektów z profilem: dla każdego obiektu (dół, góra) we współrzędnych płyty i profil.
+/// Obiekt z profilem: dół i góra we współrzędnych płyty, profil i granice wysokości warstwy
+/// z ustawień obiektu ([`limits`]).
+pub(crate) struct ObjectProfile {
+    pub z0: f64,
+    pub z1: f64,
+    pub profile: Vec<f64>,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// Warstwy obiektów z profilem.
 pub(crate) struct Profiles {
-    objects: Vec<(f64, f64, Vec<f64>)>,
-    min: f64,
-    max: f64,
+    objects: Vec<ObjectProfile>,
 }
 
 impl Profiles {
-    pub(crate) fn new(objects: Vec<(f64, f64, Vec<f64>)>, min: f64, max: f64) -> Profiles {
-        Profiles { objects: objects.into_iter().filter(|o| !o.2.is_empty()).collect(), min, max }
+    pub(crate) fn new(objects: Vec<ObjectProfile>) -> Profiles {
+        Profiles { objects: objects.into_iter().filter(|o| !o.profile.is_empty()).collect() }
     }
 
     /// Grubość warstwy zaczynającej się na wysokości `z` płyty, jeśli `z` leży w obiekcie
     /// z profilem. Wysokość brana jest w środku warstwy (jak w PrusaSlicerze).
     pub(crate) fn at(&self, z: f64) -> Option<f64> {
         let mut best: Option<f64> = None;
-        for (z0, z1, p) in &self.objects {
-            if z < *z0 - 1e-9 || z >= *z1 {
+        for o in &self.objects {
+            if z < o.z0 - 1e-9 || z >= o.z1 {
                 continue;
             }
-            let Some(h) = height_at(p, z - z0) else { continue };
-            let h = height_at(p, z - z0 + h.clamp(self.min, self.max) / 2.0).unwrap_or(h);
+            let Some(h) = height_at(&o.profile, z - o.z0) else { continue };
+            let h = height_at(&o.profile, z - o.z0 + h.clamp(o.min, o.max) / 2.0).unwrap_or(h).clamp(o.min, o.max);
             best = Some(best.map_or(h, |b| b.min(h)));
         }
-        best.map(|h| h.clamp(self.min, self.max))
+        best
     }
 }
 
@@ -104,13 +118,15 @@ pub fn adaptive_profile(
 ) -> Vec<f64> {
     let Some(bb) = mesh.bounding_box() else { return Vec::new() };
     let top = bb.max.z - bb.min.z;
-    if top <= 0.0 || layer_height <= 0.0 {
+    // Obiekt cieńszy niż najcieńsza możliwa warstwa nie ma czego profilować.
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    if !top.is_finite() || top < MIN_LAYER || !positive(layer_height) || !positive(first_layer_height) {
         return Vec::new();
     }
     let mut m = mesh.clone();
     m.translate(core_geom::Vec3::new(0.0, 0.0, -bb.min.z));
     let ad = Adaptive::new(&m, layer_height, p);
-    let first = first_layer_height.clamp(0.01, top);
+    let first = first_layer_height.clamp(MIN_LAYER, top);
     ad.set_prev(first);
     let mut pts: Vec<(f64, f64)> = Vec::new();
     let mut z = first;
@@ -152,6 +168,22 @@ pub fn simplify(pts: &[(f64, f64)], tol: f64) -> Vec<f64> {
 mod tests {
     use super::*;
 
+    /// Konfiguracja z podanymi liczbami (bez presetów).
+    pub(crate) fn cfg(vals: &[(&str, f64)]) -> ResolvedConfig {
+        use config::{Entry, Layer, Resolved, Source, Value};
+        ResolvedConfig {
+            extruders: 1,
+            entries: vals
+                .iter()
+                .map(|(k, v)| {
+                    let source = Source { layer: Layer::Default, preset: None };
+                    (k.to_string(), Entry::Global(Resolved { value: Value::Float(*v), source, formula: None }))
+                })
+                .collect(),
+            diagnostics: Vec::new(),
+        }
+    }
+
     #[test]
     fn interpolates_and_extends_ends() {
         let p = [0.0, 0.1, 10.0, 0.3];
@@ -169,13 +201,43 @@ mod tests {
 
     #[test]
     fn profiles_take_thinnest_and_clamp() {
-        let pr = Profiles::new(vec![(0.0, 10.0, vec![0.0, 0.05]), (0.0, 5.0, vec![0.0, 0.5])], 0.08, 0.3);
+        let obj = |z0: f64, z1: f64, profile: Vec<f64>, min: f64, max: f64| ObjectProfile { z0, z1, profile, min, max };
+        let pr =
+            Profiles::new(vec![obj(0.0, 10.0, vec![0.0, 0.05], 0.08, 0.3), obj(0.0, 5.0, vec![0.0, 0.5], 0.08, 0.3)]);
         // Najcieńsza z obu, przycięta do minimum drukarki.
         assert_eq!(pr.at(1.0), Some(0.08));
-        let pr = Profiles::new(vec![(2.0, 10.0, vec![0.0, 0.5])], 0.08, 0.3);
+        // Każdy obiekt przycinany swoimi granicami: drugi pozwala na 0,06.
+        let pr =
+            Profiles::new(vec![obj(0.0, 10.0, vec![0.0, 0.05], 0.08, 0.3), obj(0.0, 5.0, vec![0.0, 0.05], 0.06, 0.3)]);
+        assert_eq!(pr.at(1.0), Some(0.06));
+        assert_eq!(pr.at(6.0), Some(0.08), "powyżej drugiego obiektu – granice pierwszego");
+        let pr = Profiles::new(vec![obj(2.0, 10.0, vec![0.0, 0.5], 0.08, 0.3)]);
         assert_eq!(pr.at(1.0), None, "poniżej obiektu");
         assert_eq!(pr.at(3.0), Some(0.3), "przycięte do maksimum drukarki");
         assert_eq!(pr.at(10.0), None, "powyżej obiektu");
+    }
+
+    #[test]
+    fn limits_never_go_below_the_layer_planner_minimum() {
+        let (min, _) = limits(&cfg(&[("min_layer_height", 0.01)]), 0.2);
+        assert!(min >= MIN_LAYER);
+        // Warstwa o tej grubości przechodzi przez planowanie warstw (nie wraca do layer_height).
+        let specs = crate::slice::layer_specs_with(0.2, 0.2, 1.0, |_| Some(min));
+        assert!((specs[1].height - min).abs() < 1e-9, "{:?}", specs[1]);
+    }
+
+    #[test]
+    fn adaptive_profile_of_a_paper_thin_object_is_empty() {
+        let m = TriangleMesh {
+            vertices: vec![
+                core_geom::Vec3::new(0.0, 0.0, 0.0),
+                core_geom::Vec3::new(10.0, 0.0, 0.0),
+                core_geom::Vec3::new(0.0, 10.0, 0.005),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        let p = AdaptiveParams { quality: 0.5, min_height: 0.05, max_height: 0.3 };
+        assert!(adaptive_profile(&m, 0.2, 0.2, &p).is_empty());
     }
 
     #[test]

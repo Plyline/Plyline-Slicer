@@ -181,3 +181,72 @@ export function heightColor(h: number, min: number, max: number): [number, numbe
 export function scaleProfile(profile: readonly number[], factor: number): number[] {
   return profile.map((v, i) => (i % 2 === 0 ? round(v * factor) : v));
 }
+
+/** Najcieńsza warstwa, jaką przyjmuje silnik (cieńsze wracają do wysokości warstwy). */
+export const MIN_LAYER = 0.011;
+
+/**
+ * Granice wysokości warstwy z ustawień obiektu jak w silniku (`layer_profile::limits`):
+ * brak / zero `min_layer_height` = 0,05, nie mniej niż {@link MIN_LAYER}; brak
+ * `max_layer_height` = wysokość warstwy; maksimum nie mniejsze niż minimum.
+ */
+export function layerLimits(minSetting: number, maxSetting: number, layerHeight: number): { min: number; max: number } {
+  const min = Math.max(minSetting > 0 ? minSetting : 0.05, MIN_LAYER);
+  const max = maxSetting > 0 ? maxSetting : Math.max(layerHeight, min);
+  return { min, max: Math.max(max, min) };
+}
+
+/** Próbki równe (z tolerancją `eps` mm) – np. klik bez zmiany profilu. */
+export function sameSamples(a: Samples, b: Samples, eps = 1e-9): boolean {
+  if (a.step !== b.step || a.h.length !== b.h.length) return false;
+  for (let i = 0; i < a.h.length; i++) if (Math.abs(a.h[i] - b.h[i]) > eps) return false;
+  return true;
+}
+
+type Vec3 = readonly [number, number, number];
+
+/**
+ * Profil po zmianie położenia obiektu: obrót wokół X lub Y zmienia, co jest „dołem”
+ * i „górą” obiektu – profil przestaje pasować i znika (undefined); zmiana skali przelicza
+ * wysokości punktów proporcjonalnie do wysokości obiektu (`h0` → `h1`); obrót wokół Z
+ * i przesunięcie zostawiają profil bez zmian.
+ */
+export function profileAfterTransform(
+  profile: readonly number[] | undefined,
+  rot0: Vec3,
+  rot1: Vec3,
+  scale0: Vec3,
+  scale1: Vec3,
+  h0: number,
+  h1: number,
+): number[] | undefined {
+  // Bez zmiany – ten sam profil (ta sama tablica), żeby nie tworzyć nowej wersji.
+  const same = profile as number[] | undefined;
+  if (!profile?.length) return same;
+  if (rot0[0] !== rot1[0] || rot0[1] !== rot1[1]) return undefined;
+  const scaled = scale0[0] !== scale1[0] || scale0[1] !== scale1[1] || scale0[2] !== scale1[2];
+  if (scaled && h0 > 0 && h1 > 0 && Math.abs(h1 - h0) > 1e-6) return scaleProfile(profile, h1 / h0);
+  return same;
+}
+
+/** Stan, w którym skrót cofania edytora nie działa. */
+export interface ShortcutContext {
+  /** Fokus w polu tekstowym (input, select, textarea, contenteditable). */
+  typing: boolean;
+  /** Otwarte okno modalne (pomoc, ustawienia…). */
+  modal: boolean;
+  /** Trwa przeciąganie pędzlem. */
+  dragging: boolean;
+}
+
+/** Ctrl+Z → cofnij, Ctrl+Shift+Z / Ctrl+Y → ponów; null, gdy skrót nie dotyczy edytora. */
+export function undoShortcut(
+  e: { key: string; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean },
+  ctx: ShortcutContext,
+): "undo" | "redo" | null {
+  if (!e.ctrlKey || e.altKey || ctx.typing || ctx.modal || ctx.dragging) return null;
+  const k = e.key.toLowerCase();
+  if (k === "z") return e.shiftKey ? "redo" : "undo";
+  if (k === "y") return "redo";
+  return null;
+}

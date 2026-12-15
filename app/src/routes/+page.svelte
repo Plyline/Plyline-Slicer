@@ -13,7 +13,7 @@
   import ObjectSettings from "$lib/ObjectSettings.svelte";
   import LayerHeightPanel from "$lib/LayerHeightPanel.svelte";
   import type { Samples } from "$lib/layerProfile";
-  import { resample, scaleProfile } from "$lib/layerProfile";
+  import { layerLimits, profileAfterTransform, resample } from "$lib/layerProfile";
   import PreviewPanel from "$lib/PreviewPanel.svelte";
   import PresetDialog from "$lib/PresetDialog.svelte";
   import DevicePanel from "$lib/DevicePanel.svelte";
@@ -806,11 +806,18 @@
     objects = objects.map((o) => {
       if (o.id !== id) return o;
       const next = { ...o, ...ch };
-      // Profil wysokości warstw idzie za wysokością obiektu (skala, obrót).
+      // Profil wysokości warstw: skala przelicza go do nowej wysokości, obrót wokół X / Y
+      // go usuwa (inny dół i góra obiektu), obrót wokół Z zostawia.
       if (o.layer_profile?.length && !("layer_profile" in ch) && (ch.rot || ch.scale)) {
-        const h0 = placement(o).max.z;
-        const h1 = placement(next).max.z;
-        if (h0 > 0 && h1 > 0 && Math.abs(h1 - h0) > 1e-6) next.layer_profile = scaleProfile(o.layer_profile, h1 / h0);
+        next.layer_profile = profileAfterTransform(
+          o.layer_profile,
+          o.rot,
+          next.rot,
+          o.scale,
+          next.scale,
+          placement(o).max.z,
+          placement(next).max.z,
+        );
       }
       return next;
     });
@@ -828,17 +835,20 @@
   const lhParams = $derived.by(() => {
     const o = lhObject;
     if (!o) return null;
-    const num = (key: string) => Number(o.changes?.[key] ?? value(key) ?? 0);
-    const base = num("layer_height") || 0.2;
-    const min = num("min_layer_height") || Math.min(0.05, base);
-    const max = Math.max(num("max_layer_height") || base, min);
+    // Jak w silniku: warstwy (wysokość, pierwsza warstwa) wspólne dla płyty, granice
+    // grubości z ustawień obiektu (jego zmiany nałożone na płytę).
+    const asNum = (v: unknown) => Number(Array.isArray(v) ? v[0] : v) || 0;
+    const plate = (key: string) => asNum(value(key));
+    const own = (key: string) => asNum(o.changes?.[key] ?? value(key));
+    const base = plate("layer_height") || 0.2;
+    const { min, max } = layerLimits(own("min_layer_height"), own("max_layer_height"), base);
     return {
       top: placement(o).max.z,
       base,
-      first: num("initial_layer_height") || base,
+      first: plate("initial_layer_height") || base,
       min,
       max,
-      quality: (num("adaptive_layer_quality") || 50) / 100,
+      quality: (own("adaptive_layer_quality") || 50) / 100,
     };
   });
   const layerColors = $derived.by(() => {

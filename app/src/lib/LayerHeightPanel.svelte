@@ -7,7 +7,7 @@
   import { t, tn } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import type { Samples } from "./layerProfile";
-  import { applyBrush, flatten, heightColor, layersOf, resample, smooth, toProfile } from "./layerProfile";
+  import { applyBrush, flatten, heightColor, layersOf, resample, sameSamples, smooth, toProfile, undoShortcut } from "./layerProfile";
 
   interface Props {
     name: string;
@@ -45,6 +45,18 @@
   // ---------- historia ----------
   let undoStack = $state.raw<(number[] | undefined)[]>([]);
   let redoStack = $state.raw<(number[] | undefined)[]>([]);
+  // Inna wysokość obiektu (zmiana skali poza edytorem) – stare profile do niej nie pasują.
+  let lastTop = untrack(() => top);
+  $effect(() => {
+    const tp = top;
+    untrack(() => {
+      if (Math.abs(tp - lastTop) > 1e-9) {
+        lastTop = tp;
+        undoStack = [];
+        redoStack = [];
+      }
+    });
+  });
   function commit(next: number[] | undefined) {
     undoStack = [...undoStack, profile].slice(-100);
     redoStack = [];
@@ -64,13 +76,20 @@
     redoStack = redoStack.slice(0, -1);
     onchange(next);
   }
+  /** Fokus w polu, w którym się pisze (suwaki i pola wyboru się nie liczą). */
+  function typingIn(el: EventTarget | null): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+    return el instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(el.type);
+  }
   function onkey(e: KeyboardEvent) {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (!e.ctrlKey || tag === "TEXTAREA" || (tag === "INPUT" && (e.target as HTMLInputElement).type !== "range")) return;
-    const k = e.key.toLowerCase();
-    if (k === "z") (e.shiftKey ? redo : undo)();
-    else if (k === "y") redo();
-    else return;
+    const action = undoShortcut(e, {
+      typing: typingIn(e.target) || typingIn(document.activeElement),
+      modal: !!document.querySelector('[aria-modal="true"], dialog[open]'),
+      dragging,
+    });
+    if (!action) return;
+    (action === "undo" ? undo : redo)();
     e.preventDefault();
     e.stopImmediatePropagation();
   }
@@ -122,6 +141,8 @@
   let dir = $state(0);
   let frame = 0;
   let last = 0;
+  /** Próbki na początku przeciągania (bez zmian = bez zatwierdzania). */
+  let startSamples: Samples | null = null;
   let svg: SVGSVGElement;
 
   function zFromEvent(e: PointerEvent | WheelEvent): number {
@@ -129,13 +150,14 @@
     return zOf(((e.clientY - r.top) / r.height) * h);
   }
   function down(e: PointerEvent) {
-    if (e.button !== 0 && e.button !== 2) return;
+    if ((e.button !== 0 && e.button !== 2) || working) return;
     e.preventDefault();
     svg.setPointerCapture(e.pointerId);
     dir = e.button === 2 || e.shiftKey ? -1 : 1;
     cursor = zFromEvent(e);
     dragging = true;
-    samples = { step: samples.step, h: samples.h.slice() };
+    startSamples = resample(profile, top, base);
+    samples = { step: startSamples.step, h: startSamples.h.slice() };
     last = performance.now();
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(tick);
@@ -162,6 +184,14 @@
     dir = 0;
     dragging = false;
     onpreview(null);
+    const start = startSamples;
+    startSamples = null;
+    // Klik bez zmiany (np. pędzel przy granicy) nie tworzy płaskiego profilu, który
+    // zastąpiłby zakresy wysokości i automatyczną wysokość warstw.
+    if (start && sameSamples(samples, start, 1e-6)) {
+      samples = resample(profile, top, base);
+      return;
+    }
     commit(toProfile(samples));
   }
   function wheel(e: WheelEvent) {
@@ -187,18 +217,29 @@
   let working = $state(false);
   let error = $state("");
 
+  let closed = false;
+  onDestroy(() => (closed = true));
+
   async function adaptive() {
+    // Wynik dotyczy obiektu w tym stanie: inna wysokość albo zmieniony w międzyczasie
+    // profil (cofanie, inny obiekt) albo zamknięty panel – wynik jest odrzucany.
+    const atTop = top;
+    const atProfile = profile;
     working = true;
     error = "";
     try {
-      commit(await onadaptive(q / 100));
+      const p = await onadaptive(q / 100);
+      if (closed || top !== atTop || profile !== atProfile) return;
+      commit(p);
     } catch (e) {
-      error = String(e);
+      if (!closed) error = String(e);
     } finally {
       working = false;
     }
   }
   function doSmooth() {
+    // Bez profilu nie ma czego wygładzać (stała wysokość zastąpiłaby zakresy i automat).
+    if (!profile?.length) return;
     commit(toProfile(smooth(samples, smoothRadius, keepMin, min, max)));
   }
 </script>
@@ -270,7 +311,7 @@
     <b title={t("Quality: higher = thinner layers")}>{q}%</b>
   </div>
   <div class="row">
-    <button class="act" onclick={doSmooth}><Icon name="refresh" size={14} />{t("Smooth")}</button>
+    <button class="act" disabled={!profile?.length || working} onclick={doSmooth}><Icon name="refresh" size={14} />{t("Smooth")}</button>
     <input type="range" min="0.5" max="10" step="0.5" bind:value={smoothRadius} title={t("Smoothing radius")} style:--fill={`${((smoothRadius - 0.5) / 9.5) * 100}%`} />
     <b title={t("Smoothing radius")}>{smoothRadius} mm</b>
   </div>
