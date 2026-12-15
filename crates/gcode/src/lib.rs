@@ -439,6 +439,8 @@ impl Emitter<'_> {
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
             self.line(fend.trim_end());
+            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
+            self.st.accel = -1.0;
         }
         let next_tool = self.s.tools[next.min(self.s.tools.len() - 1)].clone();
         let ov = self.layer_ov.clone();
@@ -465,6 +467,8 @@ impl Emitter<'_> {
         });
         if !tc.trim().is_empty() {
             self.line(tc.trim_end());
+            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
+            self.st.accel = -1.0;
         }
         if !has_t {
             self.line(&format!("T{next}"));
@@ -490,6 +494,8 @@ impl Emitter<'_> {
         let fstart = render_tpl(&next_tool.filament_start, li, z, self.st.filament_mm, &[]);
         if !fstart.trim().is_empty() {
             self.line(fstart.trim_end());
+            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
+            self.st.accel = -1.0;
         }
         let pa = ov.pressure_advance.unwrap_or(next_tool.pa);
         if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
@@ -738,7 +744,8 @@ impl Emitter<'_> {
 
     /// Przejazd przez punkty pośrednie `via` [mm]; `may_retract = false` – przejazd w obrębie
     /// wyspy, bez retrakcji i podnoszenia dyszy.
-    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool) {
+    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool, inside: bool) {
+        let start = (self.st.x, self.st.y);
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
         if dist < 1e-4 {
             return;
@@ -766,9 +773,13 @@ impl Emitter<'_> {
             LiftKind::Auto => LiftKind::Normal,
             k => k,
         };
-        // Wycieranie przy retrakcji przesuwa dyszę – trasa zaczyna się w nowym miejscu.
+        // Wycieranie przy retrakcji przesuwa dyszę – trasa zaczyna się w nowym miejscu. Trasa
+        // sprawdzona w obrębie wyspy (omijanie ścian) wraca najpierw do punktu, od którego ją
+        // sprawdzono: prosta od miejsca po wycieraniu mogłaby przeciąć otwór albo ścianę.
+        let wiped = self.st.known_xy && ((self.st.x - start.0).abs() > 1e-6 || (self.st.y - start.1).abs() > 1e-6);
+        let back = (inside && wiped).then_some(start);
         let route: Vec<(f64, f64)> =
-            std::iter::once((self.st.x, self.st.y)).chain(via.iter().copied()).chain([(x, y)]).collect();
+            std::iter::once((self.st.x, self.st.y)).chain(back).chain(via.iter().copied()).chain([(x, y)]).collect();
         let z = self.st.z;
         if hop > 0.0 {
             match kind {
@@ -959,6 +970,8 @@ impl Emitter<'_> {
         let before = render_tpl(&s.before_layer, li, layer.z, self.st.filament_mm, &[]);
         if !before.trim().is_empty() {
             self.line(before.trim_end());
+            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
+            self.st.accel = -1.0;
         }
         let spiral = layer.spiral && self.st.z.is_finite();
         if s.retract_layer_change && self.st.known_xy && !spiral {
@@ -979,6 +992,8 @@ impl Emitter<'_> {
         let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &[]);
         if !after.trim().is_empty() {
             self.line(after.trim_end());
+            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
+            self.st.accel = -1.0;
         }
         // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
         let ov = &layer.overrides;
@@ -1038,7 +1053,7 @@ impl Emitter<'_> {
                 self.set_object(obj);
             }
             let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
-            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract);
+            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract, path.travel_inside);
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);
@@ -1193,12 +1208,12 @@ fn machine_limits(s: &S) -> Vec<String> {
             num(s.min_cruise_ratio, 2)
         )],
         "marlin2" | "prusa" => vec![
-            format!("M201 {} ; max accelerations [mm/s²]", axes(&l.max_accel, 1.0, 0)),
+            format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
             format!("M203 {} ; max feedrates [mm/s]", axes(&l.max_speed, 1.0, 2)),
             format!("M205 {} ; jerk limits [mm/s]", axes(&l.jerk, 1.0, 2)),
         ],
         "reprapfirmware" => vec![
-            format!("M201 {} ; max accelerations [mm/s²]", axes(&l.max_accel, 1.0, 0)),
+            format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
             format!("M203 {} ; max feedrates [mm/min]", axes(&l.max_speed, 60.0, 0)),
             format!("M566 {} ; jerk [mm/min]", axes(&l.jerk, 60.0, 0)),
         ],

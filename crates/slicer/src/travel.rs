@@ -236,9 +236,13 @@ pub fn plan_travels(paths: &mut [crate::toolpath::ExtrusionPath], from: Point, a
         // bez omijania ścian liczy się tylko, czy prosta zostaje w wyspie.
         let limit = if opts.avoid_walls { opts.detour_limit(a.distance_to(b)) } else { 0.0 };
         match area.route_within(a, b, limit) {
-            Route::Direct => path.retract = !opts.reduce_retraction,
+            Route::Direct => {
+                path.retract = !opts.reduce_retraction;
+                path.travel_inside = opts.avoid_walls;
+            }
             Route::Via(v) if opts.avoid_walls => {
                 path.travel_via = v;
+                path.travel_inside = true;
                 path.retract = !opts.reduce_retraction;
             }
             _ => {}

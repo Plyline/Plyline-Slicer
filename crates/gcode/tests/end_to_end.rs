@@ -1412,3 +1412,71 @@ fn z_hop_follows_the_active_filament() {
     }
     assert!((hop[0] - 0.2).abs() < 0.02 && (hop[1] - 0.4).abs() < 0.02, "z-hop PLA/PETG: {hop:?}");
 }
+
+/// Własny G-code zmieniający przyspieszenie: następne ustawienie emitera jest wysyłane mimo tej
+/// samej wartości co wcześniej (inaczej zostałoby przyspieszenie z makra).
+#[test]
+fn acceleration_is_set_again_after_custom_gcode() {
+    let set = [
+        ("default_acceleration", serde_json::json!(10000)),
+        ("travel_acceleration", serde_json::json!(10000)),
+        ("layer_change_gcode", serde_json::json!("M204 S500")),
+    ];
+    let cfg = config("creality.k1.0.4", &set);
+    let r = slicer::slice(&cube(10.0, (100.0, 100.0)), &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(out.text.contains("M204 S500"));
+    let (by_role, travel, _) = accels_by_role(&out.text);
+    assert!(travel.iter().all(|a| *a != 500.0), "przejazd z przyspieszeniem z makra");
+    for (role, v) in by_role {
+        assert!(v.iter().all(|a| *a != 500.0), "{role}: przyspieszenie z makra");
+    }
+}
+
+/// Po wycieraniu przejazd sprawdzony w obrębie wyspy (omijanie ścian) wraca najpierw do punktu,
+/// w którym zaczęło się wycieranie; bez omijania ścian jedzie od razu do celu.
+#[test]
+fn travel_after_wipe_starts_where_it_was_checked() {
+    let returns = |avoid: bool| {
+        let set = [
+            ("wipe", serde_json::json!(true)),
+            ("wipe_distance", serde_json::json!(2.0)),
+            ("reduce_crossing_wall", serde_json::json!(avoid)),
+            ("reduce_infill_retraction", serde_json::json!(false)),
+        ];
+        let cfg = config("creality.k1.0.4", &set);
+        let r = slicer::slice(&cube(20.0, (100.0, 100.0)), &cfg).unwrap();
+        let text = gcode::generate(&r, &cfg, &job()).text;
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut x, mut y) = (f64::NAN, f64::NAN);
+        let (mut start, mut back, mut wipes) = (None, 0, 0);
+        let mut after_wipe = false;
+        for l in &lines {
+            let code = l.split(';').next().unwrap_or("").trim();
+            if *l == ";WIPE_START" {
+                start = Some((x, y));
+                wipes += 1;
+            } else if *l == ";WIPE_END" {
+                after_wipe = true;
+            }
+            if code.starts_with("G0 ") || code.starts_with("G1 ") {
+                if let (Some(nx), Some(ny)) = (gword(code, 'X'), gword(code, 'Y')) {
+                    if after_wipe && code.starts_with("G0 ") {
+                        let (sx, sy) = start.unwrap();
+                        if (nx - sx).hypot(ny - sy) < 1e-3 {
+                            back += 1;
+                        }
+                        after_wipe = false;
+                    }
+                    (x, y) = (nx, ny);
+                }
+            }
+        }
+        (back, wipes)
+    };
+    let (back_on, wipes_on) = returns(true);
+    let (back_off, wipes_off) = returns(false);
+    assert!(wipes_on > 0 && wipes_off > 0);
+    assert!(back_on > 0, "z omijaniem ścian: {back_on} z {wipes_on}");
+    assert_eq!(back_off, 0);
+}

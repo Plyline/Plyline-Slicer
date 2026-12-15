@@ -58,6 +58,9 @@ pub struct ExtrusionPath {
     pub height: f64,
     /// Punkty pośrednie przejazdu do początku ścieżki (objazd wewnątrz wyspy).
     pub travel_via: Vec<Point>,
+    /// Przejazd sprawdzony jako mieszczący się w wyspie (od końca poprzedniej ścieżki): po
+    /// wycieraniu, które przesuwa dyszę, przejazd wraca najpierw do tego punktu.
+    pub travel_inside: bool,
     /// Czy przejazd do tej ścieżki może wymagać retrakcji (`false`: cały w obrębie wyspy).
     pub retract: bool,
     /// Mnożnik przepływu (ustawienia obiektu lub zakresu wysokości względem płyty).
@@ -102,6 +105,7 @@ impl ExtrusionPath {
             width,
             height,
             travel_via: Vec::new(),
+            travel_inside: false,
             retract: true,
             flow: 1.0,
             extruder: 0,

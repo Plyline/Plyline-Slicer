@@ -216,6 +216,7 @@ fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<Extrusio
         let mut part = ExtrusionPath { points: p, attrs: at, closed: false, overhang: lvl, ..path.clone() };
         if k > 0 {
             part.travel_via.clear();
+            part.travel_inside = false;
             part.retract = false;
         }
         parts.push(part);
