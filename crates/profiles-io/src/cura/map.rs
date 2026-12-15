@@ -128,6 +128,9 @@ fn default(key: &str) -> Option<Val> {
     })
 }
 
+/// Najgłębszy łańcuch odwołań między ustawieniami (formuła → formuła → …).
+pub(crate) const MAX_RESOLVE_DEPTH: usize = 100;
+
 /// Wyliczanie wartości ustawień z warstw (najważniejsza pierwsza).
 pub(crate) struct Resolver<'a> {
     /// Wartości jawnie ustawione (profil, definicja drukarki) – „dotknięte”.
@@ -172,6 +175,10 @@ impl<'a> Resolver<'a> {
         }
         if self.stack.iter().any(|k| k == key) {
             return Err(format!("cycle at `{key}`"));
+        }
+        if self.stack.len() >= MAX_RESOLVE_DEPTH {
+            // Bez zapamiętania – ten sam klucz wyliczony płycej może się udać.
+            return Err(format!("settings reference each other too deeply (more than {MAX_RESOLVE_DEPTH} levels)"));
         }
         self.stack.push(key.to_string());
         let explicit = self.explicit.iter().find_map(|l| l.get(key)).cloned();
@@ -235,7 +242,6 @@ const DIRECT: &[(&str, &str, f64)] = &[
     ("speed_print_layer_0", "initial_layer_speed", 1.0),
     ("speed_travel", "travel_speed", 1.0),
     ("speed_ironing", "ironing_speed", 1.0),
-    ("support_angle", "support_threshold_angle", 1.0),
     ("support_top_distance", "support_top_z_distance", 1.0),
     ("support_bottom_distance", "support_bottom_z_distance", 1.0),
     ("support_xy_distance", "support_object_xy_distance", 1.0),
@@ -339,6 +345,7 @@ const COMPOSITE: &[&str] = &[
     "roofing_monotonic",
     "support_structure",
     "support_type",
+    "support_angle",
     "print_sequence",
     "inset_direction",
     "outer_inset_first",
@@ -524,7 +531,11 @@ pub(crate) fn convert_gcode(text: &str) -> (String, Vec<String>) {
     let mut rest = text;
     while let Some(start) = rest.find('{') {
         out.push_str(&rest[..start]);
-        let Some(len) = rest[start..].find('}') else { break };
+        let Some(len) = rest[start..].find('}') else {
+            // Niezamknięty `{` – reszta tekstu bez zmian (początek już przepisany).
+            rest = &rest[start..];
+            break;
+        };
         let inner = &rest[start + 1..start + len];
         let (body, extruder) = match inner.rsplit_once(',') {
             Some((b, e)) if e.trim().parse::<u32>().is_ok() => (b.trim(), Some(e.trim().to_string())),
@@ -671,6 +682,12 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
                 m.put(ours, json!(x));
             }
         }
+    }
+    // Próg nawisu: Cura mierzy `support_angle` od pionu (0° – podpory pod każdym nawisem,
+    // 90° – żadnych), `support_threshold_angle` – od poziomu jak PrusaSlicer (nawis o mniejszym
+    // nachyleniu dostaje podporę; 0° – bez podpór automatycznych, zob. `slicer::support`).
+    if let Some(x) = m.num("support_angle") {
+        m.put_num("support_threshold_angle", (90.0 - x).clamp(0.0, 90.0));
     }
     if let Some(v) = m.text("support_structure") {
         m.put("support_type", json!(if v == "tree" { "tree" } else { "normal" }));
@@ -861,5 +878,33 @@ mod tests {
             "M190 S{bed_temperature_initial_layer[0]}\nM109 S{nozzle_temperature[1]}\nM117 {jobname}\nG1 X{bed_size_x - 10}"
         );
         assert_eq!(unknown, ["jobname"]);
+        // Niezamknięty `{`: tekst bez podwojonego początku.
+        let (g, _) = convert_gcode("G28\nM104 S{material_print_temperature}\nM117 {oops\nG1 X5");
+        assert_eq!(g, "G28\nM104 S{nozzle_temperature[0]}\nM117 {oops\nG1 X5");
+        assert_eq!(convert_gcode("abc {").0, "abc {");
+    }
+
+    #[test]
+    fn support_angle_is_converted_from_vertical() {
+        // Cura 50° od pionu = 40° od poziomu; 90° (bez podpór) → 0°; 0° (wszystko) → 90°.
+        for (cura, ours) in [("50", 40.0), ("90", 0.0), ("0", 90.0), ("30", 60.0)] {
+            let m = mapped(&[("support_angle", cura)]);
+            assert_eq!(m.values["support_threshold_angle"], json!(ours), "{cura}");
+            assert!(m.unmapped.is_empty());
+        }
+    }
+
+    #[test]
+    fn deep_reference_chains_are_an_error() {
+        // s0 = s1 + 1, s1 = s2 + 1, … – rekurencja bez limitu przepełniała stos.
+        let n = 5000;
+        let mut l: IndexMap<String, RawVal> =
+            (0..n).map(|i| (format!("s{i}"), RawVal::Expr(format!("s{} + 1", i + 1)))).collect();
+        l.insert(format!("s{n}"), RawVal::Lit(Val::Num(0.0)));
+        let mut r = Resolver::new(vec![&l], vec![], HashMap::new());
+        let e = r.get("s0").unwrap_err();
+        assert!(e.contains("too deeply"), "{e}");
+        // Krótki łańcuch działa.
+        assert_eq!(r.get(&format!("s{}", n - 10)).unwrap().0, Val::Num(10.0));
     }
 }

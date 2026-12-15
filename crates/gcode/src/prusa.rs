@@ -58,11 +58,32 @@ fn parse(code: &str) -> Option<Model> {
     })
 }
 
+/// Dysza jednego ekstrudera dla `M862.1`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Nozzle {
+    pub diameter: f64,
+    /// Dysza wysokoprzepływowa (`nozzle_high_flow`) – flaga `F`.
+    pub high_flow: bool,
+    /// Filament ścierny (`filament_abrasive`) – flaga `A` (wymaga utwardzonej dyszy).
+    pub abrasive: bool,
+}
+
+impl Nozzle {
+    pub fn plain(diameter: f64) -> Nozzle {
+        Nozzle { diameter, high_flow: false, abrasive: false }
+    }
+}
+
 /// Linie sprawdzania drukarki dla modelu `printer_model` (kod PrusaSlicera, np. `MK4S`),
-/// średnic dysz kolejnych ekstruderów i użytych ekstruderów. Pusty model – brak linii.
-pub fn printer_check(printer_model: &str, nozzles: &[f64], used: &[usize]) -> Vec<String> {
+/// dysz kolejnych ekstruderów i użytych ekstruderów. Pusty model – brak linii.
+///
+/// Flagi `A`/`F` jak w `start_gcode` PrusaResearch.ini:
+/// `M862.1 P[nozzle_diameter] A{(filament_abrasive[0] ? 1 : 0)} F{(nozzle_high_flow[0] ? 1 : 0)}`.
+pub fn printer_check(printer_model: &str, nozzles: &[Nozzle], used: &[usize]) -> Vec<String> {
     let Some(m) = parse(printer_model) else { return Vec::new() };
-    let nozzle = |i: usize| num(nozzles.get(i).or(nozzles.first()).copied().unwrap_or(0.4), 2);
+    let get = |i: usize| nozzles.get(i).or(nozzles.first()).copied().unwrap_or(Nozzle::plain(0.4));
+    let nozzle = |i: usize| num(get(i).diameter, 2);
+    let flags = |i: usize| format!("A{} F{}", get(i).abrasive as u8, get(i).high_flow as u8);
     let mut out = Vec::new();
     if !m.buddy {
         out.push(format!("M862.3 P \"{}\" ; printer model check", m.check));
@@ -72,10 +93,10 @@ pub fn printer_check(printer_model: &str, nozzles: &[f64], used: &[usize]) -> Ve
     if m.multi_tool {
         let tools: Vec<usize> = if used.is_empty() { vec![0] } else { used.to_vec() };
         for t in tools {
-            out.push(format!("M862.1 T{t} P{} A0 F0 ; nozzle check", nozzle(t)));
+            out.push(format!("M862.1 T{t} P{} {} ; nozzle check", nozzle(t), flags(t)));
         }
     } else {
-        out.push(format!("M862.1 P{} A0 F0 ; nozzle check", nozzle(0)));
+        out.push(format!("M862.1 P{} {} ; nozzle check", nozzle(0), flags(0)));
     }
     out.push(format!("M862.3 P \"{}\" ; printer model check", m.check));
     if m.input_shaper {
@@ -93,7 +114,10 @@ mod tests {
     use super::*;
 
     fn lines(model: &str) -> Vec<String> {
-        printer_check(model, &[0.4], &[0]).into_iter().map(|l| l.split(" ;").next().unwrap().to_string()).collect()
+        printer_check(model, &[Nozzle::plain(0.4)], &[0])
+            .into_iter()
+            .map(|l| l.split(" ;").next().unwrap().to_string())
+            .collect()
     }
 
     #[test]
@@ -117,10 +141,23 @@ mod tests {
     }
 
     #[test]
+    fn abrasive_and_high_flow_flags() {
+        // Jak PrusaSlicer: A z `filament_abrasive`, F z `nozzle_high_flow` (dawniej zawsze A0 F0).
+        let hf = |high_flow, abrasive| Nozzle { diameter: 0.4, high_flow, abrasive };
+        assert_eq!(printer_check("MK4S", &[hf(true, false)], &[0])[0], "M862.1 P0.4 A0 F1 ; nozzle check");
+        assert_eq!(printer_check("COREONE", &[hf(false, true)], &[0])[0], "M862.1 P0.4 A1 F0 ; nozzle check");
+        assert_eq!(printer_check("MINI", &[hf(true, true)], &[0])[0], "M862.1 P0.4 A1 F1 ; nozzle check");
+        // Firmware 8-bitowe nie zna flag.
+        assert_eq!(printer_check("MK3S", &[hf(true, true)], &[0])[1], "M862.1 P0.4 ; nozzle diameter check");
+    }
+
+    #[test]
     fn xl_checks_every_used_tool() {
-        let l = printer_check("XL5IS", &[0.4, 0.6, 0.4, 0.4, 0.4], &[0, 1]);
+        let n = |d: f64| Nozzle::plain(d);
+        let hf = Nozzle { diameter: 0.6, high_flow: true, abrasive: true };
+        let l = printer_check("XL5IS", &[n(0.4), hf, n(0.4), n(0.4), n(0.4)], &[0, 1]);
         assert_eq!(l[0], "M862.1 T0 P0.4 A0 F0 ; nozzle check");
-        assert_eq!(l[1], "M862.1 T1 P0.6 A0 F0 ; nozzle check");
+        assert_eq!(l[1], "M862.1 T1 P0.6 A1 F1 ; nozzle check");
         assert_eq!(l[2], "M862.3 P \"XL\" ; printer model check");
     }
 }

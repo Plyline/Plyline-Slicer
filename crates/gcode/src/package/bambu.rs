@@ -272,7 +272,7 @@ pub fn project_settings(meta: &PlateMeta) -> String {
 }
 
 /// Paczka `.gcode.3mf` z G-code `gcode` (po przetwarzaniu końcowym) i metadanymi płyty.
-pub fn gcode_3mf(gcode: &[u8], meta: &PlateMeta) -> Vec<u8> {
+pub fn gcode_3mf(gcode: &[u8], meta: &PlateMeta) -> Result<Vec<u8>, String> {
     let md5 = md5_hex(gcode);
     let thumbs = !meta.thumbnail_png.is_empty();
     let title = meta.objects.first().cloned().unwrap_or_default();
@@ -283,27 +283,27 @@ pub fn gcode_3mf(gcode: &[u8], meta: &PlateMeta) -> Vec<u8> {
             .compression_method(zip::CompressionMethod::Deflated)
             .large_file(gcode.len() as u64 >= u32::MAX as u64);
         let store = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        let mut add = |name: &str, data: &[u8], opt: zip::write::SimpleFileOptions| {
-            z.start_file(name, opt).expect("zip w pamięci");
-            z.write_all(data).expect("zip w pamięci");
+        let mut add = |name: &str, data: &[u8], opt: zip::write::SimpleFileOptions| -> Result<(), String> {
+            z.start_file(name, opt).map_err(|e| format!("{name}: {e}"))?;
+            z.write_all(data).map_err(|e| format!("{name}: {e}"))
         };
-        add("[Content_Types].xml", CONTENT_TYPES.as_bytes(), deflate);
+        add("[Content_Types].xml", CONTENT_TYPES.as_bytes(), deflate)?;
         if thumbs {
             // PNG bez kompresji (jak Bambu Studio).
-            add("Metadata/plate_1.png", &meta.thumbnail_png, store);
-            add("Metadata/plate_1_small.png", &meta.thumbnail_small_png, store);
+            add("Metadata/plate_1.png", &meta.thumbnail_png, store)?;
+            add("Metadata/plate_1_small.png", &meta.thumbnail_small_png, store)?;
         }
-        add("3D/3dmodel.model", model_xml(&title).as_bytes(), deflate);
-        add("Metadata/project_settings.config", project_settings(meta).as_bytes(), deflate);
-        add("Metadata/plate_1.gcode.md5", md5.as_bytes(), deflate);
-        add(GCODE_PATH, gcode, deflate);
-        add("Metadata/model_settings.config", model_settings(thumbs).as_bytes(), deflate);
-        add("Metadata/_rels/model_settings.config.rels", MODEL_SETTINGS_RELS.as_bytes(), deflate);
-        add(SLICE_INFO_PATH, slice_info(meta).as_bytes(), deflate);
-        add("_rels/.rels", rels(thumbs).as_bytes(), deflate);
-        z.finish().expect("zip w pamięci");
+        add("3D/3dmodel.model", model_xml(&title).as_bytes(), deflate)?;
+        add("Metadata/project_settings.config", project_settings(meta).as_bytes(), deflate)?;
+        add("Metadata/plate_1.gcode.md5", md5.as_bytes(), deflate)?;
+        add(GCODE_PATH, gcode, deflate)?;
+        add("Metadata/model_settings.config", model_settings(thumbs).as_bytes(), deflate)?;
+        add("Metadata/_rels/model_settings.config.rels", MODEL_SETTINGS_RELS.as_bytes(), deflate)?;
+        add(SLICE_INFO_PATH, slice_info(meta).as_bytes(), deflate)?;
+        add("_rels/.rels", rels(thumbs).as_bytes(), deflate)?;
+        z.finish().map_err(|e| e.to_string())?;
     }
-    buf.into_inner()
+    Ok(buf.into_inner())
 }
 
 /// Filament z `slice_info.config` paczki (do mapowania na sloty AMS przy wysyłce).

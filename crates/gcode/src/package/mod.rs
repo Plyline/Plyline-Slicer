@@ -261,22 +261,21 @@ impl PlateMeta {
     }
 }
 
-/// Zapisuje G-code w wybranym formacie.
-pub fn write(format: OutputFormat, gcode: &[u8], meta: &PlateMeta) -> Vec<u8> {
+/// Zapisuje G-code w wybranym formacie (błąd tylko przy nieudanym pakowaniu ZIP).
+pub fn write(format: OutputFormat, gcode: &[u8], meta: &PlateMeta) -> Result<Vec<u8>, String> {
     match format {
-        OutputFormat::Gcode => gcode.to_vec(),
-        OutputFormat::Bgcode => bgcode::from_ascii(&String::from_utf8_lossy(gcode)),
+        OutputFormat::Gcode => Ok(gcode.to_vec()),
+        OutputFormat::Bgcode => Ok(bgcode::from_ascii(&String::from_utf8_lossy(gcode))),
         OutputFormat::Gcode3mf => bambu::gcode_3mf(gcode, meta),
     }
 }
 
 /// `#rrggbb` / `rrggbb` / `#RRGGBBAA` → `#RRGGBB` (pusty, gdy nie da się odczytać).
 pub(crate) fn normalize_color(c: &str) -> String {
-    let h = c.trim().trim_start_matches('#');
-    if h.len() >= 6 && h[..6].chars().all(|c| c.is_ascii_hexdigit()) {
-        format!("#{}", h[..6].to_ascii_uppercase())
-    } else {
-        String::new()
+    // `get` zamiast `[..6]`: znak wielobajtowy na granicy 6. bajtu nie może wywołać paniki.
+    match c.trim().trim_start_matches('#').get(..6) {
+        Some(h) if h.bytes().all(|b| b.is_ascii_hexdigit()) => format!("#{}", h.to_ascii_uppercase()),
+        _ => String::new(),
     }
 }
 
@@ -333,6 +332,9 @@ mod tests {
         assert_eq!(normalize_color("#f2efe9"), "#F2EFE9");
         assert_eq!(normalize_color("0A2989FF"), "#0A2989");
         assert_eq!(normalize_color("red"), "");
+        // Znak wielobajtowy na granicy 6. bajtu – bez paniki.
+        assert_eq!(normalize_color("#ABCDEż"), "");
+        assert_eq!(normalize_color("12345ąę"), "");
         assert_eq!(parse_time("1h 2m 3s"), 3723.0);
         assert_eq!(parse_time("19m 56s"), 1196.0);
         assert_eq!(used_tool("M104 S200\nT2\nG1 X1 E1\n"), 2);

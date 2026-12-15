@@ -51,9 +51,21 @@ async fn printers(p: &Printer) -> Result<Vec<Value>> {
     Ok(list.as_array().cloned().unwrap_or_default())
 }
 
+/// Czy slug drukarki Repetier-Servera jest bezpieczny w ścieżce adresu (`[A-Za-z0-9_-]+`) –
+/// bez `.`/`..`, `/`, `?` i innych znaków zmieniających znaczenie adresu.
+pub fn valid_slug(slug: &str) -> bool {
+    !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// Slug drukarki: z ustawień albo pierwsza drukarka serwera (zapamiętana).
 async fn slug(p: &Printer) -> Result<String> {
     if let Some(s) = p.conn.user.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !valid_slug(s) {
+            return Err(Error::Protocol(i18n::tr!(
+                "invalid Repetier-Server printer slug “{slug}” (allowed: letters, digits, _ and -)",
+                slug = s
+            )));
+        }
         return Ok(s.to_string());
     }
     if let Some(s) = p.repetier_slug.lock().ok().and_then(|g| g.clone()) {
@@ -62,7 +74,7 @@ async fn slug(p: &Printer) -> Result<String> {
     let first = printers(p)
         .await?
         .iter()
-        .find_map(|x| text(x, &["slug"]))
+        .find_map(|x| text(x, &["slug"]).filter(|s| valid_slug(s)))
         .ok_or_else(|| Error::Protocol(i18n::tr!("no printers configured in Repetier-Server")))?;
     if let Ok(mut g) = p.repetier_slug.lock() {
         *g = Some(first.clone());

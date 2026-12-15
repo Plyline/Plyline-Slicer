@@ -193,33 +193,34 @@ async fn bambu_status_commands_and_print() {
     tokio::spawn(ftps(ftp, file_tx));
 
     let p = printer(mqtt_port, CODE).with_file_port(ftp_port);
-    let info = p.info().await.unwrap();
-    assert!(info.description.contains(SERIAL) && info.description.contains("01.08.00.00"), "{}", info.description);
+    // Wersja przychodzi osobną wiadomością, a `info` czeka na nią tylko chwilę – pod
+    // obciążeniem (testy równoległe) pytamy ponownie zamiast zakładać stały czas.
+    let info = eventually(|| async { p.info().await.ok().filter(|i| i.description.contains("01.08.00.00")) }).await;
+    assert!(info.description.contains(SERIAL), "{}", info.description);
 
     // Raport pełny + zmiana: postęp z drugiego, reszta z pierwszego.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let st = p.status().await.unwrap();
+    let st = eventually(|| async { p.status().await.ok().filter(|s| s.progress == Some(0.5)) }).await;
     assert_eq!(st.state, State::Printing);
     assert_eq!(st.progress, Some(0.5));
     assert_eq!((st.layer, st.total_layers), (Some(10), Some(20)));
     assert_eq!(st.file.as_deref(), Some("kostka"));
 
     p.command(Command::Pause).await.unwrap();
-    let c = cmd_rx.recv().await.unwrap();
+    let c = recv(&mut cmd_rx).await;
     assert_eq!(c["print"]["command"], "pause");
     assert!(c["print"]["sequence_id"].is_string());
     p.gcode("G28").await.unwrap();
-    assert_eq!(cmd_rx.recv().await.unwrap()["print"]["param"], "G28\n");
+    assert_eq!(recv(&mut cmd_rx).await["print"]["param"], "G28\n");
     assert!(matches!(p.command(Command::EmergencyStop).await, Err(Error::Unsupported(_))));
 
     p.upload("folder/wieża.gcode", b"G28\nG1 X5\n".to_vec(), true).await.unwrap();
-    let (name, data) = file_rx.recv().await.unwrap();
+    let (name, data) = recv(&mut file_rx).await;
     assert_eq!(name, "wieża.gcode.3mf");
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data.clone())).unwrap();
     let mut g = String::new();
     std::io::Read::read_to_string(&mut z.by_name("Metadata/plate_1.gcode").unwrap(), &mut g).unwrap();
     assert_eq!(g, "G28\nG1 X5\n");
-    let start = cmd_rx.recv().await.unwrap();
+    let start = recv(&mut cmd_rx).await;
     assert_eq!(start["print"]["command"], "project_file");
     assert_eq!(start["print"]["url"], "file:///sdcard/wieża.gcode.3mf");
     assert_eq!(start["print"]["param"], "Metadata/plate_1.gcode");
@@ -233,13 +234,52 @@ async fn bambu_status_commands_and_print() {
         r##"<filament id="1" tray_info_idx="GFL99" type="PLA" color="#FF0000" used_m="1.00" used_g="3.00" />"##,
     );
     p.upload("kostka.gcode.3mf", pkg.clone(), true).await.unwrap();
-    let (name, data) = file_rx.recv().await.unwrap();
+    let (name, data) = recv(&mut file_rx).await;
     assert_eq!((name.as_str(), &data), ("kostka.gcode.3mf", &pkg));
-    let start = cmd_rx.recv().await.unwrap();
+    let start = recv(&mut cmd_rx).await;
     assert_eq!(start["print"]["url"], "file:///sdcard/kostka.gcode.3mf");
     assert_eq!(start["print"]["use_ams"], true);
     assert_eq!(start["print"]["ams_mapping"], json!([1]));
     assert_eq!(start["print"]["md5"], md5_upper(&pkg));
+
+    // Dwa filamenty, a w AMS tylko PETG i PLA: PETG → slot 0, PLA → slot 1.
+    let two = package(
+        "T0\nT1\n",
+        r##"<filament id="1" type="PLA" color="#FF0000" /><filament id="2" type="PETG" color="#FFFFFF" />"##,
+    );
+    p.upload("dwa.gcode.3mf", two, true).await.unwrap();
+    recv(&mut file_rx).await;
+    assert_eq!(recv(&mut cmd_rx).await["print"]["ams_mapping"], json!([1, 0]));
+    // Trzy filamenty przy dwóch szpulach: błąd przed wysłaniem pliku, bez polecenia druku.
+    let three = package("T0\nT1\nT2\n", "");
+    let e = p.upload("trzy.gcode.3mf", three, true).await.unwrap_err().to_string();
+    assert!(e.contains("3 filaments") && e.contains("only 2 loaded spools"), "{e}");
+    // Nazwa ze znakami sterującymi (wstrzyknięcie polecenia FTP) – odrzucona.
+    let e = p.upload("x\r\nDELE y.gcode", b"G28\n".to_vec(), false).await.unwrap_err();
+    assert!(e.to_string().contains("invalid file name"), "{e}");
+    assert!(file_rx.try_recv().is_err() && cmd_rx.try_recv().is_err());
+}
+
+/// Powtarza `f`, aż zwróci wartość (do 20 s) – zamiast stałych opóźnień, które pod
+/// obciążeniem bywają za krótkie.
+async fn eventually<T, F, Fut>(f: F) -> T
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(v) = f().await {
+            return v;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "condition not met within 20 s");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// Odbiór z kanału z limitem czasu (zamiast wiszącego testu).
+async fn recv<T>(rx: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv()).await.expect("timed out").expect("closed")
 }
 
 fn md5_upper(data: &[u8]) -> String {
@@ -335,9 +375,9 @@ async fn bambu_camera_as_local_mjpeg() {
 #[tokio::test]
 async fn bambu_camera_missing_is_explained() {
     // Zamknięte porty 6000 i RTSPS → komunikat o „LAN Only Liveview”, bez kodu dostępu w treści.
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
+    // Port 1 (poza zakresem portów efemerycznych): zwolniony port efemeryczny mógł zostać
+    // od razu zajęty przez atrapę z innego, równolegle działającego testu.
+    let port = 1;
     let e = printer(1, CODE).with_camera_port(port).with_rtsp_port(port).webcams().await.unwrap_err().to_string();
     assert!(e.contains("RTSPS") && e.contains("LAN Only Liveview") && !e.contains(CODE), "{e}");
 }

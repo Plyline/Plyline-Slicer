@@ -336,7 +336,11 @@ How the values are converted:
   does not change but that Cura derives from changed ones use Cura's `fdmprinter` formulas – e.g.
   `speed_print = 80` also sets the wall (40), infill (80) and top/bottom (40) speeds, and
   `wall_thickness` gives the number of walls. Formulas that cannot be evaluated (unknown functions or
-  settings from plugins) are skipped and listed in the notes.
+  settings from plugins) are skipped and listed in the notes. Hostile input is limited: formulas up
+  to 64 KiB and 64 nesting levels, chains of settings referring to each other up to 100 levels,
+  results must be finite numbers (`inf`/`nan` are rejected). In a `.curaprofile`, at most 64
+  archive entries of up to 4 MiB each are read; entries that are not Cura containers are skipped
+  and listed instead of failing the whole import.
 - Main mappings: `wall_line_count`/`wall_thickness` → `wall_loops`; `top_layers`/`bottom_layers` (or
   the thicknesses) → shell layers; `infill_sparse_density`, `infill_pattern` (cubic/tetrahedral/quarter
   cubic → cubic, triangles/tri-hexagon/cross/lightning → grid, zigzag → rectilinear); `speed_*`,
@@ -344,7 +348,8 @@ How the values are converted:
   `material_print_temperature(_layer_0)` → nozzle temperatures; `material_bed_temperature(_layer_0)`;
   `material_flow` → flow ratio; `cool_fan_speed_min/max`, `cool_min_layer_time`, `cool_min_speed`;
   `support_enable`, `support_structure` (normal/tree), `support_type` (build plate only),
-  `support_angle`, support distances, interface layers (`support_roof_height ÷ layer height`) and
+  `support_angle` (Cura measures it from vertical, so it becomes `90° − angle`; Cura's 90° = no
+  overhang support → 0°), support distances, interface layers (`support_roof_height ÷ layer height`) and
   line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none; a raft is not
   supported); `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
   `ironing_*`; `inset_direction`; `xy_offset` and `xy_offset_layer_0` (→ elephant-foot compensation);
@@ -358,7 +363,9 @@ How the values are converted:
   are listed in the report.
 
 Imported presets get ids `cura.process.<name>`, `cura.filament.<name>`, `cura.printer.<name>` and the
-tag `source:cura`. A profile imported together with its printer definition is compatible with that
+tag `source:cura`. Profiles with the same name saved for different printers are separate entries
+(“Fine (creality_ender3)”); ids that would collide within one import, or with your own preset from
+another source, get a numeric suffix (`…_2`) – re-importing the same profile updates its preset. A profile imported together with its printer definition is compatible with that
 printer (`has_tag('cura:<printer>')`); a profile that sets the nozzle size is limited to that nozzle.
 When a printer definition is imported too, its values (e.g. `speed_print` of `creality_base`) count
 as part of the profile, like in Cura.

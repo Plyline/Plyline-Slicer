@@ -206,3 +206,55 @@ fn unknown_files_and_names() {
     assert!(is_cura_file(Path::new("a/B.CURAPROFILE")) && is_cura_file(Path::new("x.inst.cfg")));
     assert!(!is_cura_file(Path::new("x.json")));
 }
+
+/// Kontener `quality_changes` o nazwie `name` dla drukarki `definition`.
+fn profile(name: &str, definition: &str, layer: f64) -> String {
+    format!(
+        "[general]\nversion = 4\nname = {name}\ndefinition = {definition}\n\n[metadata]\ntype = quality_changes\nquality_type = normal\nsetting_version = 22\n\n[values]\nlayer_height = {layer}\ninfill_sparse_density = 33\n\n"
+    )
+}
+
+#[test]
+fn same_named_profiles_of_different_printers_get_distinct_ids() {
+    let mut b = CuraBundle::default();
+    b.add_file("a.inst.cfg", profile("Fine", "creality_ender3", 0.12).as_bytes()).unwrap();
+    b.add_file("b.inst.cfg", profile("Fine", "ultimaker_s5", 0.28).as_bytes()).unwrap();
+    // Dawniej jedna pozycja „Fine” łącząca kontenery obu drukarek i jeden identyfikator.
+    let names: Vec<String> = b.entries().into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["Fine (creality_ender3)", "Fine (ultimaker_s5)"]);
+    let refs: Vec<PresetRef> = names.iter().map(|n| sel(Kind::Process, n)).collect();
+    let res = import(&b, Schema::builtin(), &library(), &refs);
+    assert!(res.report.errors.is_empty(), "{:?}", res.report.errors);
+    let ids: Vec<&str> = res.presets.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["cura.process.fine_creality_ender3", "cura.process.fine_ultimaker_s5"]);
+    assert_eq!(get(&res.presets, ids[0]).inherits.as_deref(), Some("generic.process.0.12.0.4"));
+    assert_eq!(get(&res.presets, ids[1]).inherits.as_deref(), Some("generic.process.0.28.0.4"));
+
+    // Nazwy dające ten sam slug („Fine!” i „Fine?”) – też różne identyfikatory.
+    let mut b = CuraBundle::default();
+    b.add_file("a.inst.cfg", profile("Fine!", "x", 0.2).as_bytes()).unwrap();
+    b.add_file("b.inst.cfg", profile("Fine?", "x", 0.2).as_bytes()).unwrap();
+    let res = import(&b, Schema::builtin(), &library(), &[sel(Kind::Process, "Fine!"), sel(Kind::Process, "Fine?")]);
+    let mut ids: Vec<&str> = res.presets.iter().map(|p| p.id.as_str()).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+}
+
+#[test]
+fn existing_user_preset_from_another_source_is_not_overwritten() {
+    let mut lib = library();
+    let mut mine = PresetFile::new("cura.process.fine", PresetType::Process, "Fine");
+    mine.origin = Origin::User;
+    mine.inherits = Some("generic.process.0.20.0.4".into());
+    mine.source = Some("my own".into());
+    lib.upsert(mine, None);
+    let mut b = CuraBundle::default();
+    b.add_file("a.inst.cfg", profile("Fine", "x", 0.2).as_bytes()).unwrap();
+    let res = import(&b, Schema::builtin(), &lib, &[sel(Kind::Process, "Fine")]);
+    assert_eq!(res.presets[0].id, "cura.process.fine_2");
+    // Ponowny import tego samego profilu (to samo źródło) aktualizuje ten sam preset.
+    let again = res.presets[0].clone();
+    lib.upsert(again, None);
+    let res2 = import(&b, Schema::builtin(), &lib, &[sel(Kind::Process, "Fine")]);
+    assert_eq!(res2.presets[0].id, "cura.process.fine_2");
+}

@@ -1352,8 +1352,13 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
     // w profilach PrusaSlicera – chyba że G-code startowy (np. zaimportowany) robi to sam.
     if s.flavor == "prusa" && !s.start.contains("M862.3") {
-        let nozzles: Vec<f64> = (0..s.tools.len())
-            .map(|e| cfg.get_for("nozzle_diameter", e).and_then(|r| r.value.as_f64()).unwrap_or(0.4))
+        let flag = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+        let nozzles: Vec<prusa::Nozzle> = (0..s.tools.len())
+            .map(|e| prusa::Nozzle {
+                diameter: cfg.get_for("nozzle_diameter", e).and_then(|r| r.value.as_f64()).unwrap_or(0.4),
+                high_flow: flag("nozzle_high_flow", e),
+                abrasive: flag("filament_abrasive", e),
+            })
             .collect();
         let model = cfg.get("printer_model").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         for l in prusa::printer_check(&model, &nozzles, &used) {
@@ -1446,6 +1451,9 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
     let mut layer_extra: Vec<f64> = Vec::with_capacity(total_layers);
+    // Czas przed pierwszą warstwą (ruchy i postoje G-code startowego wliczone do czasu
+    // wydruku) – od niego liczy postęp `M73`.
+    let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
     for layer in &result.layers {
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
@@ -1521,6 +1529,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     roles.sort_by(|a, b| b.time_s.total_cmp(&a.time_s));
     let layer_times =
         layer_ranges.iter().zip(&layer_extra).map(|(r, x)| times[r.clone()].iter().sum::<f64>() + x).collect();
+    let start_s = times[..start_blocks.min(times.len())].iter().sum::<f64>() + start_extra;
     let per: Vec<ExtruderStat> = em
         .st
         .tool_mm
@@ -1691,7 +1700,9 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
     let body = match s.flavor.as_str() {
-        "prusa" | "bambu" => insert_progress(&em.out, end_at, &stats.layer_times, stats.time_s, s.flavor == "bambu"),
+        "prusa" | "bambu" => {
+            insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu")
+        }
         _ => std::mem::take(&mut em.out),
     };
     GcodeOutput { text: header + &body + &footer, stats, warnings, path_speeds, path_temps, retractions }
@@ -1700,10 +1711,13 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
 /// Postęp wydruku dla wyświetlacza drukarki (Prusa, Bambu Lab): `M73 P<procent> R<minuty>`
 /// na początku każdej warstwy i `M73 P100 R0` przed G-code końcowym; w Bambu także numer
 /// warstwy `M73 L<n>` (jak w G-code Bambu Studio / OrcaSlicera).
-fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], total: f64, bambu: bool) -> String {
+///
+/// `start_s` – czas przed pierwszą warstwą (G-code startowy): postęp pierwszej warstwy już
+/// go uwzględnia, a `R` ostatniej warstwy to czas tej warstwy i końcówki wydruku.
+fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64, total: f64, bambu: bool) -> String {
     const MARK: &str = ";BEFORE_LAYER_CHANGE\n";
     let mut out = String::with_capacity(body.len() + layer_times.len() * 32);
-    let (mut last, mut layer, mut elapsed) = (0usize, 0usize, 0.0f64);
+    let (mut last, mut layer, mut elapsed) = (0usize, 0usize, start_s.max(0.0));
     let progress = |elapsed: f64| {
         let pct = if total > 0.0 { (elapsed / total * 100.0).floor().clamp(0.0, 99.0) } else { 0.0 };
         format!("M73 P{} R{}\n", pct as u32, ((total - elapsed).max(0.0) / 60.0).ceil() as u64)
@@ -1738,6 +1752,18 @@ mod tests {
         assert_eq!(num(12.0, 3), "12");
         assert_eq!(num(-0.0001, 3), "0");
         assert_eq!(num(0.12345678, 5), "0.12346");
+    }
+
+    #[test]
+    fn progress_counts_start_gcode_time() {
+        // Start 120 s, warstwy 60 s i 180 s, koniec 30 s → razem 390 s.
+        let body = ";BEFORE_LAYER_CHANGE\nG1 X1\n;BEFORE_LAYER_CHANGE\nG1 X2\nEND\n";
+        let end_at = body.find("END").unwrap();
+        let out = insert_progress(body, end_at, &[60.0, 180.0], 120.0, 390.0, false);
+        let m73: Vec<&str> = out.lines().filter(|l| l.starts_with("M73")).collect();
+        // Pierwsza warstwa: 120 s za nami (30%), zostało 270 s = 5 min (dawniej P0 R7).
+        // Ostatnia: zostało 180 + 30 s = 3,5 min → R4 (dawniej R6).
+        assert_eq!(m73, ["M73 P30 R5", "M73 P46 R4", "M73 P100 R0"]);
     }
 
     #[test]

@@ -430,7 +430,7 @@ async fn send_job(app: &AppHandle, job: Job, printer: String) {
             );
         }
         // Bambu Lab: paczka `.gcode.3mf` z metadanymi odczytanymi z G-code (filamenty do AMS).
-        let (name, data) = crate::output::for_printer(p.kind(), &job.name, data, None);
+        let (name, data) = crate::output::for_printer(p.kind(), &job.name, data, None)?;
         p.upload(&name, data, true).await.map_err(|e| e.to_string())
     }
     .await;

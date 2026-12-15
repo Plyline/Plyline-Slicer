@@ -58,6 +58,15 @@ fn prusa_printer_check_block() {
     assert!(out.text.contains("; printer_model = MK4S\n"));
     assert!(out.warnings.iter().all(|w| !w.contains("phase 2")), "{:?}", out.warnings);
 
+    // Dysza wysokoprzepływowa i filament ścierny – flagi F i A jak w PrusaSlicerze.
+    let cfg = config(
+        "prusa.mk4s.0.4",
+        &["generic.filament.pla"],
+        &[("nozzle_high_flow", json!(true)), ("filament_abrasive", json!(true))],
+    );
+    let (out, _) = slice(&cfg, cube((115.0, 95.0), 10.0));
+    assert_eq!(code_lines(&out.text)[0], "M862.1 P0.4 A1 F1 ; nozzle check");
+
     // Inny model z ustawienia `printer_model`, większa dysza.
     let cfg = config("prusa.mk4s.0.4", &["generic.filament.pla"], &[("printer_model", json!("MK3S"))]);
     let (out, _) = slice(&cfg, cube((115.0, 95.0), 10.0));
@@ -88,6 +97,13 @@ fn progress_m73_for_prusa_and_bambu() {
     assert_eq!(*m73.last().unwrap(), "M73 P100 R0");
     let pct: Vec<u32> = m73.iter().map(|l| l[5..].split(' ').next().unwrap().parse().unwrap()).collect();
     assert!(pct.windows(2).all(|w| w[0] <= w[1]), "{pct:?}");
+    // Pozostały czas ostatniej warstwy = czas tej warstwy i końcówki wydruku (bez części
+    // przed pierwszą warstwą); pierwszej – nie więcej niż cały czas wydruku.
+    let rem: Vec<u64> = m73.iter().map(|l| l.rsplit('R').next().unwrap().parse().unwrap()).collect();
+    let layers_s: f64 = out.stats.layer_times.iter().sum();
+    assert!(rem[0] <= (out.stats.time_s / 60.0).ceil() as u64);
+    let last = out.stats.layer_times.last().unwrap() + (out.stats.time_s - layers_s).max(0.0);
+    assert!(rem[rem.len() - 2] <= (last / 60.0).ceil() as u64, "{rem:?} {last}");
     // Każdy M73 tuż przed znacznikiem warstwy (poza końcowym).
     let lines: Vec<&str> = out.text.lines().collect();
     for (i, l) in lines.iter().enumerate() {
@@ -115,7 +131,7 @@ fn bambu_gcode_3mf_package() {
     let (out, job) = slice(&cfg, cube((118.0, 118.0), 20.0));
     let meta = PlateMeta::new(&cfg, &out, &job);
     assert_eq!(OutputFormat::preferred(&meta), OutputFormat::Gcode3mf);
-    let pkg = package::write(OutputFormat::Gcode3mf, out.text.as_bytes(), &meta);
+    let pkg = package::write(OutputFormat::Gcode3mf, out.text.as_bytes(), &meta).unwrap();
 
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(pkg.clone())).unwrap();
     let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
@@ -200,7 +216,7 @@ fn bambu_package_with_two_filaments() {
     let meta = PlateMeta::new(&cfg, &out, &job);
     assert_eq!(meta.filament_count, 2);
     assert_eq!(meta.filament_types, ["PLA", "PETG"]);
-    let pkg = bambu::gcode_3mf(out.text.as_bytes(), &meta);
+    let pkg = bambu::gcode_3mf(out.text.as_bytes(), &meta).unwrap();
     let read = bambu::read(&pkg).unwrap();
     assert_eq!(read.filaments.len(), 1);
     assert_eq!((read.filaments[0].id, read.filaments[0].kind.as_str()), (1, "PLA"));
@@ -226,7 +242,7 @@ fn prusa_bgcode_export() {
     let (out, job) = slice(&cfg, cube((115.0, 95.0), 10.0));
     let meta = PlateMeta::new(&cfg, &out, &job);
     assert_eq!(OutputFormat::preferred(&meta), OutputFormat::Bgcode);
-    let bin = package::write(OutputFormat::Bgcode, out.text.as_bytes(), &meta);
+    let bin = package::write(OutputFormat::Bgcode, out.text.as_bytes(), &meta).unwrap();
     let blocks = bgcode::read(&bin).unwrap();
     assert_eq!(blocks[0].kind, bgcode::block::FILE_METADATA);
     assert_eq!(blocks[1].kind, bgcode::block::PRINTER_METADATA);

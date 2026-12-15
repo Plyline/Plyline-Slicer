@@ -248,7 +248,7 @@ pub async fn send_to_printer(
                     crate::output::for_printer(kind, &name, data, meta.as_ref())
                 })
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())??
             }
             None => (name, data),
         }

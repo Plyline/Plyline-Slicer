@@ -294,6 +294,7 @@ export const SETTING_HELP: Record<string, string> = {
 
   // Ekstruder
   get nozzle_diameter() { return t("Nozzle diameter. The default line widths and layer height limits depend on it."); },
+  get nozzle_high_flow() { return t("A high-flow nozzle (e.g. Prusa HF). Prusa printers check it before printing (`M862.1 … F1`) and warn when the G-code was sliced for a different nozzle."); },
   get min_layer_height() { return t("The smallest reasonable layer height for this nozzle (warning below it)."); },
   get max_layer_height() { return t("The largest layer height for this nozzle – usually about 75% of its diameter."); },
   get retraction_length() { return t("How many millimeters of filament to pull back before a travel move so the nozzle doesn't ooze. Direct drive: 0.4–1 mm, Bowden: 3–6 mm."); },
@@ -354,6 +355,7 @@ export const SETTING_HELP: Record<string, string> = {
   get filament_max_volumetric_speed() { return t("The most mm³ of material per second the hotend can melt. The program lowers speeds so as not to exceed it. Typical: PLA 12–20 (fast hotends up to 30+), PETG 8–15, TPU 3–5."); },
   get pressure_advance() { return t("Compensation of the pressure in the nozzle (Klipper: pressure advance, Marlin: linear advance). 0 = don't set (firmware value)."); },
   get filament_soluble() { return t("Soluble material (e.g. PVA) – useful as a support interface."); },
+  get filament_abrasive() { return t("Abrasive filament (e.g. with carbon or glass fibre) that needs a hardened nozzle. Prusa printers check it before printing (`M862.1 … A1`)."); },
   get nozzle_temperature() { return t("Nozzle temperature from the second layer on."); },
   get nozzle_temperature_initial_layer() { return t("Nozzle temperature on the first layer – often 5 °C higher for better adhesion."); },
   get bed_temperature() { return t("Bed temperature from the second layer on."); },
@@ -481,7 +483,7 @@ export const SETTING_HELP: Record<string, string> = {
   // Podpory
   get enable_support() { return t("Generates supports under overhangs. See [[#supports]]."); },
   get support_type() { return t("**normal** – vertical supports, **tree** – tree supports (less material, easier to remove). See [[#supports]]."); },
-  get support_threshold_angle() { return t("Overhang angle from which support is needed, measured from vertical. 45° = everything more horizontal than 45° gets support."); },
+  get support_threshold_angle() { return t("Overhang angle from which support is needed, measured from the horizontal (like PrusaSlicer): surfaces sloping less than this get support. A higher value supports more; 0° = only painted enforcers."); },
   get support_on_build_plate_only() { return t("Supports only where they can stand on the bed – no supports resting on the model."); },
   get support_top_z_distance() { return t("Vertical gap between the top of the support and the model. Larger = easier to break off, worse surface underneath. Usually equal to the layer height."); },
   get support_interface_layers() { return t("Number of dense interface layers directly under the model."); },
