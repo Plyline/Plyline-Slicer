@@ -45,6 +45,7 @@ const KEYS: &[(&str, &str)] = &[
     ("ironing_flowrate", "ironing_flow"),
     ("thin_walls", "detect_thin_wall"),
     ("gap_fill_enabled", "gap_fill"),
+    ("perimeter_generator", "wall_generator"),
     ("spiral_vase", "spiral_mode"),
     ("avoid_crossing_perimeters", "reduce_crossing_wall"),
     ("avoid_crossing_perimeters_max_detour", "max_travel_detour_distance"),
@@ -148,6 +149,10 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
         // PrusaSlicer „all” = wszystkie obwody (Orca: `allwalls`).
         "fuzzy_skin" if s(&v) == "all" => ("fuzzy_skin".into(), text("allwalls")),
         "fuzzy_skin_point_dist" => ("fuzzy_skin_point_distance".into(), v),
+        // Arachne: u nas procent średnicy dyszy; wartość w mm (bez średnicy dyszy) – pominięta.
+        "min_bead_width" | "min_feature_size" | "wall_transition_length" if !s(&v).trim().ends_with('%') => {
+            return None;
+        }
         // 0 = jak retrakcja; zostaje nasza wartość.
         "deretract_speed" | "filament_deretract_speed" if s(&v).trim() == "0" => return None,
         _ => {
@@ -572,6 +577,12 @@ printer_variant = 0.4
         assert_eq!(translate("travel_ramping_lift", value("1")).unwrap().0, "z_hop_types");
         assert_eq!(translate("fuzzy_skin", value("all")).unwrap().1, serde_json::json!("allwalls"));
         assert_eq!(translate("fuzzy_skin_point_dist", value("0.8")).unwrap().0, "fuzzy_skin_point_distance");
+        assert_eq!(
+            translate("perimeter_generator", value("arachne")).unwrap(),
+            ("wall_generator".into(), value("arachne"))
+        );
+        assert_eq!(translate("min_bead_width", value("85%")).unwrap().0, "min_bead_width");
+        assert!(translate("min_bead_width", value("0.3")).is_none());
     }
 
     #[test]

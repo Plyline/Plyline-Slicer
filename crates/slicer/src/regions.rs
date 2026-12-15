@@ -29,6 +29,9 @@ pub struct IslandWalls {
     /// Dodatkowe obwody nad nawisem (`extra_perimeters_on_overhangs`), w kolejności druku –
     /// od krawędzi podparcia na zewnątrz.
     pub overhang_lines: Vec<Polyline>,
+    /// Obwody generatora Arachne, których nie da się wydrukować jak zwykłe pętle stałej szerokości
+    /// (zmienna szerokość, linie otwarte, linie środkowe); pętle stałej szerokości są w `walls`.
+    pub var_walls: Vec<crate::arachne::WallLine>,
 }
 
 /// Powierzchnie do wypełnienia w jednej wyspie.
@@ -72,6 +75,15 @@ pub fn make_walls_with(
     brick: bool,
     upper: Option<&[ExPolygon]>,
 ) -> IslandWalls {
+    if let Some(ap) = &p.walls_ext.arachne
+        && p.wall_loops > 0
+        && !brick
+        && !p.spiral
+        && !exposed_top(island, p, layer_height, first_layer, upper)
+        && let Some(w) = crate::arachne::make_walls(island, p, ap, layer_height, first_layer)
+    {
+        return w;
+    }
     let (mut out, levels) = loops_only(island, p, layer_height, first_layer, brick, upper);
     let outer_w = if first_layer { p.first_layer_width } else { p.outer_wall_width };
     let inner_w = if first_layer { p.first_layer_width } else { p.inner_wall_width };
@@ -131,6 +143,19 @@ pub fn make_walls_with(
         }
     }
     out
+}
+
+/// Czy wyspa ma odsłoniętą górną powierzchnię z `only_one_wall_top` (wtedy obwody klasyczne).
+fn exposed_top(island: &ExPolygon, p: &Params, h: f64, first_layer: bool, upper: Option<&[ExPolygon]>) -> bool {
+    let (Some(min_w), Some(upper)) = (p.walls_ext.one_wall_top, upper) else {
+        return false;
+    };
+    if p.wall_loops < 2 || first_layer {
+        return false;
+    }
+    let outer = clip::offset(std::slice::from_ref(island), -scaled(p.outer_wall_width / 2.0), Join::Miter);
+    let inner_edge = clip::offset(&outer, -scaled(spacing(p.outer_wall_width, h) / 2.0), Join::Miter);
+    !clip::opening(&clip::difference(&inner_edge, upper), scaled(min_w / 2.0)).is_empty()
 }
 
 /// Pętle obwodów i obszar wnętrza; zwraca też poziomy obwodów (obszar, szerokość) do szczelin.

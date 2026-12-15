@@ -5,6 +5,7 @@
 //! → wypełnienie → skirt i brim → kolejność ścieżek i szew.
 
 pub mod adaptive;
+pub mod arachne;
 pub mod calib;
 pub mod fuzzy;
 pub mod infill;
@@ -268,17 +269,26 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         IslandPlan { anchor: walls.island.contour.points.first().copied().unwrap_or_default(), ..Default::default() };
 
     // Obwody.
+    let n_walls = walls.var_walls.iter().map(|l| l.inset + 1).fold(walls.walls.len(), usize::max);
     let depths: Vec<usize> = match p.wall_sequence {
-        WallSequence::InnerOuter => (0..walls.walls.len()).rev().collect(),
-        WallSequence::OuterInner => (0..walls.walls.len()).collect(),
+        WallSequence::InnerOuter => (0..n_walls).rev().collect(),
+        WallSequence::OuterInner => (0..n_walls).collect(),
         WallSequence::InnerOuterInner => {
-            let n = walls.walls.len();
+            let n = n_walls;
             if n >= 3 { (2..n).rev().chain([0, 1]).collect() } else { (0..n).rev().collect() }
         }
     };
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
-        plan.loops.push((role, walls.widths[d], fuzzy_walls(&walls.walls[d], d, p, ctx.li, plan.anchor)));
+        let width = walls.widths.get(d).or(walls.widths.last()).copied().unwrap_or(p.inner_wall_width);
+        let loops = walls.walls.get(d).map_or_else(Vec::new, |l| fuzzy_walls(l, d, p, ctx.li, plan.anchor));
+        if walls.var_walls.is_empty() {
+            plan.loops.push((role, width, loops));
+        } else {
+            // Arachne: pętle stałej szerokości i linie o zmiennej szerokości tej głębokości razem.
+            let lines = walls.var_walls.iter().filter(|l| l.inset == d).map(|l| (l.line.clone(), l.closed)).collect();
+            plan.wall_groups.push(plan::WallGroup { role, width, loops, lines });
+        }
     }
     if !walls.overhang_lines.is_empty() {
         let w = walls.widths.get(1).copied().unwrap_or(p.inner_wall_width);

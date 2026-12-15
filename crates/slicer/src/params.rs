@@ -189,6 +189,8 @@ pub struct WallFeatures {
     pub one_wall_top: Option<f64>,
     /// Fuzzy skin.
     pub fuzzy: Option<FuzzyParams>,
+    /// Generator obwodów Arachne (`wall_generator = arachne`); `None` = klasyczny.
+    pub arachne: Option<crate::arachne::ArachneParams>,
 }
 
 /// Rodzaj pętli z szwem szalowym.
@@ -280,7 +282,24 @@ impl WallFeatures {
                 thickness: num(cfg, "fuzzy_skin_thickness").max(0.0),
                 point_distance: num(cfg, "fuzzy_skin_point_distance").max(0.05),
             }),
+            arachne: (text(cfg, "wall_generator") == "arachne").then(|| arachne_params(cfg)),
         }
+    }
+}
+
+/// Ustawienia Arachne; procenty średnicy dyszy jak w Orce (brak klucza = domyślne Orki).
+fn arachne_params(cfg: &ResolvedConfig) -> crate::arachne::ArachneParams {
+    let nozzle = Some(num(cfg, "nozzle_diameter")).filter(|d| *d > 0.0).unwrap_or(0.4);
+    let pct = |key: &str, default: f64| cfg.f64(key).unwrap_or(default).max(0.0) / 100.0 * nozzle;
+    crate::arachne::ArachneParams {
+        nozzle,
+        transition_angle: cfg.f64("wall_transition_angle").unwrap_or(10.0).clamp(1.0, 59.0),
+        transition_length: pct("wall_transition_length", 100.0),
+        filter_deviation: pct("wall_transition_filter_deviation", 25.0),
+        distribution_count: cfg.f64("wall_distribution_count").unwrap_or(1.0).round().max(1.0) as usize,
+        min_bead_width: pct("min_bead_width", 85.0).max(0.05 * nozzle),
+        min_feature_size: pct("min_feature_size", 25.0),
+        first_layer_min_bead_width: pct("initial_layer_min_bead_width", 85.0).max(0.05 * nozzle),
     }
 }
 

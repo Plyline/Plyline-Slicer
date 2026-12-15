@@ -599,7 +599,9 @@ fn prism(points: &[(f64, f64)], height: f64) -> TriangleMesh {
 
 #[test]
 fn thin_walls_and_gap_fill() {
-    let cfg = config("creality.k1.0.4", &[]);
+    // Klasyczny generator obwodów (Arachne – osobny test niżej).
+    let classic = ("wall_generator", serde_json::json!("classic"));
+    let cfg = config("creality.k1.0.4", std::slice::from_ref(&classic));
     let layer_roles = |mesh: &TriangleMesh, cfg: &ResolvedConfig| {
         let r = slicer::slice(mesh, cfg).unwrap();
         let l = &r.layers[r.layers.len() / 2];
@@ -614,7 +616,7 @@ fn thin_walls_and_gap_fill() {
     assert!(widths.iter().all(|w| *w < 0.42), "{widths:?}");
     assert!(warnings.iter().all(|w| !w.contains("skipped")), "{warnings:?}");
     // Bez wykrywania cienkich ścian – pominięta.
-    let off = config("creality.k1.0.4", &[("detect_thin_wall", serde_json::json!(false))]);
+    let off = config("creality.k1.0.4", &[classic.clone(), ("detect_thin_wall", serde_json::json!(false))]);
     let (outer, _, _, warnings) = layer_roles(&wall, &off);
     assert_eq!(outer, 0.0);
     assert!(warnings.iter().any(|w| w.contains("skipped")));
@@ -627,6 +629,55 @@ fn thin_walls_and_gap_fill() {
     assert!(distinct.len() > 5, "zmienna szerokość: {distinct:?}");
     let g = gcode::generate(&slicer::slice(&wedge, &cfg).unwrap(), &cfg, &job());
     assert!(g.text.contains(";TYPE:Gap fill"));
+}
+
+#[test]
+fn arachne_walls_replace_gap_fill() {
+    let make = |g: &str| config("creality.k1.0.4", &[("wall_generator", serde_json::json!(g))]);
+    let (arachne, classic) = (make("arachne"), make("classic"));
+    let layer = |mesh: &TriangleMesh, cfg: &ResolvedConfig| {
+        let r = slicer::slice(mesh, cfg).unwrap();
+        r.layers[r.layers.len() / 2].clone()
+    };
+    let len = |l: &slicer::LayerToolpaths, role| {
+        l.paths.iter().filter(|p| p.role == role).map(|p| p.length_mm()).sum::<f64>()
+    };
+    // Kostka: te same obwody co w klasycznym generatorze.
+    let c = cube(20.0, (100.0, 100.0));
+    let (a, k) = (layer(&c, &arachne), layer(&c, &classic));
+    for role in [slicer::Role::OuterWall, slicer::Role::InnerWall] {
+        assert!((len(&a, role) - len(&k, role)).abs() < 1e-6, "{role:?}");
+    }
+    // Klin 0.2 → 1.2 mm: obwody o zmiennej szerokości zamiast wypełnienia szczelin.
+    let wedge = prism(&[(100.0, 99.9), (130.0, 99.4), (130.0, 100.6), (100.0, 100.1)], 5.0);
+    let (a, k) = (layer(&wedge, &arachne), layer(&wedge, &classic));
+    assert!(len(&k, slicer::Role::GapFill) > 2.0);
+    assert!(len(&a, slicer::Role::GapFill) < 0.5, "{}", len(&a, slicer::Role::GapFill));
+    assert!(len(&a, slicer::Role::OuterWall) > 40.0, "{}", len(&a, slicer::Role::OuterWall));
+    let widths: std::collections::BTreeSet<i64> = a.paths.iter().map(|p| (p.width * 100.0).round() as i64).collect();
+    assert!(widths.len() > 3, "{widths:?}");
+    // Ścianki 0.5 / 0.8 / 1.2 mm: wypełnione obwodami, bez szczelin i bez dziur.
+    for t in [0.5, 0.8, 1.2] {
+        let wall = prism(&[(100.0, 100.0), (130.0, 100.0), (130.0, 100.0 + t), (100.0, 100.0 + t)], 5.0);
+        let l = layer(&wall, &arachne);
+        assert_eq!(len(&l, slicer::Role::GapFill), 0.0, "{t}");
+        let h = 0.2;
+        let area: f64 =
+            l.paths.iter().map(|p| p.length_mm() * (p.width - h * (1.0 - std::f64::consts::PI / 4.0))).sum();
+        let ratio = area / (30.0 * t);
+        assert!((0.85..1.08).contains(&ratio), "{t}: {ratio}");
+    }
+    let fill = |l: &slicer::LayerToolpaths| {
+        l.paths.iter().map(|p| p.length_mm() * (p.width - 0.2 * (1.0 - std::f64::consts::PI / 4.0))).sum::<f64>()
+    };
+    // Przekrój klina 21 mm²: Arachne bliżej (bez nakładania szczelin na obwody).
+    assert!((fill(&a) / 21.0 - 1.0).abs() < (fill(&k) / 21.0 - 1.0).abs() + 0.01, "{} vs {}", fill(&a), fill(&k));
+    assert!((0.92..1.05).contains(&(fill(&a) / 21.0)), "{}", fill(&a));
+    // G-code: oba generatory dają poprawny wynik o podobnym zużyciu.
+    let ga = gcode::generate(&slicer::slice(&wedge, &arachne).unwrap(), &arachne, &job());
+    let gk = gcode::generate(&slicer::slice(&wedge, &classic).unwrap(), &classic, &job());
+    let r = ga.stats.filament_cm3 / gk.stats.filament_cm3;
+    assert!((0.85..1.05).contains(&r), "{r}");
 }
 
 #[test]
