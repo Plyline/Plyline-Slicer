@@ -1,28 +1,33 @@
-Slicer (nazwa robocza)
-Copyright (C) 2026 współtwórcy projektu
+Plyline Slicer
+Copyright (C) 2026 Damian Owczarek <dowczarek@proton.me>
+Source code: https://github.com/damian5602/plyline
 
-Ten program jest wolnym oprogramowaniem: możesz go rozpowszechniać i/lub
-modyfikować na warunkach GNU Affero General Public License w wersji 3
-lub (według twojego wyboru) dowolnej późniejszej, opublikowanej przez
-Free Software Foundation. Pełny tekst licencji: plik LICENSE.
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
 
-Materiały stron trzecich
-------------------------
-Na tym etapie projekt nie zawiera kodu ani presetów przeniesionych z innych
-slicerów. Gdy się pojawią (planowany import z PrusaSlicer, OrcaSlicer
-i Bambu Studio, wszystkie na AGPL-3.0), zostaną wymienione tutaj,
-a każdy preset będzie miał pochodzenie zapisane w polu `source`.
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+The full text of the license is in the LICENSE file.
 
-Zależności (licencje własne, zgodne z AGPL-3.0):
+Third-party material
+--------------------
+The project does not contain code copied from other slicers. Presets imported by
+the user from PrusaSlicer, OrcaSlicer or Bambu Studio (all AGPL-3.0) keep their
+origin in the preset's `source` field.
+
+Dependencies (their own licenses, compatible with AGPL-3.0):
 - Tauri (MIT / Apache-2.0)
 - Svelte, SvelteKit, Vite (MIT)
 - three.js (MIT)
 - serde, serde_json, indexmap, thiserror, clap (MIT / Apache-2.0)
-- OpenH264 (BSD-2-Clause, Cisco Systems) przez crate openh264 (BSD-2-Clause) –
-  dekodowanie obrazu H.264 kamer Bambu Lab X1/H2D; kompilowany ze źródeł, bez
-  binariów Cisco (licencja patentowa Cisco obejmuje tylko ich binaria)
-- jpeg-encoder (MIT / Apache-2.0 i IJG)
-- truck (truck-stepio, truck-meshalgo, truck-geometry, truck-topology, truck-modeling,
-  truck-polymesh, truck-base; Apache-2.0, RICOS Co. Ltd.) i ruststep (Apache-2.0) –
-  import plików STEP: odczyt geometrii B-rep i triangulacja
-- spade (MIT / Apache-2.0) – triangulacja Delaunaya używana przez truck-meshalgo
+- OpenH264 (BSD-2-Clause, Cisco Systems) via the openh264 crate (BSD-2-Clause) –
+  H.264 decoding of Bambu Lab X1/H2D cameras; compiled from source, without
+  Cisco binaries (Cisco's patent license covers only their binaries)
+- jpeg-encoder (MIT / Apache-2.0 and IJG)
+- truck (truck-stepio, truck-meshalgo, truck-geometry, truck-topology,
+  truck-modeling, truck-polymesh, truck-base; Apache-2.0, RICOS Co. Ltd.) and
+  ruststep (Apache-2.0) – STEP import: B-rep geometry reading and triangulation
+- spade (MIT / Apache-2.0) – Delaunay triangulation used by truck-meshalgo

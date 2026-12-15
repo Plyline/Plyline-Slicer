@@ -1567,7 +1567,7 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     // wzorcem `PrusaSlicer\s(.*)\son` – deklaracja formatu metadanych, który stosujemy.
     let _ =
         writeln!(header, "; metadata format: PrusaSlicer compatible on Plyline Slicer {}", env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(header, "; https://github.com/damian5602/slicer (AGPL-3.0)");
+    let _ = writeln!(header, "; https://github.com/damian5602/plyline (AGPL-3.0-or-later)");
     header.push_str(";\n");
     let (specs, bad) = thumbnail::parse_specs(&txt("thumbnails"));
     if !bad.is_empty() {

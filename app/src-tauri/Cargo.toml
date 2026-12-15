@@ -4,6 +4,8 @@ description = "Plyline Slicer – desktop app (Tauri)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [lib]

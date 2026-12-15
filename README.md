@@ -200,5 +200,9 @@ directory (or next to the program). See [docs/translations.md](docs/translations
 
 ## License
 
+Copyright (C) 2026 Damian Owczarek (dowczarek@proton.me).
+
 Plyline Slicer is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE)
-(AGPL-3.0-or-later). Third-party notices are in [NOTICE](NOTICE).
+(AGPL-3.0-or-later). Third-party notices are in [NOTICE](NOTICE). The same information, the full
+license text and the list of third-party components are shown in the app under **About** (the
+ⓘ button in the header).

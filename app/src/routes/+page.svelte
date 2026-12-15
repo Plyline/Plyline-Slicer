@@ -26,6 +26,7 @@
   import Icon from "$lib/Icon.svelte";
   import type { IconName } from "$lib/Icon.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
+  import AboutDialog from "$lib/AboutDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
   import PresetManager from "$lib/PresetManager.svelte";
@@ -134,6 +135,7 @@
   /** Drukarki wybrane w kreatorze pierwszego uruchomienia (grupa „Moje drukarki”). */
   let myPrinters = $state<string[]>([]);
   // ---------- kalibracje ----------
+  let aboutOpen = $state(false);
   let calibOpen = $state(false);
   let calib = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
   let measureOpen = $state(false);
@@ -1017,7 +1019,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "F1") return openHelp(e);
     if (help !== null) return;
-    if (dialog || printerDialog || sendOpen || calibOpen || measureOpen) return;
+    if (dialog || printerDialog || sendOpen || calibOpen || measureOpen || aboutOpen) return;
     const k = e.key.toLowerCase();
     // Zapis działa także w trakcie edycji pola ustawienia.
     if (e.ctrlKey && k === "s") {
@@ -1194,6 +1196,7 @@
       </label>
       <button class="hbtn" onclick={() => (wizardOpen = true)} disabled={!!busy} title={t("Setup wizard…")} aria-label={t("Setup wizard…")}><Icon name="wand" /></button>
       <button class="hbtn" onclick={() => openHelp()} title={t("Help (F1)")} aria-label={t("Help")}><Icon name="help" /></button>
+      <button class="hbtn" onclick={() => (aboutOpen = true)} title={t("About Plyline")} aria-label={t("About Plyline")}><Icon name="info" /></button>
       <span class="vsep"></span>
       <button class="slice-btn" class:running={slicing} onclick={slice} disabled={!canSlice} title="Ctrl+R">
         <span class="slice-fill" aria-hidden="true"></span>
@@ -1664,6 +1667,9 @@
 
 {#if help !== null}
   <HelpDialog {schema} target={help} onclose={() => (help = null)} />
+{/if}
+{#if aboutOpen}
+  <AboutDialog onclose={() => (aboutOpen = false)} />
 {/if}
 
 {#if sendOpen && sliced}
