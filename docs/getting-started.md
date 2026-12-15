@@ -81,14 +81,19 @@ Its panel (bottom-left, in place of the object panel) has four modes:
 | **Erase** | Removes paint of every kind. |
 
 Click or drag over a model to paint; hold **Shift** to erase the current kind. Dragging off the
-model rotates the view as usual. **Brush** sets the radius in mm: every triangle whose centre lies
-within the radius of the pointer is painted (0 = only the triangle under the pointer); a ring on the
-model shows the brush. Painting works on whole mesh triangles. **Clear seam** / **Clear supports**
-remove the paint of the selected objects. Painted triangles are shown in magenta (seam), green
-(enforcer) and red (blocker).
+model rotates the view as usual. **Brush** sets the radius in mm: the part of the surface within
+the radius of the pointer is painted (0 = the whole triangle under the pointer); a ring on the model
+shows the brush. The brush is precise: mesh triangles crossed by its edge are split into smaller
+pieces (only where you paint – the rest of the mesh stays as it is), so even a coarse mesh with large
+faces gets a clean round stroke. **Clear seam** / **Clear supports** remove the paint of the
+selected objects. The painted area is shown in magenta (seam), green (enforcer) and red (blocker).
+
+Every stroke (mouse down to mouse up) and every *Clear* is one step of the paint history:
+**Ctrl+Z** undoes it, **Ctrl+Y** or **Ctrl+Shift+Z** redoes it (while the Paint tool is active), and
+the arrow buttons in the panel header do the same. The last 50 steps are kept.
 
 Paint is sent to the slicer with the plate, saved in the 3MF project and compatible with PrusaSlicer
-and OrcaSlicer / Bambu Studio, both ways (see [Supports](supports.md#painted-enforcers-and-blockers)
+and OrcaSlicer / Bambu Studio, both ways, including the split triangles (see [Supports](supports.md#painted-enforcers-and-blockers)
 and [Slicing](slicing.md#seams)).
 
 ## Settings panel
@@ -148,6 +153,7 @@ marks unsaved changes, and the app asks before closing with unsaved changes. **O
 | Ctrl+R | Slice plate |
 | W / E / S / F | Move / rotate / scale / lay on face |
 | P | Paint seam and supports |
+| Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z (Paint tool) | Undo / redo a paint stroke |
 | A | Arrange objects |
 | Ctrl+A, Esc | Select all, deselect |
 | Ctrl+D, Delete | Duplicate, delete selection |

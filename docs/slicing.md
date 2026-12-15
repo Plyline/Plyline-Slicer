@@ -107,9 +107,9 @@ joints of a brick wall. The walls are stronger and harder to delaminate.
 | `random` | A random point on each layer – scatters the seam. |
 
 **Painted seams.** With the **Paint** tool in *Seam* mode you can mark where the seam should be
-(e.g. a sharp edge at the back). On every layer the slicer intersects the painted triangles with the
-layer plane; the outer wall then starts at the point of its loop closest to a painted spot (within
-1 mm), choosing among painted spots the one nearest to where the selected `seam_position` would put
+(e.g. a sharp edge at the back). On every layer the slicer intersects the painted triangles (or the
+painted pieces of triangles split by the brush) with the layer plane; the outer wall then starts at
+the point of its loop closest to a painted spot (within 1 mm), choosing among painted spots the one nearest to where the selected `seam_position` would put
 it. Layers that do not cross the painted area use `seam_position` as usual. Seam *blockers* (read
 from PrusaSlicer / OrcaSlicer projects) move the seam off the blocked area. Seam paint is saved in
 3MF as `slic3rpe:custom_seam` / `paint_seam`.

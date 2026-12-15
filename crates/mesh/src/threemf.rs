@@ -3,7 +3,7 @@
 //! w projektach Bambu Studio / OrcaSlicer) i transformacje z sekcji `<build>`.
 
 use crate::TriangleMesh;
-use crate::paint::{self, FacetPaint};
+use crate::paint::{Channel, FacetPaint, Tree};
 use core_geom::Vec3;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -51,8 +51,8 @@ struct Object {
     name: String,
     vertices: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
-    /// Malowanie trójkątów (podpory, szew); puste, gdy nic nie pomalowano.
-    paint: Vec<(u8, u8)>,
+    /// Malowanie trójkątów (podpory, szew) – indeksy jak w `triangles`.
+    paint: FacetPaint,
     /// (plik, id obiektu, transformacja)
     components: Vec<(String, String, Mat)>,
 }
@@ -119,14 +119,19 @@ fn parse_model(xml: &str, path: &str) -> Result<ModelFile, String> {
                             let i = |k| -> Result<u32, String> { Ok(num(&a, k)? as u32) };
                             o.triangles.push([i("v1")?, i("v2")?, i("v3")?]);
                             // PrusaSlicer: `slic3rpe:custom_*`, Orca / Bambu: `paint_*` (przestrzeń nazw pominięta).
-                            let state = |keys: [&str; 2]| {
-                                keys.iter().filter_map(|k| a.get(*k)).map(|v| paint::decode(v)).find(|&s| s != 0)
+                            // Trójkąty podzielone pędzlem zostają podzielone (drzewo `TriangleSelector`).
+                            let tree = |keys: [&str; 2]| {
+                                keys.iter()
+                                    .filter_map(|k| a.get(*k))
+                                    .filter_map(|v| Tree::parse(v))
+                                    .find(Tree::has_paint)
                             };
-                            let support = state(["custom_supports", "paint_supports"]).unwrap_or(0);
-                            let seam = state(["custom_seam", "paint_seam"]).unwrap_or(0);
-                            if support != 0 || seam != 0 {
-                                o.paint.resize(o.triangles.len() - 1, (0, 0));
-                                o.paint.push((support, seam));
+                            let n = o.triangles.len() - 1;
+                            if let Some(t) = tree(["custom_supports", "paint_supports"]) {
+                                o.paint.set_tree(Channel::Support, n, t);
+                            }
+                            if let Some(t) = tree(["custom_seam", "paint_seam"]) {
+                                o.paint.set_tree(Channel::Seam, n, t);
                             }
                         }
                     }
@@ -180,9 +185,12 @@ fn collect(
     let file = files.get(path).ok_or_else(|| i18n::tr!("file `{path}` missing from the archive", path = path))?;
     let obj = file.objects.get(id).ok_or_else(|| i18n::tr!("object {id} missing in `{path}`", id = id, path = path))?;
     let s = file.scale;
-    for (n, (&(support, seam), _)) in obj.paint.iter().zip(&obj.triangles).enumerate() {
-        FacetPaint::set(&mut painted.support, out.len() + n, support);
-        FacetPaint::set(&mut painted.seam, out.len() + n, seam);
+    for ch in [Channel::Support, Channel::Seam] {
+        for n in 0..obj.triangles.len() {
+            if let Some(t) = obj.paint.tree(ch, n) {
+                painted.set_tree(ch, out.len() + n, t);
+            }
+        }
     }
     for t in &obj.triangles {
         let mut tri = [Vec3::new(0., 0., 0.); 3];
@@ -324,10 +332,12 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
         for (n, t) in it.mesh.triangles.iter().enumerate() {
             let _ = write!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"", t[0], t[1], t[2]);
             // Malowanie w atrybutach PrusaSlicera i Orca / Bambu Studio (każdy program czyta swoje).
-            if let Some(v) = paint::encode(it.paint.support(n)) {
+            if let Some(v) = it.paint.tree(Channel::Support, n) {
+                let v = v.encode();
                 let _ = write!(model, " slic3rpe:custom_supports=\"{v}\" paint_supports=\"{v}\"");
             }
-            if let Some(v) = paint::encode(it.paint.seam(n)) {
+            if let Some(v) = it.paint.tree(Channel::Seam, n) {
+                let v = v.encode();
                 let _ = write!(model, " slic3rpe:custom_seam=\"{v}\" paint_seam=\"{v}\"");
             }
             model.push_str("/>\n");
@@ -376,6 +386,7 @@ pub fn write(items: &[BuildItem], extra: &[(String, Vec<u8>)]) -> Result<Vec<u8>
 
 #[cfg(test)]
 mod tests {
+    use crate::paint::{Channel, Tree};
     use std::io::Write;
 
     fn make(files: &[(&str, &str)]) -> Vec<u8> {
@@ -434,6 +445,24 @@ mod tests {
     }
 
     #[test]
+    fn split_paint_from_prusa_file() {
+        // Trójkąt podzielony na 4 z jednym dzieckiem wymuszonym; drugi z podziałem na 2.
+        let xml = r#"<model unit="millimeter"><resources><object id="1"><mesh>
+<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices>
+<triangles><triangle v1="0" v2="2" v3="1" slic3rpe:custom_supports="00043"/><triangle v1="0" v2="1" v3="3" slic3rpe:custom_seam="481"/>
+<triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2" paint_supports="0"/></triangles></mesh></object></resources>
+<build><item objectid="1"/></build></model>"#;
+        let a = super::read(&make(&[("3D/3dmodel.model", xml)])).unwrap();
+        let p = &a.items[0].paint;
+        assert!(p.support.iter().all(|&s| s == 0));
+        assert_eq!(p.support_split[&0].encode(), "00043");
+        assert_eq!(p.seam_split[&1].encode(), "481");
+        assert_eq!(p.painted(Channel::Support, &a.items[0].mesh, 1).len(), 1);
+        assert_eq!(p.painted(Channel::Seam, &a.items[0].mesh, 1).len(), 1);
+        assert_eq!(p.painted(Channel::Seam, &a.items[0].mesh, 2).len(), 1);
+    }
+
+    #[test]
     fn write_then_read_roundtrip() {
         use super::{BuildItem, read, write};
         let tetra = super::parse(&make(&[(
@@ -454,7 +483,14 @@ mod tests {
                 name: "druga".into(),
                 mesh: tetra,
                 transform: [0., 1., 0., -1., 0., 0., 0., 0., 1., 10., 0., 0.],
-                paint: crate::paint::FacetPaint { seam: vec![0, 0, 1], support: vec![2, 1] },
+                paint: {
+                    let mut p =
+                        crate::paint::FacetPaint { seam: vec![0, 0, 1], support: vec![2, 1], ..Default::default() };
+                    // Trójkąt 3 podzielony pędzlem: ćwiartka z wymuszeniem podpór.
+                    p.set_tree(Channel::Support, 3, Tree::parse("00043").unwrap());
+                    p.set_tree(Channel::Seam, 1, Tree::parse("800400A3").unwrap());
+                    p
+                },
             },
         ];
         let bytes = write(&items, &[("Metadata/slicer_project.json".into(), b"{\"v\":1}".to_vec())]).unwrap();
@@ -465,8 +501,11 @@ mod tests {
         assert_eq!(back.items[0].mesh.triangles.len(), 4);
         // Malowanie: szew i podpory wracają na te same trójkąty.
         assert!(back.items[0].paint.is_empty());
+        assert_eq!(back.items[1].paint, items[1].paint);
         assert_eq!(back.items[1].paint.support, vec![2, 1]);
         assert_eq!(back.items[1].paint.seam, vec![0, 0, 1]);
+        assert_eq!(back.items[1].paint.support_split[&3].encode(), "00043");
+        assert_eq!(back.items[1].paint.seam_split[&1].encode(), "800400A3");
         assert_eq!(back.extra["Metadata/slicer_project.json"], b"{\"v\":1}");
         assert!(back.extra.contains_key("[Content_Types].xml"));
         // Odczyt „płaski” nakłada transformację.

@@ -6,8 +6,9 @@
   import { untrack } from "svelte";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
-  import type { Bed, ObjectPaint, PlateObject } from "./scene";
-  import { fitsBed, newPaint, placement, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
+  import type { Bed, ObjectPaint, PaintChannel, PlateObject } from "./scene";
+  import { copyChannel, fitsBed, getNode, newPaint, placement, setNode, PAINT_NONE, PAINT_OFF, PAINT_ON } from "./scene";
+  import { forEachLeaf, paintSphere } from "./paint";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
 
@@ -33,6 +34,8 @@
     showRetracts?: boolean;
     onselect: (id: number | null, additive: boolean) => void;
     onchange: (id: number, change: ObjectChange) => void;
+    /** Zakończone pociągnięcie pędzlem: nowe malowanie obiektu (jeden krok cofania). */
+    onpaint?: (id: number, paint: ObjectPaint) => void;
     /** Kolor filamentu (`#RRGGBB`, także z kanałem alfa); pusty = kolor motywu. */
     /** Kolor każdego filamentu (indeks = numer filamentu − 1). */
     modelColors?: string[];
@@ -55,6 +58,7 @@
     showRetracts = false,
     onselect,
     onchange,
+    onpaint,
     modelColors = [],
     paintMode = "seam",
     brush = 2,
@@ -244,23 +248,48 @@
   }
 
   // ---------- malowanie ----------
-  /** Środki trójkątów (x,y,z) w układzie obiektu – liczone raz dla siatki. */
-  const centroidCache = new WeakMap<Float32Array, Float32Array>();
-  function centroidsOf(p: Float32Array): Float32Array {
-    let c = centroidCache.get(p);
-    if (c) return c;
+  /** Środki trójkątów (x,y,z) i promienie kul je obejmujących w układzie obiektu – raz dla siatki. */
+  const boundsCache = new WeakMap<Float32Array, { c: Float32Array; r: Float32Array }>();
+  function boundsOf(p: Float32Array): { c: Float32Array; r: Float32Array } {
+    let b = boundsCache.get(p);
+    if (b) return b;
     const n = p.length / 9;
-    c = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++)
+    const c = new Float32Array(n * 3);
+    const r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
       for (let k = 0; k < 3; k++) c[i * 3 + k] = (p[i * 9 + k] + p[i * 9 + 3 + k] + p[i * 9 + 6 + k]) / 3;
-    centroidCache.set(p, c);
-    return c;
+      let m = 0;
+      for (let v = 0; v < 3; v++) {
+        const dx = p[i * 9 + v * 3] - c[i * 3], dy = p[i * 9 + v * 3 + 1] - c[i * 3 + 1], dz = p[i * 9 + v * 3 + 2] - c[i * 3 + 2];
+        m = Math.max(m, dx * dx + dy * dy + dz * dz);
+      }
+      r[i] = Math.sqrt(m);
+    }
+    b = { c, r };
+    boundsCache.set(p, b);
+    return b;
   }
 
-  /** Nakładka z pomalowanymi trójkątami jako dziecko siatki obiektu (dziedziczy położenie). */
-  function syncOverlay(o: PlateObject, m: THREE.Mesh, paint: { seam: Uint8Array; support: Uint8Array } | undefined = o.paint) {
+  type PaintState = { seam: PaintChannel; support: PaintChannel };
+
+  /** Trójkąty kanału (całe i liście podzielonych) z kolorem zależnym od stanu. */
+  function channelTris(p: Float32Array, ch: PaintChannel, color: (s: number) => THREE.Color, pos: number[], col: number[]) {
+    const n = Math.min(ch.whole.length, p.length / 9);
+    const push = (t: ArrayLike<number>, s: number) => {
+      const c = color(s);
+      for (let k = 0; k < 9; k++) pos.push(t[k]);
+      for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
+    };
+    for (let i = 0; i < n; i++) if (ch.whole[i]) push(p.subarray(i * 9, i * 9 + 9), ch.whole[i]);
+    for (const [i, t] of ch.split) {
+      if (i < n) forEachLeaf(t, p.subarray(i * 9, i * 9 + 9), (tri, s) => s && push(tri, s));
+    }
+  }
+
+  /** Nakładka z pomalowanymi (pod)trójkątami jako dziecko siatki obiektu (dziedziczy położenie). */
+  function syncOverlay(o: PlateObject, m: THREE.Mesh, paint: PaintState | undefined = o.paint) {
     const key = paint ? `${(paint as ObjectPaint).rev ?? "stroke"}:${paintMode === "seam"}` : "";
-    let ov = m.children.find((c) => c.userData.paintOverlay) as THREE.Mesh | undefined;
+    let ov = m.children.find((c) => c.userData.paintOverlay);
     if (ov && ov.userData.key === key && key && !key.startsWith("stroke")) return;
     if (ov) {
       m.remove(ov);
@@ -268,77 +297,114 @@
       ov = undefined;
     }
     if (!paint) return;
-    const { seam, support } = paint;
-    const n = Math.min(seam.length, o.positions.length / 9);
-    let count = 0;
-    for (let i = 0; i < n; i++) if (seam[i] || support[i]) count++;
-    if (!count) return;
     const colors = {
       seam: new THREE.Color(css("--paint-seam")),
       on: new THREE.Color(css("--paint-enforce")),
       off: new THREE.Color(css("--paint-block")),
     };
+    const seamColor = (s: number) => (s === PAINT_ON ? colors.seam : colors.off);
+    const supportColor = (s: number) => (s === PAINT_OFF ? colors.off : colors.on);
     // Szew na wierzchu w trybie szwu, w pozostałych – podpory.
     const seamFirst = paintMode === "seam";
-    const pos = new Float32Array(count * 9);
-    const col = new Float32Array(count * 9);
-    let j = 0;
-    for (let i = 0; i < n; i++) {
-      if (!seam[i] && !support[i]) continue;
-      const useSeam = seam[i] === PAINT_ON && (seamFirst || !support[i]);
-      const c = useSeam ? colors.seam : support[i] === PAINT_OFF || (!support[i] && seam[i] === PAINT_OFF) ? colors.off : colors.on;
-      pos.set(o.positions.subarray(i * 9, i * 9 + 9), j * 9);
-      for (let k = 0; k < 3; k++) col.set([c.r, c.g, c.b], j * 9 + k * 3);
-      j++;
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    geom.computeVertexNormals();
-    ov = new THREE.Mesh(
-      geom,
-      new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    );
-    ov.userData = { paintOverlay: true, key };
-    ov.raycast = () => {};
-    m.add(ov);
+    const layers: [PaintChannel, (s: number) => THREE.Color][] = seamFirst
+      ? [
+          [paint.support, supportColor],
+          [paint.seam, seamColor],
+        ]
+      : [
+          [paint.seam, seamColor],
+          [paint.support, supportColor],
+        ];
+    const group = new THREE.Group();
+    layers.forEach(([ch, color], layer) => {
+      const pos: number[] = [];
+      const col: number[] = [];
+      channelTris(o.positions, ch, color, pos, col);
+      if (!pos.length) return;
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geom.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      geom.computeVertexNormals();
+      const off = -2 - layer * 2;
+      const mesh = new THREE.Mesh(
+        geom,
+        new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off }),
+      );
+      mesh.raycast = () => {};
+      mesh.renderOrder = layer;
+      group.add(mesh);
+    });
+    if (!group.children.length) return;
+    group.userData = { paintOverlay: true, key };
+    m.add(group);
   }
 
-  /** Pociągnięcie pędzlem: kopie tablic obiektu (zatwierdzane przy puszczeniu przycisku). */
-  let stroke: { id: number; seam: Uint8Array; support: Uint8Array; erase: boolean } | null = null;
+  /** Pociągnięcie pędzlem: kopie kanałów obiektu (zatwierdzane przy puszczeniu przycisku). */
+  let stroke: ({ id: number; erase: boolean; changed: boolean } & PaintState) | null = null;
   let ring: THREE.Mesh | undefined;
   let hoverFrame = 0;
+
+  /** Kanały i stany, które ustawia pędzel w bieżącym trybie. */
+  function brushTargets(s: PaintState & { erase: boolean }): [PaintChannel, number][] {
+    if (s.erase) {
+      const out: [PaintChannel, number][] = [];
+      if (paintMode === "seam" || paintMode === "erase") out.push([s.seam, PAINT_NONE]);
+      if (paintMode !== "seam") out.push([s.support, PAINT_NONE]);
+      return out;
+    }
+    if (paintMode === "seam") return [[s.seam, PAINT_ON]];
+    if (paintMode === "enforce") return [[s.support, PAINT_ON]];
+    if (paintMode === "block") return [[s.support, PAINT_OFF]];
+    return [
+      [s.seam, PAINT_NONE],
+      [s.support, PAINT_NONE],
+    ];
+  }
 
   function applyBrush(hit: THREE.Intersection) {
     if (!stroke || hit.faceIndex == null) return;
     const o = objects.find((x) => x.id === stroke!.id);
     const m = meshes.get(stroke.id);
     if (!o || !m) return;
-    const tris = [hit.faceIndex];
-    if (brush > 0) {
-      const c = centroidsOf(o.positions);
-      const local = hit.point.clone().applyMatrix4(m.matrixWorld.clone().invert());
-      const s = Math.max(1e-6, Math.min(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z)));
-      const rl2 = (brush / s) ** 2;
-      const w = new THREE.Vector3();
-      for (let i = 0; i < c.length / 3; i++) {
-        const dx = c[i * 3] - local.x, dy = c[i * 3 + 1] - local.y, dz = c[i * 3 + 2] - local.z;
-        if (dx * dx + dy * dy + dz * dz > rl2) continue;
-        // Dokładnie w mm stołu (skala może być różna w osiach).
-        w.set(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]).applyMatrix4(m.matrixWorld);
-        if (w.distanceToSquared(hit.point) <= brush * brush) tris.push(i);
+    const targets = brushTargets(stroke);
+    if (brush <= 0) {
+      // Pędzel 0: cały trójkąt pod kursorem.
+      for (const [ch, state] of targets) {
+        if (getNode(ch, hit.faceIndex) === state) continue;
+        setNode(ch, hit.faceIndex, state);
+        stroke.changed = true;
       }
+      syncOverlay(o, m, stroke);
+      return;
     }
-    for (const i of tris) {
-      if (stroke.erase) {
-        if (paintMode === "seam" || paintMode === "erase") stroke.seam[i] = PAINT_NONE;
-        if (paintMode !== "seam") stroke.support[i] = PAINT_NONE;
-      } else if (paintMode === "seam") stroke.seam[i] = PAINT_ON;
-      else if (paintMode === "enforce") stroke.support[i] = PAINT_ON;
-      else if (paintMode === "block") stroke.support[i] = PAINT_OFF;
-      else {
-        stroke.seam[i] = PAINT_NONE;
-        stroke.support[i] = PAINT_NONE;
+    const p = o.positions;
+    const { c, r } = boundsOf(p);
+    const local = hit.point.clone().applyMatrix4(m.matrixWorld.clone().invert());
+    const sc = [Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z)];
+    const smin = Math.max(1e-6, Math.min(...sc));
+    const smax = Math.max(...sc);
+    const e = m.matrixWorld.elements;
+    const centre = [hit.point.x, hit.point.y, hit.point.z];
+    const r2 = brush * brush;
+    // Brzeg pędzla dzielony do kawałków o bokach ≤ 1/3 promienia (w mm stołu).
+    const limit = Math.max(0.05, brush / 3);
+    const tw = new Float64Array(9);
+    for (let i = 0; i < r.length; i++) {
+      const dx = c[i * 3] - local.x, dy = c[i * 3 + 1] - local.y, dz = c[i * 3 + 2] - local.z;
+      // Szybkie odrzucenie: kula obejmująca trójkąt (w układzie obiektu) daleko od pędzla.
+      if (smin * Math.sqrt(dx * dx + dy * dy + dz * dz) > brush + smax * r[i]) continue;
+      for (let v = 0; v < 3; v++) {
+        const x = p[i * 9 + v * 3], y = p[i * 9 + v * 3 + 1], z = p[i * 9 + v * 3 + 2];
+        tw[v * 3] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        tw[v * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        tw[v * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
+      for (const [ch, state] of targets) {
+        const before = getNode(ch, i);
+        const after = paintSphere(before, tw, centre, r2, state, limit);
+        if (after === before) continue;
+        setNode(ch, i, after);
+        stroke.changed = true;
       }
     }
     syncOverlay(o, m, stroke);
@@ -480,12 +546,7 @@
     if (!hit || !o) return;
     // Pociągnięcie na modelu zamiast obracania widoku.
     const n = o.positions.length / 9;
-    const copy = (a: Uint8Array | undefined) => {
-      const out = new Uint8Array(n);
-      if (a) out.set(a.subarray(0, n));
-      return out;
-    };
-    stroke = { id: o.id, seam: copy(o.paint?.seam), support: copy(o.paint?.support), erase: ev.shiftKey };
+    stroke = { id: o.id, seam: copyChannel(o.paint?.seam, n), support: copyChannel(o.paint?.support, n), erase: ev.shiftKey, changed: false };
     if (orbit) orbit.enabled = false;
     renderer?.domElement.setPointerCapture(ev.pointerId);
     applyBrush(hit);
@@ -511,7 +572,10 @@
       downAt = null;
       if (orbit) orbit.enabled = true;
       onselect(s.id, false);
-      onchange(s.id, { paint: newPaint(s.seam, s.support) });
+      if (!s.changed) return;
+      const paint = newPaint(s.seam, s.support);
+      if (onpaint) onpaint(s.id, paint);
+      else onchange(s.id, { paint });
       return;
     }
     if (!downAt || mode !== "prepare") return;

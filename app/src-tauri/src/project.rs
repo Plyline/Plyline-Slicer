@@ -14,7 +14,8 @@ pub const PROJECT_FILE: &str = "Metadata/slicer_project.json";
 const FORMAT: &str = "slicer-project";
 const VERSION: u32 = 1;
 
-/// Malowanie obiektu w postaci dla GUI: numery pomalowanych trójkątów siatki (rosnąco).
+/// Malowanie obiektu w postaci dla GUI: numery pomalowanych w całości trójkątów siatki
+/// (rosnąco) oraz trójkąty podzielone pędzlem – numer i tekst `TriangleSelector` drzewa.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaintSets {
     /// Szew wymuszony.
@@ -29,16 +30,27 @@ pub struct PaintSets {
     /// Podpory zablokowane.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub block: Vec<u32>,
+    /// Szew na trójkątach podzielonych: (numer trójkąta, drzewo podziału).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam_split: Vec<(u32, String)>,
+    /// Podpory na trójkątach podzielonych: (numer trójkąta, drzewo podziału).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub support_split: Vec<(u32, String)>,
 }
 
 impl PaintSets {
     pub fn is_empty(&self) -> bool {
-        self.seam.is_empty() && self.seam_block.is_empty() && self.enforce.is_empty() && self.block.is_empty()
+        self.seam.is_empty()
+            && self.seam_block.is_empty()
+            && self.enforce.is_empty()
+            && self.block.is_empty()
+            && self.seam_split.is_empty()
+            && self.support_split.is_empty()
     }
 
     /// Stany trójkątów siatki o `triangles` trójkątach (numery spoza siatki są pomijane).
     pub fn to_facets(&self, triangles: usize) -> mesh::paint::FacetPaint {
-        use mesh::paint::{BLOCKER, ENFORCER, FacetPaint};
+        use mesh::paint::{BLOCKER, Channel, ENFORCER, FacetPaint, Tree};
         let mut f = FacetPaint::default();
         let put = |list: &mut Vec<u8>, ids: &[u32], state: u8| {
             for &i in ids.iter().filter(|&&i| (i as usize) < triangles) {
@@ -49,6 +61,13 @@ impl PaintSets {
         put(&mut f.seam, &self.seam_block, BLOCKER);
         put(&mut f.support, &self.enforce, ENFORCER);
         put(&mut f.support, &self.block, BLOCKER);
+        for (ch, list) in [(Channel::Seam, &self.seam_split), (Channel::Support, &self.support_split)] {
+            for (i, text) in list.iter().filter(|(i, _)| (*i as usize) < triangles) {
+                if let Some(t) = Tree::parse(text) {
+                    f.set_tree(ch, *i as usize, t);
+                }
+            }
+        }
         f
     }
 
@@ -62,6 +81,18 @@ impl PaintSets {
             seam_block: ids(&f.seam, BLOCKER),
             enforce: ids(&f.support, ENFORCER),
             block: ids(&f.support, BLOCKER),
+            seam_split: f
+                .seam_split
+                .iter()
+                .filter(|(_, t)| t.has_paint())
+                .map(|(&i, t)| (i as u32, t.encode()))
+                .collect(),
+            support_split: f
+                .support_split
+                .iter()
+                .filter(|(_, t)| t.has_paint())
+                .map(|(&i, t)| (i as u32, t.encode()))
+                .collect(),
         }
     }
 }
@@ -305,7 +336,13 @@ mod tests {
             changes: obj_changes,
             ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
         };
-        let paint = PaintSets { seam: vec![1], enforce: vec![0, 2], block: vec![3], ..Default::default() };
+        let paint = PaintSets {
+            seam: vec![1],
+            enforce: vec![0, 2],
+            block: vec![3],
+            seam_split: vec![(2, "84403".into())],
+            ..Default::default()
+        };
         let bytes =
             build_project(&[("kostka".into(), cube(), mat, state.clone(), paint.to_facets(4))], &settings).unwrap();
         let archive = mesh::threemf::read(&bytes).unwrap();

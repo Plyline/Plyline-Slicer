@@ -33,13 +33,14 @@ model:
 
 For each layer the slicer takes the part of every painted triangle that lies within the layer's
 thickness, projects it onto the bed and widens it by half a support line; enforcers add that area to
-the layer's overhangs, blockers subtract it. Painting works per triangle of the mesh (no
-subdivision), so a coarse mesh gives coarse painted areas.
+the layer's overhangs, blockers subtract it. The brush splits mesh triangles crossed by its edge into
+smaller pieces, and the slicer uses exactly those painted pieces, so the painted area follows the
+brush stroke even on a coarse mesh.
 
 Paint is saved in the 3MF project in the PrusaSlicer (`slic3rpe:custom_supports`) and
 OrcaSlicer / Bambu Studio (`paint_supports`) triangle attributes, and is read back from projects of
-those programs (triangles they subdivided are taken whole, with the state covering most of the
-painted part).
+those programs. Split triangles are stored as the same triangle splitting trees those programs use,
+so partially painted triangles keep their exact shape in both directions.
 
 ## Normal supports
 
