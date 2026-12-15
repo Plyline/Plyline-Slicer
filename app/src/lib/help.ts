@@ -240,6 +240,17 @@ export const TOPICS: HelpTopic[] = [
       );
     },
   },
+  {
+    id: "preset-updates",
+    get title() { return t("Preset updates and snapshots"); },
+    get body() {
+      return md(
+        t("The built-in printer, filament and process presets come in vendor packages (Prusa, Bambu Lab, Creality, generic). Newer versions of a package can be downloaded without updating the program: **Preset manager → Updates & snapshots → Check for updates**. At startup the program checks by itself at most once a day (this can be turned off there); when something new is available, a bar at the top of the window lists the packages with their change notes. Nothing is installed until you confirm."),
+        t("Before installing, the program takes a **snapshot** of your configuration: your own presets, the installed package versions and the selected presets. Every downloaded package is checked (SHA-256 checksum, allowed file types, every preset validated) before it replaces the previous version. An installed package is used only while it is newer than the one built into the program."),
+        t("Snapshots can also be taken by hand and restored from the same panel; restoring first saves the current state as another snapshot. The last 20 snapshots are kept. **Update source** lets you point to your own server or a folder (`file://…`) with a `profiles-index.json` file."),
+      );
+    },
+  },
 ];
 
 /** Opisy ustawień (klucz → tekst w tej samej składni co tematy). */

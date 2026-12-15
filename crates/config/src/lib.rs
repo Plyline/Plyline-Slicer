@@ -2,6 +2,7 @@
 //! System presetów slicera: schemat ustawień, presety (drukarka, filament,
 //! proces), dziedziczenie, kompatybilność, stos nadpisań i formuły.
 
+pub mod bundles;
 pub mod diag;
 pub mod expr;
 pub mod library;

@@ -83,6 +83,7 @@ plyline-cli presets list [--kind printer|printer_model|filament|process] [--all]
 plyline-cli presets validate [--strict]
 plyline-cli presets compatible --printer creality.k1.0.4
 plyline-cli presets show generic.process.0.20.0.4
+plyline-cli presets bundle --out dist/profiles [--base-url https://example.com/presets]
 ```
 
 | Subcommand | What it does |
@@ -91,6 +92,7 @@ plyline-cli presets show generic.process.0.20.0.4
 | `validate` | Checks every preset against the schema (unknown keys, types, ranges, inheritance, formulas). Exit code 1 on errors; with `--strict` also on warnings. |
 | `compatible` | Filaments and processes whose `compatible` condition matches the printer. |
 | `show` | One preset with inheritance expanded: the chain, tags, condition and every value with the preset it comes from. |
+| `bundle` | Builds the files for [online preset updates](presets.md#preset-updates): one `<vendor>-<version>.zip` per vendor folder of `profiles/` (version from its `_vendor.json`) and `profiles-index.json` with versions, SHA-256 checksums, sizes and change notes. Archive addresses in the index are relative to the index unless `--base-url` is given. Presets are validated first; errors stop the build. The archives are deterministic (same input – same checksum). |
 
 ## `config`
 

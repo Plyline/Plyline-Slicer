@@ -458,6 +458,15 @@ export const api = {
   printerLimits: (id: string) => invoke<MachineLimits>("printer_limits", { id }),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: (url: string, name: string) => invoke<string>("install_update", { url, name }),
+  presetUpdatesInfo: () => invoke<PresetUpdatesInfo>("preset_updates_info"),
+  presetUpdatesSettings: (auto: boolean, url: string | null) => invoke<PresetUpdatesInfo>("preset_updates_settings", { auto, url }),
+  checkPresetUpdates: (manual: boolean) => invoke<PresetUpdateCheck>("check_preset_updates", { manual }),
+  installPresetUpdates: (ids: string[], selection: PresetSelection) =>
+    invoke<PresetUpdateInstall>("install_preset_updates", { ids, selection }),
+  listSnapshots: () => invoke<ConfigSnapshot[]>("list_snapshots"),
+  takeSnapshot: (selection: PresetSelection) => invoke<ConfigSnapshot>("take_snapshot", { selection }),
+  restoreSnapshot: (id: string, selection: PresetSelection) =>
+    invoke<{ restored: ConfigSnapshot; backup: ConfigSnapshot }>("restore_snapshot", { id, selection }),
   sendToPrinter: (id: string, filename: string, start: boolean, estimatedS: number | null, filamentMm: number | null) =>
     invoke<void>("send_to_printer", { id, filename, start, estimatedS, filamentMm }),
   farmState: () => invoke<FarmView>("farm_state"),
@@ -750,6 +759,66 @@ export interface UpdateInfo {
   asset_url: string | null;
   asset_name: string | null;
   asset_size: number;
+}
+
+/** Pakiet presetów producenta wczytany przez aplikację. */
+export interface VendorSource {
+  vendor: string;
+  name: string | null;
+  dir: string;
+  version: string | null;
+  bundled_version: string | null;
+  cached_version: string | null;
+  from_cache: boolean;
+}
+
+export interface PresetUpdatesInfo {
+  url: string;
+  custom_url: string | null;
+  default_url: string;
+  auto: boolean;
+  last_check: number | null;
+  vendors: VendorSource[];
+}
+
+/** Nowsza wersja pakietu presetów producenta z indeksu aktualizacji. */
+export interface PresetUpdate {
+  id: string;
+  name: string;
+  version: string;
+  current: string | null;
+  changelog: string;
+  size: number;
+}
+
+export interface PresetUpdateCheck {
+  checked: boolean;
+  updates: PresetUpdate[];
+  error: string | null;
+}
+
+/** Wybrane presety zapisywane w migawce konfiguracji. */
+export interface PresetSelection {
+  printer: string;
+  filaments: string[];
+  process: string;
+}
+
+export interface ConfigSnapshot {
+  id: string;
+  created: number;
+  reason: "manual" | "before_update" | "before_restore" | string;
+  detail: string;
+  app_version: string;
+  selection: Partial<PresetSelection> | null;
+  vendors: Record<string, string>;
+  presets: number;
+}
+
+export interface PresetUpdateInstall {
+  installed: PresetUpdate[];
+  errors: string[];
+  snapshot: ConfigSnapshot;
 }
 
 /** Czy wartość wpisana w edytorze jest taka sama jak wartość z presetu (`base`). Formuła

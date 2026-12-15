@@ -1,15 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Menedżer presetów użytkownika: lista drukarek / filamentów / procesów, zmiana nazwy, kopia,
-     usuwanie, eksport i import pakietu (.json), folder presetów, kopia w Git; grupowanie i sortowanie. -->
+     usuwanie, eksport i import pakietu (.json), folder presetów, kopia w Git; grupowanie i sortowanie;
+     aktualizacje presetów producentów i migawki konfiguracji (PresetUpdatesPanel). -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { flip } from "svelte/animate";
   import { fade } from "svelte/transition";
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import PresetDialog from "./PresetDialog.svelte";
+  import PresetUpdatesPanel from "./PresetUpdatesPanel.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "./api";
-  import type { GitBackupInfo, PresetType, UserPresetInfo } from "./api";
+  import type { GitBackupInfo, PresetSelection, PresetType, UserPresetInfo } from "./api";
   import { i18n, t, tn } from "./i18n.svelte";
 
   type Kind = Extract<PresetType, "printer" | "filament" | "process">;
@@ -25,8 +27,14 @@
     onclose: () => void;
     /** Po każdej zmianie na dysku (przeładowanie biblioteki, zastępstwo usuniętego wyboru). */
     onchanged: () => Promise<void>;
+    /** Wybrane presety (do migawek konfiguracji). */
+    selection: PresetSelection;
+    /** Po przywróceniu migawki: biblioteka od nowa i wybór presetów z migawki. */
+    onrestore: (selection: Partial<PresetSelection>) => Promise<void>;
   }
-  let { names, inUse, printerCount, onclose, onchanged }: Props = $props();
+  let { names, inUse, printerCount, onclose, onchanged, selection, onrestore }: Props = $props();
+  /** Widok aktualizacji presetów i migawek zamiast listy. */
+  let updatesOpen = $state(false);
 
   let list = $state<UserPresetInfo[]>([]);
   let loading = $state(true);
@@ -306,6 +314,9 @@
       <button class="small with-icon" class:active={gitOpen} onclick={toggleGit} aria-expanded={gitOpen} title={t("Version and back up your presets in a Git repository")}>
         <Icon name="history" size={14} />{t("Git backup")}
       </button>
+      <button class="small with-icon" class:active={updatesOpen} onclick={() => (updatesOpen = !updatesOpen)} aria-expanded={updatesOpen} title={t("Online updates of vendor presets and snapshots of your configuration")}>
+        <Icon name="refresh" size={14} />{t("Updates & snapshots")}
+      </button>
     </div>
 
     {#if gitOpen}
@@ -330,6 +341,19 @@
       </div>
     {/if}
 
+    {#if updatesOpen}
+      <PresetUpdatesPanel
+        {selection}
+        onchanged={async () => {
+          await load();
+          await onchanged();
+        }}
+        onrestore={async (sel) => {
+          await load();
+          await onrestore(sel);
+        }}
+      />
+    {:else}
     <div class="list">
       {#if loading}
         <div class="empty sub">{t("Loading…")}</div>
@@ -390,6 +414,7 @@
         {/each}
       {/if}
     </div>
+    {/if}
     {#if error}<div class="callout err"><Icon name="warning" size={15} /><span>{error}</span></div>{/if}
     {#if message}<div class="callout ok"><Icon name="check" size={15} /><span>{message}</span></div>{/if}
   </div>
