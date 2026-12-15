@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Narzędzie „Maluj”: tryb pędzla (szew / wymuszenie podpór / blokada podpór / gumka),
-     promień pędzla i czyszczenie malowania zaznaczonych obiektów. -->
+     promień pędzla, cofanie / ponawianie pociągnięć i czyszczenie malowania zaznaczonych obiektów. -->
 <script lang="ts">
   import { t } from "./i18n.svelte";
   import type { PaintMode } from "./Viewport.svelte";
@@ -14,8 +14,13 @@
     /** Czy coś jest zaznaczone (czyszczenie dotyczy zaznaczenia). */
     hasSelection: boolean;
     onclear: (what: "seam" | "support") => void;
+    /** Historia malowania: czy jest co cofnąć / ponowić. */
+    canUndo: boolean;
+    canRedo: boolean;
+    onundo: () => void;
+    onredo: () => void;
   }
-  let { mode = $bindable(), brush = $bindable(), painted, hasSelection, onclear }: Props = $props();
+  let { mode = $bindable(), brush = $bindable(), painted, hasSelection, onclear, canUndo, canRedo, onundo, onredo }: Props = $props();
 
   const MODES: { id: PaintMode; label: string; swatch: string }[] = $derived([
     { id: "seam", label: t("Seam"), swatch: "var(--paint-seam)" },
@@ -30,6 +35,10 @@
   <div class="title">
     <span class="ico"><Icon name="brush" size={14} /></span>
     <span>{t("Paint")}</span>
+    <span class="history">
+      <button disabled={!canUndo} onclick={onundo} title={t("Undo (Ctrl+Z)")} aria-label={t("Undo (Ctrl+Z)")}><Icon name="undo" size={15} /></button>
+      <button disabled={!canRedo} onclick={onredo} title={t("Redo (Ctrl+Y)")} aria-label={t("Redo (Ctrl+Y)")}><Icon name="redo" size={15} /></button>
+    </span>
   </div>
   <div class="modes" role="radiogroup" aria-label={t("Brush mode")}>
     {#each MODES as m (m.id)}
@@ -43,7 +52,7 @@
     <input type="range" min="0" max="10" step="0.5" bind:value={brush} style:--fill={fill} />
     <b>{brush === 0 ? t("1 triangle") : `${brush} mm`}</b>
   </label>
-  <p class="hint">{t("Click or drag over a model. Shift erases, dragging off the model rotates the view.")}</p>
+  <p class="hint">{t("Click or drag over a model. Shift erases, dragging off the model rotates the view. Ctrl+Z undoes a stroke.")}</p>
   <div class="buttons">
     <button disabled={!hasSelection || !painted.seam} onclick={() => onclear("seam")}><Icon name="trash" size={14} />{t("Clear seam")}</button>
     <button disabled={!hasSelection || !painted.support} onclick={() => onclear("support")}><Icon name="trash" size={14} />{t("Clear supports")}</button>
@@ -74,6 +83,34 @@
     font-family: var(--display);
     font-weight: 600;
     font-size: 13.5px;
+  }
+  .history {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .history button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    border-radius: 7px;
+    border: 1px solid #2a2f39;
+    background: rgba(255, 255, 255, 0.035);
+    color: #c3c9d2;
+    cursor: pointer;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .history button:hover:not(:disabled) {
+    background: #20242d;
+    color: var(--text);
+  }
+  .history button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .ico {
     display: grid;

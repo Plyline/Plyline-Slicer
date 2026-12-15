@@ -10,7 +10,7 @@ use crate::slice::LayerSpec;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Vec3, scaled};
 use mesh::TriangleMesh;
-use mesh::paint::{BLOCKER, ENFORCER, FacetPaint};
+use mesh::paint::{BLOCKER, Channel, ENFORCER, FacetPaint};
 use rayon::prelude::*;
 
 /// Malowanie przeniesione na jedną warstwę.
@@ -39,13 +39,12 @@ struct Tri {
     zmax: f64,
 }
 
-fn painted(mesh: &TriangleMesh, list: &[u8], state: u8) -> Vec<Tri> {
-    let mut out: Vec<Tri> = list
-        .iter()
-        .enumerate()
-        .filter(|&(i, &s)| s == state && i < mesh.triangles.len())
-        .map(|(i, _)| {
-            let v = mesh.triangle(i);
+/// Pomalowane (pod)trójkąty – całe trójkąty i liście trójkątów podzielonych pędzlem.
+fn painted(mesh: &TriangleMesh, paint: &FacetPaint, ch: Channel, state: u8) -> Vec<Tri> {
+    let mut out: Vec<Tri> = paint
+        .painted(ch, mesh, state)
+        .into_iter()
+        .map(|v| {
             let zmin = v.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
             let zmax = v.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
             Tri { v, zmin, zmax }
@@ -123,15 +122,15 @@ fn slab(t: &Tri, z0: f64, z1: f64) -> Option<Polygon> {
 /// Malowanie wszystkich obiektów (siatka we współrzędnych cięcia + malowanie) na warstwach.
 /// `grow` – poszerzenie obszarów podpór [mm].
 pub fn layers(objects: &[(&TriangleMesh, &FacetPaint)], specs: &[LayerSpec], grow: f64) -> Vec<LayerPaint> {
-    let collect = |list: fn(&FacetPaint) -> &Vec<u8>, state: u8| -> Vec<Tri> {
-        let mut all: Vec<Tri> = objects.iter().flat_map(|(m, p)| painted(m, list(p), state)).collect();
+    let collect = |ch: Channel, state: u8| -> Vec<Tri> {
+        let mut all: Vec<Tri> = objects.iter().flat_map(|(m, p)| painted(m, p, ch, state)).collect();
         all.sort_by(|a, b| a.zmin.total_cmp(&b.zmin));
         all
     };
-    let seam_on = collect(|p| &p.seam, ENFORCER);
-    let seam_off = collect(|p| &p.seam, BLOCKER);
-    let sup_on = collect(|p| &p.support, ENFORCER);
-    let sup_off = collect(|p| &p.support, BLOCKER);
+    let seam_on = collect(Channel::Seam, ENFORCER);
+    let seam_off = collect(Channel::Seam, BLOCKER);
+    let sup_on = collect(Channel::Support, ENFORCER);
+    let sup_off = collect(Channel::Support, BLOCKER);
     let seams =
         |tris: &[Tri], z: f64| -> Vec<(Point, Point)> { in_range(tris, z, z).filter_map(|t| cut(t, z)).collect() };
     let area = |tris: &[Tri], z0: f64, z1: f64| -> Vec<ExPolygon> {
@@ -196,5 +195,34 @@ mod tests {
         let a = clip::area_mm2(&l[0].support_block);
         assert!((a - 10.4 * 10.4).abs() < 0.2, "{a}");
         assert!(l[5].support_block.is_empty());
+    }
+
+    #[test]
+    fn split_triangles_paint_only_their_part() {
+        use mesh::paint::Tree;
+        // Kostka 10 mm: na trójkątach spodu wymuszenie tylko w jednej ćwiartce (dziecko 0 –
+        // przy pierwszym wierzchołku), na ścianie x = 10 szew tylko w dolnej połowie trójkątów.
+        let cube = crate::slice::tests::cube(10.0);
+        let mut paint = FacetPaint::default();
+        let quarter = Tree::Split {
+            sides: 3,
+            special: 0,
+            children: vec![Tree::Leaf(ENFORCER), Tree::Leaf(0), Tree::Leaf(0), Tree::Leaf(0)],
+        };
+        let mut bottom = 0.0;
+        for i in 0..cube.triangles.len() {
+            let v = cube.triangle(i);
+            if v.iter().all(|p| p.z.abs() < 1e-9) {
+                paint.set_tree(Channel::Support, i, quarter.clone());
+                bottom += 1.0;
+            }
+        }
+        let specs = layer_specs(0.2, 0.2, 10.0);
+        let l = layers(&[(&cube, &paint)], &specs, 0.0);
+        // Spód 10×10 z dwóch trójkątów po 50 mm² – pomalowana ćwiartka każdego.
+        let a = clip::area_mm2(&l[0].support_enforce);
+        assert!(bottom >= 2.0 && (a - 100.0 / 4.0).abs() < 0.5, "{a}");
+        assert_eq!(paint.painted(Channel::Support, &cube, ENFORCER).len(), bottom as usize);
+        assert!(l[1].support_enforce.is_empty());
     }
 }

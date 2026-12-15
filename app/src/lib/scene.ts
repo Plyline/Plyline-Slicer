@@ -2,6 +2,8 @@
 // Obiekty na płycie: transformacje, obrysy i automatyczne rozmieszczanie.
 import * as THREE from "three";
 import type { Changes, PaintSets, RangeSettings } from "./api";
+import type { PaintNode, PaintSplit } from "./paint";
+import { encodeTree, hasPaint, parseTree } from "./paint";
 
 export interface PlateObject {
   id: number;
@@ -30,58 +32,112 @@ export const PAINT_ON = 1;
 export const PAINT_OFF = 2;
 
 /**
- * Malowanie obiektu: stan każdego trójkąta siatki. Obiekt jest niezmienny po zatwierdzeniu
- * pociągnięcia – każda zmiana tworzy nowy (z nowym `rev`), więc kopie obiektu mogą go dzielić.
+ * Jeden rodzaj malowania (szew albo podpory): stan całych trójkątów i drzewa podziału
+ * trójkątów malowanych częściowo (dla nich `whole[i]` = 0).
+ */
+export interface PaintChannel {
+  whole: Uint8Array;
+  split: Map<number, PaintSplit>;
+}
+
+/**
+ * Malowanie obiektu. Obiekt jest niezmienny po zatwierdzeniu pociągnięcia – każda zmiana
+ * tworzy nowy (z nowym `rev`), więc kopie obiektu i historia cofania mogą go dzielić.
  */
 export interface ObjectPaint {
-  seam: Uint8Array;
-  support: Uint8Array;
+  seam: PaintChannel;
+  support: PaintChannel;
   /** Numer wersji (do wykrywania zmian bez porównywania tablic). */
   rev: number;
 }
 
 let paintRev = 0;
 
-export function newPaint(seam: Uint8Array, support: Uint8Array): ObjectPaint {
+export function newPaint(seam: PaintChannel, support: PaintChannel): ObjectPaint {
   return { seam, support, rev: ++paintRev };
 }
 
-/** Malowanie z listy numerów trójkątów (z backendu). */
-export function paintFromSets(s: PaintSets | undefined, triangles: number): ObjectPaint | undefined {
-  if (!s) return undefined;
-  const seam = new Uint8Array(triangles);
-  const support = new Uint8Array(triangles);
-  const put = (a: Uint8Array, ids: number[] | undefined, v: number) => ids?.forEach((i) => i < triangles && (a[i] = v));
-  put(seam, s.seam, PAINT_ON);
-  put(seam, s.seam_block, PAINT_OFF);
-  put(support, s.enforce, PAINT_ON);
-  put(support, s.block, PAINT_OFF);
-  const p = newPaint(seam, support);
-  return paintCount(p) ? p : undefined;
+export function emptyChannel(triangles: number): PaintChannel {
+  return { whole: new Uint8Array(triangles), split: new Map() };
 }
 
-/** Malowanie jako listy numerów trójkątów (do backendu); puste = undefined. */
+/** Kopia kanału do zmiany (drzewa są niezmienne, więc wystarczy płytka kopia mapy). */
+export function copyChannel(c: PaintChannel | undefined, triangles: number): PaintChannel {
+  const whole = new Uint8Array(triangles);
+  if (c) whole.set(c.whole.subarray(0, triangles));
+  return { whole, split: new Map(c?.split ?? []) };
+}
+
+/** Ustawia drzewo trójkąta `i` (liść = stan całego trójkąta). */
+export function setNode(c: PaintChannel, i: number, n: PaintNode) {
+  if (typeof n === "number") {
+    c.whole[i] = n;
+    c.split.delete(i);
+  } else {
+    c.whole[i] = PAINT_NONE;
+    c.split.set(i, n);
+  }
+}
+
+export function getNode(c: PaintChannel, i: number): PaintNode {
+  return c.split.get(i) ?? c.whole[i] ?? PAINT_NONE;
+}
+
+/** Malowanie z backendu (numery trójkątów i drzewa podziału). */
+export function paintFromSets(s: PaintSets | undefined, triangles: number): ObjectPaint | undefined {
+  if (!s) return undefined;
+  const seam = emptyChannel(triangles);
+  const support = emptyChannel(triangles);
+  const put = (a: Uint8Array, ids: number[] | undefined, v: number) => ids?.forEach((i) => i < triangles && (a[i] = v));
+  put(seam.whole, s.seam, PAINT_ON);
+  put(seam.whole, s.seam_block, PAINT_OFF);
+  put(support.whole, s.enforce, PAINT_ON);
+  put(support.whole, s.block, PAINT_OFF);
+  for (const [c, list] of [
+    [seam, s.seam_split],
+    [support, s.support_split],
+  ] as const) {
+    for (const [i, text] of list ?? []) {
+      const n = i < triangles ? parseTree(text) : null;
+      if (n !== null) setNode(c, i, n);
+    }
+  }
+  const p = newPaint(seam, support);
+  return paintCount(p).seam + paintCount(p).support ? p : undefined;
+}
+
+/** Malowanie dla backendu; puste = undefined. */
 export function paintToSets(p: ObjectPaint | undefined): PaintSets | undefined {
-  if (!p || !paintCount(p)) return undefined;
+  if (!p) return undefined;
+  const n = paintCount(p);
+  if (!n.seam && !n.support) return undefined;
   const ids = (a: Uint8Array, v: number) => {
     const out: number[] = [];
     for (let i = 0; i < a.length; i++) if (a[i] === v) out.push(i);
     return out;
   };
+  const trees = (c: PaintChannel): [number, string][] =>
+    [...c.split].filter(([, t]) => hasPaint(t)).sort((a, b) => a[0] - b[0]).map(([i, t]) => [i, encodeTree(t)]);
   return {
-    seam: ids(p.seam, PAINT_ON),
-    seam_block: ids(p.seam, PAINT_OFF),
-    enforce: ids(p.support, PAINT_ON),
-    block: ids(p.support, PAINT_OFF),
+    seam: ids(p.seam.whole, PAINT_ON),
+    seam_block: ids(p.seam.whole, PAINT_OFF),
+    enforce: ids(p.support.whole, PAINT_ON),
+    block: ids(p.support.whole, PAINT_OFF),
+    seam_split: trees(p.seam),
+    support_split: trees(p.support),
   };
 }
 
-/** Liczba pomalowanych trójkątów (szew + podpory). */
-export function paintCount(p: ObjectPaint | undefined): number {
-  if (!p) return 0;
-  let n = 0;
-  for (let i = 0; i < p.seam.length; i++) if (p.seam[i] || p.support[i]) n++;
-  return n;
+/** Liczba trójkątów z malowaniem (w całości albo częściowo) w każdym kanale. */
+export function paintCount(p: ObjectPaint | undefined): { seam: number; support: number } {
+  if (!p) return { seam: 0, support: 0 };
+  const count = (c: PaintChannel) => {
+    let n = 0;
+    for (let i = 0; i < c.whole.length; i++) if (c.whole[i]) n++;
+    for (const t of c.split.values()) if (hasPaint(t)) n++;
+    return n;
+  };
+  return { seam: count(p.seam), support: count(p.support) };
 }
 
 export interface Placement {

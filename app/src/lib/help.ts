@@ -92,8 +92,8 @@ export const TOPICS: HelpTopic[] = [
       return md(
         t("The **Paint** tool (brush icon in the toolbar on the left of the view, key **P**) marks parts of the model surface. Choose a mode in the panel, then click or drag over the model; hold **Shift** to erase. Dragging off the model rotates the view as usual."),
         t("- **Seam** – the outer wall starts and ends in the painted area wherever a layer crosses it (e.g. on a sharp edge at the back). Elsewhere the seam follows [[seam_position]].\n- **Support enforcer** – painted overhangs get support even when they are steeper than [[support_threshold_angle]]. Enforcers work even with [[enable_support]] off – then only the painted places get support.\n- **Support blocker** – no support under the painted area.\n- **Erase** – removes paint of every kind."),
-        t("The **Brush** slider sets the radius in mm: every triangle whose center lies within the radius of the pointer is painted (0 = only the triangle under the pointer). Painting works on whole triangles of the model – a coarse mesh gives coarse strokes. **Clear** removes the paint of the selected objects."),
-        t("Paint is saved in the 3MF project and is compatible with PrusaSlicer and OrcaSlicer / Bambu Studio (painted triangles are read from their projects as well; triangles they split into smaller pieces are taken whole)."),
+        t("The **Brush** slider sets the radius in mm: the part of the surface within the radius of the pointer is painted (0 = the whole triangle under the pointer). Triangles crossed by the edge of the brush are split into smaller pieces, so the stroke follows the brush precisely even on a coarse mesh. **Ctrl+Z** undoes the last stroke, **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes it – also with the arrow buttons in the panel. **Clear** removes the paint of the selected objects."),
+        t("Paint is saved in the 3MF project and is compatible with PrusaSlicer and OrcaSlicer / Bambu Studio both ways, including triangles split by the brush."),
       );
     },
   },

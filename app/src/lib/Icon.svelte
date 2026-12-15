@@ -68,6 +68,8 @@
     globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9Z",
     wand: "M4 20 15 9M13 7l2-2 4 4-2 2ZM6 4v3M4.5 5.5h3M19 15v3M17.5 16.5h3",
     presets: "M4 6h16M4 12h16M4 18h10M18 16l2 2-2 2",
+    undo: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+    redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

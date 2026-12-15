@@ -128,12 +128,17 @@ export interface LoadedObject {
   paint?: PaintSets;
 }
 
-/** Malowanie obiektu: numery pomalowanych trójkątów siatki. */
+/**
+ * Malowanie obiektu: numery pomalowanych w całości trójkątów siatki oraz trójkąty podzielone
+ * pędzlem – numer i drzewo podziału w tekście `TriangleSelector` (jak w 3MF PrusaSlicera).
+ */
 export interface PaintSets {
   seam?: number[];
   seam_block?: number[];
   enforce?: number[];
   block?: number[];
+  seam_split?: [number, string][];
+  support_split?: [number, string][];
 }
 
 export interface RangeSettings {

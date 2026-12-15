@@ -45,7 +45,8 @@
     SliceSummary,
   } from "$lib/api";
   import type { Bed, PlateObject } from "$lib/scene";
-  import { arrange, bedRect, fitsBed, freeSpot, newPaint, paintFromSets, paintToSets, placement } from "$lib/scene";
+  import { arrange, bedRect, emptyChannel, fitsBed, freeSpot, newPaint, paintCount, paintFromSets, paintToSets, placement } from "$lib/scene";
+  import type { ObjectPaint } from "$lib/scene";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
 
@@ -827,6 +828,8 @@
     else if (e.ctrlKey && k === "o") pickFiles();
     else if (e.ctrlKey && k === "r") slice();
     else if (tab !== "prepare") return;
+    else if (tool === "paint" && e.ctrlKey && k === "z") (e.shiftKey ? redoPaint : undoPaint)();
+    else if (tool === "paint" && e.ctrlKey && k === "y") redoPaint();
     else if (k === "delete" || k === "backspace") removeSelected();
     else if (e.ctrlKey && k === "a") selected = objects.map((o) => o.id);
     else if (e.ctrlKey && k === "d") duplicateSelected();
@@ -870,23 +873,69 @@
     let seam = 0, support = 0;
     for (const o of objects) {
       if (!selected.includes(o.id) || !o.paint) continue;
-      for (let i = 0; i < o.paint.seam.length; i++) {
-        if (o.paint.seam[i]) seam++;
-        if (o.paint.support[i]) support++;
-      }
+      const n = paintCount(o.paint);
+      seam += n.seam;
+      support += n.support;
     }
     return { seam, support };
   });
 
-  /** Usuwa malowanie szwu albo podpór z zaznaczonych obiektów. */
-  function clearPaint(what: "seam" | "support") {
+  // ---------- cofanie malowania ----------
+  /** Krok historii malowania: malowanie obiektów przed i po zmianie (obiekty malowania są niezmienne). */
+  type PaintStep = { id: number; before: ObjectPaint | undefined; after: ObjectPaint | undefined }[];
+  const PAINT_HISTORY = 50;
+  let paintUndo = $state.raw<PaintStep[]>([]);
+  let paintRedo = $state.raw<PaintStep[]>([]);
+
+  /** Zmienia malowanie obiektów jako jeden krok cofania. */
+  function commitPaint(changes: { id: number; paint: ObjectPaint | undefined }[]) {
+    const step: PaintStep = [];
+    for (const ch of changes) {
+      const o = objects.find((x) => x.id === ch.id);
+      if (o && o.paint !== ch.paint) step.push({ id: ch.id, before: o.paint, after: ch.paint });
+    }
+    if (!step.length) return;
+    applyPaint(step, "after");
+    paintUndo = [...paintUndo, step].slice(-PAINT_HISTORY);
+    paintRedo = [];
+  }
+
+  function applyPaint(step: PaintStep, side: "before" | "after") {
     objects = objects.map((o) => {
-      if (!selected.includes(o.id) || !o.paint) return o;
-      const n = o.paint.seam.length;
-      const seam = what === "seam" ? new Uint8Array(n) : o.paint.seam;
-      const support = what === "support" ? new Uint8Array(n) : o.paint.support;
-      return { ...o, paint: newPaint(seam, support) };
+      const e = step.find((x) => x.id === o.id);
+      return e ? { ...o, paint: e[side] } : o;
     });
+  }
+
+  function undoPaint() {
+    const step = paintUndo.at(-1);
+    if (!step) return;
+    paintUndo = paintUndo.slice(0, -1);
+    applyPaint(step, "before");
+    paintRedo = [...paintRedo, step];
+  }
+
+  function redoPaint() {
+    const step = paintRedo.at(-1);
+    if (!step) return;
+    paintRedo = paintRedo.slice(0, -1);
+    applyPaint(step, "after");
+    paintUndo = [...paintUndo, step].slice(-PAINT_HISTORY);
+  }
+
+  /** Usuwa malowanie szwu albo podpór z zaznaczonych obiektów (jeden krok cofania). */
+  function clearPaint(what: "seam" | "support") {
+    commitPaint(
+      objects
+        .filter((o) => selected.includes(o.id) && o.paint)
+        .map((o) => {
+          const p = o.paint!;
+          const n = o.positions.length / 9;
+          const seam = what === "seam" ? emptyChannel(n) : p.seam;
+          const support = what === "support" ? emptyChannel(n) : p.support;
+          return { id: o.id, paint: newPaint(seam, support) };
+        }),
+    );
   }
   const TAB_IDS = ["prepare", "preview", "device"] as const;
 </script>
@@ -1175,6 +1224,7 @@
         {showRetracts}
         {onselect}
         onchange={changeObject}
+        onpaint={(id, paint) => commitPaint([{ id, paint }])}
         modelColors={filamentColors}
         {paintMode}
         {brush}
@@ -1197,7 +1247,17 @@
         </div>
 
         {#if tool === "paint"}
-          <PaintPanel bind:mode={paintMode} bind:brush painted={paintedSel} hasSelection={selected.length > 0} onclear={clearPaint} />
+          <PaintPanel
+            bind:mode={paintMode}
+            bind:brush
+            painted={paintedSel}
+            hasSelection={selected.length > 0}
+            onclear={clearPaint}
+            canUndo={paintUndo.length > 0}
+            canRedo={paintRedo.length > 0}
+            onundo={undoPaint}
+            onredo={redoPaint}
+          />
         {/if}
         {#if selectedObject}
           {#if tool !== "paint"}

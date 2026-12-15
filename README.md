@@ -29,7 +29,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)
 - **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,
-  a "from build plate only" option and support enforcers / blockers painted on the model.
+  a "from build plate only" option and support enforcers / blockers painted on the model
+  (precise brush that splits triangles under its edge, undo / redo, PrusaSlicer / Orca compatible 3MF).
   → [Supports](docs/supports.md)
 - **Per-object settings and height ranges** – different walls, infill, layer height, scarf seam or
   overhang slowdown for one object or for a slice of it. → [Using the app](docs/getting-started.md#object-modifiers-and-height-ranges)
