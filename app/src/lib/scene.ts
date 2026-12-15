@@ -22,7 +22,7 @@ export interface PlateObject {
   /** Modyfikatory: własne ustawienia obiektu i zakresy wysokości. */
   changes?: Changes;
   ranges?: RangeSettings[];
-  /** Malowanie szwu i podpór (narzędzie „Maluj”). */
+  /** Malowanie szwu, podpór i kolorów (narzędzie „Maluj”). */
   paint?: ObjectPaint;
   /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu na stole). */
   layer_profile?: number[];
@@ -51,14 +51,16 @@ export interface PaintChannel {
 export interface ObjectPaint {
   seam: PaintChannel;
   support: PaintChannel;
+  /** Kolory: stan = numer filamentu (1 = pierwszy), 0 = filament obiektu. */
+  color?: PaintChannel;
   /** Numer wersji (do wykrywania zmian bez porównywania tablic). */
   rev: number;
 }
 
 let paintRev = 0;
 
-export function newPaint(seam: PaintChannel, support: PaintChannel): ObjectPaint {
-  return { seam, support, rev: ++paintRev };
+export function newPaint(seam: PaintChannel, support: PaintChannel, color?: PaintChannel): ObjectPaint {
+  return { seam, support, color, rev: ++paintRev };
 }
 
 export function emptyChannel(triangles: number): PaintChannel {
@@ -106,15 +108,23 @@ export function paintFromSets(s: PaintSets | undefined, triangles: number): Obje
       if (n !== null) setNode(c, i, n);
     }
   }
-  const p = newPaint(seam, support);
-  return paintCount(p).seam + paintCount(p).support ? p : undefined;
+  let color: PaintChannel | undefined;
+  for (const [i, text] of s.color ?? []) {
+    const n = i < triangles ? parseTree(text, true) : null;
+    if (n === null) continue;
+    color ??= emptyChannel(triangles);
+    setNode(color, i, n);
+  }
+  const p = newPaint(seam, support, color);
+  const c = paintCount(p);
+  return c.seam + c.support + c.color ? p : undefined;
 }
 
 /** Malowanie dla backendu; puste = undefined. */
 export function paintToSets(p: ObjectPaint | undefined): PaintSets | undefined {
   if (!p) return undefined;
   const n = paintCount(p);
-  if (!n.seam && !n.support) return undefined;
+  if (!n.seam && !n.support && !n.color) return undefined;
   const ids = (a: Uint8Array, v: number) => {
     const out: number[] = [];
     for (let i = 0; i < a.length; i++) if (a[i] === v) out.push(i);
@@ -129,19 +139,28 @@ export function paintToSets(p: ObjectPaint | undefined): PaintSets | undefined {
     block: ids(p.support.whole, PAINT_OFF),
     seam_split: trees(p.seam),
     support_split: trees(p.support),
+    color: p.color ? colorTrees(p.color) : [],
   };
 }
 
+/** Kolory jako (numer trójkąta, tekst drzewa) – całe trójkąty i podzielone, rosnąco. */
+function colorTrees(c: PaintChannel): [number, string][] {
+  const out: [number, string][] = [];
+  for (let i = 0; i < c.whole.length; i++) if (c.whole[i]) out.push([i, encodeTree(c.whole[i])]);
+  for (const [i, t] of c.split) if (hasPaint(t)) out.push([i, encodeTree(t)]);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 /** Liczba trójkątów z malowaniem (w całości albo częściowo) w każdym kanale. */
-export function paintCount(p: ObjectPaint | undefined): { seam: number; support: number } {
-  if (!p) return { seam: 0, support: 0 };
+export function paintCount(p: ObjectPaint | undefined): { seam: number; support: number; color: number } {
+  if (!p) return { seam: 0, support: 0, color: 0 };
   const count = (c: PaintChannel) => {
     let n = 0;
     for (let i = 0; i < c.whole.length; i++) if (c.whole[i]) n++;
     for (const t of c.split.values()) if (hasPaint(t)) n++;
     return n;
   };
-  return { seam: count(p.seam), support: count(p.support) };
+  return { seam: count(p.seam), support: count(p.support), color: p.color ? count(p.color) : 0 };
 }
 
 export interface Placement {

@@ -6,7 +6,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Viewport from "$lib/Viewport.svelte";
-  import type { ObjectChange, PaintMode, Tool } from "$lib/Viewport.svelte";
+  import type { ColorTool, ObjectChange, PaintMode, Tool } from "$lib/Viewport.svelte";
   import PaintPanel from "$lib/PaintPanel.svelte";
   import SettingsPanel from "$lib/SettingsPanel.svelte";
   import ObjectPanel from "$lib/ObjectPanel.svelte";
@@ -142,6 +142,9 @@
   let selected = $state<number[]>([]);
   let tool = $state<Tool>("move");
   let paintMode = $state<PaintMode>("seam");
+  let paintColor = $state(2);
+  let colorTool = $state<ColorTool>("brush");
+  let fillAngle = $state(30);
   let brush = $state(2);
   let tab = $state<"prepare" | "preview" | "device">("prepare");
 
@@ -1486,19 +1489,20 @@
     { id: "rotate", label: t("Rotate"), key: "E", icon: "rotate" },
     { id: "scale", label: t("Resize"), key: "S", icon: "scale" },
     { id: "layflat", label: t("Lay on face (click a model face)"), key: "F", icon: "face" },
-    { id: "paint", label: t("Paint seam and supports on the model"), key: "P", icon: "brush" },
+    { id: "paint", label: t("Paint seam, supports and colours on the model"), key: "P", icon: "brush" },
   ]);
 
   /** Pomalowane trójkąty zaznaczonych obiektów. */
   const paintedSel = $derived.by(() => {
-    let seam = 0, support = 0;
+    let seam = 0, support = 0, color = 0;
     for (const o of objects) {
       if (!selected.includes(o.id) || !o.paint) continue;
       const n = paintCount(o.paint);
       seam += n.seam;
       support += n.support;
+      color += n.color;
     }
-    return { seam, support };
+    return { seam, support, color };
   });
 
   // ---------- cofanie malowania ----------
@@ -1549,8 +1553,8 @@
     paintUndo = [...paintUndo, step].slice(-PAINT_HISTORY);
   }
 
-  /** Usuwa malowanie szwu albo podpór z zaznaczonych obiektów (jeden krok cofania). */
-  function clearPaint(what: "seam" | "support") {
+  /** Usuwa malowanie szwu, podpór albo kolorów z zaznaczonych obiektów (jeden krok cofania). */
+  function clearPaint(what: "seam" | "support" | "color") {
     commitPaint(
       objects
         .filter((o) => selected.includes(o.id) && o.paint)
@@ -1559,7 +1563,10 @@
           const n = o.positions.length / 9;
           const seam = what === "seam" ? emptyChannel(n) : p.seam;
           const support = what === "support" ? emptyChannel(n) : p.support;
-          return { id: o.id, paint: newPaint(seam, support) };
+          const color = what === "color" ? undefined : p.color;
+          const next = newPaint(seam, support, color);
+          const c = paintCount(next);
+          return { id: o.id, paint: c.seam + c.support + c.color ? next : undefined };
         }),
     );
   }
@@ -1876,6 +1883,9 @@
         modelColors={filamentColors}
         {paintMode}
         {brush}
+        {paintColor}
+        {colorTool}
+        {fillAngle}
         {layerColors}
       >
         {#snippet plateHeader(i: number)}
@@ -1921,6 +1931,10 @@
             painted={paintedSel}
             hasSelection={selected.length > 0}
             onclear={clearPaint}
+            {filamentColors}
+            bind:paintColor
+            bind:colorTool
+            bind:fillAngle
             canUndo={paintUndo.length > 0}
             canRedo={paintRedo.length > 0}
             onundo={undoPaint}

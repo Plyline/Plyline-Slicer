@@ -162,6 +162,8 @@ export interface PaintSets {
   block?: number[];
   seam_split?: [number, string][];
   support_split?: [number, string][];
+  /** Kolory: (numer trójkąta, drzewo ze stanami = numer filamentu). */
+  color?: [number, string][];
 }
 
 export interface RangeSettings {

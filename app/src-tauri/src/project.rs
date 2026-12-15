@@ -3,7 +3,8 @@
 //! (czytelne dla PrusaSlicera, Orca i Bambu Studio) oraz `Metadata/slicer_project.json`
 //! ze stanem aplikacji (presety, zmiany ustawień, położenie, obrót i skala obiektów).
 //! Malowanie szwu i podpór jest zapisane przy trójkątach siatki w atrybutach PrusaSlicera
-//! i Orca (`slic3rpe:custom_seam` / `paint_seam`, `slic3rpe:custom_supports` / `paint_supports`).
+//! i Orca (`slic3rpe:custom_seam` / `paint_seam`, `slic3rpe:custom_supports` / `paint_supports`),
+//! kolory – `slic3rpe:mmu_segmentation` / `paint_color`.
 //!
 //! Płyty: każdy obiekt należy do jednej płyty (`plate`, od 0), położenie w JSON jest względem
 //! stołu tej płyty. W `<build>` obiekty stoją jak w Orca / Bambu Studio – płyty w siatce
@@ -40,6 +41,9 @@ pub struct PaintSets {
     /// Podpory na trójkątach podzielonych: (numer trójkąta, drzewo podziału).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub support_split: Vec<(u32, String)>,
+    /// Kolory (filamenty): (numer trójkąta, drzewo `TriangleSelector` ze stanami = numer filamentu).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub color: Vec<(u32, String)>,
 }
 
 impl PaintSets {
@@ -50,6 +54,7 @@ impl PaintSets {
             && self.block.is_empty()
             && self.seam_split.is_empty()
             && self.support_split.is_empty()
+            && self.color.is_empty()
     }
 
     /// Stany trójkątów siatki o `triangles` trójkątach (numery spoza siatki są pomijane).
@@ -70,6 +75,11 @@ impl PaintSets {
                 if let Some(t) = Tree::parse(text) {
                     f.set_tree(ch, *i as usize, t);
                 }
+            }
+        }
+        for (i, text) in self.color.iter().filter(|(i, _)| (*i as usize) < triangles) {
+            if let Some(t) = Tree::parse_color(text) {
+                f.set_tree(Channel::Color, *i as usize, t);
             }
         }
         f
@@ -96,6 +106,9 @@ impl PaintSets {
                 .iter()
                 .filter(|(_, t)| t.has_paint())
                 .map(|(&i, t)| (i as u32, t.encode()))
+                .collect(),
+            color: (0..f.color.len().max(f.color_split.keys().next_back().map_or(0, |&k| k + 1)))
+                .filter_map(|i| f.tree(mesh::paint::Channel::Color, i).map(|t| (i as u32, t.encode())))
                 .collect(),
         }
     }
@@ -486,6 +499,7 @@ mod tests {
             enforce: vec![0, 2],
             block: vec![3],
             seam_split: vec![(2, "84403".into())],
+            color: vec![(0, "1C".into()), (3, "84403".into())],
             ..Default::default()
         };
         let bytes =

@@ -332,12 +332,36 @@ fn shell_reach(specs: &[LayerSpec], li: usize, p: &Params) -> (usize, usize) {
 /// poszerzony o zakotwienie `bridge.anchor` na podparciu), most wewnętrzny (szeroka pełna
 /// powierzchnia na rzadkim wypełnieniu warstwy niżej, [`internal_bridges`]) i wewnętrzną pełną.
 pub fn classify_layers(walls: &[Vec<IslandWalls>], specs: &[LayerSpec], p: &Params) -> Vec<Vec<IslandSurfaces>> {
+    classify_layers_in(walls, specs, p, None)
+}
+
+/// Jak [`classify_layers`] dla części obiektu (region koloru malowania): `outline` – kontury
+/// całego obiektu w warstwach. Powierzchnie górne, dolne i powłoki wynikają z całego obiektu,
+/// a nie z granic regionu (sąsiedni region innego filamentu to wnętrze, nie powierzchnia).
+pub fn classify_layers_in(
+    walls: &[Vec<IslandWalls>],
+    specs: &[LayerSpec],
+    p: &Params,
+    outline: Option<&[Vec<ExPolygon>]>,
+) -> Vec<Vec<IslandSurfaces>> {
     let n = walls.len();
+    let own: Vec<Vec<ExPolygon>> = walls.iter().map(|l| l.iter().map(|w| w.island.clone()).collect()).collect();
     let fill: Vec<Vec<ExPolygon>> = walls
         .par_iter()
-        .map(|l| clip::union(&l.iter().flat_map(|w| w.fill_area.clone()).collect::<Vec<_>>()))
+        .enumerate()
+        .map(|(li, l)| {
+            let f = l.iter().flat_map(|w| w.fill_area.clone());
+            match outline.and_then(|o| o.get(li)) {
+                // Obszar innych regionów obiektu liczy się jak wypełnienie (dla powłok pionowych).
+                Some(o) => clip::union(&f.chain(clip::difference(o, &own[li])).collect::<Vec<_>>()),
+                None => clip::union(&f.collect::<Vec<_>>()),
+            }
+        })
         .collect();
-    let islands: Vec<Vec<ExPolygon>> = walls.iter().map(|l| l.iter().map(|w| w.island.clone()).collect()).collect();
+    let islands: Vec<Vec<ExPolygon>> = match outline {
+        Some(o) if o.len() == n => o.to_vec(),
+        _ => own,
+    };
     let empty: Vec<ExPolygon> = Vec::new();
     let s_mm = spacing(p.infill_width, p.layer_height);
     let infill_s = scaled(s_mm);
@@ -662,6 +686,7 @@ pub(crate) mod tests {
             tools: Default::default(),
             tower: None,
             interlock: None,
+            mmu: Default::default(),
             infill_opts: Default::default(),
             walls_ext: Default::default(),
             unsupported: vec![],

@@ -11,6 +11,7 @@ pub mod infill;
 pub mod interlock;
 pub mod layer_profile;
 pub mod medial;
+pub mod mmu;
 pub mod overhang;
 pub mod paint;
 pub mod params;
@@ -612,6 +613,19 @@ impl RegionParams {
 struct Group<'a> {
     meshes: Vec<&'a TriangleMesh>,
     params: RegionParams,
+    /// Obiekt z malowaniem kolorów (indeks w `objects`) – grupa dzielona na regiony filamentów.
+    color: Option<usize>,
+}
+
+impl RegionParams {
+    /// Te same ustawienia z filamentem `tool` dla wszystkich linii obiektu (region koloru).
+    fn recolored(&self, tool: usize) -> RegionParams {
+        let set = |q: &Params| {
+            let tools = params::Tools { object: tool, wall: tool, sparse: tool, solid: tool, ..q.tools };
+            Params { tools, ..q.clone() }
+        };
+        RegionParams { base: set(&self.base), ranges: self.ranges.iter().map(|(a, b, q)| (*a, *b, set(q))).collect() }
+    }
 }
 
 /// Tnie jedną siatkę z jedną konfiguracją.
@@ -743,11 +757,12 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     // Grupy: obiekty bez własnych ustawień razem, pozostałe osobno.
     let mut groups: Vec<Group> = Vec::new();
     let mut plain: Vec<&TriangleMesh> = Vec::new();
-    for (o, m) in objects.iter().zip(&meshes) {
+    for (oi, (o, m)) in objects.iter().zip(&meshes).enumerate() {
         if m.is_empty() {
             continue;
         }
-        if o.config.is_none() && o.ranges.is_empty() {
+        let colored = o.paint.is_some_and(|pt| pt.has_color()) && !p.spiral;
+        if o.config.is_none() && o.ranges.is_empty() && !colored {
             plain.push(m);
             continue;
         }
@@ -761,7 +776,7 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             bad_tool |= rp.tools.clamp(extruders);
             ranges.push((r.from_z + dz, r.to_z + dz, rp));
         }
-        groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges } });
+        groups.push(Group { meshes: vec![m], params: RegionParams { base, ranges }, color: colored.then_some(oi) });
     }
     if bad_tool {
         warnings.push(i18n::tr!(
@@ -770,7 +785,10 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
         ));
     }
     if !plain.is_empty() {
-        groups.insert(0, Group { meshes: plain, params: RegionParams { base: p.clone(), ranges: Vec::new() } });
+        groups.insert(
+            0,
+            Group { meshes: plain, params: RegionParams { base: p.clone(), ranges: Vec::new() }, color: None },
+        );
     }
 
     // Warstwy wspólne dla płyty; zakres z inną wysokością warstwy zmienia ją na tej wysokości.
@@ -861,6 +879,67 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             s
         })
         .collect();
+    // Malowanie kolorów: obiekt dzielony na regiony filamentów (każdy jako osobna grupa
+    // z filamentem regionu); kontur całego obiektu zostaje do rozpoznawania powierzchni.
+    let mut outlines: Vec<Option<std::sync::Arc<Vec<Vec<ExPolygon>>>>> = vec![None; groups.len()];
+    let mut bad_color = false;
+    for gi in 0..groups.len() {
+        let Some(paint) = groups[gi].color.and_then(|oi| objects[oi].paint) else { continue };
+        let oi = groups[gi].color.unwrap_or(0);
+        let base = &groups[gi].params.base;
+        let inp = mmu::SegmentInput {
+            mesh: meshes[oi],
+            paint,
+            specs: &specs,
+            slices: &group_slices[gi],
+            params: base.mmu,
+            tolerance: 0.05
+                + 2.0 * p.resolution
+                + base.contour_comp.abs()
+                + base.hole_comp.abs()
+                + p.elephant_foot.max(0.0),
+            top_depth: base.top_layers.max(1) as f64 * base.layer_height,
+            bottom_depth: base.bottom_layers.max(1) as f64 * base.layer_height,
+            min_width: base.outer_wall_width,
+        };
+        let seg = mmu::segment(&inp);
+        let object_tool = base.tools.object;
+        let outline = std::sync::Arc::new(std::mem::take(&mut group_slices[gi]));
+        let mut by_tool: std::collections::BTreeMap<usize, Vec<Vec<ExPolygon>>> = Default::default();
+        let mut own: Vec<Vec<ExPolygon>> = vec![Vec::new(); n];
+        for (li, layer) in seg.into_iter().enumerate() {
+            for (state, region) in layer {
+                let tool = if state == 0 {
+                    object_tool
+                } else if (state as usize) > extruders {
+                    bad_color = true;
+                    extruders - 1
+                } else {
+                    state as usize - 1
+                };
+                let slot = if tool == object_tool {
+                    &mut own[li]
+                } else {
+                    &mut by_tool.entry(tool).or_insert_with(|| vec![Vec::new(); n])[li]
+                };
+                slot.extend(region);
+            }
+        }
+        group_slices[gi] = own.into_iter().map(|l| clip::union(&l)).collect();
+        for (tool, layers) in by_tool {
+            let params = groups[gi].params.recolored(tool);
+            groups.push(Group { meshes: Vec::new(), params, color: None });
+            group_slices.push(layers.into_iter().map(|l| clip::union(&l)).collect());
+            outlines.push(Some(outline.clone()));
+        }
+        outlines[gi] = Some(outline);
+    }
+    if bad_color {
+        warnings.push(i18n::tr!(
+            "painted colours use a filament number higher than the number of filaments ({extruders}) – the last one was used",
+            extruders = extruders
+        ));
+    }
     // Struktura zazębiająca na styku regionów o różnych filamentach.
     if let Some(ip) = &p.interlock
         && groups.len() > 1
@@ -955,7 +1034,8 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
         timer.lap(Stage::Walls);
-        let mut surfaces = regions::classify_layers(&walls, &specs, &g.params.base);
+        let mut surfaces =
+            regions::classify_layers_in(&walls, &specs, &g.params.base, outlines[gi].as_deref().map(Vec::as_slice));
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();
@@ -1140,6 +1220,14 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
             if let Some(t) = in_tower
                 && (changed || (k == 0 && changes[li] == 0))
             {
+                // Ramming poprzedniego filamentu na wieży, zanim zostanie wyciągnięty.
+                if changed
+                    && let Some(old) = prev
+                    && let Some(ram) = t.ram_lane(spec.height, visit, old)
+                {
+                    pos = ram.end();
+                    paths.push(ram);
+                }
                 lead.extend(t.visit(li, spec.height, changes[li], visit, tool));
                 visit += 1;
             }

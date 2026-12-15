@@ -1,33 +1,56 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Narzędzie „Maluj”: tryb pędzla (szew / wymuszenie podpór / blokada podpór / gumka),
+<!-- Narzędzie „Maluj”: tryb pędzla (szew / wymuszenie podpór / blokada podpór / gumka / kolory
+     filamentów z wyborem filamentu, pędzlem albo wypełnieniem do kąta),
      promień pędzla, cofanie / ponawianie pociągnięć i czyszczenie malowania zaznaczonych obiektów. -->
 <script lang="ts">
   import { t } from "./i18n.svelte";
-  import type { PaintMode } from "./Viewport.svelte";
+  import type { ColorTool, PaintMode } from "./Viewport.svelte";
   import Icon from "./Icon.svelte";
 
   interface Props {
     mode: PaintMode;
     brush: number;
     /** Liczba pomalowanych trójkątów zaznaczonych obiektów (szew, podpory). */
-    painted: { seam: number; support: number };
+    painted: { seam: number; support: number; color: number };
     /** Czy coś jest zaznaczone (czyszczenie dotyczy zaznaczenia). */
     hasSelection: boolean;
-    onclear: (what: "seam" | "support") => void;
+    onclear: (what: "seam" | "support" | "color") => void;
+    /** Kolory filamentów projektu (`#RRGGBB`, indeks = numer − 1). */
+    filamentColors: string[];
+    /** Malowanie kolorów: filament (1 = pierwszy, 0 = gumka), narzędzie, kąt wypełnienia [°]. */
+    paintColor: number;
+    colorTool: ColorTool;
+    fillAngle: number;
     /** Historia malowania: czy jest co cofnąć / ponowić. */
     canUndo: boolean;
     canRedo: boolean;
     onundo: () => void;
     onredo: () => void;
   }
-  let { mode = $bindable(), brush = $bindable(), painted, hasSelection, onclear, canUndo, canRedo, onundo, onredo }: Props = $props();
+  let {
+    mode = $bindable(),
+    brush = $bindable(),
+    painted,
+    hasSelection,
+    onclear,
+    filamentColors,
+    paintColor = $bindable(),
+    colorTool = $bindable(),
+    fillAngle = $bindable(),
+    canUndo,
+    canRedo,
+    onundo,
+    onredo,
+  }: Props = $props();
 
   const MODES: { id: PaintMode; label: string; swatch: string }[] = $derived([
     { id: "seam", label: t("Seam"), swatch: "var(--paint-seam)" },
     { id: "enforce", label: t("Support enforcer"), swatch: "var(--paint-enforce)" },
     { id: "block", label: t("Support blocker"), swatch: "var(--paint-block)" },
     { id: "erase", label: t("Erase"), swatch: "transparent" },
+    { id: "color", label: t("Colour"), swatch: "conic-gradient(#e53935, #fdd835, #43a047, #1e88e5, #e53935)" },
   ]);
+  const angleFill = $derived(`${(fillAngle / 90) * 100}%`);
   const fill = $derived(`${(brush / 10) * 100}%`);
 </script>
 
@@ -47,15 +70,45 @@
       </button>
     {/each}
   </div>
+  {#if mode === "color"}
+    <div class="fils" role="radiogroup" aria-label={t("Filament")}>
+      {#each filamentColors as c, i (i)}
+        <button role="radio" aria-checked={paintColor === i + 1} class:active={paintColor === i + 1} onclick={() => (paintColor = i + 1)} title={`${t("Filament")} ${i + 1}`}>
+          <span class="dot" style:background={c}></span>{i + 1}
+        </button>
+      {/each}
+      <button role="radio" aria-checked={paintColor === 0} class:active={paintColor === 0} onclick={() => (paintColor = 0)} title={t("Erase colour (object filament)")}>
+        <span class="dot erase"></span>{t("Erase")}
+      </button>
+    </div>
+    <div class="tools" role="radiogroup" aria-label={t("Colour tool")}>
+      <button role="radio" aria-checked={colorTool === "brush"} class:active={colorTool === "brush"} onclick={() => (colorTool = "brush")}>{t("Brush")}</button>
+      <button role="radio" aria-checked={colorTool === "fill"} class:active={colorTool === "fill"} onclick={() => (colorTool = "fill")}>{t("Smart fill")}</button>
+    </div>
+    {#if colorTool === "fill"}
+      <label class="brush">
+        <span class="lbl">{t("Angle")}</span>
+        <input type="range" min="0" max="90" step="1" bind:value={fillAngle} style:--fill={angleFill} />
+        <b>{fillAngle}°</b>
+      </label>
+    {/if}
+  {/if}
+  {#if mode !== "color" || colorTool === "brush"}
   <label class="brush">
     <span class="lbl">{t("Brush")}</span>
     <input type="range" min="0" max="10" step="0.5" bind:value={brush} style:--fill={fill} />
     <b>{brush === 0 ? t("1 triangle") : `${brush} mm`}</b>
   </label>
-  <p class="hint">{t("Click or drag over a model. Shift erases, dragging off the model rotates the view. Ctrl+Z undoes a stroke.")}</p>
+  {/if}
+  <p class="hint">
+    {mode === "color" && colorTool === "fill"
+      ? t("Click a model face: the surface around it up to the angle gets the filament. Shift erases.")
+      : t("Click or drag over a model. Shift erases, dragging off the model rotates the view. Ctrl+Z undoes a stroke.")}
+  </p>
   <div class="buttons">
     <button disabled={!hasSelection || !painted.seam} onclick={() => onclear("seam")}><Icon name="trash" size={14} />{t("Clear seam")}</button>
     <button disabled={!hasSelection || !painted.support} onclick={() => onclear("support")}><Icon name="trash" size={14} />{t("Clear supports")}</button>
+    <button disabled={!hasSelection || !painted.color} onclick={() => onclear("color")}><Icon name="trash" size={14} />{t("Clear colours")}</button>
   </div>
 </div>
 
@@ -161,6 +214,55 @@
     height: 10px;
     border-radius: 3px;
   }
+  .fils,
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+  }
+  .fils button,
+  .tools button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid #2a2f39;
+    background: rgba(255, 255, 255, 0.035);
+    color: #c3c9d2;
+    cursor: pointer;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+  }
+  .tools button {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+  .fils button:hover,
+  .tools button:hover {
+    background: #20242d;
+    color: var(--text);
+  }
+  .fils button.active,
+  .tools button.active {
+    background: var(--accent-bg);
+    border-color: rgba(245, 165, 36, 0.45);
+    color: var(--text);
+  }
+  .dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  }
+  .dot.erase {
+    border: 1.5px dashed var(--muted);
+    box-shadow: none;
+  }
   .sw.erase {
     border: 1.5px dashed var(--muted);
   }
@@ -216,6 +318,7 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-top: 10px;
   }

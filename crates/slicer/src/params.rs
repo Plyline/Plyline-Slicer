@@ -139,6 +139,8 @@ pub struct Params {
     pub tower: Option<TowerParams>,
     /// Struktura zazębiająca między filamentami (None = wyłączona).
     pub interlock: Option<crate::interlock::InterlockParams>,
+    /// Segmentacja malowania kolorów (głębokość regionów).
+    pub mmu: crate::mmu::MmuParams,
     /// Wytrzymałość wypełnienia: pionowe powłoki, stopniowanie, próg pola, łączenie warstw.
     pub infill_opts: InfillOpts,
     /// Szew szalowy, nawisy, jedna ściana na górze, fuzzy skin.
@@ -340,6 +342,62 @@ pub struct TowerParams {
     pub y: Option<f64>,
     /// Objętość czyszczenia przy jednej zmianie, mm³.
     pub volume: f64,
+    /// Ramming przed zmianą filamentu (jedna dysza, MMU) – pas na wieży; None = bez rammingu.
+    pub ram: Option<RamParams>,
+}
+
+/// Pas rammingu na wieży: szerokość linii i odstęp rzędów [mm], największa objętość
+/// rammingu filamentów [mm³] (długość pasa wynika z objętości).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RamParams {
+    pub width: f64,
+    pub step: f64,
+    pub volume: f64,
+}
+
+/// Profil rammingu filamentu z `filament_ramming_parameters` PrusaSlicera: szerokość linii
+/// i odstęp rzędów w % (linii wieży), potem prędkości objętościowe [mm³/s] dla kolejnych
+/// odcinków po 0,25 s; część po `|` (punkty wykresu edytora) jest pomijana.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RammingProfile {
+    pub width_pct: f64,
+    pub step_pct: f64,
+    pub speeds: Vec<f64>,
+}
+
+/// Czas jednego odcinka rammingu [s] (jak w PrusaSlicerze).
+pub const RAMMING_STEP_S: f64 = 0.25;
+
+impl RammingProfile {
+    pub fn parse(text: &str) -> Option<RammingProfile> {
+        let head = text.split('|').next()?;
+        let nums: Vec<f64> = head.split_whitespace().map_while(|w| w.parse::<f64>().ok()).collect();
+        if nums.len() < 2 {
+            return None;
+        }
+        let speeds: Vec<f64> = nums[2..].iter().map(|v| v.max(0.0)).collect();
+        Some(RammingProfile { width_pct: nums[0].max(1.0), step_pct: nums[1].max(1.0), speeds })
+    }
+
+    /// Objętość rammingu [mm³].
+    pub fn volume(&self) -> f64 {
+        self.speeds.iter().sum::<f64>() * RAMMING_STEP_S
+    }
+}
+
+/// Czy przed zmianą filamentu jest ramming: jedna dysza dla wielu filamentów, włączony
+/// `enable_filament_ramming` i nie Bambu (AMS tnie i przepłukuje filament sam).
+pub fn ramming_enabled(cfg: &ResolvedConfig) -> bool {
+    flag(cfg, "single_extruder_multi_material")
+        && flag(cfg, "enable_filament_ramming")
+        && text(cfg, "gcode_flavor") != "bambu"
+        && cfg.extruders > 1
+}
+
+/// Profil rammingu filamentu `e` (None = brak rammingu dla niego).
+pub fn ramming_profile(cfg: &ResolvedConfig, e: usize) -> Option<RammingProfile> {
+    let t = cfg.get_for("filament_ramming_parameters", e).and_then(|r| r.value.as_str().map(str::to_string))?;
+    RammingProfile::parse(&t).filter(|p| p.volume() > 0.0)
 }
 
 /// Mosty.
@@ -591,6 +649,18 @@ impl Params {
                     x: pos("wipe_tower_x"),
                     y: pos("wipe_tower_y"),
                     volume: num(cfg, "prime_volume").max(0.0),
+                    ram: if ramming_enabled(cfg) {
+                        let lw = num(cfg, "infill_line_width").max(0.1);
+                        (0..cfg.extruders)
+                            .filter_map(|e| ramming_profile(cfg, e))
+                            .map(|r| {
+                                let width = lw * r.width_pct / 100.0;
+                                RamParams { width, step: width * r.step_pct / 100.0, volume: r.volume() }
+                            })
+                            .max_by(|a, b| (a.volume / a.width * a.step).total_cmp(&(b.volume / b.width * b.step)))
+                    } else {
+                        None
+                    },
                 }
             }),
             interlock: flag(cfg, "interlocking_beam").then(|| crate::interlock::InterlockParams {
@@ -600,6 +670,10 @@ impl Params {
                 depth: (num(cfg, "interlocking_depth").round() as i64).max(1) as usize,
                 avoidance: (num(cfg, "interlocking_boundary_avoidance").round() as i64).max(0) as usize,
             }),
+            mmu: crate::mmu::MmuParams {
+                max_width: num(cfg, "mmu_segmented_region_max_width").max(0.0),
+                interlocking_depth: num(cfg, "mmu_segmented_region_interlocking_depth").max(0.0),
+            },
             infill_opts: {
                 let nozzle = num(cfg, "nozzle_diameter");
                 let max_h = num(cfg, "infill_combination_max_layer_height");
