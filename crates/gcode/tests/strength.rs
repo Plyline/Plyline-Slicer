@@ -150,9 +150,10 @@ fn combined_infill_every_third_layer_with_matching_volume() {
     };
     let (tall, thin) = (by_height(0.3), by_height(0.1));
     assert!(thin < 0.15 * tall, "linie 0,3 mm: {tall:.0} mm, 0,1 mm: {thin:.0} mm");
-    // Ta sama ilość materiału (wysoka linia ma nieco mniejszy przekrój niż 3 niskie – model Slic3r).
+    // Ta sama ilość materiału: poszerzona wysoka linia ma przekrój 3 niskich (model Slic3r), więc
+    // objętość różni się tylko długością ścieżek (kotwice / łączniki); nigdy więcej niż bez łączenia.
     let (vp, vc) = (sparse_volume(&plain), sparse_volume(&comb));
-    assert!((0.85..1.0).contains(&(vc / vp)), "objętość {vc:.1} / {vp:.1} mm³");
+    assert!((0.85..1.0 + 1e-9).contains(&(vc / vp)), "objętość {vc:.3} / {vp:.3} mm³ ({})", vc / vp);
     // G-code wytłacza objętość odpowiadającą wysokości ścieżek.
     let (fp, fc) = (infill_filament(&plain, &cfg_p), infill_filament(&comb, &cfg_c));
     assert!(((fc / vc) / (fp / vp) - 1.0).abs() < 0.01, "filament {fc:.1} / {fp:.1} mm");

@@ -91,7 +91,7 @@ pub struct Params {
     pub infill_angle: f64,
     /// 0..1 szerokości linii
     pub infill_overlap: f64,
-    /// Kotwica rzadkiego wypełnienia (`infill_anchor`): (mm albo % szerokości linii, czy %).
+    /// Kotwica rzadkiego wypełnienia (`infill_anchor`): (mm albo % odstępu linii, czy %).
     pub infill_anchor: (f64, bool),
     /// Najdłuższe połączenie linii wzdłuż brzegu (`infill_anchor_max`), jak wyżej.
     pub infill_anchor_max: (f64, bool),
@@ -597,7 +597,7 @@ impl Params {
             density: pct("bridge_density", 1.0),
             internal_density: pct("internal_bridge_density", 1.0),
         };
-        // Kotwice rzadkiego wypełnienia: „mm” albo „%” szerokości linii (domyślne jak w Orce).
+        // Kotwice rzadkiego wypełnienia: „mm” albo „%” odstępu linii (domyślne jak w Orce).
         let mut anchor_len = |key: &str, default: (f64, bool)| {
             let t = text(cfg, key);
             if t.trim().is_empty() {

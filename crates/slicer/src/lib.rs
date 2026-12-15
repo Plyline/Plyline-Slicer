@@ -512,7 +512,7 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
     // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
     // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
     let s = spacing(p.infill_width, p.layer_height);
-    let anchors = anchor::AnchorOpts::new(p.infill_anchor, p.infill_anchor_max, p.infill_width, w);
+    let anchors = anchor::AnchorOpts::new(p.infill_anchor, p.infill_anchor_max, s, w);
     // Linie wzoru (zestawy kierunków) z obszaru `region`. Kotwice jak w Orce / PrusaSlicerze
     // (`anchor::connect`, wszystkie kierunki razem); `infill_anchor_max` ≥ 1000 mm – dawne łączniki
     // wzdłuż brzegu, każdy kierunek osobnym zygzakiem (do 2 odstępów linii, najwyżej 15 mm).

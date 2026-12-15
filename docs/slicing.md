@@ -346,8 +346,8 @@ boundary:
 
 | Setting | Key | Default | Notes |
 |---|---|---|---|
-| Sparse infill anchor length | `infill_anchor` | `400%` | Longest open anchor at one line end: mm (`2`) or % of `infill_line_width` (`400%` = 1.8 mm for 0.45 mm lines). `0` = no open anchors. Never longer than `infill_anchor_max`. |
-| Maximum infill anchor length | `infill_anchor_max` | `20` | Neighbouring ends are joined along the boundary if that segment is shorter than this (mm or %). `0` = lines are neither joined nor anchored; `1000` or more = the old long connectors (below). |
+| Sparse infill anchor length | `infill_anchor` | `400%` | Longest open anchor at one line end: mm (`2`) or % of the infill line spacing, as in OrcaSlicer's code (`infill_line_width` − layer height·(1 − π/4) at the nominal layer height; `400%` ≈ 1.59 mm for 0.45 mm lines and 0.24 mm layers). `0` = no open anchors. Never longer than `infill_anchor_max`. |
+| Maximum infill anchor length | `infill_anchor_max` | `20` | Neighbouring ends are joined along the boundary if that segment is shorter than this (mm or % of the line spacing). `0` = lines are neither joined nor anchored; `1000` or more = the old long connectors (below). |
 
 All line directions of a layer are handled together. The boundary gaps between neighbouring line
 ends are taken from the shortest: a gap shorter than `infill_anchor_max` joins the two lines into
@@ -364,7 +364,7 @@ close to the wall, a connector that would pass the end of another line is not us
 connectors double up a narrow band next to the inner wall: on a 15 % grid they were about a quarter
 of the whole sparse infill path. The short anchors keep each line end bonded to the wall – the
 part that carries load from the infill into the walls – with roughly half of that extra material and
-time (on the test part: 43 m → 21 m of boundary extrusion, −1 m filament, −4 min, fewer travels). The
+time (on the test part: 43.5 m → 20.6 m of boundary extrusion (OrcaSlicer: 20.9 m), −1 m filament, −4 min, fewer travels). The
 long connectors only add a little stiffness to the outer edge of the infill; for parts loaded
 through the walls the anchors are enough, `0` is the cheapest and weakest choice.
 

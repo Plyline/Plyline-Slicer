@@ -28,9 +28,10 @@ pub fn parse_length(text: &str) -> Option<(f64, bool)> {
     body.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x, pct))
 }
 
-/// Długość w mm: procent liczony od szerokości linii `width`.
-pub fn resolve((x, pct): (f64, bool), width: f64) -> f64 {
-    if pct { x / 100.0 * width } else { x }
+/// Długość w mm: procent liczony od `base` – odstępu linii wypełnienia (jak w kodzie Orki i
+/// PrusaSlicera: `params.spacing`, szerokość minus h·(1 − π/4) przy nominalnej wysokości warstwy).
+pub fn resolve((x, pct): (f64, bool), base: f64) -> f64 {
+    if pct { x / 100.0 * base } else { x }
 }
 
 /// Parametry łączenia [mm].
@@ -45,10 +46,11 @@ pub struct AnchorOpts {
 }
 
 impl AnchorOpts {
-    /// Z ustawień (`anchor` nie dłuższa niż `anchor_max`, jak w PrusaSlicerze).
-    pub fn new(anchor: (f64, bool), anchor_max: (f64, bool), base_width: f64, width: f64) -> Self {
-        let anchor_max = resolve(anchor_max, base_width).max(0.0);
-        AnchorOpts { anchor: resolve(anchor, base_width).clamp(0.0, anchor_max), anchor_max, width }
+    /// Z ustawień (`anchor` nie dłuższa niż `anchor_max`, jak w PrusaSlicerze); procenty od odstępu
+    /// linii `spacing`, `width` – szerokość linii tej warstwy.
+    pub fn new(anchor: (f64, bool), anchor_max: (f64, bool), spacing: f64, width: f64) -> Self {
+        let anchor_max = resolve(anchor_max, spacing).max(0.0);
+        AnchorOpts { anchor: resolve(anchor, spacing).clamp(0.0, anchor_max), anchor_max, width }
     }
 
     /// Dawne łączniki bez limitu (`infill_anchor_max` ≥ 1000 mm).
@@ -533,10 +535,12 @@ mod tests {
         let out = connect(ls.clone(), &b, opts(1.0, 5.0));
         assert_eq!(out.len(), 2);
         assert!((total_len(&out) - total_len(&ls) - 4.0).abs() < 0.01, "{}", total_len(&out) - total_len(&ls));
-        // 400% szerokości 0,45 = 1,8 mm.
-        let o = AnchorOpts::new((400.0, true), (5.0, false), 0.45, 0.45);
+        // 400% odstępu linii (0,45 mm przy warstwie 0,24 mm: 0,3985 mm) = 1,594 mm, jak w Orce.
+        let s = crate::params::spacing(0.45, 0.24);
+        let o = AnchorOpts::new((400.0, true), (5.0, false), s, 0.45);
+        assert!((o.anchor - 1.594).abs() < 0.001, "{}", o.anchor);
         let out = connect(ls.clone(), &b, o);
-        assert!((total_len(&out) - total_len(&ls) - 4.0 * 1.8).abs() < 0.01);
+        assert!((total_len(&out) - total_len(&ls) - 4.0 * o.anchor).abs() < 0.01);
         // anchor = 0: bez kotwic.
         let out = connect(ls.clone(), &b, opts(0.0, 5.0));
         assert!((total_len(&out) - total_len(&ls)).abs() < 1e-6);
