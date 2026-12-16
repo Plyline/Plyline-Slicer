@@ -58,6 +58,8 @@ const RENAMES: &[(&str, &str)] = &[
     ("close_fan_the_first_x_layers", "disable_fan_first_layers"),
     ("hot_plate_temp", "bed_temperature"),
     ("hot_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    // Bambu Studio: temperatura komory filamentu (Orca: `chamber_temperature`).
+    ("chamber_temperatures", "chamber_temperature"),
     // proces
     ("initial_layer_print_height", "initial_layer_height"),
     ("sparse_infill_line_width", "infill_line_width"),
@@ -112,6 +114,8 @@ const HANDLED: &[&str] = &[
     "solid_infill_extruder",
     // PrusaSlicer
     "ironing",
+    "chamber_minimal_temperature",
+    "autoemit_temperature_commands",
     "printer_technology",
     "support_material_auto",
     "infill_every_layers",
@@ -408,6 +412,12 @@ pub(crate) fn printer(
     } else {
         report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
     }
+    // PrusaSlicer ustawia temperaturę komory z filamentu w każdej drukarce (o ile
+    // `autoemit_temperature_commands`) – u nas wymaga to sterowania komorą w drukarce.
+    if app == App::Prusa {
+        let auto = !matches!(first_str(flat.get("autoemit_temperature_commands")).trim(), "0" | "false");
+        set(&mut file, "support_chamber_temp_control", json!(auto));
+    }
     if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
         set(&mut file, "extruder_count", json!(n.len().max(1)));
     }
@@ -465,6 +475,23 @@ pub(crate) fn filament(
         } else {
             file.settings.shift_remove("filament_colour");
         }
+    }
+    // Temperatura komory: Orca – osobny włącznik `activate_chamber_temp_control`; Bambu Studio
+    // (`chamber_temperatures`) i PrusaSlicer ustawiają ją zawsze, gdy > 0. PrusaSlicer 2.8+:
+    // `chamber_minimal_temperature` > 0 = czekanie na komorę (`M191`).
+    let chamber = file.settings.get("chamber_temperature").and_then(Value::as_f64).unwrap_or(0.0);
+    let always = app == App::Prusa || flat.contains_key("chamber_temperatures");
+    if always && !flat.contains_key("activate_chamber_temp_control") && chamber > 0.0 {
+        set(&mut file, "activate_chamber_temp_control", json!(true));
+    }
+    if let Some((min, _)) = flat.get("chamber_minimal_temperature").and_then(|v| number(&first_str(Some(v))))
+        && min > 0.0
+    {
+        if chamber <= 0.0 {
+            set(&mut file, "chamber_temperature", json!(min.round() as i64));
+        }
+        set(&mut file, "activate_chamber_temp_control", json!(true));
+        set(&mut file, "chamber_temp_wait", json!(true));
     }
     // Nadpisania ustawień drukarki.
     for (okey, key) in FILAMENT_OVERRIDES {
@@ -595,6 +622,86 @@ mod tests {
             convert(&pctx, def("retract_lift_enforce"), &json!(["Top and Bottom"])).unwrap(),
             json!("top_and_bottom")
         );
+    }
+
+    fn flat(v: Value) -> IndexMap<String, Value> {
+        v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    #[test]
+    fn accessory_fans_and_chamber() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Orca: drukarka (Creality K1 Max) i filament z tymi samymi kluczami.
+        let p = printer(
+            schema,
+            App::Orca,
+            "K1 Max",
+            "Creality",
+            &flat(json!({
+                "auxiliary_fan": "1", "support_chamber_temp_control": "0", "support_air_filtration": "1",
+                "machine_start_gcode": "M141 S[chamber_temperature]\nM191 S[overall_chamber_temperature]",
+                "printable_area": ["0x0", "300x0", "300x300", "0x300"]
+            })),
+            &mut report,
+        );
+        assert_eq!(p.settings["auxiliary_fan"], json!(true));
+        assert_eq!(p.settings["support_chamber_temp_control"], json!(false));
+        assert_eq!(p.settings["support_air_filtration"], json!(true));
+        assert_eq!(
+            p.settings["start_gcode"],
+            json!("M141 S{chamber_temperature}\nM191 S{overall_chamber_temperature}")
+        );
+        let f = filament(
+            schema,
+            App::Orca,
+            "ABS",
+            &flat(json!({
+                "additional_cooling_fan_speed": ["70"], "activate_chamber_temp_control": ["1"],
+                "chamber_temperature": ["45"], "activate_air_filtration": ["1"],
+                "during_print_exhaust_fan_speed": ["60"], "complete_print_exhaust_fan_speed": ["80"],
+                "activate_air_filtration_during_print": ["0"], "activate_air_filtration_on_completion": ["1"]
+            })),
+            &mut report,
+        );
+        for (k, v) in [
+            ("additional_cooling_fan_speed", json!(70)),
+            ("activate_chamber_temp_control", json!(true)),
+            ("chamber_temperature", json!(45)),
+            ("activate_air_filtration", json!(true)),
+            ("during_print_exhaust_fan_speed", json!(60)),
+            ("complete_print_exhaust_fan_speed", json!(80)),
+            ("activate_air_filtration_during_print", json!(false)),
+            ("activate_air_filtration_on_completion", json!(true)),
+        ] {
+            assert_eq!(f.settings[k], v, "{k}");
+        }
+        assert!(!f.settings.contains_key("chamber_temp_wait"));
+        // Orca bez włącznika: temperatura nie włącza sterowania.
+        let f = filament(schema, App::Orca, "ABS", &flat(json!({"chamber_temperature": ["45"]})), &mut report);
+        assert!(!f.settings.contains_key("activate_chamber_temp_control"));
+        // Bambu Studio: `chamber_temperatures` (zawsze aktywne, gdy > 0).
+        let f = filament(schema, App::Orca, "ABS", &flat(json!({"chamber_temperatures": ["50"]})), &mut report);
+        assert_eq!(
+            (f.settings["chamber_temperature"].clone(), f.settings["activate_chamber_temp_control"].clone()),
+            (json!(50), json!(true))
+        );
+        // PrusaSlicer 2.8+: temperatura i minimalna temperatura (czekanie).
+        let f = filament(
+            schema,
+            App::Prusa,
+            "ASA",
+            &flat(json!({"chamber_temperature": "0", "chamber_minimal_temperature": "35"})),
+            &mut report,
+        );
+        assert_eq!(f.settings["chamber_temperature"], json!(35));
+        assert_eq!(f.settings["activate_chamber_temp_control"], json!(true));
+        assert_eq!(f.settings["chamber_temp_wait"], json!(true));
+        let f = filament(schema, App::Prusa, "PLA", &flat(json!({"chamber_temperature": "0"})), &mut report);
+        assert!(!f.settings.contains_key("activate_chamber_temp_control"));
+        let p = printer(schema, App::Prusa, "CORE One", "Prusa", &flat(json!({})), &mut report);
+        assert_eq!(p.settings["support_chamber_temp_control"], json!(true));
+        assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
     }
 
     #[test]

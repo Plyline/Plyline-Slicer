@@ -394,7 +394,15 @@ What the importer handles:
 - mapping of keys, enumerations, percentages and `[placeholder]` G-code variables to this program's
   schema; the bed size from `printable_area`;
 - start/end G-code with `{if}…{endif}` blocks, `cond ? a : b`, `=~ /…/` patterns and PrusaSlicer/Orca
-  variables.
+  variables;
+- auxiliary fan, chamber and exhaust settings ([details](gcode.md#auxiliary-fan-chamber-temperature-and-exhaust-fan)):
+  Orca's `auxiliary_fan`, `additional_cooling_fan_speed`, `support_chamber_temp_control`,
+  `activate_chamber_temp_control`, `chamber_temperature`, `support_air_filtration`,
+  `activate_air_filtration(_during_print/_on_completion)` and the exhaust fan speeds keep their keys;
+  Bambu Studio's `chamber_temperatures` becomes `chamber_temperature` with control enabled; from
+  PrusaSlicer 2.8+ a filament's `chamber_temperature` enables chamber control, `chamber_minimal_temperature`
+  turns on waiting (and is the target when `chamber_temperature` is 0), and printers get
+  `support_chamber_temp_control` from `autoemit_temperature_commands`.
 
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the

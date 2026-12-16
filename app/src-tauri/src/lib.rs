@@ -496,6 +496,9 @@ struct PreviewLayer {
     time_unslowed_s: f64,
     /// Najmocniejszy wentylator warstwy [%] (z wentylatorem nawisów na mostach).
     fan: f64,
+    /// Najmocniejszy dodatkowy (boczny) wentylator warstwy [%]; brak, gdy drukarka go nie ma.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aux_fan: Option<f64>,
     paths: Vec<PreviewPath>,
     /// Miejsca retrakcji x,y… [mm].
     retracts: Vec<f32>,
@@ -663,6 +666,7 @@ async fn slice_model(
                     slow_factor: slow.factor,
                     time_unslowed_s: slow.time_unslowed_s,
                     fan: slow.fan,
+                    aux_fan: slow.aux_fan,
                     retracts: retracts.iter().flatten().copied().collect(),
                     paths: l
                         .paths

@@ -58,6 +58,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   `.bgcode`**; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
   fitting (`G2`/`G3`); accelerations per feature and machine limits (jerk, Klipper square corner
   velocity); wipe while retracting; normal, slope and spiral z-hop with height and top/bottom-surface conditions;
+  auxiliary (side) part cooling fan with an overhang boost, chamber temperature control and exhaust fan
+  (OrcaSlicer keys, `M106 P2`/`M141`/`M106 P3` or Klipper's native commands);
   the full configuration embedded at the end of the file; **post-processing scripts** (PrusaSlicer
   compatible `SLIC3R_*` environment, one-time confirmation of scripts from untrusted presets, scripts
   with hidden Unicode/control characters refused).

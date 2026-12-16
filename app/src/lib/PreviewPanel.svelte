@@ -393,6 +393,9 @@
         <div><span>{t("without slowdown")}</span><b>{secs(cur.time_unslowed_s ?? cur.time_s)}</b></div>
         <div><span>{t("after slowdown")}</span><b>{secs(cur.time_s)}</b></div>
         <div><span>{t("fan")}</span><b>{Math.round(cur.fan ?? 0)}%</b></div>
+        {#if cur.aux_fan != null}
+          <div><span>{t("side fan")}</span><b>{Math.round(cur.aux_fan)}%</b></div>
+        {/if}
       </div>
       {#if curReason.roles.length}
         <table class="lc-roles">
@@ -883,7 +886,9 @@
   }
   .lc-stats {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* 3 albo 4 kafelki (z dodatkowym wentylatorem) w jednym rzędzie. */
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 6px;
     text-align: center;
   }

@@ -52,7 +52,8 @@ the [time estimate](gcode.md#print-time-estimation), not of the speeds above.
   whole layer. Layers printed at their configured speeds are left empty.
 - **Layer card** – under the legend, for the top visible layer: layer number, Z and layer height, a
   badge such as *Slowed to 27% – Minimum layer time*, the layer time without slowdown and after it,
-  the fan speed (the strongest on the layer, including the overhang fan over bridges), a table of the line types in the layer with their configured and actual (slowest)
+  the fan speed (the strongest on the layer, including the overhang fan over bridges) and, on printers
+  with an auxiliary fan, the side fan speed, a table of the line types in the layer with their configured and actual (slowest)
   speed, and one sentence explaining the reason with this layer's numbers. The arrow collapses it to
   the header and the badge (remembered; in low windows it starts collapsed). The percentage is for the
   whole layer: its time without that reason divided by its actual time (for the minimum layer time,
