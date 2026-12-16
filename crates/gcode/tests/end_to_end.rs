@@ -120,8 +120,8 @@ fn deterministic_output() {
     let mesh = cube(15.0, (120.0, 120.0));
     let a = gcode::generate(&slicer::slice(&mesh, &cfg).unwrap(), &cfg, &job()).text;
     let b = gcode::generate(&slicer::slice(&mesh, &cfg).unwrap(), &cfg, &job()).text;
-    // Pierwsza linia zawiera datę wygenerowania.
-    let body = |s: &str| s.split_once('\n').unwrap().1.to_string();
+    // Dwie pierwsze linie zawierają datę wygenerowania.
+    let body = |s: &str| s.splitn(3, '\n').nth(2).unwrap().to_string();
     assert_eq!(body(&a), body(&b));
 }
 
