@@ -481,7 +481,7 @@ struct PreviewPath {
     /// Prędkość typu linii z ustawień [mm/s] (przed ograniczeniami).
     nominal: f32,
     /// Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy (chłodzenie),
-    /// 3 przepływ objętościowy, 4 nawis / most (`gcode::SlowReason`).
+    /// 3 przepływ objętościowy, 4 nawis (`gcode::SlowReason`).
     reason: u8,
 }
 
@@ -494,7 +494,7 @@ struct PreviewLayer {
     slow_factor: f64,
     /// Czas warstwy bez spowolnienia chłodzeniem [s].
     time_unslowed_s: f64,
-    /// Wentylator warstwy [%].
+    /// Najmocniejszy wentylator warstwy [%] (z wentylatorem nawisów na mostach).
     fan: f64,
     paths: Vec<PreviewPath>,
     /// Miejsca retrakcji x,y… [mm].

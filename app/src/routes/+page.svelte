@@ -210,7 +210,8 @@
   const outside = $derived(plateObjects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
 
   // ---------- cięcie i podgląd ----------
-  let sliced = $state<SliceSummary | null>(null);
+  // Bez głębokiej reaktywności: wynik cięcia jest tylko podmieniany w całości (duże tablice ścieżek).
+  let sliced = $state.raw<SliceSummary | null>(null);
   /** Płyta, której wynik jest w `sliced`. */
   let slicedPlate = $state(0);
   let busy = $state("");
@@ -561,12 +562,24 @@
       default: return t("default value");
     }
   }
-  function settingInfo(key: string): SettingInfo | null {
+  /** Ustawienie dla ekstrudera `extruder`. Zmiany ustawień filamentu w edytorze dotyczą tylko
+   *  pierwszego filamentu (`selection` w backendzie), więc wartość innego jest tylko do odczytu. */
+  function settingInfo(key: string, extruder = 0): SettingInfo | null {
     const def = schema.find((d) => d.key === key);
-    const r = first(config?.entries[key]);
+    const other = extruder > 0 && filaments.length > 1 && !!def?.per_extruder && def.owner === "filament";
+    const r = other ? at(config?.entries[key], extruder) : first(config?.entries[key]);
     const v = Number(r?.value);
     if (!def || !r || !Number.isFinite(v)) return null;
-    return { key, label: label(def.label), unit: def.unit ?? "", value: v, source: settingSource(r), min: def.min, max: def.max };
+    return {
+      key,
+      label: label(def.label),
+      unit: def.unit ?? "",
+      value: v,
+      source: settingSource(r),
+      min: def.min,
+      max: def.max,
+      readonlyFilament: other ? extruder + 1 : undefined,
+    };
   }
   /** „Zastosuj i tnij” z podglądu: zmiana ustawień unieważnia wynik, podgląd tnie płytę od nowa. */
   function applySettings(values: Record<string, number>) {

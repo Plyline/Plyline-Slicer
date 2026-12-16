@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Dymek przyczyny spowolnienia: ustawienia odpowiedzialne za przyczynę jako pola liczbowe,
-     skąd pochodzi każda wartość, „W ustawieniach” i „Zastosuj i tnij”. -->
+     skąd pochodzi każda wartość, „W ustawieniach” i „Zastosuj i tnij”. Wartości filamentu innego niż
+     pierwszy są tylko do odczytu (edytor ustawień zmienia ustawienia filamentu tylko pierwszego). -->
 <script lang="ts">
   import { t } from "./i18n.svelte";
   import type { SettingInfo } from "./slowdown";
@@ -17,6 +18,9 @@
 
   const infos = $derived((REASON_KEYS[reason] ?? []).map(setting).filter((s): s is SettingInfo => !!s));
   const sources = $derived([...new Set(infos.map((s) => s.source))]);
+  /** Pola do edycji (bez wartości innych filamentów). */
+  const editable = $derived(infos.filter((s) => s.readonlyFilament === undefined));
+  const readonlyFilament = $derived(infos.find((s) => s.readonlyFilament !== undefined)?.readonlyFilament);
   /** Wpisane wartości (tekst pól); brak wpisu = wartość z ustawień. */
   let draft = $state<Record<string, string>>({});
   let lastKey = $state("");
@@ -30,12 +34,12 @@
     return n;
   }
   const changed = $derived(
-    infos.filter((s) => {
+    editable.filter((s) => {
       const v = parsed(s);
       return v !== null && Math.abs(v - s.value) > 1e-9;
     }),
   );
-  const invalid = $derived(infos.some((s) => parsed(s) === null));
+  const invalid = $derived(editable.some((s) => parsed(s) === null));
 
   function fmt(v: number): string {
     return String(Math.round(v * 1000) / 1000);
@@ -64,6 +68,7 @@
             class:bad
             class:edited={changed.includes(s)}
             value={draft[s.key] ?? fmt(s.value)}
+            readonly={s.readonlyFilament !== undefined}
             aria-label={s.label}
             aria-invalid={bad}
             onfocus={() => (lastKey = s.key)}
@@ -75,10 +80,15 @@
       {#if changed.includes(s)}<span class="was">{t("Changed from {value}", { value: `${fmt(s.value)} ${s.unit}`.trim() })}</span>{/if}
     {/each}
     {#if sources.length > 1}<span class="src multi">{sources.join(" · ")}</span>{/if}
-    <div class="actions">
-      <button type="button" class="small" onclick={() => onopensetting(lastKey || infos[0]?.key)} disabled={!infos.length}>{t("Open in settings")}</button>
-      <button type="submit" class="primary small" disabled={invalid || changed.length === 0}>{t("Apply and slice")}</button>
-    </div>
+    {#if readonlyFilament !== undefined}
+      <span class="note">{t("These lines print with filament {n}. Only filament 1 can be edited in the settings – change this value in the preset of filament {n}.", { n: readonlyFilament })}</span>
+    {/if}
+    {#if editable.length}
+      <div class="actions">
+        <button type="button" class="small" onclick={() => onopensetting(editable.some((s) => s.key === lastKey) ? lastKey : editable[0].key)}>{t("Open in settings")}</button>
+        <button type="submit" class="primary small" disabled={invalid || changed.length === 0}>{t("Apply and slice")}</button>
+      </div>
+    {/if}
   </form>
 </div>
 
@@ -101,6 +111,15 @@
     animation: pop-in 0.18s var(--ease-out) both;
     cursor: auto;
     text-align: left;
+  }
+  /* Niewidoczny mostek nad odstępem do plakietki: wskaźnik przechodzi na dymek bez jego zamknięcia. */
+  .pop::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 100%;
+    width: 24px;
   }
   @keyframes pop-in {
     from {
@@ -173,6 +192,15 @@
   }
   .multi {
     white-space: normal;
+  }
+  .note {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  input[readonly] {
+    color: var(--muted);
+    border-style: dashed;
   }
   .actions {
     display: flex;

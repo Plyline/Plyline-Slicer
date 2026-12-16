@@ -295,7 +295,7 @@ export interface PreviewLayer {
   slow_factor: number;
   /** Czas warstwy bez spowolnienia chłodzeniem [s]. */
   time_unslowed_s: number;
-  /** Wentylator warstwy [%]. */
+  /** Najmocniejszy wentylator warstwy [%] (z wentylatorem nawisów na mostach). */
   fan: number;
   paths: PreviewPath[];
   /** Miejsca retrakcji x,y… [mm]. */

@@ -32,11 +32,13 @@ Under the legend, **Show** adds markers for the visible layer range:
 
 Paths are often printed slower than the speed set for their line type. The preview shows why, for
 every layer and every path. The engine records, for each path, the configured speed of its line type
-and the limit that set the final speed (the last one that lowered it, in this order):
+and the limit that set the final speed. When several limits lower a path (for example the first layer
+speed and the minimum layer time on the first layer), the reason is the one that took away the
+largest share of the speed; a path held at `slow_down_min_speed` still counts as cooling.
 
 | Reason | Colour | Responsible settings |
 |---|---|---|
-| **Overhangs and bridges** | green (`#46cf6b`) | `overhang_1_4_speed` … `overhang_4_4_speed`, `bridge_speed` (walls over overhangs, when **Slow down for overhangs** is on) |
+| **Overhangs** | green (`#46cf6b`) | `overhang_1_4_speed` … `overhang_4_4_speed` (walls over overhangs, when **Slow down for overhangs** is on) |
 | **First layer speed** | blue (`#59c2ff`) | `initial_layer_speed` (caps every line of the first layer) |
 | **Minimum layer time** | amber (`#f5a524`) | `slow_down_layer_time`, `slow_down_min_speed` (cooling: a layer that would print faster than the minimum time slows down; the fan runs at `fan_max_speed`) |
 | **Flow limit** | purple (`#b18cff`) | `filament_max_volumetric_speed` (line width × height × speed may not exceed it) |
@@ -46,20 +48,27 @@ Acceleration and the printer's maximum feed rates also make short moves slower, 
 the [time estimate](gcode.md#print-time-estimation), not of the speeds above.
 
 - **Reason strip** – a thin strip on the left edge of the layer slider colours every layer by the
-  reason that costs it the most time; the stronger the colour, the slower the layer is compared with
-  its settings. Layers printed at their configured speeds are left empty.
+  reason that costs it the most time; the stronger the colour, the more that reason lengthens the
+  whole layer. Layers printed at their configured speeds are left empty.
 - **Layer card** – under the legend, for the top visible layer: layer number, Z and layer height, a
   badge such as *Slowed to 27% – Minimum layer time*, the layer time without slowdown and after it,
-  the fan speed, a table of the line types in the layer with their configured and actual (slowest)
+  the fan speed (the strongest on the layer, including the overhang fan over bridges), a table of the line types in the layer with their configured and actual (slowest)
   speed, and one sentence explaining the reason with this layer's numbers. The arrow collapses it to
-  the header and the badge (remembered; in low windows it starts collapsed).
-- **Settings popover** – hover the badge, or focus it with the keyboard (it is a button; Enter pins
-  it open), to edit the responsible settings as numbers. Each value shows which preset it comes from
-  (for example *filament: Generic PLA*). **Apply and slice** changes them like the settings panel
-  does (as unsaved changes, for the first filament) and the plate is sliced again; **Open in
-  settings** shows and highlights the setting in the process sidebar or the printer / filament
-  settings. The popover stays open while the pointer is over it or focus is inside it; **Esc** or a
-  click elsewhere closes it.
+  the header and the badge (remembered; in low windows it starts collapsed). The percentage is for the
+  whole layer: its time without that reason divided by its actual time (for the minimum layer time,
+  the layer time without slowdown divided by the time after it), so *27%* means the layer takes
+  about 3.7× longer because of it.
+- **Settings popover** – hover the badge to show it, or click it (Enter / Space with the keyboard)
+  to pin it open, and edit the responsible settings as numbers. Each value shows which preset it
+  comes from (for example *filament: Generic PLA*). **Apply and slice** changes them like the
+  settings panel does (as unsaved changes) and the plate is sliced again; **Open in settings** closes
+  the popover and shows and highlights the setting in the process sidebar or the printer / filament
+  settings. The flow limit shows the value of the filament that printed the slowed lines; for
+  filament 2 and higher it is read-only with a note (the settings panel edits only filament 1 – change
+  it in that filament's preset). The minimum layer time always comes from filament 1, as in the
+  engine. A hover-opened popover stays open while the pointer is over the badge or the popover, or
+  focus is in its fields; **Esc** (focus returns to the badge), clicking the pinned badge again or a click
+  elsewhere closes it.
 - **Legend** – in the *Speed*, *Volumetric flow* and *Layer time* modes the legend lists the slowdown
   reasons with their colours and the number of layers slowed by each.
 - **Nozzle marker** – for a slowed path it shows *actual / configured* mm/s and the reason.
