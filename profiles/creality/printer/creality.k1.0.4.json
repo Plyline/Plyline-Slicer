@@ -14,7 +14,10 @@
     "bed_size_x": 220,
     "bed_size_y": 220,
     "max_print_height": 250,
-    "nozzle_diameter": 0.4
+    "nozzle_diameter": 0.4,
+    "auxiliary_fan": true,
+    "support_air_filtration": true,
+    "support_chamber_temp_control": false
   },
   "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
 }

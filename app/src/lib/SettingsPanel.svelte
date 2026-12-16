@@ -39,6 +39,30 @@
 
   const LEVELS: Level[] = ["simple", "advanced", "expert"];
 
+  /** Ustawienia widoczne tylko przy innych wartościach (np. polecenia Klippera tylko w odmianie
+   *  `klipper`); bez wartości zależnej (inny typ presetu) – widoczne. */
+  const SHOWN_IF: Record<string, [string, unknown][]> = {
+    auxiliary_fan_command: [["auxiliary_fan", true], ["gcode_flavor", "klipper"]],
+    auxiliary_fan_name: [["auxiliary_fan", true], ["gcode_flavor", "klipper"], ["auxiliary_fan_command", "set_fan_speed"]],
+    chamber_temp_command: [["support_chamber_temp_control", true], ["gcode_flavor", "klipper"]],
+    chamber_fan_name: [["support_chamber_temp_control", true], ["gcode_flavor", "klipper"], ["chamber_temp_command", "set_temperature_fan_target"]],
+    exhaust_fan_command: [["support_air_filtration", true], ["gcode_flavor", "klipper"]],
+    exhaust_fan_name: [["support_air_filtration", true], ["gcode_flavor", "klipper"], ["exhaust_fan_command", "set_fan_speed"]],
+    activate_air_filtration_during_print: [["activate_air_filtration", true]],
+    activate_air_filtration_on_completion: [["activate_air_filtration", true]],
+    during_print_exhaust_fan_speed: [["activate_air_filtration", true], ["activate_air_filtration_during_print", true]],
+    complete_print_exhaust_fan_speed: [["activate_air_filtration", true], ["activate_air_filtration_on_completion", true]],
+    // `chamber_temperature` zostaje zawsze widoczna – G-code startowy może jej używać
+    // (`{chamber_temperature[0]}`) także bez sterowania komorą przez program.
+    chamber_temp_wait: [["activate_chamber_temp_control", true]],
+  };
+  function shown(key: string): boolean {
+    return (SHOWN_IF[key] ?? []).every(([dep, want]) => {
+      const r = first(entries[dep]);
+      return !r || r.value === want;
+    });
+  }
+
   let level = $state<Level>("advanced");
   let query = $state("");
   /** Zwinięte grupy (kategorie); przy wyszukiwaniu wszystkie są rozwinięte. */
@@ -77,7 +101,7 @@
       if (!q && categories && !categories.includes(def.category)) continue;
       if (q) {
         if (!`${label(def.label)} ${label(def.label)} ${def.label.en} ${def.key}`.toLowerCase().includes(q)) continue;
-      } else if (LEVELS.indexOf(def.level) > maxLevel) continue;
+      } else if (LEVELS.indexOf(def.level) > maxLevel || !shown(def.key)) continue;
       const list = out.get(def.category) ?? [];
       list.push(def);
       out.set(def.category, list);

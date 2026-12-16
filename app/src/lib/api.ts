@@ -297,6 +297,8 @@ export interface PreviewLayer {
   time_unslowed_s: number;
   /** Najmocniejszy wentylator warstwy [%] (z wentylatorem nawisów na mostach). */
   fan: number;
+  /** Najmocniejszy dodatkowy (boczny) wentylator warstwy [%]; brak, gdy drukarka go nie ma. */
+  aux_fan?: number;
   paths: PreviewPath[];
   /** Miejsca retrakcji x,y… [mm]. */
   retracts?: number[];

@@ -14,7 +14,10 @@
     "bed_size_x": 300,
     "bed_size_y": 300,
     "max_print_height": 300,
-    "nozzle_diameter": 0.4
+    "nozzle_diameter": 0.4,
+    "auxiliary_fan": true,
+    "support_air_filtration": true,
+    "support_chamber_temp_control": false
   },
   "source": "Wartości orientacyjne (pole robocze 300 × 300 × 300 mm wg specyfikacji producenta), do zastąpienia importem z profili producenta w fazie 2"
 }

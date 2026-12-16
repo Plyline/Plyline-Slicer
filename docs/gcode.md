@@ -41,6 +41,65 @@ alternating between hanging and almost-hanging pieces does not toggle the fan an
 The preview's per-layer fan shows the overhang fan on layers with bridges, short overhangs printed
 as bridges and walls or single lines fully in the air.
 
+### Auxiliary fan, chamber temperature and exhaust fan
+
+These follow OrcaSlicer's keys, so imported Orca / Bambu Studio presets keep working. Each is off
+unless the printer preset says the hardware exists.
+
+**Auxiliary (side) part cooling fan** – printer `auxiliary_fan` (Creality K1 / K1 Max presets: on).
+Command: `auxiliary_fan_command` = `m106_p2` → `M106 P2 S0-255` (Orca, Bambu, stock Creality firmware,
+Klipper configs that map `M106 P2` to the side fan) or `set_fan_speed` →
+`SET_FAN_SPEED FAN=<auxiliary_fan_name> SPEED=0.00-1.00` (Klipper `[fan_generic]`; only with the
+`klipper` flavor – other flavors always get `M106 P2`). The fan is set to 0 before the start G-code
+(clears a fan left running by the previous print), stays at 0 for `disable_fan_first_layers`, then
+runs at the active filament's `additional_cooling_fan_speed` (updated after a filament change) and
+is set to 0 right before the end G-code. **Side fan on overhangs** (`additional_fan_overhang_speed`,
+filament, 0 = off) raises it on the same paths as the overhang fan (bridges, walls fully in the air,
+short overhangs printed as bridges), with the same lead (`fan_speedup_time`) and the same hold
+across short gaps; the speed there is the higher of the two settings. When both fans go up at the
+same overhang, both commands are inserted at the same place. Unchanged values are never repeated.
+The preview's layer card shows the layer's strongest side-fan speed for printers with the fan.
+
+**Chamber temperature** – printer `support_chamber_temp_control`; filament
+`activate_chamber_temp_control` + `chamber_temperature` (> 0). The highest temperature of the
+filaments used is set **before the start G-code**, unless the start G-code (after template
+expansion) already starts a line (comments ignored) with `M141`, `M191` or
+`SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=<chamber_fan_name>` (any letter case) – so Orca-style
+`M191 S[chamber_temperature]` (imported as `{chamber_temperature[0]}`) or
+`{overall_chamber_temperature}` in the start G-code take over. `overall_chamber_temperature` is, as in
+OrcaSlicer, the highest `chamber_temperature` of the filaments used whether or not they activate
+chamber control; `chamber_minimal_temperature` (PrusaSlicer CORE One start G-code) is a filament's
+`chamber_temperature` when it has `chamber_temp_wait`, otherwise 0. Command:
+`chamber_temp_command` = `m141` → `M141 S<t>` (Marlin, RepRapFirmware, Prusa CORE One, Bambu; Klipper
+needs `M141` / `M191` macros) or `set_temperature_fan_target` →
+`SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=<chamber_fan_name> TARGET=<t>` (Klipper only). By default
+it only sets the target; the filament option `chamber_temp_wait` waits for it (`M191 S<t>`, or
+`TEMPERATURE_WAIT SENSOR="temperature_fan <name>" MINIMUM=<t-1>`) – the target is still set before
+the start G-code, but the wait is placed **right after** it, so a `START_PRINT` macro has already
+started heating the bed (waiting before it could hang). Note that the Creality K1 `M191`
+macro heats the **bed to 100 °C** to warm the chamber, which is why waiting is never the default. The
+temperature is not reset at the end of the print (OrcaSlicer sends `M141 S0` there).
+
+**Exhaust fan (air filtration)** – printer `support_air_filtration` (Creality K1 / K1 Max: on);
+filament `activate_air_filtration`, with `activate_air_filtration_during_print` /
+`during_print_exhaust_fan_speed` (set after the start G-code) and
+`activate_air_filtration_on_completion` / `complete_print_exhaust_fan_speed` (set after the end
+G-code), the highest value of the filaments used – as in Orca. If it ran during the print and no
+filament sets an after-print speed, it is set to 0 after the end G-code. If no used filament
+activates filtration it is set to 0 after the start G-code (a fan left running by the previous print
+is switched off, like the auxiliary fan). Command: `exhaust_fan_command` =
+`m106_p3` → `M106 P3 S0-255` or `set_fan_speed` → `SET_FAN_SPEED FAN=<exhaust_fan_name>` (Klipper only).
+
+Klipper fan names (`auxiliary_fan_name`, `chamber_fan_name`, `exhaust_fan_name`) may only contain
+letters, digits, `_` and `-`; any other name falls back to the standard `M106` / `M141` command.
+
+| Printer preset | Flavor | Auxiliary fan | Chamber | Exhaust |
+|---|---|---|---|---|
+| Creality K1 / K1 Max | `klipper` | `M106 P2` (or `SET_FAN_SPEED`) | off (`M141` / `SET_TEMPERATURE_FAN_TARGET` when enabled) | `M106 P3` (or `SET_FAN_SPEED`), only with filaments that enable it |
+| Bambu Lab A1 | `bambu` | – | – | – |
+| Prusa MK4S | `prusa` | – | – | – |
+| Generic | `marlin2` | – (`M106 P2` when enabled) | – (`M141`/`M191` when enabled) | – (`M106 P3` when enabled) |
+
 ### Accelerations per feature
 
 With `default_acceleration` > 0 an acceleration command (`M204 S`, Klipper `SET_VELOCITY_LIMIT
@@ -254,7 +313,7 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   `initial_extruder` / `initial_tool`, `current_extruder`, `extruded_weight_total`,
   `first_layer_print_min`, `first_layer_print_max`, `first_layer_print_size`,
   `first_layer_center_no_wipe_tower`, `print_bed_min`, `print_bed_max`, `print_bed_size`,
-  `curr_bed_type`, `outer_wall_volumetric_speed`; tool change G-code also gets `next_extruder`,
+  `curr_bed_type`, `outer_wall_volumetric_speed`, `overall_chamber_temperature`; tool change G-code also gets `next_extruder`,
   `previous_extruder` and related variables.
 - **PrusaSlicer/OrcaSlicer names** are accepted as aliases so that pasted start G-code works, e.g.
   `temperature`, `first_layer_temperature`, `first_layer_bed_temperature`, `first_layer_height`,

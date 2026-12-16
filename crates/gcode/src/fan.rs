@@ -90,15 +90,29 @@ impl Emitter<'_> {
 
     /// Wentylator nawisu / mostu (`fan_speedup_time`): polecenie wstawiane tyle sekund przed
     /// bieżącym miejscem (czas ruchów bez przyspieszeń), z podziałem ruchu, w którym wypada;
-    /// najwcześniej przy ostatniej barierze.
-    pub(crate) fn fan_up_early(&mut self, percent: f64) {
+    /// najwcześniej przy ostatniej barierze. `aux` – dodatkowy (boczny) wentylator [%] podnoszony
+    /// razem z nim (w drukarkach bez niego pomijany).
+    pub(crate) fn fan_up_early(&mut self, percent: f64, aux: f64) {
         let v = (percent.clamp(0.0, 100.0) * 2.55).round() as i64;
+        let s = self.s;
+        let aux_cmd = s.aux.as_ref().map(|c| (c.level(aux), c));
+        let part_up = v > self.st.fan;
+        let aux_up = aux_cmd.as_ref().is_some_and(|(l, _)| *l > self.st.aux);
         let lead = self.s.fan_speedup;
-        if v <= self.st.fan || lead <= 0.0 || self.fan_moves.is_empty() {
+        if !(part_up || aux_up) || lead <= 0.0 || self.fan_moves.is_empty() {
             self.set_fan(percent);
+            self.set_aux(aux);
             return;
         }
-        let cmd = format!("M106 S{v}\n");
+        let mut cmd = String::new();
+        if part_up {
+            let _ = writeln!(cmd, "M106 S{v}");
+        }
+        let mut aux_level = None;
+        if let Some((l, c)) = aux_cmd.filter(|_| aux_up) {
+            let _ = writeln!(cmd, "{}", c.line(l));
+            aux_level = Some(l);
+        }
         let mut left = lead;
         let mut at = self.fan_barrier;
         let mut replace: Option<(usize, usize, String)> = None;
@@ -123,8 +137,20 @@ impl Emitter<'_> {
             Some((a, b, text)) => self.out.replace_range(a..b, &text),
             None => self.out.insert_str(at, &cmd),
         }
-        self.st.fan = v;
+        if part_up {
+            self.st.fan = v;
+        }
+        if let Some(l) = aux_level {
+            self.st.aux = l;
+        }
         self.fan_barrier_here();
+        // Drugi wentylator bez podniesienia (np. niższy) – zmiana w bieżącym miejscu.
+        if !part_up {
+            self.set_fan(percent);
+        }
+        if !aux_up {
+            self.set_aux(aux);
+        }
     }
 }
 
