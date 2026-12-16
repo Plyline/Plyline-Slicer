@@ -1566,3 +1566,53 @@ fn infill_anchors_shorten_sparse_infill() {
     // Połączenia wzdłuż brzegu łączą linie w mniej ścieżek.
     assert!(n_anchored * 2 < n_none, "{n_anchored} vs {n_none}");
 }
+
+#[test]
+fn slowdown_reasons_are_reported() {
+    // Mała kostka i długi minimalny czas warstwy: warstwy zwalniają przez chłodzenie,
+    // pierwsza warstwa – przez prędkość pierwszej warstwy.
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("slow_down_layer_time", serde_json::json!(60)),
+            ("slow_down_min_speed", serde_json::json!(5)),
+            ("initial_layer_speed", serde_json::json!(20)),
+        ],
+    );
+    let mesh = cube(10.0, (100.0, 100.0));
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let out = gcode::generate(&result, &cfg, &job());
+    let n = result.layers.len();
+    assert_eq!(out.path_nominal.len(), n);
+    assert_eq!(out.path_reasons.len(), n);
+    assert_eq!(out.layer_slowdown.len(), n);
+    for ((layer, nominal), reasons) in result.layers.iter().zip(&out.path_nominal).zip(&out.path_reasons) {
+        assert_eq!(nominal.len(), layer.paths.len());
+        assert_eq!(reasons.len(), layer.paths.len());
+    }
+    // Środkowa warstwa: spowolnienie chłodzeniem.
+    let mid = n / 2;
+    let sd = out.layer_slowdown[mid];
+    assert!(sd.factor < 1.0, "{sd:?}");
+    assert!(sd.time_unslowed_s < 60.0);
+    assert!(out.stats.layer_times[mid] > sd.time_unslowed_s);
+    let reasons = &out.path_reasons[mid];
+    assert!(reasons.contains(&gcode::SlowReason::LayerTime), "{reasons:?}");
+    for ((&v, &nom), &r) in out.path_speeds[mid].iter().zip(&out.path_nominal[mid]).zip(reasons) {
+        if r != gcode::SlowReason::None {
+            assert!(v < nom, "{v} < {nom} ({r:?})");
+        }
+    }
+    // Bez minimalnego czasu warstwy: brak spowolnienia chłodzeniem, a pierwszą warstwę
+    // ogranicza prędkość pierwszej warstwy.
+    let fast = config(
+        "creality.k1.0.4",
+        &[("slow_down_layer_time", serde_json::json!(0)), ("initial_layer_speed", serde_json::json!(20))],
+    );
+    let out = gcode::generate(&slicer::slice(&mesh, &fast).unwrap(), &fast, &job());
+    assert!(out.layer_slowdown.iter().all(|l| l.factor == 1.0));
+    assert!(out.path_reasons.iter().flatten().all(|r| *r != gcode::SlowReason::LayerTime));
+    let first = &out.path_reasons[0];
+    assert!(first.contains(&gcode::SlowReason::FirstLayer), "{first:?}");
+    assert!(out.path_reasons[1].iter().all(|r| *r != gcode::SlowReason::FirstLayer));
+}

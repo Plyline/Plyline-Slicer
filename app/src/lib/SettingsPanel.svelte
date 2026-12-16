@@ -7,6 +7,7 @@
   import { first } from "./api";
   import { CATEGORY, SETTING_HELP } from "./help";
   import Icon from "./Icon.svelte";
+  import { tick, untrack } from "svelte";
 
   interface Props {
     owner: PresetType;
@@ -21,8 +22,10 @@
     categories?: string[];
     /** Otwiera pomoc (F1) na opisie ustawienia. */
     onhelp?: (key: string) => void;
+    /** Pokaż i zaznacz to ustawienie (np. „W ustawieniach” z podglądu); `n` ponawia przy tym samym kluczu. */
+    focus?: { key: string; n: number } | null;
   }
-  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset, categories, onhelp }: Props =
+  let { owner, schema, entries, diagnostics, changes, presetNames, onchange, onreset, categories, onhelp, focus = null }: Props =
     $props();
 
   /** Pierwsze zdanie opisu – podpowiedź po najechaniu. */
@@ -40,6 +43,29 @@
   let query = $state("");
   /** Zwinięte grupy (kategorie); przy wyszukiwaniu wszystkie są rozwinięte. */
   let collapsed = $state<Record<string, boolean>>({});
+  let groupsEl = $state<HTMLElement | null>(null);
+
+  // Ustawienie wskazane z zewnątrz: odsłonięte (poziom, grupa), przewinięte, z fokusem i błyskiem.
+  $effect(() => {
+    const f = focus;
+    if (!f) return;
+    untrack(() => {
+      const def = schema.find((d) => d.key === f.key && d.owner === owner);
+      if (!def) return;
+      query = "";
+      if (LEVELS.indexOf(def.level) > LEVELS.indexOf(level)) level = def.level;
+      collapsed[def.category] = false;
+      tick().then(() => {
+        const row = groupsEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(def.key)}"]`);
+        if (!row) return;
+        row.scrollIntoView({ block: "center", behavior: "smooth" });
+        row.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+        row.classList.remove("flash");
+        void row.offsetWidth;
+        row.classList.add("flash");
+      });
+    });
+  });
   const searching = $derived(query.trim() !== "");
 
   const groups = $derived.by(() => {
@@ -108,7 +134,7 @@
   </select>
 </div>
 
-<div class="groups">
+<div class="groups" bind:this={groupsEl}>
   {#each groups as [category, defs], gi (category)}
     {@const isOpen = searching || !collapsed[category]}
     {@const modified = defs.some((d) => d.key in changes)}
@@ -371,6 +397,17 @@
   .row.changed::before {
     transform: none;
     opacity: 1;
+  }
+  /* Ustawienie wskazane z podglądu – krótki błysk akcentu. */
+  .row:global(.flash) {
+    animation: flash 1.6s ease-out;
+  }
+  @keyframes flash {
+    0%,
+    30% {
+      background-color: rgba(245, 165, 36, 0.18);
+      box-shadow: inset 0 0 0 1px rgba(245, 165, 36, 0.55);
+    }
   }
   .row > label {
     grid-column: 1;

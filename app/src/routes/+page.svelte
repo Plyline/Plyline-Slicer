@@ -21,7 +21,8 @@
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
-  import { AUTO, systemLanguageName, i18n, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
+  import { AUTO, systemLanguageName, i18n, label, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
+  import type { SettingInfo } from "$lib/slowdown";
   import SendDialog from "$lib/SendDialog.svelte";
   import UpdateBanner from "$lib/UpdateBanner.svelte";
   import PresetUpdateBanner from "$lib/PresetUpdateBanner.svelte";
@@ -531,6 +532,45 @@
     if (!Number.isFinite(v)) return;
     setValue(calib.key, v);
     notice = t("Set {key} = {value} – save the filament (or printer) preset to keep the value.", { key: calib.key, value: v });
+  }
+
+  // ---------- ustawienia z podglądu (przyczyny spowolnień) ----------
+  /** Ustawienie do pokazania w panelu ustawień (z podglądu); czyszczone po chwili. */
+  let settingFocus = $state<{ key: string; n: number } | null>(null);
+  let settingFocusTimer: ReturnType<typeof setTimeout> | undefined;
+  function openSetting(key: string) {
+    const def = schema.find((d) => d.key === key);
+    if (!def) return;
+    if (def.owner === "process") {
+      processTab = PROCESS_TABS.find((pt) => pt.categories.includes(def.category))?.id ?? processTab;
+    } else if (def.owner === "printer" || def.owner === "filament") {
+      dialog = def.owner;
+    } else return;
+    settingFocus = { key, n: (settingFocus?.n ?? 0) + 1 };
+    clearTimeout(settingFocusTimer);
+    settingFocusTimer = setTimeout(() => (settingFocus = null), 1500);
+  }
+  function settingSource(r: { source: { layer: { kind: string }; preset?: string } }): string {
+    const name = r.source.preset ? (names[r.source.preset] ?? r.source.preset) : "";
+    switch (r.source.layer.kind) {
+      case "printer": return t("printer: {name}", { name });
+      case "filament": return t("filament: {name}", { name });
+      case "filament_override": return t("filament override: {name}", { name });
+      case "process": return t("process: {name}", { name });
+      case "user": return t("unsaved change");
+      default: return t("default value");
+    }
+  }
+  function settingInfo(key: string): SettingInfo | null {
+    const def = schema.find((d) => d.key === key);
+    const r = first(config?.entries[key]);
+    const v = Number(r?.value);
+    if (!def || !r || !Number.isFinite(v)) return null;
+    return { key, label: label(def.label), unit: def.unit ?? "", value: v, source: settingSource(r), min: def.min, max: def.max };
+  }
+  /** „Zastosuj i tnij” z podglądu: zmiana ustawień unieważnia wynik, podgląd tnie płytę od nowa. */
+  function applySettings(values: Record<string, number>) {
+    for (const [k, v] of Object.entries(values)) editValue(k, v);
   }
 
   // ---------- presety: edycja ----------
@@ -1879,6 +1919,7 @@
             onreset={resetValue}
             onhelp={(k) => (help = k)}
             categories={PROCESS_TABS.find((pt) => pt.id === processTab)?.categories}
+            focus={settingFocus}
           />
         </div>
       {/if}
@@ -2040,6 +2081,9 @@
           {filamentColors}
           filamentNames={filaments.map((id) => names[id] ?? id)}
           nozzle={nozzleAt(previewGeom, layerHi, move)}
+          setting={settingInfo}
+          onapply={applySettings}
+          onopensetting={openSetting}
         />
       {:else if !busy}
         <div class="empty">
@@ -2239,6 +2283,7 @@
       onchange={editValue}
       onreset={resetValue}
       onhelp={(k) => (help = k)}
+      focus={settingFocus}
     />
     {#snippet footer()}
       {#if changedIn(owner).length}
