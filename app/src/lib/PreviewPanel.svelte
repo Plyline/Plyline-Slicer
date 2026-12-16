@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Podgląd po cięciu: legenda (typy linii z czasem i filamentem albo gradient),
-     pionowy suwak zakresu warstw i poziomy suwak ścieżek w najwyższej warstwie. -->
+<!-- Podgląd po cięciu: legenda (typy linii z czasem i filamentem albo gradient), karta warstwy
+     (dlaczego warstwa jest wolniejsza, z dymkiem ustawień), pionowy suwak zakresu warstw z paskiem
+     przyczyn spowolnień i poziomy suwak ścieżek w najwyższej warstwie. -->
 <script lang="ts">
   import { t, tn } from "./i18n.svelte";
   import type { Role, SliceSummary } from "./api";
@@ -8,6 +9,9 @@
   import type { ColorMode, PathMeta } from "./preview";
   import { COLOR_MODES, GRADIENT } from "./preview";
   import Icon from "./Icon.svelte";
+  import SlowdownPopover from "./SlowdownPopover.svelte";
+  import type { SettingInfo } from "./slowdown";
+  import { REASON, REASON_COLOR, REASONS, layerReason, lineArea, stripGradient } from "./slowdown";
 
   interface Props {
     sliced: SliceSummary;
@@ -26,6 +30,12 @@
     filamentNames: string[];
     /** Pozycja dyszy i bieżąca ścieżka (null = przed pierwszą ścieżką warstwy). */
     nozzle: PathMeta | null;
+    /** Ustawienie do dymku przyczyny spowolnienia (null = nieznane). */
+    setting: (key: string) => SettingInfo | null;
+    /** Zastosuj wartości ustawień (podgląd tnie płytę od nowa). */
+    onapply: (values: Record<string, number>) => void;
+    /** Pokaż ustawienie w panelu ustawień. */
+    onopensetting: (key: string) => void;
   }
   let {
     sliced,
@@ -43,6 +53,9 @@
     filamentColors,
     filamentNames,
     nozzle,
+    setting,
+    onapply,
+    onopensetting,
   }: Props = $props();
 
   const n = $derived(sliced.layers.length);
@@ -81,7 +94,129 @@
     }
   }
 
+  // ---------- przyczyny spowolnień ----------
+  const reasons = $derived(sliced.layers.map(layerReason));
+  const strip = $derived(stripGradient(reasons));
+  const reasonCount = $derived.by(() => {
+    const c: Record<number, number> = {};
+    for (const r of reasons) if (r.reason) c[r.reason] = (c[r.reason] ?? 0) + 1;
+    return c;
+  });
+  const cur = $derived(sliced.layers[layerHi]);
+  const curReason = $derived(reasons[layerHi]);
+
+  function reasonLabel(r: number): string {
+    switch (r) {
+      case REASON.firstLayer: return t("First layer speed");
+      case REASON.layerTime: return t("Minimum layer time");
+      case REASON.flow: return t("Flow limit");
+      case REASON.overhang: return t("Overhangs and bridges");
+      default: return "";
+    }
+  }
+  function secs(v: number): string {
+    return v < 60 ? `${v.toFixed(1)} s` : formatTime(v);
+  }
+  function num(v: number | undefined): number {
+    return v ?? NaN;
+  }
+  /** Jedno zdanie: dlaczego warstwa zwolniła, z liczbami tej warstwy. */
+  const explain = $derived.by(() => {
+    if (!cur || !curReason?.reason) return "";
+    switch (curReason.reason) {
+      case REASON.layerTime:
+        return t("The layer would take {fast} – less than the minimum layer time of {min} s, so all lines slowed down to let the plastic cool.", {
+          fast: secs(cur.time_unslowed_s),
+          min: fmtValue(num(setting("slow_down_layer_time")?.value)),
+        });
+      case REASON.firstLayer:
+        return t("On the first layer every line is limited to the first layer speed ({speed} mm/s) for better bed adhesion.", {
+          speed: fmtValue(num(setting("initial_layer_speed")?.value)),
+        });
+      case REASON.flow: {
+        const r = curReason.roles.find((x) => x.reason === REASON.flow);
+        if (!r) return "";
+        return t("{role} {width} × {height} mm at {speed} mm/s would need {need} mm³/s, but the filament allows {max} mm³/s.", {
+          role: ROLE_INFO[r.role as Role]?.label ?? r.role,
+          width: r.width.toFixed(2),
+          height: cur.height.toFixed(2),
+          speed: fmtValue(r.nominal),
+          need: fmtValue(r.nominal * lineArea(r.width, cur.height)),
+          max: fmtValue(num(setting("filament_max_volumetric_speed")?.value)),
+        });
+      }
+      case REASON.overhang:
+        return t("Wall segments hanging over the layer below and bridges print at their own, lower speeds so they don't droop.");
+      default:
+        return "";
+    }
+  });
+
+  // Karta warstwy zwijana jak legenda (zapamiętywane; bez wyboru – zwinięta w niskim oknie).
+  const CARD_KEY = "plyline.layerCardOpen";
+  let cardChoice = $state<boolean | null>(
+    typeof localStorage !== "undefined" && localStorage.getItem(CARD_KEY) !== null
+      ? localStorage.getItem(CARD_KEY) === "1"
+      : null,
+  );
+  const cardOpen = $derived(cardChoice ?? winH >= 820);
+  function toggleCard() {
+    cardChoice = !cardOpen;
+    try {
+      localStorage.setItem(CARD_KEY, cardChoice ? "1" : "0");
+    } catch {
+      /* brak dostępu do pamięci – tylko na tę sesję */
+    }
+  }
+
+  // Dymek ustawień przy plakietce przyczyny: najechanie, fokus z klawiatury albo kliknięcie;
+  // zostaje otwarty, gdy wskaźnik przejdzie na dymek albo fokus jest w nim; Escape / klik obok zamyka.
+  let pop = $state(0);
+  let pinned = false;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let popWrap = $state<HTMLElement | null>(null);
+  let badgeEl = $state<HTMLButtonElement | null>(null);
+  function openPop() {
+    clearTimeout(closeTimer);
+    if (curReason?.reason) pop = curReason.reason;
+  }
+  function closePop() {
+    clearTimeout(closeTimer);
+    pop = 0;
+    pinned = false;
+  }
+  function leavePop() {
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      if (pinned || popWrap?.contains(document.activeElement)) return;
+      pop = 0;
+    }, 280);
+  }
+  function clickBadge() {
+    if (pop && pinned) return closePop();
+    pinned = true;
+    openPop();
+  }
+  // Inna warstwa – inna przyczyna: dymek się zamyka.
+  $effect(() => {
+    void curReason?.reason;
+    closePop();
+  });
+  function onPointerDown(e: PointerEvent) {
+    if (pop && !popWrap?.contains(e.target as Node)) closePop();
+  }
+  function applyAndSlice(values: Record<string, number>) {
+    closePop();
+    onapply(values);
+  }
+
   function onKey(e: KeyboardEvent) {
+    if (pop && e.key === "Escape") {
+      closePop();
+      badgeEl?.focus();
+      e.preventDefault();
+      return;
+    }
     if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
     if (e.key === "ArrowUp") layerHi = Math.min(n - 1, layerHi + 1);
     else if (e.key === "ArrowDown") layerHi = Math.max(layerLo, layerHi - 1);
@@ -92,10 +227,11 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={winH} onkeydown={onKey} />
+<svelte:window bind:innerHeight={winH} onkeydown={onKey} onpointerdown={onPointerDown} />
 
 <!-- Legendę można zwinąć do jednego wiersza (zapamiętywane), żeby nie zasłaniała modelu. -->
 
+<div class="side">
 <div class="legend glass" class:collapsed={!legendOpen}>
   <div class="mode">
     <Icon name="layers" size={15} />
@@ -173,6 +309,14 @@
       </div>
     </div>
     <label class="check"><input type="checkbox" bind:checked={showTravel} /> {t("travel moves")}</label>
+    {#if colorMode === "speed" || colorMode === "layer_time" || colorMode === "flow"}
+      <div class="reasons" title={t("Number of layers slowed down mainly by each reason; the strip next to the layer slider shows them per layer")}>
+        <span class="rhead">{t("Slowdown reasons")}</span>
+        {#each REASONS as r (r)}
+          <span class="ritem" class:none={!reasonCount[r]}><i class="chip" style:background={REASON_COLOR[r]}></i>{reasonLabel(r)}<b>{reasonCount[r] ?? 0}</b></span>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   <div class="marks">
@@ -193,6 +337,73 @@
   {/if}
 </div>
 
+{#if cur && curReason}
+  {@const color = REASON_COLOR[curReason.reason]}
+  <section class="layer-card glass" class:collapsed={!cardOpen} aria-label={t("Layer {n}", { n: layerHi + 1 })}>
+    <div class="lc-head">
+      <b>{t("Layer {n}", { n: layerHi + 1 })}</b>
+      <span class="zh">Z {cur.z.toFixed(2)} mm · {cur.height.toFixed(2)} mm</span>
+      <button
+        class="fold"
+        class:open={cardOpen}
+        onclick={toggleCard}
+        title={cardOpen ? t("Collapse") : t("Expand")}
+        aria-label={cardOpen ? t("Collapse") : t("Expand")}
+        aria-expanded={cardOpen}><Icon name="chevron" size={15} /></button>
+    </div>
+    {#if curReason.reason}
+      <div class="badge-wrap" bind:this={popWrap} role="group" onpointerenter={openPop} onpointerleave={leavePop}
+        onfocusout={(e) => { if (e.relatedTarget && !popWrap?.contains(e.relatedTarget as Node)) closePop(); }}>
+        <button
+          class="badge"
+          style:--c={color}
+          bind:this={badgeEl}
+          aria-haspopup="dialog"
+          aria-expanded={pop !== 0}
+          title={t("Settings responsible for the slowdown")}
+          onfocus={openPop}
+          onclick={clickBadge}>
+          <span class="clock" aria-hidden="true"></span>
+          <span class="btext">
+            <b>{t("Slowed to {pct}%", { pct: Math.round(curReason.ratio * 100) })}</b>
+            <small>{reasonLabel(curReason.reason)}</small>
+          </span>
+          <Icon name="settings" size={14} />
+        </button>
+        {#if pop}
+          <SlowdownPopover reason={pop} title={reasonLabel(pop)} {setting} onapply={applyAndSlice} {onopensetting} />
+        {/if}
+      </div>
+    {:else}
+      <div class="unslowed">{t("Printed at the configured speeds")}</div>
+    {/if}
+    {#if cardOpen}
+      <div class="lc-stats">
+        <div><span>{t("without slowdown")}</span><b>{secs(cur.time_unslowed_s ?? cur.time_s)}</b></div>
+        <div><span>{t("after slowdown")}</span><b>{secs(cur.time_s)}</b></div>
+        <div><span>{t("fan")}</span><b>{Math.round(cur.fan ?? 0)}%</b></div>
+      </div>
+      {#if curReason.roles.length}
+        <table class="lc-roles">
+          <thead><tr><th>{t("Line type")}</th><th>{t("configured")}</th><th>{t("actual")}</th></tr></thead>
+          <tbody>
+            {#each curReason.roles as r (r.role)}
+              {@const slow = r.reason !== 0 && r.actual < r.nominal - 0.05}
+              <tr>
+                <td><i class="chip" style:background={ROLE_INFO[r.role as Role]?.color}></i>{ROLE_INFO[r.role as Role]?.label ?? r.role}</td>
+                <td>{fmtValue(r.nominal)}</td>
+                <td class:slow style:--c={REASON_COLOR[r.reason]} title={slow ? reasonLabel(r.reason) : ""}>{fmtValue(r.actual)} mm/s</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+      {#if explain}<p class="why">{explain}</p>{/if}
+    {/if}
+  </section>
+{/if}
+</div>
+
 <div class="vslider">
   <div class="vlabel glass top">
     <b>{sliced.layers[layerHi]?.z.toFixed(2)}</b>
@@ -200,6 +411,7 @@
   </div>
   <div class="vtrack glass" style:--hi={n > 1 ? layerHi / (n - 1) : 1} style:--lo={n > 1 ? layerLo / (n - 1) : 0}>
     <span class="rail" aria-hidden="true"></span>
+    <span class="reason-strip" aria-hidden="true" style:background={strip}></span>
     <span class="fill" aria-hidden="true"></span>
     <input class="v hi" type="range" min="0" max={n - 1} step="1" bind:value={layerHi}
       oninput={() => { if (layerHi < layerLo) layerLo = layerHi; }} />
@@ -227,7 +439,12 @@
     <span>Z <b>{nozzle.z.toFixed(2)}</b></span>
     <span class="sep"></span>
     <span><i class="chip" style:background={ROLE_INFO[nozzle.role].color}></i>{ROLE_INFO[nozzle.role].label}</span>
-    <span><b>{nozzle.speed.toFixed(0)}</b> mm/s</span>
+    {#if nozzle.reason && nozzle.speed < nozzle.nominal - 0.05}
+      <span title={t("actual / configured speed")}><b>{nozzle.speed.toFixed(0)}</b> / {nozzle.nominal.toFixed(0)} mm/s</span>
+      <span class="rchip" style:--c={REASON_COLOR[nozzle.reason]}><i></i>{reasonLabel(nozzle.reason)}</span>
+    {:else}
+      <span><b>{nozzle.speed.toFixed(0)}</b> mm/s</span>
+    {/if}
     <span><b>{nozzle.width.toFixed(2)}</b> mm</span>
     <span><b>{nozzle.temp}</b> °C</span>
   </div>
@@ -242,12 +459,25 @@
     box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
     animation: rise 0.35s var(--ease-out) both;
   }
-  .legend {
+  /* Legenda i karta warstwy jedna pod drugą po lewej od suwaka warstw. */
+  .side {
     position: absolute;
     right: 64px;
     top: 12px;
+    bottom: 60px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .side > :global(*) {
+    pointer-events: auto;
+  }
+  .legend {
+    flex: 0 1 auto;
+    min-height: 0;
     width: 380px;
-    max-height: calc(100% - 90px);
     overflow-y: auto;
     overflow-x: hidden;
     padding: 10px 12px 12px;
@@ -519,6 +749,207 @@
     font-size: 15px;
     font-weight: 600;
     color: var(--accent);
+  }
+  .reasons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin: 8px 0 0;
+    padding: 7px 4px 0;
+    border-top: 1px solid var(--card-line);
+    font-size: 11.5px;
+  }
+  .rhead {
+    flex-basis: 100%;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .ritem {
+    display: inline-flex;
+    align-items: center;
+  }
+  .ritem i.chip {
+    margin-right: 6px;
+  }
+  .ritem b {
+    margin-left: 5px;
+    font-family: var(--mono);
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .ritem.none {
+    opacity: 0.5;
+  }
+  .layer-card {
+    position: relative;
+    flex: none;
+    width: 300px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 11px 12px 12px;
+    font-size: 12px;
+    animation-delay: 0.06s;
+  }
+  .lc-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .lc-head b {
+    font-size: 13.5px;
+    font-weight: 650;
+  }
+  .lc-head .zh {
+    margin-left: auto;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .lc-head .fold {
+    width: 24px;
+    height: 24px;
+    margin-left: 2px;
+  }
+  .badge-wrap {
+    position: relative;
+  }
+  .badge {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px dashed color-mix(in srgb, var(--c) 60%, transparent);
+    background: color-mix(in srgb, var(--c) 12%, transparent);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .badge:hover,
+  .badge[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--c) 20%, transparent);
+    border-style: solid;
+  }
+  .badge :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  .clock {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--c);
+    background:
+      linear-gradient(var(--c), var(--c)) 50% 30% / 2px 40% no-repeat,
+      linear-gradient(var(--c), var(--c)) 62% 54% / 35% 2px no-repeat;
+  }
+  .btext {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.3;
+    min-width: 0;
+  }
+  .btext b {
+    color: color-mix(in srgb, var(--c) 55%, #fff);
+    font-weight: 600;
+  }
+  .btext small {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .unslowed {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .lc-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    text-align: center;
+  }
+  .lc-stats div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 4px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid #242932;
+  }
+  .lc-stats span {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .lc-stats b {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 12px;
+  }
+  .lc-roles tbody tr {
+    animation: none;
+  }
+  .lc-roles th:first-child {
+    text-align: left;
+  }
+  .lc-roles th {
+    text-align: right;
+  }
+  .lc-roles td {
+    padding: 2px 3px;
+  }
+  .lc-roles td:first-child {
+    width: auto;
+  }
+  .lc-roles td:nth-child(n + 2) {
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .lc-roles td.slow {
+    color: color-mix(in srgb, var(--c) 60%, #fff);
+    font-weight: 600;
+  }
+  .why {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .reason-strip {
+    position: absolute;
+    left: 3px;
+    top: 14px;
+    bottom: 14px;
+    width: 4px;
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  .rchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+    color: color-mix(in srgb, var(--c) 55%, #fff);
+    font-size: 11px;
+  }
+  .rchip i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--c);
   }
   .vslider {
     position: absolute;

@@ -45,8 +45,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   compatible 3MF), ramming before filament changes on MMU printers, optional interlocking structure
   between touching materials. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
-  line width, layer height, layer time, nozzle temperature or filament, time and filament per feature.
-  → [Preview](docs/preview.md)
+  line width, layer height, layer time, nozzle temperature or filament, time and filament per feature;
+  a layer card explains why a layer is slower than its configured speed (cooling, first layer, flow
+  limit, overhangs) and lets you change the responsible settings in place. → [Preview](docs/preview.md)
 - **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca

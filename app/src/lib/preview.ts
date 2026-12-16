@@ -59,6 +59,9 @@ export interface PathMeta {
   z: number;
   role: Role;
   speed: number;
+  /** Prędkość z ustawień [mm/s] i przyczyna spowolnienia (`slowdown.ts`). */
+  nominal: number;
+  reason: number;
   width: number;
   temp: number;
 }
@@ -270,7 +273,7 @@ export function buildPreview(
       }
       if (pts.length >= 2) last = [pts[pts.length - 2], pts[pts.length - 1]];
       ends.push(v);
-      meta.push({ x: last?.[0] ?? 0, y: last?.[1] ?? 0, z: zt, role: p.role, speed: p.speed, width: p.width, temp: p.temp });
+      meta.push({ x: last?.[0] ?? 0, y: last?.[1] ?? 0, z: zt, role: p.role, speed: p.speed, nominal: p.nominal ?? p.speed, reason: p.reason ?? 0, width: p.width, temp: p.temp });
     }
     layerEnd.push(v);
     travelEnd.push(tv);

@@ -89,6 +89,42 @@ pub struct GcodeOutput {
     pub path_temps: Vec<Vec<u16>>,
     /// Miejsca retrakcji (x, y [mm]) warstwa po warstwie – do pokazania w podglądzie.
     pub retractions: Vec<Vec<[f32; 2]>>,
+    /// Prędkość typu linii z ustawień [mm/s] (przed nawisami, pierwszą warstwą, chłodzeniem
+    /// i limitem przepływu) – każda ścieżka, warstwa po warstwie.
+    pub path_nominal: Vec<Vec<f64>>,
+    /// Co ograniczyło prędkość każdej ścieżki (ostatnie ograniczenie, które ją obniżyło).
+    pub path_reasons: Vec<Vec<SlowReason>>,
+    /// Spowolnienie warstw przez minimalny czas warstwy (chłodzenie).
+    pub layer_slowdown: Vec<LayerSlowdown>,
+}
+
+/// Powód, dla którego ścieżka drukuje się wolniej niż prędkość jej typu linii z ustawień.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum SlowReason {
+    /// Prędkość z ustawień (bez ograniczeń).
+    #[default]
+    None = 0,
+    /// Prędkość pierwszej warstwy (`initial_layer_speed`).
+    FirstLayer = 1,
+    /// Minimalny czas warstwy (`slow_down_layer_time`, `slow_down_min_speed`).
+    LayerTime = 2,
+    /// Maksymalny przepływ objętościowy filamentu (`filament_max_volumetric_speed`).
+    VolumetricFlow = 3,
+    /// Prędkości nawisów / mostów.
+    Overhang = 4,
+}
+
+/// Spowolnienie jednej warstwy przez chłodzenie.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct LayerSlowdown {
+    /// Mnożnik prędkości ekstruzji (1 = bez spowolnienia).
+    pub factor: f64,
+    /// Czas warstwy przy pełnej prędkości [s] (przed spowolnieniem).
+    pub time_unslowed_s: f64,
+    /// Wentylator warstwy [%] (0–100).
+    pub fan: f64,
 }
 
 pub fn format_time(s: f64) -> String {
@@ -454,6 +490,9 @@ struct Emitter<'a> {
     path_speeds: Vec<f64>,
     /// Temperatury dyszy ścieżek bieżącej warstwy.
     path_temps: Vec<u16>,
+    /// Prędkości z ustawień i powody spowolnienia ścieżek bieżącej warstwy.
+    path_nominal: Vec<f64>,
+    path_reasons: Vec<SlowReason>,
     /// Miejsca retrakcji bieżącej warstwy.
     retract_at: Vec<[f32; 2]>,
     /// Bez retrakcji i z-hopu przy przejazdach (tryb wazy).
@@ -1242,6 +1281,8 @@ impl Emitter<'_> {
             if path.points.len() < 2 {
                 self.path_speeds.push(0.0);
                 self.path_temps.push(self.nozzle_u16());
+                self.path_nominal.push(0.0);
+                self.path_reasons.push(SlowReason::None);
                 continue;
             }
             let p0 = path.first();
@@ -1291,12 +1332,23 @@ impl Emitter<'_> {
             if path.ramming {
                 self.path_speeds.push(0.0);
                 self.path_temps.push(self.nozzle_u16());
+                self.path_nominal.push(0.0);
+                self.path_reasons.push(SlowReason::None);
                 self.ram(path);
                 continue;
             }
 
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
+            let nominal = speed;
+            // Powód: ostatnie ograniczenie, które obniżyło prędkość (to ono ją wyznacza).
+            let mut reason = SlowReason::None;
+            let mut limit = |speed: &mut f64, v: f64, why: SlowReason| {
+                if v < *speed {
+                    reason = why;
+                }
+                *speed = v;
+            };
             if path.overhang > 0 && matches!(path.role, Role::OuterWall | Role::InnerWall) {
                 // Prędkość nawisu z ustawień obiektu (slicer), inaczej z ustawień płyty.
                 let v = match path.overhang_speed {
@@ -1304,20 +1356,25 @@ impl Emitter<'_> {
                     None => s.overhang_speed.map_or(0.0, |levels| levels[(path.overhang as usize - 1).min(4)]),
                 };
                 if v > 0.0 {
-                    speed = v;
+                    limit(&mut speed, v, SlowReason::Overhang);
                 }
             }
             if li == 0 && s.first_speed > 0.0 {
-                speed = speed.min(s.first_speed);
+                let v = speed.min(s.first_speed);
+                limit(&mut speed, v, SlowReason::FirstLayer);
             }
             if factor < 1.0 {
-                speed = (speed * factor).max(s.slow_min.min(speed));
+                let v = (speed * factor).max(s.slow_min.min(speed));
+                limit(&mut speed, v, SlowReason::LayerTime);
             }
             let tool = self.tool();
             let (mvs, tflow, fil_area) = (tool.mvs, tool.flow, tool.fil_area);
             if mvs > 0.0 {
-                speed = speed.min(mvs / area);
+                let v = speed.min(mvs / area);
+                limit(&mut speed, v, SlowReason::VolumetricFlow);
             }
+            self.path_nominal.push(nominal);
+            self.path_reasons.push(reason);
             let flow = path.flow
                 * match path.role {
                     Role::BridgeInfill => tflow * s.bridge_flow,
@@ -1572,6 +1629,8 @@ pub fn generate_with_progress(
         block_roles: Vec::new(),
         path_speeds: Vec::new(),
         path_temps: Vec::new(),
+        path_nominal: Vec::new(),
+        path_reasons: Vec::new(),
         retract_at: Vec::new(),
         no_retract: false,
         force_pa,
@@ -1679,6 +1738,9 @@ pub fn generate_with_progress(
     let mut path_speeds = Vec::with_capacity(total_layers);
     let mut path_temps = Vec::with_capacity(total_layers);
     let mut retractions = Vec::with_capacity(total_layers);
+    let mut path_nominal = Vec::with_capacity(total_layers);
+    let mut path_reasons = Vec::with_capacity(total_layers);
+    let mut layer_slowdown = Vec::with_capacity(total_layers);
 
     let mut layer_ranges = Vec::with_capacity(total_layers);
     let mut layer_extra: Vec<f64> = Vec::with_capacity(total_layers);
@@ -1698,6 +1760,8 @@ pub fn generate_with_progress(
             block_roles: Vec::new(),
             path_speeds: Vec::new(),
             path_temps: Vec::new(),
+            path_nominal: Vec::new(),
+            path_reasons: Vec::new(),
             retract_at: Vec::new(),
             no_retract: false,
             force_pa,
@@ -1723,6 +1787,10 @@ pub fn generate_with_progress(
         path_speeds.push(std::mem::take(&mut em.path_speeds));
         path_temps.push(std::mem::take(&mut em.path_temps));
         retractions.push(std::mem::take(&mut em.retract_at));
+        path_nominal.push(std::mem::take(&mut em.path_nominal));
+        path_reasons.push(std::mem::take(&mut em.path_reasons));
+        let layer_fan = if layer.index < s.fan_off_layers { 0.0 } else { fan };
+        layer_slowdown.push(LayerSlowdown { factor, time_unslowed_s: total, fan: layer_fan.clamp(0.0, 100.0) });
     }
 
     em.retract();
@@ -1943,7 +2011,17 @@ pub fn generate_with_progress(
         }
         _ => std::mem::take(&mut em.out),
     };
-    GcodeOutput { text: header + &body + &footer, stats, warnings, path_speeds, path_temps, retractions }
+    GcodeOutput {
+        text: header + &body + &footer,
+        stats,
+        warnings,
+        path_speeds,
+        path_temps,
+        retractions,
+        path_nominal,
+        path_reasons,
+        layer_slowdown,
+    }
 }
 
 /// Postęp wydruku dla wyświetlacza drukarki (Prusa, Bambu Lab): `M73 P<procent> R<minuty>`

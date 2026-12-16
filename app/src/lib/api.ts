@@ -281,12 +281,22 @@ export interface PreviewPath {
   extruder: number;
   /** Zadana temperatura dyszy [°C] podczas drukowania ścieżki. */
   temp: number;
+  /** Prędkość typu linii z ustawień [mm/s] (przed ograniczeniami). */
+  nominal: number;
+  /** Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy, 3 przepływ, 4 nawis (`slowdown.ts`). */
+  reason: number;
 }
 
 export interface PreviewLayer {
   z: number;
   height: number;
   time_s: number;
+  /** Mnożnik prędkości przez minimalny czas warstwy (1 = bez spowolnienia). */
+  slow_factor: number;
+  /** Czas warstwy bez spowolnienia chłodzeniem [s]. */
+  time_unslowed_s: number;
+  /** Wentylator warstwy [%]. */
+  fan: number;
   paths: PreviewPath[];
   /** Miejsca retrakcji x,y… [mm]. */
   retracts?: number[];

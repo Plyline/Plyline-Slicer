@@ -478,6 +478,11 @@ struct PreviewPath {
     extruder: usize,
     /// Zadana temperatura dyszy [°C] podczas drukowania ścieżki.
     temp: u16,
+    /// Prędkość typu linii z ustawień [mm/s] (przed ograniczeniami).
+    nominal: f32,
+    /// Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy (chłodzenie),
+    /// 3 przepływ objętościowy, 4 nawis / most (`gcode::SlowReason`).
+    reason: u8,
 }
 
 #[derive(Serialize)]
@@ -485,6 +490,12 @@ struct PreviewLayer {
     z: f64,
     height: f64,
     time_s: f64,
+    /// Mnożnik prędkości przez minimalny czas warstwy (1 = bez spowolnienia).
+    slow_factor: f64,
+    /// Czas warstwy bez spowolnienia chłodzeniem [s].
+    time_unslowed_s: f64,
+    /// Wentylator warstwy [%].
+    fan: f64,
     paths: Vec<PreviewPath>,
     /// Miejsca retrakcji x,y… [mm].
     retracts: Vec<f32>,
@@ -643,17 +654,23 @@ async fn slice_model(
                 .zip(&out.path_speeds)
                 .zip(&out.path_temps)
                 .zip(&out.retractions)
-                .map(|((((l, &time_s), speeds), temps), retracts)| PreviewLayer {
+                .zip(out.path_nominal.iter().zip(&out.path_reasons))
+                .zip(&out.layer_slowdown)
+                .map(|((((((l, &time_s), speeds), temps), retracts), (nominal, reasons)), slow)| PreviewLayer {
                     z: l.z,
                     height: l.height,
                     time_s,
+                    slow_factor: slow.factor,
+                    time_unslowed_s: slow.time_unslowed_s,
+                    fan: slow.fan,
                     retracts: retracts.iter().flatten().copied().collect(),
                     paths: l
                         .paths
                         .iter()
                         .zip(speeds)
                         .zip(temps)
-                        .map(|((p, &speed), &temp)| {
+                        .zip(nominal.iter().zip(reasons))
+                        .map(|(((p, &speed), &temp), (&nominal, &reason))| {
                             let mut pts: Vec<f32> = p
                                 .points
                                 .iter()
@@ -675,6 +692,8 @@ async fn slice_model(
                                 via,
                                 extruder: p.extruder,
                                 temp,
+                                nominal: nominal as f32,
+                                reason: reason as u8,
                             }
                         })
                         .collect(),
