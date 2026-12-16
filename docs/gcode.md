@@ -285,6 +285,12 @@ thumbnail, estimated time, filament length and weight, filament type and name, l
 layer height, first-layer temperatures, nozzle diameter and object height. With the `klipper` flavor
 `SET_PRINT_STATS_INFO` makes Mainsail and Fluidd show "layer X of Y".
 
+Moonraker recognises only a fixed list of slicers, so the header also carries the line
+`; metadata format: PrusaSlicer via Plyline Slicer <version> on <date>`. Without it older Moonraker
+versions (such as the one on the Creality K1) would skip the thumbnail, time and filament data.
+Mainsail and Fluidd therefore list the slicer as "PrusaSlicer", version "via Plyline Slicer
+<version>".
+
 ### Object labels
 
 With **Label objects** (`label_objects`, on by default) every object gets a name and an outline
