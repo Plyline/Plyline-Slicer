@@ -268,6 +268,26 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     let first = li == 0;
     let mut plan =
         IslandPlan { anchor: walls.island.contour.points.first().copied().unwrap_or_default(), ..Default::default() };
+    // Linie pojedyncze z jednym końcem w powietrzu – od podpartego końca (krótkie nawisy jak mosty):
+    // kontury warstwy poniżej przy wyspie.
+    let single_lines = !walls.thin.is_empty() || !walls.gaps.is_empty() || walls.var_walls.iter().any(|l| !l.closed);
+    if !first && single_lines && p.walls_ext.short_bridge.is_some() {
+        let margin = scaled(1.0);
+        if let Some(ib) = walls.island.contour.bounding_box() {
+            plan.anchor_below = below
+                .iter()
+                .filter(|e| {
+                    e.contour.bounding_box().is_some_and(|b| {
+                        b.min.x <= ib.max.x + margin
+                            && b.max.x >= ib.min.x - margin
+                            && b.min.y <= ib.max.y + margin
+                            && b.max.y >= ib.min.y - margin
+                    })
+                })
+                .cloned()
+                .collect();
+        }
+    }
 
     // Obwody.
     let n_walls = walls.var_walls.iter().map(|l| l.inset + 1).fold(walls.walls.len(), usize::max);
@@ -1438,9 +1458,10 @@ pub fn slice_objects_with_progress(
     let curled: Vec<Vec<ExPolygon>> = layers
         .par_iter()
         .map(|l| {
+            // Ustawienia warstwy, na której krawędź się podwija (ta sama, która dzieliła ściany).
             let on = l.index > 0
                 && l.index + 1 < n.min(spiral_from)
-                && (0..groups.len()).any(|gi| params_at(gi, l.index + 1).walls_ext.curled_slowdown);
+                && (0..groups.len()).any(|gi| params_at(gi, l.index).walls_ext.curled_slowdown);
             if on { overhang::curled_spots(&l.paths) } else { Vec::new() }
         })
         .collect();

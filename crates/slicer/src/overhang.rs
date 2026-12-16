@@ -158,16 +158,23 @@ fn sub_path(
     (out, out_a, out_w)
 }
 
-/// Dzieli ścieżki ścian na odcinki o jednakowym stopniu nawisu (pole `overhang`).
-/// Ścieżka zamknięta staje się ciągiem otwartych fragmentów (bez przejazdów między nimi).
-/// Otwarte ściany zewnętrzne bez atrybutów (cienkie ściany) zostają bez zmian.
+/// Ścieżki ścian i linii pojedynczych, którym liczony jest stopień nawisu.
+fn overhang_role(role: Role) -> bool {
+    matches!(role, Role::OuterWall | Role::InnerWall | Role::GapFill)
+}
+
+/// Linia pojedyncza: otwarta ścieżka ściany (cienka ściana, otwarta linia Arachne) albo szczeliny.
+fn single_line(path: &ExtrusionPath) -> bool {
+    !path.closed && overhang_role(path.role)
+}
+
+/// Dzieli ścieżki ścian i linii pojedynczych (cienkie ściany, szczeliny) na odcinki o jednakowym
+/// stopniu nawisu (pole `overhang`); szerokości odcinków (`widths`) i atrybuty zostają przy
+/// punktach. Ścieżka zamknięta staje się ciągiem otwartych fragmentów (bez przejazdów między nimi).
 pub fn split_by_overhang(paths: Vec<ExtrusionPath>, map: &mut OverhangMap) -> Vec<ExtrusionPath> {
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        // Cienkie ściany (otwarte linie zewnętrzne o zmiennej szerokości, często szersze niż
-        // podparcie) pomijamy – stopień nawisu linii węższej niż jej szerokość nic nie mówi.
-        let thin_wall = path.role == Role::OuterWall && !path.closed && path.attrs.is_empty();
-        if !matches!(path.role, Role::OuterWall | Role::InnerWall) || path.points.len() < 2 || thin_wall {
+        if !overhang_role(path.role) || path.points.len() < 2 {
             out.push(path);
             continue;
         }
@@ -307,21 +314,29 @@ pub fn post_process_walls(
         })
         .collect();
     let mut maps: Vec<OverhangMap> = grown.iter().map(|g| OverhangMap::new(g.as_deref().unwrap_or(below))).collect();
+    // Ścieżki jednej linii pojedynczej (stykające się końcami), dzielone razem.
+    let mut chain: Vec<ExtrusionPath> = Vec::new();
+    let flush = |out: &mut Vec<ExtrusionPath>, chain: &mut Vec<ExtrusionPath>, maps: &mut [OverhangMap]| {
+        let Some(g) = chain.first().map(|p| p.group) else { return };
+        let first = out.len();
+        out.extend(split_by_overhang(std::mem::take(chain), &mut maps[g]));
+        finish_parts(&mut out[first..], features[g], false);
+    };
     let mut out = Vec::with_capacity(paths.len());
     for mut path in paths {
         let g = path.group;
         let Some(f) = features.get(g).filter(|f| active(f)) else {
+            flush(&mut out, &mut chain, &mut maps);
             out.push(path);
             continue;
         };
-        let map = &mut maps[g];
         // Kontur czy otwór – z orientacji przed ewentualnym odwróceniem (kontury CCW).
         // Liczone tylko przy szwie scarf (kopia punktów dla każdej ścieżki niepotrzebna).
         let is_contour = f.scarf.is_some() && (!path.closed || Polygon::new(path.points.clone()).is_ccw());
         if let Some(t) = f.overhang_reverse
             && layer % 2 == 1
         {
-            reverse_overhanging(std::slice::from_mut(&mut path), map, t);
+            reverse_overhanging(std::slice::from_mut(&mut path), &maps[g], t);
         }
         if let Some(sc) = f.scarf {
             let wall = path.role == Role::OuterWall || (sc.inner_walls && path.role == Role::InnerWall);
@@ -329,46 +344,57 @@ pub fn post_process_walls(
                 crate::scarf::apply(&mut path, height, &sc);
             }
         }
-        if !split(f) {
+        if !split(f) || (path.role == Role::GapFill && f.short_bridge.is_none()) {
+            flush(&mut out, &mut chain, &mut maps);
             out.push(path);
             continue;
         }
-        let first = out.len();
+        if single_line(&path) {
+            // Linia pojedyncza bywa kilkoma ścieżkami stałej szerokości stykającymi się końcami
+            // – nawis liczony dla całej linii (zaczepienie krótkiego nawisu w sąsiedniej ścieżce).
+            let joins = chain
+                .last()
+                .is_some_and(|q: &ExtrusionPath| q.group == g && q.end() == path.first() && path.travel_via.is_empty());
+            if !joins {
+                flush(&mut out, &mut chain, &mut maps);
+            }
+            chain.push(path);
+            continue;
+        }
+        flush(&mut out, &mut chain, &mut maps);
         let closed = path.closed;
-        out.extend(split_by_overhang(vec![path], map));
-        let parts = &mut out[first..];
-        if let Some((max_len, _)) = f.short_bridge {
-            mark_short_bridges(parts, closed, max_len);
-        }
-        for q in parts.iter_mut() {
-            if !matches!(q.role, Role::OuterWall | Role::InnerWall) {
-                continue;
-            }
-            if q.bridge {
-                q.overhang_speed = f.short_bridge.map(|b| b.1);
-            } else if let Some(levels) = f.overhang_speed
-                && q.overhang > 0
-            {
-                q.overhang_speed = Some(levels[(q.overhang as usize - 1).min(4)]);
-            }
-        }
+        let first = out.len();
+        out.extend(split_by_overhang(vec![path], &mut maps[g]));
+        finish_parts(&mut out[first..], f, closed);
     }
+    flush(&mut out, &mut chain, &mut maps);
     out
 }
 
-/// Krótkie nawisy jako mosty: w częściach jednej podzielonej ściany (`parts`, kolejno, ściana
-/// pierwotnie zamknięta, gdy `closed`) ciągi części wiszących w powietrzu ([`HANGING`]) o długości
-/// do `max_len` mm, z odcinkiem prawie całkiem w powietrzu (stopień ≥ 4) i zaczepione o podpartą
-/// część ściany z jednej albo obu stron, dostają `bridge` (przepływ, prędkość i wentylator mostu).
-pub fn mark_short_bridges(parts: &mut [ExtrusionPath], closed: bool, max_len: f64) {
-    let n = parts.len();
-    let hanging: Vec<bool> =
-        parts.iter().map(|p| matches!(p.role, Role::OuterWall | Role::InnerWall) && p.overhang >= HANGING).collect();
-    if n == 0 || hanging.iter().all(|h| *h) || !hanging.iter().any(|h| *h) {
-        // Bez nawisu albo cała ściana w powietrzu (nie ma o co zaczepić).
-        return;
+/// Krótkie nawisy jako mosty i prędkości nawisów części jednej podzielonej ściany albo linii.
+fn finish_parts(parts: &mut [ExtrusionPath], f: &WallFeatures, closed: bool) {
+    if let Some((max_len, _)) = f.short_bridge {
+        mark_short_bridges(parts, closed, max_len);
     }
-    // Ciągi części wiszących: (początek, liczba części); w pętli ciąg może przechodzić przez szew.
+    for q in parts.iter_mut() {
+        if !overhang_role(q.role) {
+            continue;
+        }
+        if q.bridge {
+            q.overhang_speed = f.short_bridge.map(|b| b.1);
+        } else if let Some(levels) = f.overhang_speed
+            && q.overhang > 0
+        {
+            q.overhang_speed = Some(levels[(q.overhang as usize - 1).min(4)]);
+        }
+    }
+}
+
+/// Ciągi sąsiednich części wiszących (`hanging[k]`) jednej ściany albo linii (indeksy części);
+/// w pętli (`closed`) ciąg może przechodzić przez szew – część ostatnia i pierwsza tworzą wtedy
+/// jeden ciąg.
+fn hanging_runs(hanging: &[bool], closed: bool) -> Vec<Vec<usize>> {
+    let n = hanging.len();
     let mut runs: Vec<Vec<usize>> = Vec::new();
     let mut i = 0;
     while i < n {
@@ -387,7 +413,22 @@ pub fn mark_short_bridges(parts: &mut [ExtrusionPath], closed: bool, max_len: f6
         let head = runs.remove(0);
         runs.last_mut().unwrap().extend(head);
     }
-    for run in runs {
+    runs
+}
+
+/// Krótkie nawisy jako mosty: w częściach jednej podzielonej ściany albo linii pojedynczej
+/// (`parts`, kolejno; ściana pierwotnie zamknięta, gdy `closed`) ciągi części wiszących
+/// w powietrzu ([`HANGING`]) o długości do `max_len` mm, z odcinkiem prawie całkiem w powietrzu
+/// (stopień ≥ 4) i zaczepione o podpartą część z jednej albo obu stron, dostają `bridge`
+/// (przepływ, prędkość i wentylator mostu). Linia pojedyncza wisząca jednym końcem jest drukowana
+/// od podpartego końca (kolejność w `plan`), więc most układany jest od zaczepienia.
+pub fn mark_short_bridges(parts: &mut [ExtrusionPath], closed: bool, max_len: f64) {
+    let hanging: Vec<bool> = parts.iter().map(|p| overhang_role(p.role) && p.overhang >= HANGING).collect();
+    if parts.is_empty() || hanging.iter().all(|h| *h) || !hanging.iter().any(|h| *h) {
+        // Bez nawisu albo cała ściana w powietrzu (nie ma o co zaczepić).
+        return;
+    }
+    for run in hanging_runs(&hanging, closed) {
         let len: f64 = run.iter().map(|&k| parts[k].length_mm()).sum();
         let top = run.iter().map(|&k| parts[k].overhang).max().unwrap_or(0);
         if len <= max_len && top >= 4 {
@@ -410,64 +451,70 @@ pub fn outer_wall_hangs(loops: &[Polyline], below: &[ExPolygon], width: f64) -> 
 }
 
 /// Szacowane podwinięcia krawędzi nawisów warstwy (uproszczony estymator PrusaSlicera): ciągi
-/// sąsiednich odcinków ścian wiszących w powietrzu, z odcinkiem prawie całkiem w powietrzu
-/// (stopień ≥ 4) i dłuższe niż dwie szerokości linii, podwijają się na końcach i wzdłuż swobodnej
-/// krawędzi. Wynik: pas szerokości linii wokół takich ciągów.
+/// sąsiednich odcinków ścian i linii pojedynczych wiszących w powietrzu, z odcinkiem prawie
+/// całkiem w powietrzu (stopień ≥ 4) i dłuższe niż dwie szerokości linii, podwijają się na końcach
+/// i wzdłuż swobodnej krawędzi. Ciąg w pętli może przechodzić przez szew. Wynik: pas szerokości
+/// linii wokół takich ciągów.
 pub fn curled_spots(paths: &[ExtrusionPath]) -> Vec<ExPolygon> {
-    struct Run {
-        lines: Vec<Polyline>,
-        len: f64,
-        top: u8,
-        width: f64,
-    }
-    fn flush(run: &mut Run, lines: &mut Vec<Polyline>, width: &mut f64) {
-        if run.top >= 4 && run.len >= 2.0 * run.width {
-            lines.append(&mut run.lines);
-            *width = width.max(run.width);
-        }
-        *run = Run { lines: Vec::new(), len: 0.0, top: 0, width: 0.0 };
-    }
     let mut lines = Vec::new();
     let mut width: f64 = 0.0;
-    let mut run = Run { lines: Vec::new(), len: 0.0, top: 0, width: 0.0 };
-    let mut prev_end: Option<Point> = None;
-    for p in paths {
-        let hanging =
-            matches!(p.role, Role::OuterWall | Role::InnerWall) && p.overhang >= HANGING && p.points.len() >= 2;
-        let continues = hanging && !run.lines.is_empty() && prev_end == Some(p.first());
-        if !continues {
-            flush(&mut run, &mut lines, &mut width);
+    let mut i = 0;
+    while i < paths.len() {
+        // Ścieżki stykające się końcami: części jednej ściany albo linii.
+        let mut j = i + 1;
+        while j < paths.len()
+            && !paths[j].points.is_empty()
+            && !paths[j - 1].points.is_empty()
+            && paths[j].first() == paths[j - 1].end()
+        {
+            j += 1;
         }
-        if hanging {
-            run.lines.push(Polyline::new(open_points(p).0));
-            run.len += p.length_mm();
-            run.top = run.top.max(p.overhang);
-            run.width = run.width.max(p.width);
+        let chain = &paths[i..j];
+        i = j;
+        let last = &chain[chain.len() - 1];
+        let closed = chain.len() > 1 && !chain[0].points.is_empty() && chain[0].first() == last.end();
+        let hanging: Vec<bool> =
+            chain.iter().map(|p| overhang_role(p.role) && p.overhang >= HANGING && p.points.len() >= 2).collect();
+        for run in hanging_runs(&hanging, closed) {
+            let len: f64 = run.iter().map(|&k| chain[k].length_mm()).sum();
+            let top = run.iter().map(|&k| chain[k].overhang).max().unwrap_or(0);
+            let w = run.iter().map(|&k| chain[k].width).fold(0.0, f64::max);
+            if top >= 4 && len >= 2.0 * w {
+                lines.extend(run.iter().map(|&k| Polyline::new(open_points(&chain[k]).0)));
+                width = width.max(w);
+            }
         }
-        prev_end = p.points.first().map(|_| p.end());
     }
-    flush(&mut run, &mut lines, &mut width);
     clip::offset_polylines(&lines, scaled(width))
 }
 
+/// Obrys punktów (pusty zbiór – `None`).
+fn bbox(pts: &[Point]) -> Option<BoundingBox2> {
+    BoundingBox2::from_points(pts.iter().copied())
+}
+
+fn overlaps(a: &BoundingBox2, b: &BoundingBox2) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
+}
+
 /// Zwalnianie nad podwiniętymi krawędziami (`curled` – pas z [`curled_spots`] warstwy poniżej):
-/// ściany dzielone na granicy pasa, części nad nim dostają `curled`; przejazd, który przecina pas,
-/// dostaje `hop` (podniesienie dyszy). `from` – położenie dyszy przed warstwą (koniec poprzedniej).
+/// ściany i linie pojedyncze dzielone na granicy pasa, części nad nim dostają `curled`; przejazd,
+/// który przecina pas, dostaje `hop` (podniesienie dyszy). `from` – położenie dyszy przed warstwą
+/// (koniec poprzedniej). Ścieżka i przejazd przycinane są tylko do kawałków pasa w ich obrysie.
 pub fn slow_down_over_curled(
     paths: Vec<ExtrusionPath>,
     curled: &[ExPolygon],
     from: Option<Point>,
 ) -> Vec<ExtrusionPath> {
-    if curled.is_empty() {
+    let spots: Vec<(&ExPolygon, BoundingBox2)> =
+        curled.iter().filter_map(|e| e.contour.bounding_box().map(|b| (e, b))).collect();
+    if spots.is_empty() {
         return paths;
     }
-    // Obrys pasa: szybkie pominięcie ścieżek i przejazdów daleko od niego.
-    let Some(bb) = BoundingBox2::from_points(curled.iter().flat_map(|e| e.contour.points.iter().copied())) else {
-        return paths;
-    };
-    let near = |pts: &[Point]| {
-        BoundingBox2::from_points(pts.iter().copied())
-            .is_some_and(|b| b.min.x <= bb.max.x && b.max.x >= bb.min.x && b.min.y <= bb.max.y && b.max.y >= bb.min.y)
+    // Kawałki pasa, których obrys zachodzi na obrys punktów.
+    let near = |pts: &[Point]| -> Vec<ExPolygon> {
+        let Some(b) = bbox(pts) else { return Vec::new() };
+        spots.iter().filter(|(_, sb)| overlaps(sb, &b)).map(|(e, _)| (*e).clone()).collect()
     };
     let mut out = Vec::with_capacity(paths.len());
     let mut pos = from;
@@ -481,20 +528,22 @@ pub fn slow_down_over_curled(
         {
             let route: Vec<Point> =
                 std::iter::once(a).chain(path.travel_via.iter().copied()).chain([path.first()]).collect();
-            if near(&route) {
+            let region = near(&route);
+            if !region.is_empty() {
                 let over: f64 =
-                    clip::clip_polylines(&[Polyline::new(route)], curled).iter().map(Polyline::length_mm).sum();
+                    clip::clip_polylines(&[Polyline::new(route)], &region).iter().map(Polyline::length_mm).sum();
                 path.hop = over > 0.2;
             }
         }
         pos = Some(path.end());
-        if matches!(path.role, Role::OuterWall | Role::InnerWall) && path.points.len() >= 2 && near(&path.points) {
-            match split_by_region(&path, curled) {
-                Some(parts) => out.extend(parts),
-                None => out.push(path),
-            }
-        } else {
+        let region = if overhang_role(path.role) && path.points.len() >= 2 { near(&path.points) } else { Vec::new() };
+        if region.is_empty() {
             out.push(path);
+            continue;
+        }
+        match split_by_region(&path, &region) {
+            Some(parts) => out.extend(parts),
+            None => out.push(path),
         }
     }
     out
@@ -652,10 +701,15 @@ pub fn make_printable(slices: &mut [Vec<ExPolygon>], specs: &[LayerSpec], angle_
 /// Najdłuższy sufit wnęki zamieniany na dach 45° (`ceiling_teardrop`) [mm].
 const TEARDROP_MAX_LENGTH_MM: f64 = 15.0;
 
-/// Sufity płytkich wnęk jako dach 45° (jak otwory „łezki”): pod każdą warstwą obszar, który
-/// warstwa wyżej przykrywa bez podparcia, dostaje pas zwężony o wysokość warstwy (45°) – tylko
-/// gdy ten obszar jest mały: płytszy niż `max_depth` mm (nie mieści koła o tej średnicy), bez
-/// otworów i nie dłuższy niż [`TEARDROP_MAX_LENGTH_MM`]. Duże nawisy i mosty zostają bez zmian.
+/// Sufity płytkich wnęk jako dach 45° (jak otwory „łezki”). Wnęka to wcięcie w obrysie
+/// warstwy (obszar poza konturem zewnętrznym, nie otwór) przykryte materiałem warstwy wyżej:
+/// mniejsze niż `max_depth` mm w poprzek (nie mieści koła tej średnicy), nie głębsze niż
+/// `max_depth` od otwartej strony (krawędzi warstwy wyżej), nie dłuższe niż
+/// [`TEARDROP_MAX_LENGTH_MM`] i otoczone warstwą poniżej na co najmniej połowie obwodu. Pod takim
+/// sufitem wnęka dostaje pas zwężony o wysokość warstwy od otwartej strony (45°); niżej zwęża się
+/// dalej, więc dach kończy się po `max_depth` mm. Otwory zamknięte (ślepe, kanały pod
+/// materiałem), kanały przechodzące na wylot dłuższe niż `max_depth`, nawisy wystające w powietrze
+/// i elementy wiszące bez podparcia zostają bez zmian.
 pub fn teardrop_ceilings(slices: &mut [Vec<ExPolygon>], specs: &[LayerSpec], max_depth: f64) {
     if max_depth <= 0.0 || slices.len() < 2 {
         return;
@@ -668,11 +722,36 @@ pub fn teardrop_ceilings(slices: &mut [Vec<ExPolygon>], specs: &[LayerSpec], max
             && clip::offset(std::slice::from_ref(c), -scaled(max_depth / 2.0), Join::Miter).is_empty()
     };
     for i in (1..slices.len()).rev() {
-        if slices[i].is_empty() {
+        if slices[i].is_empty() || slices[i - 1].is_empty() {
             continue;
         }
-        let cone = clip::offset(&slices[i], -scaled(specs[i].height), Join::Miter);
-        let add: Vec<ExPolygon> = clip::difference(&cone, &slices[i - 1]).into_iter().filter(|c| small(c)).collect();
+        let (upper, lower) = (&slices[i], &slices[i - 1]);
+        // Kontury warstwy poniżej bez otworów: otwory (także przykryte z góry) nie są wnękami.
+        let filled: Vec<ExPolygon> = clip::union(
+            &lower.iter().map(|e| ExPolygon { contour: e.contour.clone(), holes: Vec::new() }).collect::<Vec<_>>(),
+        );
+        let notches = clip::difference(upper, &filled);
+        if notches.is_empty() {
+            continue;
+        }
+        // Za głęboko od otwartej strony: dalej niż `max_depth` od krawędzi warstwy wyżej.
+        let deep = clip::offset(upper, -scaled(max_depth), Join::Miter);
+        let cone = clip::offset(upper, -scaled(specs[i].height), Join::Miter);
+        let eps = 0.05;
+        let mut add = Vec::new();
+        for c in notches.into_iter().filter(|c| small(c)) {
+            let c = vec![c];
+            if !clip::intersection(&c, &deep).is_empty() {
+                continue;
+            }
+            // Wcięcie, nie występ: pas wokół obszaru w większości na warstwie poniżej.
+            let ring = clip::difference(&clip::offset(&c, scaled(eps), Join::Miter), &c);
+            let walls = clip::area_mm2(&clip::intersection(&ring, lower));
+            if walls <= 0.0 || walls < clip::area_mm2(&ring) - walls {
+                continue;
+            }
+            add.extend(clip::intersection(&c, &cone));
+        }
         if add.is_empty() {
             continue;
         }
@@ -914,6 +993,123 @@ mod tests {
         let mut slices = vec![long.clone(), long.clone(), vec![rect(0.0, 0.0, 40.0, 20.0)]];
         teardrop_ceilings(&mut slices, &specs, 1.5);
         assert!(!slices[1].iter().any(|e| e.contains(Point::from_mm(20.0, 0.5))));
+    }
+
+    #[test]
+    fn teardrop_leaves_holes_channels_and_floating_parts() {
+        let specs: Vec<LayerSpec> =
+            (0..8).map(|i| LayerSpec { z: 0.2 * (i + 1) as f64, height: 0.2, slice_z: 0.0 }).collect();
+        let full = || vec![rect(0.0, 0.0, 20.0, 20.0)];
+        let at = |s: &[ExPolygon], x: f64, y: f64| s.iter().any(|e| e.contains(Point::from_mm(x, y)));
+        // Ślepy otwór pionowy 1 × 1 mm od stołu, przykryty na warstwie 7 – zostaje otwarty.
+        let holed = clip::difference(&full(), &[rect(9.5, 9.5, 10.5, 10.5)]);
+        let mut slices = vec![holed; 7];
+        slices.push(full());
+        teardrop_ceilings(&mut slices, &specs, 1.5);
+        assert!(slices[..7].iter().all(|s| !at(s, 10.0, 10.0)));
+        // Kanał poziomy na wylot (1 mm szerokości, 20 mm długości) – bez zmian.
+        let channel = clip::difference(&full(), &[rect(-1.0, 9.5, 21.0, 10.5)]);
+        let mut slices = vec![channel.clone(); 7];
+        slices.push(full());
+        teardrop_ceilings(&mut slices, &specs, 1.5);
+        assert!(slices[..7].iter().all(|s| !at(s, 10.0, 10.0) && !at(s, 0.6, 10.0)));
+        // Wisząca w powietrzu kostka 1 × 1 mm obok wyspy – bez stożka pod spodem.
+        let mut slices = vec![full(); 7];
+        slices.push(vec![rect(0.0, 0.0, 20.0, 20.0), rect(25.0, 5.0, 26.0, 6.0)]);
+        teardrop_ceilings(&mut slices, &specs, 1.5);
+        assert!(!at(&slices[6], 25.5, 5.5));
+        // Półka 0.6 mm wystająca ze ściany – też bez materiału pod spodem.
+        let mut slices = vec![full(); 7];
+        slices.push(clip::union(&[full(), vec![rect(5.0, -0.6, 15.0, 0.0)]].concat()));
+        teardrop_ceilings(&mut slices, &specs, 1.5);
+        assert!(!at(&slices[6], 10.0, -0.3));
+        // Wcięcie 4 × 1 mm pod sufitem: dach 45°, który kończy się po głębokości wcięcia.
+        let notched = clip::difference(&full(), &[rect(8.0, -1.0, 12.0, 1.0)]);
+        let mut slices = vec![notched; 7];
+        slices.push(full());
+        teardrop_ceilings(&mut slices, &specs, 1.5);
+        assert!(at(&slices[6], 10.0, 0.5) && !at(&slices[6], 10.0, 0.1));
+        assert!(at(&slices[5], 10.0, 0.7) && !at(&slices[5], 10.0, 0.3));
+        assert!(slices[..3].iter().all(|s| !at(s, 10.0, 0.9)), "taper must stop");
+    }
+
+    fn feats(short: Option<(f64, f64)>, speeds: Option<[f64; 5]>) -> WallFeatures {
+        WallFeatures { short_bridge: short, overhang_speed: speeds, ..Default::default() }
+    }
+
+    #[test]
+    fn single_lines_are_split_with_widths_preserved() {
+        let below = vec![rect(0.0, 0.0, 10.0, 10.0)];
+        for role in [Role::OuterWall, Role::GapFill] {
+            let mut map = OverhangMap::new(&below);
+            // Cienka ściana / szczelina o zmiennej szerokości od podparcia w powietrze.
+            let mut p = line(&[(5.0, 5.0), (9.0, 5.0), (13.0, 5.0)]);
+            p.role = role;
+            p.width = 0.3;
+            p.widths = vec![0.3, 0.25, 0.35];
+            let parts = split_by_overhang(vec![p], &mut map);
+            assert!(parts.len() >= 3, "{role:?}: {}", parts.len());
+            assert_eq!(parts[0].overhang, 0);
+            assert_eq!(parts.last().unwrap().overhang, 5);
+            for q in &parts {
+                assert_eq!(q.widths.len(), q.points.len());
+                assert!(q.widths.iter().all(|w| [0.3, 0.25, 0.35].contains(w)), "{:?}", q.widths);
+                assert!(!q.closed && q.role == role);
+            }
+            // Podparta część przechodzi przez (9; 5): odcinek do niego ma szerokość 0.25, dalej 0.35.
+            assert_eq!(parts[0].points[1], Point::from_mm(9.0, 5.0));
+            assert_eq!(parts[0].widths[1..], [0.25, 0.35]);
+            assert_eq!(parts.last().unwrap().widths.last(), Some(&0.35));
+            let len: f64 = parts.iter().map(|p| p.length_mm()).sum();
+            assert!((len - 8.0).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn hanging_single_line_tip_becomes_bridge() {
+        let below = vec![rect(0.0, 0.0, 10.0, 10.0)];
+        // Cienka ściana z dwóch ścieżek stałej szerokości stykających się końcami; koniec 2 mm
+        // w powietrzu (w osobnej ścieżce).
+        let thin = |role: Role| {
+            let mut a = line(&[(5.0, 5.0), (9.0, 5.0)]);
+            let mut b = line(&[(9.0, 5.0), (12.0, 5.0)]);
+            a.role = role;
+            b.role = role;
+            b.width = 0.3;
+            vec![a, b]
+        };
+        let f = feats(Some((5.0, 25.0)), Some([0.0, 0.0, 30.0, 20.0, 15.0]));
+        let out = post_process_walls(thin(Role::OuterWall), &below, 3, 0.2, &[&f]);
+        let tip: Vec<&ExtrusionPath> = out.iter().filter(|p| p.overhang >= HANGING).collect();
+        assert!(!tip.is_empty() && tip.iter().all(|p| p.bridge && p.overhang_speed == Some(25.0)), "{out:?}");
+        assert!(out.iter().filter(|p| p.overhang == 0).all(|p| !p.bridge));
+        // Szczelina tak samo; bez krótkich mostów – szczelina nie jest dzielona.
+        let out = post_process_walls(thin(Role::GapFill), &below, 3, 0.2, &[&f]);
+        assert!(out.iter().any(|p| p.bridge));
+        let only_speed = feats(None, Some([0.0, 0.0, 30.0, 20.0, 15.0]));
+        let out = post_process_walls(thin(Role::GapFill), &below, 3, 0.2, &[&only_speed]);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|p| p.overhang == 0 && !p.bridge));
+        // Cienka ściana z samą prędkością nawisów: stopnie z prędkościami, bez mostu.
+        let out = post_process_walls(thin(Role::OuterWall), &below, 3, 0.2, &[&only_speed]);
+        let tip = out.iter().find(|p| p.overhang == 5).unwrap();
+        assert!(!tip.bridge && tip.overhang_speed == Some(15.0));
+    }
+
+    #[test]
+    fn curl_run_crossing_the_seam_is_merged() {
+        // Pętla 10 × 10 mm podzielona: 0.5 mm w powietrzu przed szwem i 0.5 mm po nim.
+        let pts = |v: &[(f64, f64)]| line(v);
+        let mut a = pts(&[(0.0, 0.0), (0.5, 0.0)]);
+        a.overhang = 5;
+        let b = pts(&[(0.5, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.5)]);
+        let mut c = pts(&[(0.0, 0.5), (0.0, 0.0)]);
+        c.overhang = 5;
+        assert!(!curled_spots(&[a.clone(), b.clone(), c.clone()]).is_empty());
+        // Ten sam układ bez zamknięcia pętli – dwa osobne krótkie ciągi.
+        let mut c2 = pts(&[(0.0, 0.5), (0.0, 0.2)]);
+        c2.overhang = 5;
+        assert!(curled_spots(&[a, b, c2]).is_empty());
     }
 
     #[test]

@@ -431,7 +431,7 @@ impl S {
             self.accel_first
         } else {
             match role {
-                Role::OuterWall | Role::InnerWall if overhang >= 5 => self.accel_bridge,
+                Role::OuterWall | Role::InnerWall | Role::GapFill if overhang >= 5 => self.accel_bridge,
                 Role::OuterWall => self.accel_outer,
                 Role::InnerWall => self.accel_inner,
                 Role::TopSolidInfill => self.accel_top,
@@ -1036,8 +1036,9 @@ impl Emitter<'_> {
 
     /// Przejazd przez punkty pośrednie `via` [mm]; `may_retract = false` – przejazd w obrębie
     /// wyspy, bez retrakcji i podnoszenia dyszy.
-    /// `curled` – przejazd nad podwiniętą krawędzią nawisu: z podniesieniem dyszy zawsze
-    /// (wysokość Z-hopu, co najmniej 0,2 mm).
+    /// `curled` – przejazd nad podwiniętą krawędzią nawisu: zawsze z retrakcją i podniesieniem
+    /// dyszy według ustawień Z-hopu (wysokość, zakres Z, rodzaj powierzchni); bez Z-hopu – tylko
+    /// retrakcja.
     fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool, inside: bool, curled: bool) {
         let start = (self.st.x, self.st.y);
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
@@ -1060,8 +1061,7 @@ impl Emitter<'_> {
                 && self.st.retract_len > 0.0)
         {
             self.retract();
-            let h = self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self));
-            if curled { h.max(self.tool().lift.height).max(0.2) } else { h }
+            self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self))
         } else {
             0.0
         };
@@ -1323,13 +1323,16 @@ impl Emitter<'_> {
             .any(|t| t.lift.height > 0.0 && (t.lift.enforce.needs_top() || t.lift.kind == LiftKind::Auto));
         self.top = need_top.then(|| TopCells::from_layer(layer));
 
-        for path in &layer.paths {
-            let wall = matches!(path.role, Role::OuterWall | Role::InnerWall);
+        for (k, path) in layer.paths.iter().enumerate() {
+            // Ściany i linie pojedyncze (cienkie ściany, szczeliny) – nawisy, krótkie mosty,
+            // podwinięte krawędzie.
+            let wall = matches!(path.role, Role::OuterWall | Role::InnerWall | Role::GapFill);
             // Wentylator nawisów: mosty, krótkie nawisy jak mosty i ściany całe w powietrzu
             // (jak `overhang_fan_threshold` 95% w Orce).
-            let fan_up = li >= s.fan_off_layers
-                && (path.role == Role::BridgeInfill || (wall && (path.bridge || path.overhang >= 5)));
-            if boosted && !fan_up {
+            let fan_up = li >= s.fan_off_layers && boosts_fan(path);
+            // Krótka przerwa między nawisami (np. ściana na przemian 4 i 5 stopnia) – wentylator
+            // zostaje podniesiony, bez przełączania i ponownego rozpędzania.
+            if boosted && !fan_up && !boost_resumes_soon(&layer.paths[k..], &s.speed, s.fan_speedup) {
                 self.set_fan(layer_fan);
                 boosted = false;
             }
@@ -1409,7 +1412,7 @@ impl Emitter<'_> {
                 }
                 *speed = v;
             };
-            if path.overhang > 0 && matches!(path.role, Role::OuterWall | Role::InnerWall) {
+            if path.overhang > 0 && wall {
                 // Prędkość nawisu z ustawień obiektu (slicer), inaczej z ustawień płyty.
                 let v = match path.overhang_speed {
                     Some(v) => v,
@@ -1907,10 +1910,9 @@ pub fn generate_with_progress(
         path_nominal.push(std::mem::take(&mut em.path_nominal));
         path_reasons.push(std::mem::take(&mut em.path_reasons));
         let mut layer_fan = if layer.index < s.fan_off_layers { 0.0 } else { fan };
-        // Mosty włączają wentylator nawisów (jak `Emitter::layer`) – pokazujemy najmocniejszy.
-        if layer.index >= s.fan_off_layers
-            && layer.paths.iter().any(|p| p.role == Role::BridgeInfill && p.points.len() >= 2)
-        {
+        // Mosty, krótkie nawisy jak mosty i ściany całe w powietrzu włączają wentylator nawisów
+        // (jak `Emitter::layer`) – pokazujemy najmocniejszy.
+        if layer.index >= s.fan_off_layers && layer.paths.iter().any(|p| p.points.len() >= 2 && boosts_fan(p)) {
             layer_fan = layer_fan.max(s.fan_overhang);
         }
         layer_slowdown.push(LayerSlowdown { factor, time_unslowed_s: total, fan: layer_fan.clamp(0.0, 100.0) });
@@ -2186,6 +2188,36 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
     out.push_str("M73 P100 R0\n");
     out.push_str(&body[end_at..]);
     out
+}
+
+/// Przerwa między ścieżkami z wentylatorem nawisów, przez którą wentylator zostaje podniesiony,
+/// gdy jej druk trwa dłużej niż jego rozpędzanie (`fan_speedup_time`) [mm].
+const FAN_HOLD_MM: f64 = 5.0;
+
+/// Czy przed ścieżkami `rest` (od bieżącej) kolejna ścieżka włączająca wentylator nawisów
+/// zaczyna się po krótkiej przerwie: do [`FAN_HOLD_MM`] druku albo do `hold_s` s (szacowanie
+/// z prędkości typów linii).
+fn boost_resumes_soon(rest: &[ExtrusionPath], speed: &HashMap<Role, f64>, hold_s: f64) -> bool {
+    let (mut mm, mut t) = (0.0, 0.0);
+    for p in rest {
+        if p.points.len() >= 2 && boosts_fan(p) {
+            return true;
+        }
+        let l = p.length_mm();
+        mm += l;
+        t += l / speed.get(&p.role).copied().filter(|v| *v > 0.0).unwrap_or(50.0);
+        if mm > FAN_HOLD_MM && t > hold_s {
+            return false;
+        }
+    }
+    false
+}
+
+/// Czy ścieżka włącza wentylator nawisów: mosty, krótkie nawisy drukowane jak mosty i ściany
+/// albo linie pojedyncze całe w powietrzu (jak `overhang_fan_threshold` 95% w Orce).
+fn boosts_fan(path: &ExtrusionPath) -> bool {
+    let wall = matches!(path.role, Role::OuterWall | Role::InnerWall | Role::GapFill);
+    path.role == Role::BridgeInfill || (wall && (path.bridge || path.overhang >= 5))
 }
 
 #[cfg(test)]

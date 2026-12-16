@@ -37,6 +37,15 @@ fn mushroom() -> TriangleMesh {
     ])
 }
 
+/// Kostka 20 × 20 × 10 z płetwą szerokości jednej linii na górze (Z 10…12, Y 109.825…110.175),
+/// wystającą 3 mm za prawą krawędź kostki (X 105…123).
+fn fin_model() -> TriangleMesh {
+    merge([
+        &cuboid(Vec3::new(100.0, 100.0, 0.0), Vec3::new(20.0, 20.0, 10.0)),
+        &cuboid(Vec3::new(105.0, 109.825, 10.0), Vec3::new(18.0, 0.35, 2.0)),
+    ])
+}
+
 fn slice(set: &[(&str, Value)], mesh: &TriangleMesh) -> (SliceResult, gcode::GcodeOutput) {
     let cfg = config(PRINTER, PLA, set);
     let result = slicer::slice(mesh, &cfg).unwrap();
@@ -108,7 +117,7 @@ fn short_cavity_ceiling_is_printed_as_bridge() {
     // Obie ściany wiszą nad wnęką (głębokość 1 mm > dwie linie).
     assert!(bridges.iter().any(|&k| layer.paths[k].role == Role::OuterWall));
     assert!(bridges.iter().any(|&k| layer.paths[k].role == Role::InnerWall));
-    // Nigdzie indziej nie ma mostów ze ścian.
+    // Nigdzie indziej nie ma mostów ze ścian ani linii pojedynczych.
     assert!(r.layers.iter().enumerate().all(|(i, l)| i == li || l.paths.iter().all(|p| !p.bridge)));
 
     // Przepływ mostu: E na mm nad wnęką 0.8 × zwykłej ściany zewnętrznej.
@@ -144,6 +153,85 @@ fn short_cavity_ceiling_is_printed_as_bridge() {
     // Za krótki próg: wnęka 4 mm nie jest „krótka”.
     let (r, _) = slice(&[set.to_vec(), vec![("short_overhang_bridge_max_length", json!(2))]].concat(), &notched_cube());
     assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| !p.bridge));
+}
+
+/// Średnie E na mm ruchów warstwy `z` wzdłuż płetwy (y ≈ 110) o środku w przedziale X.
+fn fin_e_per_mm(text: &str, z: f64, x0: f64, x1: f64) -> Option<f64> {
+    let (mut x, mut y) = (f64::NAN, f64::NAN);
+    let (mut e_sum, mut len_sum) = (0.0, 0.0);
+    for l in layer_lines(text, z) {
+        let code = l.split(';').next().unwrap().trim();
+        if !(code.starts_with("G1 ") || code.starts_with("G0 ")) {
+            continue;
+        }
+        let (nx, ny) = (word(code, 'X').unwrap_or(x), word(code, 'Y').unwrap_or(y));
+        if let Some(e) = word(code, 'E').filter(|e| *e > 0.0) {
+            let mx = (nx + x) / 2.0;
+            if (ny - 110.0).abs() < 0.1 && (y - 110.0).abs() < 0.1 && mx > x0 && mx < x1 {
+                e_sum += e;
+                len_sum += (nx - x).hypot(ny - y);
+            }
+        }
+        (x, y) = (nx, ny);
+    }
+    (len_sum > 0.5).then(|| e_sum / len_sum)
+}
+
+#[test]
+fn single_line_hanging_off_one_side_is_a_bridge_from_the_anchor() {
+    for generator in ["arachne", "classic"] {
+        let set = [
+            ("slow_down_layer_time", json!(0)),
+            ("bridge_speed", json!(17)),
+            ("bridge_flow", json!(0.8)),
+            ("outer_wall_speed", json!(80)),
+            ("use_relative_e", json!(true)),
+            ("enable_arc_fitting", json!(false)),
+            ("wall_generator", json!(generator)),
+        ];
+        let (r, out) = slice(&set, &fin_model());
+        let li = layer_at(&r, 10.2);
+        let layer = &r.layers[li];
+        let on_fin =
+            |p: &ExtrusionPath| p.points.len() >= 2 && p.points.iter().all(|q| (unscaled(q.y) - 110.0).abs() < 0.3);
+        let fin: Vec<usize> = (0..layer.paths.len()).filter(|&k| on_fin(&layer.paths[k])).collect();
+        assert!(!fin.is_empty(), "{generator}: no single line on the fin");
+        assert!(fin.iter().all(|&k| layer.paths[k].role == Role::OuterWall && !layer.paths[k].closed));
+        // Jedna linia od podpartego końca (nad kostką) w powietrze, części stykają się końcami.
+        let (first, last) = (&layer.paths[fin[0]], &layer.paths[*fin.last().unwrap()]);
+        assert!(unscaled(first.first().x) < 110.0, "{generator}: starts in the air at {:?}", first.first());
+        assert!(unscaled(last.end().x) > 121.5, "{generator}: ends at {:?}", last.end());
+        assert!(fin.windows(2).all(|w| w[1] == w[0] + 1 && layer.paths[w[0]].end() == layer.paths[w[1]].first()));
+        // Część za krawędzią kostki: most (prędkość i przepływ mostu), część nad kostką – nie.
+        let bridges: Vec<usize> = fin.iter().copied().filter(|&k| layer.paths[k].bridge).collect();
+        assert!(!bridges.is_empty(), "{generator}: hanging tip is not a bridge");
+        for &k in &fin {
+            let p = &layer.paths[k];
+            if p.bridge {
+                assert!(unscaled(p.end().x) > 120.0, "{generator}: {:?}", mid(p));
+                assert!((out.path_speeds[li][k] - 17.0).abs() < 1e-9, "{}", out.path_speeds[li][k]);
+            } else if unscaled(p.end().x) < 119.5 {
+                assert_eq!(p.overhang, 0);
+            }
+        }
+        let over = fin_e_per_mm(&out.text, 10.2, 120.5, 122.5);
+        let plain = fin_e_per_mm(&out.text, 10.2, 108.0, 118.0);
+        let (Some(over), Some(plain)) = (over, plain) else { panic!("{generator}: {over:?} {plain:?}") };
+        let ratio = over / plain;
+        assert!((ratio - 0.8).abs() < 0.05, "{generator}: bridge flow ratio {ratio}");
+        // Warstwa wyżej: płetwa nad podwiniętym końcem wolniej, nad kostką – nie.
+        let lj = layer_at(&r, 10.4);
+        let next = &r.layers[lj];
+        let curled: Vec<usize> = (0..next.paths.len()).filter(|&k| next.paths[k].curled).collect();
+        assert!(!curled.is_empty(), "{generator}: next layer not slowed over the curled tip");
+        for &k in &curled {
+            assert!(mid(&next.paths[k]).0 > 119.0, "{generator}: {:?}", mid(&next.paths[k]));
+            assert!(out.path_speeds[lj][k] < 80.0 - 1e-6, "{}", out.path_speeds[lj][k]);
+        }
+        // Bez krótkich mostów: zwykły nawis, kolejność od bliższego końca.
+        let (r, _) = slice(&[set.to_vec(), vec![("short_overhang_bridge", json!(false))]].concat(), &fin_model());
+        assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| !p.bridge));
+    }
 }
 
 #[test]
@@ -360,4 +448,64 @@ fn wipe_stops_before_the_overhang() {
         .filter(|e| *e < 0.0)
         .sum();
     assert!((e + 0.8).abs() < 1e-3, "{e}");
+}
+
+#[test]
+fn curled_travel_respects_z_hop_settings() {
+    // Przejazd nad podwiniętą krawędzią (`hop`) w obrębie wyspy (bez zwykłej retrakcji).
+    let mut far = path(Role::OuterWall, &[(150.0, 150.0), (160.0, 150.0)], 0);
+    far.hop = true;
+    far.retract = false;
+    let result = one_layer(vec![path(Role::OuterWall, &[(100.0, 100.0), (110.0, 100.0)], 0), far]);
+    let lifted = |z_hop: f64, types: &str| {
+        let set = [("z_hop", json!(z_hop)), ("z_hop_types", json!(types)), ("enable_arc_fitting", json!(false))];
+        let cfg = config(PRINTER, PLA, &set);
+        let text = gcode::generate(&result, &cfg, &gcode::JobInfo::default()).text;
+        let lines: Vec<&str> = text.lines().collect();
+        let a = lines.iter().position(|l| l.starts_with("G1 X110 ")).unwrap();
+        let b = a + lines[a..].iter().position(|l| l.starts_with("G1 X160 ")).unwrap();
+        let zs: Vec<f64> = lines[a..b].iter().filter(|l| l.starts_with("G1 Z")).filter_map(|l| word(l, 'Z')).collect();
+        let retracted = lines[a..b].iter().any(|l| l.starts_with("G1") && word(l, 'E').is_some_and(|e| e < 0.0));
+        (zs.iter().any(|z| *z > 0.8 + 1e-6), retracted)
+    };
+    // Z-hop 0.4 mm: podniesienie o tyle (nie mniej niż ustawienie, nie wymuszone 0.2).
+    assert_eq!(lifted(0.4, "normal"), (true, true));
+    // Z-hop wyłączony: tylko retrakcja, bez podnoszenia dyszy.
+    assert_eq!(lifted(0.0, "normal"), (false, true));
+}
+
+#[test]
+fn overhang_fan_stays_up_across_short_gaps() {
+    // Nawis, 1 mm podpartej ściany (stopień 4 → 0 → 5), znowu nawis, potem długa ściana.
+    let mut a = path(Role::OuterWall, &[(130.0, 100.0), (133.0, 100.0)], 5);
+    a.bridge = true;
+    let b = path(Role::OuterWall, &[(133.0, 100.0), (134.0, 100.0)], 0);
+    let mut c = path(Role::GapFill, &[(134.0, 100.0), (136.0, 100.0)], 5);
+    c.bridge = true;
+    let paths = vec![
+        path(Role::OuterWall, &[(100.0, 100.0), (130.0, 100.0)], 0),
+        a,
+        b,
+        c,
+        path(Role::OuterWall, &[(136.0, 100.0), (180.0, 100.0)], 0),
+    ];
+    let set = [
+        ("fan_min_speed", json!(30)),
+        ("fan_max_speed", json!(30)),
+        ("overhang_fan_speed", json!(100)),
+        ("slow_down_layer_time", json!(0)),
+        ("disable_fan_first_layers", json!(0)),
+        ("fan_speedup_time", json!(0.2)),
+        ("enable_arc_fitting", json!(false)),
+    ];
+    let cfg = config(PRINTER, PLA, &set);
+    let out = gcode::generate(&one_layer(paths), &cfg, &gcode::JobInfo::default());
+    let lines: Vec<&str> = out.text.lines().collect();
+    let up = lines.iter().filter(|l| **l == "M106 S255").count();
+    assert_eq!(up, 1, "fan toggled between the two overhangs");
+    let k = lines.iter().position(|l| *l == "M106 S255").unwrap();
+    let down = k + lines[k..].iter().position(|l| *l == "M106 S77").expect("fan back down");
+    assert!(lines[k..down].iter().any(|l| l.starts_with("G1 X136 ")), "fan down before the second overhang");
+    // Podgląd: wentylator warstwy z mostami ścian i linii pojedynczych.
+    assert!((out.layer_slowdown[0].fan - 100.0).abs() < 1e-9, "{}", out.layer_slowdown[0].fan);
 }

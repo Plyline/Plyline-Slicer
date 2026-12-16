@@ -290,7 +290,7 @@ overrides are ignored).
 | Reverse on even layers | `overhang_reverse`, `overhang_reverse_threshold` | Wall loops sticking out beyond the layer below by more than the threshold (% of the line width; 0 = all walls) are printed in the opposite direction on even layers. |
 | Extra perimeters on overhangs | `extra_perimeters_on_overhangs` | The part of the infill area that hangs in the air is printed with wall lines parallel to the edge of the supported part, from that edge outwards, instead of bridge infill. |
 | Make overhangs printable | `make_overhang_printable`, `make_overhang_printable_angle`, `make_overhang_printable_hole_size` | Changes the model: under every overhang flatter than the angle (from vertical) a cone of material is added, narrowing downwards by `layer height × tan(angle)` per layer. Holes smaller than the hole area stay open; larger holes in the layer above get filled. |
-| Print short overhangs as bridges | `short_overhang_bridge`, `short_overhang_bridge_max_length` | On by default (5 mm). Short wall stretches hanging in the air are printed like a bridge – see below. |
+| Print short overhangs as bridges | `short_overhang_bridge`, `short_overhang_bridge_max_length` | On by default (5 mm). Short wall and single-line (thin wall, gap fill) stretches hanging in the air are printed like a bridge, single lines from their supported end – see below. |
 | Slow down for curled perimeters | `slowdown_for_curled_perimeters` | On by default. Slows walls over spots where the overhang edge of the layer below probably curled up and lifts the nozzle for travel moves over them – see below. |
 | Teardrop ceilings for small cavities | `ceiling_teardrop`, `ceiling_teardrop_max_depth` | Off by default (changes the model). Small ceilings get a 45° roof – see below. |
 
@@ -299,7 +299,10 @@ The overhang degree is measured per segment against the outline of the layer bel
 their own speed in the G-code and in the [preview](preview.md) coloured by speed. Notes and
 simplifications:
 
-- Thin walls (variable-width centre lines) are not classified.
+- Single lines – thin walls (open variable-width centre lines, classic or Arachne) – are classified
+  like walls and get the overhang speeds; gap fill only with *print short overhangs as bridges* on
+  (bridge-like printing, overhang speeds and curling, see below). A line made of several
+  constant-width pieces is classified as one line.
 - With fuzzy skin the support outline is grown by the fuzzy thickness, so the jitter is not seen as
   an overhang.
 - Overhang walls keep the normal wall flow. Walls completely in the air get the overhang fan
@@ -327,28 +330,45 @@ value with object overrides), the bridge acceleration and the overhang fan. Oute
 are treated the same; a loop's run may cross the seam. A wall hanging completely (nothing to anchor
 on) and longer overhangs keep the normal overhang speeds.
 
+Single lines get the same treatment: thin walls (open lines of the classic or Arachne generator,
+also the open variable-width lines of Arachne walls) and gap fill – e.g. the narrow strokes of an
+engraved letter near its ceiling or small stubs supported on one side only. A single line whose one
+end lies over the layer below and whose other end is at least 0.5 mm out in the air is always
+printed **from the supported end towards the free end** (laid like a cantilever from its anchor,
+never started in the air); the path ordering keeps that direction instead of starting at the nearer
+end. Its hanging stretch up to `short_overhang_bridge_max_length` becomes bridge-like (bridge flow,
+speed, acceleration and overhang fan). Wipe never goes back over a hanging piece (it stops at the
+start of the overhang), and the curling estimate below includes these lines.
+
 #### Slow down for curled perimeters
 
 A simplified version of PrusaSlicer's curling estimator (Orca: *slow down for curled perimeters*):
-on each layer, runs of hanging wall pieces (as above) with at least one piece 75–100% in the air and
-longer than two line widths are assumed to curl up along their length and at their ends. On the next
+on each layer, runs of hanging wall and single-line pieces (as above; a loop's run may cross the
+seam) with at least one piece 75–100% in the air and longer than two line widths are assumed to
+curl up along their length and at their ends (the setting of the layer where the edge curls
+applies). On the next
 layer, walls within one line width of such a run are split at its edge and the pieces over it are
 printed at `overhang_4_4_speed`, or at half of the normal speed of that wall type when it is 0 (never
 faster than the speed already chosen). Travel moves (from the end of the previous path, through the
-detour points) that cross a curled spot for more than 0.2 mm retract and lift the nozzle by the
-Z-hop height (`z_hop`, at least 0.2 mm) even inside the island. Only the layer directly above is
-affected; travel moves are not re-routed around curled spots.
+detour points) that cross a curled spot for more than 0.2 mm retract even inside the island and
+lift the nozzle according to the Z-hop settings (`z_hop`, its type and *only lift above / below*
+limits); with Z-hop off they only retract. Only the layer directly above is affected; travel moves
+are not re-routed around curled spots.
 
 #### Teardrop ceilings
 
 **Teardrop ceilings for small cavities** (`ceiling_teardrop`) changes the model like *make overhangs
-printable*, but only under small ceilings: going down from each layer, the area that the layer above
-covers without support is filled with the layer above shrunk by one layer height (a 45° roof), when
-that area is shallower than `ceiling_teardrop_max_depth` (no circle of that diameter fits in it),
-has no holes and is at most 15 mm long. The ceiling of a shallow engraved letter or the top of a
-small horizontal hole becomes a 45° roof that each layer builds on the previous one; large
-ceilings, bridges and long overhang edges stay as they are. Small overhanging lips no deeper than the
-limit also get a 45° chamfer underneath.
+printable*, but only under small ceilings of notches: going down from each layer, a cavity is a
+notch in the outline of the layer below (outside its outer contour – never a hole) covered by the
+layer above. It is reshaped when it is narrower than `ceiling_teardrop_max_depth` (no circle of
+that diameter fits in it), no point of it lies deeper than that limit from the open side (the edge
+of the layer above), it is at most 15 mm long and at least half of its rim borders the layer below.
+The layer below then gets the notch filled except for one layer height from the open side (a 45°
+roof); each layer further down the roof moves one layer height deeper, so it ends after the notch
+depth. The ceiling of a shallow engraved letter becomes a 45° roof that each layer builds on the
+previous one. Enclosed holes (also blind holes from the bed and voids), channels through the part
+longer than the limit, large ceilings, bridges, ledges sticking out and parts hanging in the air
+stay as they are.
 
 ### One wall on top surfaces
 
