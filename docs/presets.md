@@ -399,10 +399,15 @@ What the importer handles:
   Orca's `auxiliary_fan`, `additional_cooling_fan_speed`, `support_chamber_temp_control`,
   `activate_chamber_temp_control`, `chamber_temperature`, `support_air_filtration`,
   `activate_air_filtration(_during_print/_on_completion)` and the exhaust fan speeds keep their keys;
-  Bambu Studio's `chamber_temperatures` becomes `chamber_temperature` with control enabled; from
-  PrusaSlicer 2.8+ a filament's `chamber_temperature` enables chamber control, `chamber_minimal_temperature`
-  turns on waiting (and is the target when `chamber_temperature` is 0), and printers get
-  `support_chamber_temp_control` from `autoemit_temperature_commands`.
+  Bambu Studio's `chamber_temperatures` becomes `chamber_temperature` with control enabled. From
+  PrusaSlicer 2.8+ (which sets `chamber_temperature` with `M141` and waits for
+  `chamber_minimal_temperature` with `M191`): a filament's `chamber_temperature` enables chamber
+  control without waiting; a filament with only `chamber_minimal_temperature` gets it as the target
+  with waiting on; with both, the target is `chamber_temperature` and there is no wait (Plyline can
+  only wait for the target, and waiting for a higher temperature than PrusaSlicer would could take
+  very long). Only printers with a chamber in PrusaSlicer's profiles (CORE One, CORE One L –
+  `printer_model` `COREONE…`) get `support_chamber_temp_control`; their start G-code sets the chamber
+  itself, so nothing is added.
 
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the

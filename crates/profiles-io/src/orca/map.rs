@@ -412,11 +412,14 @@ pub(crate) fn printer(
     } else {
         report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
     }
-    // PrusaSlicer ustawia temperaturę komory z filamentu w każdej drukarce (o ile
-    // `autoemit_temperature_commands`) – u nas wymaga to sterowania komorą w drukarce.
+    // PrusaSlicer wysyła temperaturę komory z filamentu w każdej drukarce (o ile
+    // `autoemit_temperature_commands`), ale komorę ze sterowaniem mają tylko CORE One / CORE One L
+    // (profile PrusaResearch `preset-printer-coreone*.yaml`) – tylko im włączamy sterowanie.
     if app == App::Prusa {
         let auto = !matches!(first_str(flat.get("autoemit_temperature_commands")).trim(), "0" | "false");
-        set(&mut file, "support_chamber_temp_control", json!(auto));
+        if auto && first_str(flat.get("printer_model")).to_ascii_uppercase().starts_with("COREONE") {
+            set(&mut file, "support_chamber_temp_control", json!(true));
+        }
     }
     if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
         set(&mut file, "extruder_count", json!(n.len().max(1)));
@@ -477,8 +480,11 @@ pub(crate) fn filament(
         }
     }
     // Temperatura komory: Orca – osobny włącznik `activate_chamber_temp_control`; Bambu Studio
-    // (`chamber_temperatures`) i PrusaSlicer ustawiają ją zawsze, gdy > 0. PrusaSlicer 2.8+:
-    // `chamber_minimal_temperature` > 0 = czekanie na komorę (`M191`).
+    // (`chamber_temperatures`) i PrusaSlicer ustawiają ją zawsze, gdy > 0. PrusaSlicer 2.8+
+    // ustawia `chamber_temperature` (`M141`) i czeka na `chamber_minimal_temperature` (`M191`);
+    // u nas czekanie jest na temperaturę docelową, więc: tylko minimalna > 0 – ona jest celem
+    // z czekaniem; obie > 0 – cel `chamber_temperature` bez czekania (czekanie na wyższą
+    // temperaturę niż w PrusaSlicerze mogłoby trwać bardzo długo).
     let chamber = file.settings.get("chamber_temperature").and_then(Value::as_f64).unwrap_or(0.0);
     let always = app == App::Prusa || flat.contains_key("chamber_temperatures");
     if always && !flat.contains_key("activate_chamber_temp_control") && chamber > 0.0 {
@@ -486,10 +492,9 @@ pub(crate) fn filament(
     }
     if let Some((min, _)) = flat.get("chamber_minimal_temperature").and_then(|v| number(&first_str(Some(v))))
         && min > 0.0
+        && chamber <= 0.0
     {
-        if chamber <= 0.0 {
-            set(&mut file, "chamber_temperature", json!(min.round() as i64));
-        }
+        set(&mut file, "chamber_temperature", json!(min.round() as i64));
         set(&mut file, "activate_chamber_temp_control", json!(true));
         set(&mut file, "chamber_temp_wait", json!(true));
     }
@@ -697,10 +702,25 @@ mod tests {
         assert_eq!(f.settings["chamber_temperature"], json!(35));
         assert_eq!(f.settings["activate_chamber_temp_control"], json!(true));
         assert_eq!(f.settings["chamber_temp_wait"], json!(true));
+        // Obie: cel = `chamber_temperature`, bez czekania (nie na wyższą temperaturę niż PrusaSlicer).
+        let f = filament(
+            schema,
+            App::Prusa,
+            "ASA",
+            &flat(json!({"chamber_temperature": "45", "chamber_minimal_temperature": "35"})),
+            &mut report,
+        );
+        assert_eq!(f.settings["chamber_temperature"], json!(45));
+        assert_eq!(f.settings["activate_chamber_temp_control"], json!(true));
+        assert!(!f.settings.contains_key("chamber_temp_wait"));
         let f = filament(schema, App::Prusa, "PLA", &flat(json!({"chamber_temperature": "0"})), &mut report);
         assert!(!f.settings.contains_key("activate_chamber_temp_control"));
-        let p = printer(schema, App::Prusa, "CORE One", "Prusa", &flat(json!({})), &mut report);
-        assert_eq!(p.settings["support_chamber_temp_control"], json!(true));
+        // Sterowanie komorą tylko w drukarkach z komorą (CORE One), nie w każdej z PrusaSlicera.
+        let core =
+            printer(schema, App::Prusa, "CORE One", "Prusa", &flat(json!({"printer_model": "COREONE"})), &mut report);
+        assert_eq!(core.settings["support_chamber_temp_control"], json!(true));
+        let mk4s = printer(schema, App::Prusa, "MK4S", "Prusa", &flat(json!({"printer_model": "MK4S"})), &mut report);
+        assert!(!mk4s.settings.contains_key("support_chamber_temp_control"));
         assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
     }
 

@@ -228,12 +228,19 @@ fn chamber_temperature_before_start_gcode() {
     // Czekanie: M191.
     let fil_wait = [fil.to_vec(), vec![("chamber_temp_wait", json!(true))]].concat();
     let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &chamber_set(&fil_wait), &[])).text;
-    assert!(text.contains("M191 S45") && !text.contains("M141"));
-    // Klipper: SET_TEMPERATURE_FAN_TARGET (+ TEMPERATURE_WAIT przy czekaniu).
+    // Cel przed G-code startowym, czekanie po nim (makro startowe dopiero włącza grzanie).
+    let lines: Vec<&str> = text.lines().collect();
+    let start = pos(&lines, |l| l.starts_with("START_PRINT"));
+    assert!(pos(&lines, |l| l.starts_with("M141 S45")) < start);
+    assert!(pos(&lines, |l| l.starts_with("M191 S45")) == start + 1, "{:?}", &lines[start - 2..start + 3]);
+    // Klipper: SET_TEMPERATURE_FAN_TARGET (+ TEMPERATURE_WAIT po G-code startowym).
     let klip = [fil_wait.clone(), vec![("chamber_temp_command", json!("set_temperature_fan_target"))]].concat();
     let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &chamber_set(&klip), &[])).text;
-    assert!(text.contains("SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=45\n"));
-    assert!(text.contains("TEMPERATURE_WAIT SENSOR=\"temperature_fan chamber_fan\" MINIMUM=44\n"));
+    let lines: Vec<&str> = text.lines().collect();
+    let start = pos(&lines, |l| l.starts_with("START_PRINT"));
+    let target = pos(&lines, |l| l == "SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=45");
+    let wait = pos(&lines, |l| l == "TEMPERATURE_WAIT SENSOR=\"temperature_fan chamber_fan\" MINIMUM=44");
+    assert!(target < start && wait > start);
     // Odmiana inna niż Klipper: standardowe M191.
     let text = slice_gcode(&three_layers(), &config(MK4S, &["generic.filament.abs"], &chamber_set(&klip), &[])).text;
     assert!(text.contains("M191 S45") && !text.contains("SET_TEMPERATURE_FAN_TARGET"));
@@ -305,9 +312,64 @@ fn exhaust_fan_during_and_after_the_print() {
     assert!(!text.contains("M106 P3"));
     assert_eq!(text.matches("SET_FAN_SPEED FAN=exhaust_fan").count(), 1);
     assert!(text.contains("SET_FAN_SPEED FAN=exhaust_fan SPEED=1.00\n"));
-    // Filament bez filtracji albo drukarka bez wyciągu – nic.
+    // Filament bez filtracji: wyciąg wyłączony na starcie (mógł zostać po poprzednim wydruku),
+    // na końcu bez polecenia.
     let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &set[..1], &[])).text;
-    assert!(!text.contains("M106 P3"));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.iter().filter(|l| l.starts_with("M106 P3")).collect::<Vec<_>>(), [&"M106 P3 S0"]);
+    assert!(pos(&lines, |l| l == "M106 P3 S0") < pos(&lines, |l| l == ";LAYER_CHANGE"));
+    // Tylko w trakcie: po wydruku wyłączony (jak Orca z prędkością 0).
+    let during = [set.to_vec(), vec![("activate_air_filtration_on_completion", json!(false))]].concat();
+    let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &during, &[])).text;
+    let lines: Vec<&str> = text.lines().collect();
+    let p3: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("M106 P3")).collect();
+    assert_eq!(p3, ["M106 P3 S153", "M106 P3 S0"]);
+    assert!(lines.iter().rposition(|l| *l == "M106 P3 S0").unwrap() > pos(&lines, |l| l.starts_with("END_PRINT")));
+    // Drukarka bez wyciągu – nic.
     let text = slice_gcode(&three_layers(), &config(MK4S, &["generic.filament.abs"], &set[1..], &[])).text;
     assert!(!text.contains("M106 P3"));
+}
+
+#[test]
+fn aux_fan_at_layer_start_uses_the_first_filament_of_the_layer() {
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let set = [("auxiliary_fan", json!(true)), ("disable_fan_first_layers", json!(1))];
+    let per: [&[(&str, Value)]; 2] =
+        [&[("additional_cooling_fan_speed", json!(80))], &[("additional_cooling_fan_speed", json!(20))]];
+    let cfg = config(K1, &fils, &set, &per);
+    let two = || {
+        vec![
+            path(Role::OuterWall, &[(100.0, 100.0), (140.0, 100.0)], 0, 0),
+            path(Role::OuterWall, &[(100.0, 110.0), (140.0, 110.0)], 0, 1),
+        ]
+    };
+    // Warstwa 0 kończy się filamentem 2, warstwa 1 zaczyna zmianą na filament 1: bez chwilowego
+    // ustawienia wentylatora filamentu 2 na początku warstwy.
+    let text = slice_gcode(&layers(vec![two(), two()]), &cfg).text;
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(aux_lines(&lines), ["M106 P2 S0", "M106 P2 S204", "M106 P2 S51", "M106 P2 S0"]);
+}
+
+#[test]
+fn chamber_start_gcode_detection_and_prusa_minimal_temperature() {
+    let fil = [("activate_chamber_temp_control", json!(true)), ("chamber_temperature", json!(45))];
+    // `SET_TEMPERATURE_FAN_TARGET` innego wentylatora i polecenie w komentarzu nie zastępują ustawienia komory.
+    let start = "SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=mcu_fan TARGET=40 ; M141 S1\nSTART_PRINT\n";
+    let other = [fil.to_vec(), vec![("start_gcode", json!(start))]].concat();
+    let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &chamber_set(&other), &[])).text;
+    assert!(text.lines().any(|l| l.starts_with("M141 S45")));
+    // Ten sam wentylator komory (inna wielkość liter) – zastępuje.
+    let start = "set_temperature_fan_target temperature_fan=CHAMBER_FAN target=40\nSTART_PRINT\n";
+    let own = [fil.to_vec(), vec![("start_gcode", json!(start))]].concat();
+    let text = slice_gcode(&three_layers(), &config(K1, &["generic.filament.abs"], &chamber_set(&own), &[])).text;
+    assert!(!text.lines().any(|l| l.starts_with("M141")));
+    // PrusaSlicer CORE One: `chamber_minimal_temperature[initial_tool]` w G-code startowym.
+    let start = "{if chamber_minimal_temperature[initial_tool]!=0}M191 S{chamber_minimal_temperature[initial_tool]}{endif}\nM141 S{chamber_temperature[initial_tool]}\n";
+    let wait = [fil.to_vec(), vec![("chamber_temp_wait", json!(true)), ("start_gcode", json!(start))]].concat();
+    let out = slice_gcode(&three_layers(), &config(MK4S, &["generic.filament.abs"], &chamber_set(&wait), &[]));
+    assert!(out.text.contains("\nM191 S45\nM141 S45\n"), "{}", &out.text[..600]);
+    assert!(out.warnings.iter().all(|w| !w.contains("template")), "{:?}", out.warnings);
+    let nowait = [fil.to_vec(), vec![("start_gcode", json!(start))]].concat();
+    let text = slice_gcode(&three_layers(), &config(MK4S, &["generic.filament.abs"], &chamber_set(&nowait), &[])).text;
+    assert!(!text.lines().any(|l| l.starts_with("M191")));
 }

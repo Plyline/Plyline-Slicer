@@ -4,6 +4,14 @@
 //! `support_air_filtration` → `M106 P3`), w Klipperze opcjonalnie polecenia natywne
 //! (`SET_FAN_SPEED`, `SET_TEMPERATURE_FAN_TARGET`).
 
+/// Nazwa obiektu Klippera bezpieczna w wierszu G-code (tylko `[A-Za-z0-9_-]`, bez `;`, `"`,
+/// spacji…); `None` – pusta albo z innymi znakami.
+pub(crate) fn valid_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    ok.then_some(name)
+}
+
 /// Polecenie wentylatora: `M106 P<n> S0-255` albo `SET_FAN_SPEED FAN=<nazwa> SPEED=0-1`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FanCmd {
@@ -15,11 +23,9 @@ impl FanCmd {
     /// `kind` – wartość ustawienia (`set_fan_speed` = polecenie Klippera); polecenia Klippera
     /// tylko w odmianie `klipper`, w innych (i bez nazwy) – standardowe `M106 P<p>`.
     pub(crate) fn parse(kind: &str, name: &str, p: u8, klipper: bool) -> FanCmd {
-        let name = name.trim();
-        if klipper && kind == "set_fan_speed" && !name.is_empty() && !name.contains(char::is_whitespace) {
-            FanCmd::Klipper(name.to_string())
-        } else {
-            FanCmd::M106(p)
+        match valid_name(name) {
+            Some(name) if klipper && kind == "set_fan_speed" => FanCmd::Klipper(name.to_string()),
+            _ => FanCmd::M106(p),
         }
     }
 
@@ -53,38 +59,47 @@ pub(crate) enum ChamberCmd {
 impl ChamberCmd {
     /// Jak [`FanCmd::parse`]: wariant Klippera tylko w odmianie `klipper` i z nazwą.
     pub(crate) fn parse(kind: &str, name: &str, klipper: bool) -> ChamberCmd {
-        let name = name.trim();
-        if klipper && kind == "set_temperature_fan_target" && !name.is_empty() && !name.contains(char::is_whitespace) {
-            ChamberCmd::Klipper(name.to_string())
-        } else {
-            ChamberCmd::M141
+        match valid_name(name) {
+            Some(name) if klipper && kind == "set_temperature_fan_target" => ChamberCmd::Klipper(name.to_string()),
+            _ => ChamberCmd::M141,
         }
     }
 
-    /// Wiersze ustawiające temperaturę komory `t` (z czekaniem, gdy `wait`).
-    pub(crate) fn lines(&self, t: i64, wait: bool) -> Vec<String> {
+    /// Ustawienie celu `t` (bez czekania) – przed G-code startowym.
+    pub(crate) fn target(&self, t: i64) -> String {
         match self {
-            ChamberCmd::M141 if wait => vec![format!("M191 S{t} ; set chamber temperature and wait")],
-            ChamberCmd::M141 => vec![format!("M141 S{t} ; set chamber temperature")],
+            ChamberCmd::M141 => format!("M141 S{t} ; set chamber temperature"),
+            ChamberCmd::Klipper(name) => format!("SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN={name} TARGET={t}"),
+        }
+    }
+
+    /// Czekanie na temperaturę `t` – po G-code startowym (gdy stół już się grzeje; makro
+    /// startowe mogło dopiero włączyć grzanie).
+    pub(crate) fn wait(&self, t: i64) -> String {
+        match self {
+            ChamberCmd::M141 => format!("M191 S{t} ; wait for chamber temperature"),
             ChamberCmd::Klipper(name) => {
-                let mut v = vec![format!("SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN={name} TARGET={t}")];
-                if wait {
-                    v.push(format!("TEMPERATURE_WAIT SENSOR=\"temperature_fan {name}\" MINIMUM={}", t - 1));
-                }
-                v
+                format!("TEMPERATURE_WAIT SENSOR=\"temperature_fan {name}\" MINIMUM={}", t - 1)
             }
         }
     }
 }
 
-/// Czy G-code (startowy, po podstawieniu zmiennych) sam ustawia temperaturę komory
-/// (`M141`, `M191`, `SET_TEMPERATURE_FAN_TARGET`) – wtedy slicer jej nie dopisuje
-/// (jak `custom_gcode_sets_temperature(…, 141, 191)` w Orca / PrusaSlicerze).
-pub(crate) fn sets_chamber(gcode: &str) -> bool {
+/// Czy G-code (startowy, po podstawieniu zmiennych) sam ustawia temperaturę komory – polecenie
+/// na początku wiersza (bez komentarzy): `M141`, `M191` albo
+/// `SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=<fan>` (wentylator komory `fan`, bez względu na
+/// wielkość liter). Wtedy slicer jej nie dopisuje (jak `custom_gcode_sets_temperature(…, 141,
+/// 191)` w Orca / PrusaSlicerze).
+pub(crate) fn sets_chamber(gcode: &str, fan: &str) -> bool {
+    let fan_word = format!("TEMPERATURE_FAN={}", fan.to_uppercase());
     gcode.lines().any(|l| {
         let code = l.split(';').next().unwrap_or("").trim().to_uppercase();
-        let first = code.split_whitespace().next().unwrap_or("");
-        first == "M141" || first == "M191" || code.contains("SET_TEMPERATURE_FAN_TARGET")
+        let mut words = code.split_whitespace();
+        match words.next() {
+            Some("M141" | "M191") => true,
+            Some("SET_TEMPERATURE_FAN_TARGET") => words.any(|w| w == fan_word),
+            _ => false,
+        }
     })
 }
 
@@ -106,29 +121,32 @@ mod tests {
         assert_eq!(FanCmd::parse("set_fan_speed", "auxiliary", 3, false), FanCmd::M106(3));
         assert_eq!(FanCmd::parse("set_fan_speed", "", 2, true), FanCmd::M106(2));
         assert_eq!(FanCmd::parse("set_fan_speed", "a b", 2, true), FanCmd::M106(2));
+        // Znaki, które psułyby wiersz (`;`, `"`, `=`), – polecenie standardowe.
+        for bad in ["fan;M112", "fan\"x", "a=b", "x\ny"] {
+            assert_eq!(FanCmd::parse("set_fan_speed", bad, 2, true), FanCmd::M106(2), "{bad}");
+        }
+        assert_eq!(FanCmd::parse("set_fan_speed", "side-fan_2", 2, true), FanCmd::Klipper("side-fan_2".into()));
     }
 
     #[test]
     fn chamber_commands() {
-        assert_eq!(ChamberCmd::M141.lines(45, false), ["M141 S45 ; set chamber temperature"]);
-        assert_eq!(ChamberCmd::M141.lines(45, true), ["M191 S45 ; set chamber temperature and wait"]);
+        assert_eq!(ChamberCmd::M141.target(45), "M141 S45 ; set chamber temperature");
+        assert_eq!(ChamberCmd::M141.wait(45), "M191 S45 ; wait for chamber temperature");
         let k = ChamberCmd::parse("set_temperature_fan_target", "chamber_fan", true);
-        assert_eq!(k.lines(45, false), ["SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=45"]);
-        assert_eq!(
-            k.lines(45, true),
-            [
-                "SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=45",
-                "TEMPERATURE_WAIT SENSOR=\"temperature_fan chamber_fan\" MINIMUM=44"
-            ]
-        );
+        assert_eq!(k.target(45), "SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=45");
+        assert_eq!(k.wait(45), "TEMPERATURE_WAIT SENSOR=\"temperature_fan chamber_fan\" MINIMUM=44");
         assert_eq!(ChamberCmd::parse("set_temperature_fan_target", "chamber_fan", false), ChamberCmd::M141);
+        assert_eq!(ChamberCmd::parse("set_temperature_fan_target", "c\"x", true), ChamberCmd::M141);
     }
 
     #[test]
     fn start_gcode_chamber_detection() {
-        assert!(sets_chamber("G28\nM191 S45\n"));
-        assert!(sets_chamber("m141 s40 ; chamber"));
-        assert!(sets_chamber("SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=chamber_fan TARGET=40"));
-        assert!(!sets_chamber("START_PRINT\n; M141 S40 in a comment\nM1410\n"));
+        assert!(sets_chamber("G28\nM191 S45\n", "chamber_fan"));
+        assert!(sets_chamber("  m141 s40 ; chamber", "chamber_fan"));
+        assert!(sets_chamber("set_temperature_fan_target temperature_fan=Chamber_Fan target=40", "chamber_fan"));
+        // Inny wentylator, komentarz, polecenie nie na początku wiersza, podobne kody – nie.
+        assert!(!sets_chamber("SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=mcu_fan TARGET=40", "chamber_fan"));
+        assert!(!sets_chamber("START_PRINT\n; M141 S40 in a comment\nM1410\n", "chamber_fan"));
+        assert!(!sets_chamber("RESPOND MSG=\"M141 later\"\nG1 X1 ; SET_TEMPERATURE_FAN_TARGET", "chamber_fan"));
     }
 }

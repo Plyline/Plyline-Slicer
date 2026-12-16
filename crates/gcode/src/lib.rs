@@ -161,6 +161,9 @@ struct S {
     aux: Option<accessory::FanCmd>,
     exhaust: Option<accessory::FanCmd>,
     chamber: Option<accessory::ChamberCmd>,
+    /// Nazwa wentylatora komory w Klipperze (`chamber_fan_name`, do rozpoznania
+    /// `SET_TEMPERATURE_FAN_TARGET` w G-code startowym).
+    chamber_fan: String,
     /// Prędkość ścian nad podwiniętymi krawędziami nawisów (`overhang_4_4_speed`; 0 = połowa
     /// prędkości typu linii).
     curl_speed: f64,
@@ -258,6 +261,7 @@ struct Tool {
     chamber_temp: i64,
     chamber_wait: bool,
     /// Wentylator wyciągowy [%] w trakcie i po wydruku (`activate_air_filtration` + …).
+    air_filter: bool,
     exhaust_during: Option<f64>,
     exhaust_after: Option<f64>,
 }
@@ -329,6 +333,7 @@ impl Tool {
                 0
             },
             chamber_wait: b("chamber_temp_wait"),
+            air_filter: filter,
             exhaust_during: (filter && b("activate_air_filtration_during_print"))
                 .then(|| f("during_print_exhaust_fan_speed")),
             exhaust_after: (filter && b("activate_air_filtration_on_completion"))
@@ -392,6 +397,7 @@ impl S {
                     s("gcode_flavor") == "klipper",
                 )
             }),
+            chamber_fan: accessory::valid_name(&s("chamber_fan_name")).unwrap_or("chamber_fan").to_string(),
             curl_speed: f("overhang_4_4_speed"),
             slow_time: f("slow_down_layer_time"),
             slow_min: f("slow_down_min_speed"),
@@ -937,10 +943,16 @@ impl Emitter<'_> {
         self.fan_barrier_here();
     }
 
+    /// Dodatkowy wentylator warstwy `li` dla bieżącego filamentu (zob. [`Self::aux_base_for`]).
+    fn aux_base(&self, li: usize) -> f64 {
+        self.aux_base_for(li, self.st.tool)
+    }
+
     /// Dodatkowy wentylator warstwy `li` dla filamentu `tool`: 0 przez pierwsze warstwy bez
     /// wentylatora (`disable_fan_first_layers`), potem `additional_cooling_fan_speed`.
-    fn aux_base(&self, li: usize) -> f64 {
-        if li < self.s.fan_off_layers { 0.0 } else { self.tool().aux_fan }
+    fn aux_base_for(&self, li: usize, tool: usize) -> f64 {
+        let t = self.s.tools.get(tool.min(self.s.tools.len().saturating_sub(1)));
+        if li < self.s.fan_off_layers { 0.0 } else { t.map_or(0.0, |t| t.aux_fan) }
     }
 
     fn e_word(&mut self, de: f64) -> String {
@@ -1393,7 +1405,10 @@ impl Emitter<'_> {
         self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
-        self.set_aux(self.aux_base(li));
+        // Dodatkowy wentylator dla pierwszego filamentu warstwy (nie poprzedniego, gdy warstwa
+        // zaczyna się zmianą filamentu).
+        let first_tool = layer.paths.iter().find(|p| p.points.len() >= 2).map_or(self.st.tool, |p| p.extruder);
+        self.set_aux(self.aux_base_for(li, first_tool));
         self.fan_barrier_here();
         // Wentylator nawisów / mostów podniesiony (wraca do `layer_fan` przed inną ścieżką).
         let mut boosted = false;
@@ -1703,7 +1718,20 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
     v.insert("print_bed_max".into(), pair(ox + bx, oy + by));
     v.insert("print_bed_size".into(), pair(bx, by));
     v.insert("curr_bed_type".into(), Value::Str("Textured PEI Plate".into()));
-    // Orca: najwyższa temperatura komory filamentów wydruku.
+    // PrusaSlicer 2.8+: minimalna temperatura komory, na którą czeka G-code startowy (CORE One:
+    // `M191 S{chamber_minimal_temperature[initial_tool]}`) – u nas temperatura komory filamentu,
+    // gdy włączone czekanie (`chamber_temp_wait`), inaczej 0.
+    let flag = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+    let minimal = (0..cfg.extruders.max(1))
+        .map(|e| {
+            let t = cfg.get_for("chamber_temperature", e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+            let on = flag("activate_chamber_temp_control", e) && flag("chamber_temp_wait", e);
+            Value::Int(if on { t.round() as i64 } else { 0 })
+        })
+        .collect();
+    v.insert("chamber_minimal_temperature".into(), Value::List(minimal));
+    // Orca: najwyższa `chamber_temperature` filamentów wydruku – bez względu na
+    // `activate_chamber_temp_control` (GCode.cpp: `max_chamber_temp` po `m_writer.extruders()`).
     let chamber = result
         .used_extruders()
         .iter()
@@ -1926,20 +1954,26 @@ pub fn generate_with_progress(
     let start = render_tpl(&s.start, 0, 0.0, 0.0, &[]);
     // Dodatkowy wentylator wyłączony na start (zostaje włączony po poprzednim wydruku).
     em.set_aux(0.0);
-    // Temperatura komory: najwyższa z używanych filamentów, które jej wymagają – przed G-code
-    // startowym, chyba że on sam ją ustawia (jak Orca / PrusaSlicer). Na końcu bez wyłączania.
+    // Temperatura komory: najwyższa z używanych filamentów, które jej wymagają – cel przed G-code
+    // startowym, chyba że on sam ją ustawia (jak Orca / PrusaSlicer); czekanie dopiero po nim
+    // (makro startowe może dopiero włączyć grzanie stołu). Na końcu bez wyłączania.
+    let mut chamber_wait = None;
     if let Some(cmd) = &s.chamber
-        && !accessory::sets_chamber(&start)
+        && !accessory::sets_chamber(&start, &s.chamber_fan)
     {
         let tools = used.iter().filter_map(|&e| s.tools.get(e)).filter(|t| t.chamber_temp > 0);
         let (t, wait) = tools.fold((0, false), |(t, w), x| (t.max(x.chamber_temp), w || x.chamber_wait));
         if t > 0 {
-            for l in cmd.lines(t, wait) {
-                em.line(&l);
+            em.line(&cmd.target(t));
+            if wait {
+                chamber_wait = Some(cmd.wait(t));
             }
         }
     }
     em.line(start.trim_end());
+    if let Some(l) = chamber_wait {
+        em.line(&l);
+    }
     // Pierwszy filament, jeśli wydruk używa kilku albo zaczyna od innego niż pierwszy.
     if used.len() > 1 || first_tool != 0 {
         let want = format!("T{first_tool}");
@@ -1957,11 +1991,18 @@ pub fn generate_with_progress(
         }
     }
     // Wentylator wyciągowy w trakcie druku (Orca `during_print_exhaust_fan_speed`): najwyższa
-    // prędkość z używanych filamentów z filtracją powietrza.
-    if let Some(cmd) = &s.exhaust
-        && let Some(v) = max_used(&s, &used, |t| t.exhaust_during)
-    {
-        em.line(&cmd.line(cmd.level(v)));
+    // prędkość z używanych filamentów z filtracją powietrza; bez filtracji – wyłączony (jak
+    // dodatkowy wentylator: mógł zostać po poprzednim wydruku). Filtracja bez „w trakcie” –
+    // prędkość z własnego G-code (jak Orca).
+    let mut exhaust_on = false;
+    if let Some(cmd) = &s.exhaust {
+        let filter = used.iter().filter_map(|&e| s.tools.get(e)).any(|t| t.air_filter);
+        let during = max_used(&s, &used, |t| t.exhaust_during);
+        if !filter || during.is_some() {
+            let level = cmd.level(during.unwrap_or(0.0));
+            em.line(&cmd.line(level));
+            exhaust_on = level > 0;
+        }
     }
     em.line("G90");
     em.line(if s.relative_e { "M83" } else { "M82" });
@@ -2065,11 +2106,14 @@ pub fn generate_with_progress(
     }
     let end = render_tpl(&s.end, total_layers, em.st.z, em.st.filament_mm, &[]);
     em.line(end.trim_end());
-    // Wentylator wyciągowy po wydruku (Orca `complete_print_exhaust_fan_speed`) – po G-code końcowym.
-    if let Some(cmd) = &s.exhaust
-        && let Some(v) = max_used(&s, &used, |t| t.exhaust_after)
-    {
-        em.line(&cmd.line(cmd.level(v)));
+    // Wentylator wyciągowy po wydruku (Orca `complete_print_exhaust_fan_speed`) – po G-code
+    // końcowym; włączony tylko w trakcie – wyłączony.
+    if let Some(cmd) = &s.exhaust {
+        match max_used(&s, &used, |t| t.exhaust_after) {
+            Some(v) => em.line(&cmd.line(cmd.level(v))),
+            None if exhaust_on => em.line(&cmd.line(0)),
+            None => {}
+        }
     }
 
     let times = block_times(&em.blocks, &s.limits);
@@ -2337,14 +2381,14 @@ fn layer_aux_fan(s: &S, layer: &LayerToolpaths) -> f64 {
     if layer.index < s.fan_off_layers {
         return 0.0;
     }
-    let tool = |e: usize| &s.tools[e.min(s.tools.len() - 1)];
+    let tool = |e: usize| s.tools.get(e.min(s.tools.len().saturating_sub(1)));
     layer
         .paths
         .iter()
         .filter(|p| p.points.len() >= 2)
-        .map(|p| {
-            let t = tool(p.extruder);
-            if boosts_fan(p) { t.aux_fan.max(t.aux_overhang) } else { t.aux_fan }
+        .filter_map(|p| {
+            let t = tool(p.extruder)?;
+            Some(if boosts_fan(p) { t.aux_fan.max(t.aux_overhang) } else { t.aux_fan })
         })
         .fold(0.0, f64::max)
 }

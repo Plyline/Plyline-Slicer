@@ -48,8 +48,13 @@
     chamber_fan_name: [["support_chamber_temp_control", true], ["gcode_flavor", "klipper"], ["chamber_temp_command", "set_temperature_fan_target"]],
     exhaust_fan_command: [["support_air_filtration", true], ["gcode_flavor", "klipper"]],
     exhaust_fan_name: [["support_air_filtration", true], ["gcode_flavor", "klipper"], ["exhaust_fan_command", "set_fan_speed"]],
-    during_print_exhaust_fan_speed: [["activate_air_filtration_during_print", true]],
-    complete_print_exhaust_fan_speed: [["activate_air_filtration_on_completion", true]],
+    activate_air_filtration_during_print: [["activate_air_filtration", true]],
+    activate_air_filtration_on_completion: [["activate_air_filtration", true]],
+    during_print_exhaust_fan_speed: [["activate_air_filtration", true], ["activate_air_filtration_during_print", true]],
+    complete_print_exhaust_fan_speed: [["activate_air_filtration", true], ["activate_air_filtration_on_completion", true]],
+    // `chamber_temperature` zostaje zawsze widoczna – G-code startowy może jej używać
+    // (`{chamber_temperature[0]}`) także bez sterowania komorą przez program.
+    chamber_temp_wait: [["activate_chamber_temp_control", true]],
   };
   function shown(key: string): boolean {
     return (SHOWN_IF[key] ?? []).every(([dep, want]) => {

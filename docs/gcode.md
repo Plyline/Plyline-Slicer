@@ -63,14 +63,20 @@ The preview's layer card shows the layer's strongest side-fan speed for printers
 **Chamber temperature** – printer `support_chamber_temp_control`; filament
 `activate_chamber_temp_control` + `chamber_temperature` (> 0). The highest temperature of the
 filaments used is set **before the start G-code**, unless the start G-code (after template
-expansion) already contains `M141`, `M191` or `SET_TEMPERATURE_FAN_TARGET` – so Orca-style
+expansion) already starts a line (comments ignored) with `M141`, `M191` or
+`SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=<chamber_fan_name>` (any letter case) – so Orca-style
 `M191 S[chamber_temperature]` (imported as `{chamber_temperature[0]}`) or
-`{overall_chamber_temperature}` (highest of the filaments used) in the start G-code take over. Command:
+`{overall_chamber_temperature}` in the start G-code take over. `overall_chamber_temperature` is, as in
+OrcaSlicer, the highest `chamber_temperature` of the filaments used whether or not they activate
+chamber control; `chamber_minimal_temperature` (PrusaSlicer CORE One start G-code) is a filament's
+`chamber_temperature` when it has `chamber_temp_wait`, otherwise 0. Command:
 `chamber_temp_command` = `m141` → `M141 S<t>` (Marlin, RepRapFirmware, Prusa CORE One, Bambu; Klipper
 needs `M141` / `M191` macros) or `set_temperature_fan_target` →
 `SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN=<chamber_fan_name> TARGET=<t>` (Klipper only). By default
 it only sets the target; the filament option `chamber_temp_wait` waits for it (`M191 S<t>`, or
-`TEMPERATURE_WAIT SENSOR="temperature_fan <name>" MINIMUM=<t-1>`). Note that the Creality K1 `M191`
+`TEMPERATURE_WAIT SENSOR="temperature_fan <name>" MINIMUM=<t-1>`) – the target is still set before
+the start G-code, but the wait is placed **right after** it, so a `START_PRINT` macro has already
+started heating the bed (waiting before it could hang). Note that the Creality K1 `M191`
 macro heats the **bed to 100 °C** to warm the chamber, which is why waiting is never the default. The
 temperature is not reset at the end of the print (OrcaSlicer sends `M141 S0` there).
 
@@ -78,8 +84,14 @@ temperature is not reset at the end of the print (OrcaSlicer sends `M141 S0` the
 filament `activate_air_filtration`, with `activate_air_filtration_during_print` /
 `during_print_exhaust_fan_speed` (set after the start G-code) and
 `activate_air_filtration_on_completion` / `complete_print_exhaust_fan_speed` (set after the end
-G-code), the highest value of the filaments used – as in Orca. Command: `exhaust_fan_command` =
+G-code), the highest value of the filaments used – as in Orca. If it ran during the print and no
+filament sets an after-print speed, it is set to 0 after the end G-code. If no used filament
+activates filtration it is set to 0 after the start G-code (a fan left running by the previous print
+is switched off, like the auxiliary fan). Command: `exhaust_fan_command` =
 `m106_p3` → `M106 P3 S0-255` or `set_fan_speed` → `SET_FAN_SPEED FAN=<exhaust_fan_name>` (Klipper only).
+
+Klipper fan names (`auxiliary_fan_name`, `chamber_fan_name`, `exhaust_fan_name`) may only contain
+letters, digits, `_` and `-`; any other name falls back to the standard `M106` / `M141` command.
 
 | Printer preset | Flavor | Auxiliary fan | Chamber | Exhaust |
 |---|---|---|---|---|
