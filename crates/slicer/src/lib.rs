@@ -754,12 +754,25 @@ fn raise_roofs(slices: &mut [Vec<ExPolygon>], specs: &[slice::LayerSpec], raise:
     }
 }
 
+/// Postęp cięcia: etap i wykonana część tego etapu (0..=1). Wywoływany z wielu wątków
+/// naraz i często (co warstwę) – odbiorca sam ogranicza liczbę powiadomień.
+pub type Progress<'a> = &'a (dyn Fn(Stage, f32) + Sync);
+
 /// Tnie płytę z obiektami o własnych ustawieniach i zakresach wysokości.
 pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<SliceResult, SliceError> {
+    slice_objects_with_progress(objects, cfg, &|_, _| {})
+}
+
+/// [`slice_objects`] z powiadomieniami o postępie.
+pub fn slice_objects_with_progress(
+    objects: &[SliceObject],
+    cfg: &ResolvedConfig,
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
-    let mut timer = Timer::new();
+    let mut timer = Timer::new(progress);
     let mut p = Params::from_config(cfg);
     check_params(&p)?;
     let mut warnings: Vec<String> =
@@ -1101,6 +1114,14 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
     let mut group_plans: Vec<Vec<Vec<IslandPlan>>> = Vec::with_capacity(groups.len());
     let mut thin = 0;
     timer.lap(Stage::Prepare);
+    // Postęp etapów liczonych co warstwę: wszystkie grupy razem.
+    let layer_steps = (groups.len() * n).max(1) as f32;
+    let walls_done = std::sync::atomic::AtomicUsize::new(0);
+    let infill_done = std::sync::atomic::AtomicUsize::new(0);
+    let step = |counter: &std::sync::atomic::AtomicUsize, stage: Stage| {
+        let d = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        progress(stage, (d as f32 / layer_steps).min(1.0));
+    };
     for (gi, g) in groups.iter().enumerate() {
         let gs = &group_slices[gi];
         let walls: Vec<Vec<IslandWalls>> = gs
@@ -1122,8 +1143,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                         }
                         w
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             })
+            .inspect(|_| step(&walls_done, Stage::Walls))
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
         timer.lap(Stage::Walls);
@@ -1163,8 +1185,9 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
                         parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role(r))));
                         parts
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             })
+            .inspect(|_| step(&infill_done, Stage::Infill))
             .collect();
         group_plans.push(plans);
         timer.lap(Stage::Infill);
@@ -1381,17 +1404,20 @@ pub fn slice_objects(objects: &[SliceObject], cfg: &ResolvedConfig) -> Result<Sl
 
 /// Pomiar czasu etapów: `lap` dolicza czas od poprzedniego pomiaru do etapu
 /// (etapy powtarzane dla kilku grup sumują się, kolejność wg pierwszego wystąpienia).
-struct Timer {
+struct Timer<'a> {
     last: std::time::Instant,
     stages: Vec<(Stage, std::time::Duration)>,
+    progress: Progress<'a>,
 }
 
-impl Timer {
-    fn new() -> Self {
-        Timer { last: std::time::Instant::now(), stages: Vec::new() }
+impl<'a> Timer<'a> {
+    fn new(progress: Progress<'a>) -> Self {
+        Timer { last: std::time::Instant::now(), stages: Vec::new(), progress }
     }
 
+    /// Koniec etapu `stage` (czas doliczany do etapu, postęp: etap zakończony).
     fn lap(&mut self, stage: Stage) {
+        (self.progress)(stage, 1.0);
         let now = std::time::Instant::now();
         let d = now - self.last;
         self.last = now;

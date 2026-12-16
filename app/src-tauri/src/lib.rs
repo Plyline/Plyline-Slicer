@@ -523,6 +523,7 @@ fn placed_mesh(m: &mesh::TriangleMesh, e: &[f64; 16]) -> mesh::TriangleMesh {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
 async fn slice_model(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     plate: u32,
     key: String,
@@ -611,6 +612,7 @@ async fn slice_model(
     let post = gcode::post_process::PostProcess::from_config(&cfg);
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
+    let progress = SliceProgress::new(app, plate, key.clone());
     let (summary, text, meta) =
         tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String, _)> {
             let objs: Vec<slicer::SliceObject> = placed_all
@@ -630,8 +632,9 @@ async fn slice_model(
                         .collect(),
                 })
                 .collect();
-            let result = slicer::slice_objects(&objs, &cfg).map_err(|e| e.to_string())?;
-            let out = gcode::generate(&result, &cfg, &job);
+            let result = slicer::slice_objects_with_progress(&objs, &cfg, &|stage, f| progress.stage(stage, f))
+                .map_err(|e| e.to_string())?;
+            let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
             let layers = result
                 .layers
@@ -677,6 +680,7 @@ async fn slice_model(
                         .collect(),
                 })
                 .collect();
+            progress.report("preview", 0.98, 1.0, 1.0);
             let mut warnings = result.warnings;
             warnings.extend(out.warnings);
             Ok((SliceSummary { stats: out.stats, warnings, layers }, out.text, meta))
@@ -687,6 +691,56 @@ async fn slice_model(
     // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
     plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
     Ok(summary)
+}
+
+/// Postęp cięcia płyty dla interfejsu: zdarzenie `slice-progress` z etapem i procentem całości.
+/// Powiadomienia tylko przy wzroście procentu (silnik zgłasza postęp co warstwę z wielu wątków).
+struct SliceProgress {
+    app: tauri::AppHandle,
+    plate: u32,
+    key: String,
+    last: std::sync::atomic::AtomicU32,
+}
+
+#[derive(Clone, Serialize)]
+struct SliceProgressEvent<'a> {
+    plate: u32,
+    key: &'a str,
+    stage: &'a str,
+    /// Procent całości 0–100.
+    percent: u32,
+}
+
+impl SliceProgress {
+    fn new(app: tauri::AppHandle, plate: u32, key: String) -> Self {
+        SliceProgress { app, plate, key, last: std::sync::atomic::AtomicU32::new(0) }
+    }
+
+    /// Etap silnika: część jego udziału w całości (udziały z typowych pomiarów czasu).
+    fn stage(&self, stage: slicer::Stage, f: f32) {
+        use slicer::Stage::*;
+        let (name, from, to) = match stage {
+            Prepare => ("prepare", 0.0, 0.03),
+            Slice => ("slice", 0.03, 0.12),
+            Walls => ("walls", 0.12, 0.42),
+            Surfaces => ("surfaces", 0.42, 0.50),
+            Infill => ("infill", 0.50, 0.72),
+            Supports => ("supports", 0.72, 0.78),
+            Ordering => ("ordering", 0.78, 0.86),
+        };
+        // Koniec etapu przygotowania zgłaszany jest też między etapami – nie cofa postępu.
+        self.report(name, from, to, f);
+    }
+
+    fn report(&self, stage: &str, from: f32, to: f32, f: f32) {
+        use std::sync::atomic::Ordering;
+        let percent = ((from + (to - from) * f.clamp(0.0, 1.0)) * 100.0).round() as u32;
+        if self.last.fetch_max(percent, Ordering::Relaxed) >= percent {
+            return;
+        }
+        let ev = SliceProgressEvent { plate: self.plate, key: &self.key, stage, percent };
+        let _ = tauri::Emitter::emit(&self.app, "slice-progress", ev);
+    }
 }
 
 /// Automatyczny profil wysokości warstw obiektu (przycisk „Adaptive” edytora zmiennej

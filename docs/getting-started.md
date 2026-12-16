@@ -64,7 +64,8 @@ not open again by itself.
    seams and supports on the model (P, see [below](#painting-seams-and-supports)).
 4. **Adjust the process** – the process settings are grouped in tabs: *Quality*, *Strength*,
    *Speed*, *Support*, *Filaments* and *Others*.
-5. **Slice plate** (Ctrl+R) – slicing runs in the background (the button shimmers meanwhile);
+5. **Slice plate** (Ctrl+R) – slicing runs in the background: the button fills up with the
+   percentage done and the view shows the current stage (walls, infill, supports, writing G-code…);
    afterwards the app switches to the preview and a short notice shows the slicing time, print
    time, weight and layer count.
 6. **Export G-code…** saves the file; **Send to printer…** uploads it to a connected printer

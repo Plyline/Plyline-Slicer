@@ -5,6 +5,7 @@
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { listen } from "@tauri-apps/api/event";
   import Viewport from "$lib/Viewport.svelte";
   import type { ColorTool, ObjectChange, PaintMode, Tool } from "$lib/Viewport.svelte";
   import PaintPanel from "$lib/PaintPanel.svelte";
@@ -213,6 +214,34 @@
   let slicedPlate = $state(0);
   let busy = $state("");
   let slicing = $state(false);
+  /** Postęp bieżącego cięcia (zdarzenia `slice-progress` z backendu) dla płyty i klucza `for`. */
+  let progress = $state<{ plate: number; key: string; percent: number; stage: string } | null>(null);
+  function trackProgress(plate: number, key: string) {
+    progress = { plate, key, percent: 0, stage: "prepare" };
+  }
+  /** Nazwa etapu cięcia do wyświetlenia. */
+  function stageLabel(stage: string): string {
+    switch (stage) {
+      case "prepare": return t("Preparing");
+      case "slice": return t("Slicing the model into layers");
+      case "walls": return t("Generating walls");
+      case "surfaces": return t("Detecting top and bottom surfaces");
+      case "infill": return t("Generating infill");
+      case "supports": return t("Generating supports");
+      case "ordering": return t("Ordering paths and travel moves");
+      case "gcode": return t("Writing G-code");
+      case "preview": return t("Preparing the preview");
+      default: return "";
+    }
+  }
+  onMount(() => {
+    const un = listen<{ plate: number; key: string; stage: string; percent: number }>("slice-progress", (e) => {
+      const p = e.payload;
+      if (progress && progress.plate === p.plate && progress.key === p.key && p.percent >= progress.percent)
+        progress = { ...progress, percent: p.percent, stage: p.stage };
+    });
+    return () => void un.then((f) => f());
+  });
   /** Krótkie potwierdzenie po cięciu (znika samo). */
   let toast = $state<{ secs: string; time: string; weight: string; layers: number } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1255,6 +1284,7 @@
     notice = "";
     const started = performance.now();
     const p = activePlate, key = sliceKey, by = printer;
+    trackProgress(p, key);
     try {
       const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
       // Backend zapisał wynik pod płytą `p` i kluczem `key` – zostaje przy tej płycie, nawet gdy
@@ -1283,6 +1313,7 @@
     } finally {
       busy = "";
       slicing = false;
+      progress = null;
     }
   }
 
@@ -1292,6 +1323,7 @@
     const hit = sliceCache.get(p);
     if (hit && hit.key === key && (await api.plateSliced(p, key))) return key;
     const by = printer;
+    trackProgress(p, key);
     const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
     sliceCache.set(p, { key, summary: s, printer: by });
     if (plateKeyOf(p) !== key) throw new Error(t("plate {n} changed while slicing", { n: p + 1 }));
@@ -1331,6 +1363,7 @@
     } finally {
       busy = "";
       slicing = false;
+      progress = null;
       // Podgląd – znów aktywnej płyty (jej wynik mógł właśnie powstać).
       const hit = sliceCache.get(activePlate);
       if (hit && hit.key === sliceKey) {
@@ -1622,9 +1655,9 @@
       <button class="hbtn" onclick={() => (aboutOpen = true)} title={t("About Plyline")} aria-label={t("About Plyline")}><Icon name="info" /></button>
       <span class="vsep"></span>
       <button class="slice-btn" class:running={slicing} onclick={slice} disabled={!canSlice} title="Ctrl+R">
-        <span class="slice-fill" aria-hidden="true"></span>
+        <span class="slice-fill" aria-hidden="true" style:width={progress ? `${progress.percent}%` : null}></span>
         <Icon name="slice" size={16} stroke={2.2} />
-        <span>{slicing ? t("Slicing…") : t("Slice plate")}</span>
+        <span>{slicing ? (progress ? `${t("Slicing…")} ${progress.percent}%` : t("Slicing…")) : t("Slice plate")}</span>
       </button>
       {#if plates.length > 1}
         <button class="hbtn" onclick={sliceAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Slice all plates")} aria-label={t("Slice all plates")}><Icon name="layers" /></button>
@@ -2022,7 +2055,27 @@
       {/if}
 
       {#if dragging}<div class="drop">{t("Drop STL / OBJ / 3MF / STEP files")}</div>{/if}
-      {#if busy}<div class="busy">{busy}</div>{/if}
+      {#if busy}
+        <div class="busy">
+          {busy}
+          {#if slicing && progress}
+            <div class="busy-stage">
+              <span>{stageLabel(progress.stage)}</span>
+              <span class="busy-pct">{progress.percent}%</span>
+            </div>
+            <div
+              class="busy-bar"
+              role="progressbar"
+              aria-label={t("Slicing progress")}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={progress.percent}
+            >
+              <div style:width="{progress.percent}%"></div>
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if notice}
         <div class="notice">
           <span>{notice}</span>
@@ -2934,6 +2987,30 @@
     border: 1px solid #262b34;
     backdrop-filter: blur(10px);
     animation: fade 0.2s ease both;
+  }
+  .busy-stage {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: #9aa3b2;
+  }
+  .busy-pct {
+    font-variant-numeric: tabular-nums;
+  }
+  .busy-bar {
+    width: 260px;
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: #262b34;
+    overflow: hidden;
+  }
+  .busy-bar > div {
+    height: 100%;
+    background: #f5a524;
+    transition: width 0.15s ease-out;
   }
   .notice {
     position: absolute;

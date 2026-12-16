@@ -1491,6 +1491,16 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
 }
 
 pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> GcodeOutput {
+    generate_with_progress(result, cfg, job, &|_| {})
+}
+
+/// [`generate`] z powiadomieniem o postępie (część wykonanych warstw, 0..=1) po każdej warstwie.
+pub fn generate_with_progress(
+    result: &SliceResult,
+    cfg: &ResolvedConfig,
+    job: &JobInfo,
+    progress: &dyn Fn(f32),
+) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
     let total_layers = result.layers.len();
@@ -1675,7 +1685,8 @@ pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Gc
     // Czas przed pierwszą warstwą (ruchy i postoje G-code startowego wliczone do czasu
     // wydruku) – od niego liczy postęp `M73`.
     let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
-    for layer in &result.layers {
+    for (layer_no, layer) in result.layers.iter().enumerate() {
+        progress(layer_no as f32 / total_layers.max(1) as f32);
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
