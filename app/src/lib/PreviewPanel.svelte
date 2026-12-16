@@ -30,8 +30,8 @@
     filamentNames: string[];
     /** Pozycja dyszy i bieżąca ścieżka (null = przed pierwszą ścieżką warstwy). */
     nozzle: PathMeta | null;
-    /** Ustawienie do dymku przyczyny spowolnienia (null = nieznane). */
-    setting: (key: string) => SettingInfo | null;
+    /** Ustawienie do dymku przyczyny spowolnienia dla ekstrudera `extruder` (null = nieznane). */
+    setting: (key: string, extruder?: number) => SettingInfo | null;
     /** Zastosuj wartości ustawień (podgląd tnie płytę od nowa). */
     onapply: (values: Record<string, number>) => void;
     /** Pokaż ustawienie w panelu ustawień. */
@@ -110,7 +110,7 @@
       case REASON.firstLayer: return t("First layer speed");
       case REASON.layerTime: return t("Minimum layer time");
       case REASON.flow: return t("Flow limit");
-      case REASON.overhang: return t("Overhangs and bridges");
+      case REASON.overhang: return t("Overhangs");
       default: return "";
     }
   }
@@ -142,11 +142,11 @@
           height: cur.height.toFixed(2),
           speed: fmtValue(r.nominal),
           need: fmtValue(r.nominal * lineArea(r.width, cur.height)),
-          max: fmtValue(num(setting("filament_max_volumetric_speed")?.value)),
+          max: fmtValue(num(setting("filament_max_volumetric_speed", curReason.extruder)?.value)),
         });
       }
       case REASON.overhang:
-        return t("Wall segments hanging over the layer below and bridges print at their own, lower speeds so they don't droop.");
+        return t("Wall segments hanging over the layer below print at the lower overhang speeds so they don't droop.");
       default:
         return "";
     }
@@ -169,8 +169,9 @@
     }
   }
 
-  // Dymek ustawień przy plakietce przyczyny: najechanie, fokus z klawiatury albo kliknięcie;
-  // zostaje otwarty, gdy wskaźnik przejdzie na dymek albo fokus jest w nim; Escape / klik obok zamyka.
+  // Dymek ustawień przy plakietce przyczyny: najechanie otwiera go na chwilę, kliknięcie (też Enter /
+  // spacja) przypina; sam fokus plakietki go nie otwiera. Zostaje otwarty, gdy wskaźnik przejdzie na
+  // dymek albo fokus jest w polach dymku; Escape / klik obok zamyka.
   let pop = $state(0);
   let pinned = false;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -188,7 +189,9 @@
   function leavePop() {
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => {
-      if (pinned || popWrap?.contains(document.activeElement)) return;
+      // Fokus na samej plakietce (po kliknięciu) nie trzyma dymku – tylko fokus w dymku.
+      const a = document.activeElement;
+      if (pinned || (a && a !== badgeEl && popWrap?.contains(a))) return;
       pop = 0;
     }, 280);
   }
@@ -209,11 +212,20 @@
     closePop();
     onapply(values);
   }
+  function openSetting(key: string) {
+    closePop();
+    onopensetting(key);
+  }
+  /** Ustawienia dymku. Silnik bierze minimalny czas warstwy z pierwszego filamentu, a limit
+   *  przepływu z filamentu ścieżki – dla przepływu pokazujemy filament spowolnionych ścieżek. */
+  const popSetting = (key: string) => setting(key, curReason?.reason === REASON.flow ? curReason.extruder : 0);
 
   function onKey(e: KeyboardEvent) {
     if (pop && e.key === "Escape") {
+      // Fokus z dymku wraca na plakietkę (fokus jej nie otwiera dymku ponownie).
+      const inside = popWrap?.contains(document.activeElement);
       closePop();
-      badgeEl?.focus();
+      if (inside) badgeEl?.focus();
       e.preventDefault();
       return;
     }
@@ -361,7 +373,6 @@
           aria-haspopup="dialog"
           aria-expanded={pop !== 0}
           title={t("Settings responsible for the slowdown")}
-          onfocus={openPop}
           onclick={clickBadge}>
           <span class="clock" aria-hidden="true"></span>
           <span class="btext">
@@ -371,7 +382,7 @@
           <Icon name="settings" size={14} />
         </button>
         {#if pop}
-          <SlowdownPopover reason={pop} title={reasonLabel(pop)} {setting} onapply={applyAndSlice} {onopensetting} />
+          <SlowdownPopover reason={pop} title={reasonLabel(pop)} setting={popSetting} onapply={applyAndSlice} onopensetting={openSetting} />
         {/if}
       </div>
     {:else}

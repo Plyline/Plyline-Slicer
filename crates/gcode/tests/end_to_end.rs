@@ -1603,6 +1603,26 @@ fn slowdown_reasons_are_reported() {
             assert!(v < nom, "{v} < {nom} ({r:?})");
         }
     }
+    // Pierwsza warstwa ograniczona i prędkością pierwszej warstwy, i chłodzeniem: powodem jest
+    // to ograniczenie, które zabrało więcej prędkości (nie to, które działało ostatnie).
+    assert!(out.layer_slowdown[0].factor < 1.0, "{:?}", out.layer_slowdown[0]);
+    let mut by_first = 0;
+    for ((&v, &nom), &r) in out.path_speeds[0].iter().zip(&out.path_nominal[0]).zip(&out.path_reasons[0]) {
+        if v <= 0.0 || nom <= 0.0 {
+            continue;
+        }
+        let capped = nom.min(20.0);
+        let expected = if nom / capped > (capped / v).max(1.0) {
+            gcode::SlowReason::FirstLayer
+        } else if capped / v > 1.0 {
+            gcode::SlowReason::LayerTime
+        } else {
+            gcode::SlowReason::None
+        };
+        assert_eq!(r, expected, "{v} / {nom}");
+        by_first += usize::from(r == gcode::SlowReason::FirstLayer);
+    }
+    assert!(by_first > 0);
     // Bez minimalnego czasu warstwy: brak spowolnienia chłodzeniem, a pierwszą warstwę
     // ogranicza prędkość pierwszej warstwy.
     let fast = config(

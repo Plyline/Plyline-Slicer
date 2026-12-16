@@ -2,14 +2,15 @@
 // Testy przyczyn spowolnień w podglądzie (node --test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REASON, layerReason, lineArea, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
+import { REASON, REASON_KEYS, layerReason, lineArea, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
 
 const line = (len) => [0, 0, len, 0];
 
-test("cooling dominates and reports the layer factor", () => {
+test("cooling dominates and reports the layer time without slowdown vs actual", () => {
   const r = layerReason({
     height: 0.2,
-    slow_factor: 0.27,
+    time_s: 20,
+    time_unslowed_s: 5.4,
     paths: [
       { role: "outer_wall", speed: 55, nominal: 200, reason: REASON.layerTime, width: 0.42, points: line(40) },
       { role: "sparse_infill", speed: 69, nominal: 250, reason: REASON.layerTime, width: 0.45, points: line(100) },
@@ -17,7 +18,7 @@ test("cooling dominates and reports the layer factor", () => {
     ],
   });
   assert.equal(r.reason, REASON.layerTime);
-  assert.equal(r.ratio, 0.27);
+  assert.ok(Math.abs(r.ratio - 0.27) < 1e-9);
   assert.deepEqual(r.roles.map((x) => x.role), ["outer_wall", "sparse_infill"]);
   // Najwolniejsza ściana to nawis.
   assert.equal(r.roles[0].actual, 20);
@@ -25,17 +26,33 @@ test("cooling dominates and reports the layer factor", () => {
   assert.equal(r.roles[0].nominal, 200);
 });
 
-test("flow limit ratio comes from time lost on limited paths", () => {
+test("ratio is layer-level: time lost on limited paths against the whole layer time", () => {
   const r = layerReason({
     height: 0.2,
-    slow_factor: 1,
+    time_s: 4,
     paths: [
-      { role: "sparse_infill", speed: 125, nominal: 250, reason: REASON.flow, width: 0.45, points: line(100) },
-      { role: "inner_wall", speed: 300, nominal: 300, reason: REASON.none, width: 0.45, points: line(100) },
+      // 100 mm: 0,8 s zamiast 0,4 s – traci 0,4 s z 4 s warstwy.
+      { role: "sparse_infill", speed: 125, nominal: 250, reason: REASON.flow, width: 0.45, extruder: 1, points: line(100) },
+      { role: "inner_wall", speed: 300, nominal: 300, reason: REASON.none, width: 0.45, extruder: 0, points: line(100) },
     ],
   });
   assert.equal(r.reason, REASON.flow);
-  assert.ok(Math.abs(r.ratio - 0.5) < 1e-9);
+  assert.ok(Math.abs(r.ratio - 0.9) < 1e-9, String(r.ratio));
+  // Filament ścieżek spowolnionych przez limit przepływu.
+  assert.equal(r.extruder, 1);
+});
+
+test("without a layer time the ratio uses the sum of path times", () => {
+  const r = layerReason({
+    height: 0.2,
+    paths: [
+      { role: "sparse_infill", speed: 125, nominal: 250, reason: REASON.flow, width: 0.45, points: line(100) },
+      { role: "inner_wall", speed: 100, nominal: 100, reason: REASON.none, width: 0.45, points: line(100) },
+    ],
+  });
+  // 0,8 s + 1 s, z czego 0,4 s straty.
+  assert.ok(Math.abs(r.ratio - 1.4 / 1.8) < 1e-9, String(r.ratio));
+  assert.equal(r.extruder, 0);
 });
 
 test("no slowdown without reasons; degenerate paths are skipped", () => {
@@ -48,6 +65,7 @@ test("no slowdown without reasons; degenerate paths are skipped", () => {
   });
   assert.equal(r.reason, REASON.none);
   assert.equal(r.ratio, 1);
+  assert.equal(r.extruder, 0);
   assert.equal(r.roles.length, 1);
 });
 
@@ -56,10 +74,10 @@ test("strip merges equal layers and leaves unslowed layers empty", () => {
   assert.equal(stripAlpha(0.9), 0.35);
   assert.equal(stripAlpha(0.1), 1);
   const g = stripGradient([
-    { reason: REASON.firstLayer, ratio: 0.2, roles: [] },
-    { reason: 0, ratio: 1, roles: [] },
-    { reason: REASON.layerTime, ratio: 0.3, roles: [] },
-    { reason: REASON.layerTime, ratio: 0.3, roles: [] },
+    { reason: REASON.firstLayer, ratio: 0.2, extruder: 0, roles: [] },
+    { reason: 0, ratio: 1, extruder: 0, roles: [] },
+    { reason: REASON.layerTime, ratio: 0.3, extruder: 0, roles: [] },
+    { reason: REASON.layerTime, ratio: 0.3, extruder: 0, roles: [] },
   ]);
   assert.equal(
     g,
@@ -67,4 +85,9 @@ test("strip merges equal layers and leaves unslowed layers empty", () => {
   );
   assert.equal(stripGradient([]), "transparent");
   assert.ok(Math.abs(lineArea(0.45, 0.2) - (0.25 * 0.2 + (Math.PI * 0.04) / 4)) < 1e-12);
+});
+
+test("bridges are not a slowdown: the overhang reason lists only overhang speeds", () => {
+  assert.ok(!REASON_KEYS[REASON.overhang].includes("bridge_speed"));
+  assert.ok(REASON_KEYS[REASON.overhang].every((k) => k.startsWith("overhang_")));
 });

@@ -22,10 +22,11 @@ export const REASON_KEYS: Record<number, string[]> = {
   [REASON.layerTime]: ["slow_down_layer_time", "slow_down_min_speed"],
   [REASON.firstLayer]: ["initial_layer_speed"],
   [REASON.flow]: ["filament_max_volumetric_speed"],
-  [REASON.overhang]: ["overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "bridge_speed"],
+  // Mosty mają własną prędkość z ustawień – to nie spowolnienie, więc bez `bridge_speed`.
+  [REASON.overhang]: ["overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed"],
 };
 
-/** Ustawienie do edycji w dymku przyczyny (wartość pierwszego filamentu dla ustawień filamentu). */
+/** Ustawienie do edycji w dymku przyczyny (dla ustawień filamentu – wartość filamentu ścieżek warstwy). */
 export interface SettingInfo {
   key: string;
   label: string;
@@ -35,6 +36,11 @@ export interface SettingInfo {
   source: string;
   min?: number;
   max?: number;
+  /**
+   * Numer filamentu (od 1), gdy wartość należy do innego filamentu niż pierwszy: tylko do odczytu,
+   * bo edytor ustawień zmienia ustawienia filamentu tylko dla pierwszego.
+   */
+  readonlyFilament?: number;
 }
 
 interface PathLike {
@@ -43,12 +49,16 @@ interface PathLike {
   nominal?: number;
   reason?: number;
   width: number;
+  extruder?: number;
   points: number[];
 }
 
 interface LayerLike {
   height: number;
-  slow_factor?: number;
+  /** Faktyczny czas warstwy [s]. */
+  time_s?: number;
+  /** Czas warstwy bez spowolnienia chłodzeniem [s]. */
+  time_unslowed_s?: number;
   paths: PathLike[];
 }
 
@@ -67,8 +77,13 @@ export interface RoleSpeed {
 export interface LayerReason {
   /** Przyczyna, przez którą warstwa traci najwięcej czasu (0 = bez spowolnienia). */
   reason: number;
-  /** Prędkość względem ustawień ścieżek z tą przyczyną (czas z ustawień / czas faktyczny, 0–1). */
+  /**
+   * Tempo całej warstwy względem warstwy bez tej przyczyny (czas bez niej / czas faktyczny, 0–1):
+   * 0,27 = warstwa trwa przez nią 3,7 raza dłużej.
+   */
   ratio: number;
+  /** Ekstruder (od 0) ścieżek, które ta przyczyna spowolniła najbardziej. */
+  extruder: number;
   /** Typy linii warstwy w kolejności druku. */
   roles: RoleSpeed[];
 }
@@ -82,9 +97,10 @@ function length(pts: number[]): number {
 /** Przyczyna spowolnienia warstwy i prędkości jej typów linii. */
 export function layerReason(layer: LayerLike): LayerReason {
   const lost = new Map<number, number>();
-  const timeNominal = new Map<number, number>();
-  const timeActual = new Map<number, number>();
+  /** Najwięcej straconego czasu jednej ścieżki danej przyczyny i jej ekstruder. */
+  const worst = new Map<number, { t: number; extruder: number }>();
   const roles = new Map<string, RoleSpeed>();
+  let pathTime = 0;
   for (const p of layer.paths) {
     const nominal = p.nominal ?? 0;
     if (p.speed <= 0 || p.points.length < 4) continue;
@@ -94,20 +110,31 @@ export function layerReason(layer: LayerLike): LayerReason {
       r.nominal = Math.max(r.nominal, nominal);
       if (p.speed < r.actual) Object.assign(r, { actual: p.speed, reason: p.reason ?? 0, width: p.width });
     }
+    const len = length(p.points);
+    const ta = len / p.speed;
+    pathTime += ta;
     const why = p.reason ?? 0;
     if (!why || nominal <= p.speed) continue;
-    const len = length(p.points);
-    const tn = len / nominal, ta = len / p.speed;
-    lost.set(why, (lost.get(why) ?? 0) + ta - tn);
-    timeNominal.set(why, (timeNominal.get(why) ?? 0) + tn);
-    timeActual.set(why, (timeActual.get(why) ?? 0) + ta);
+    const dt = ta - len / nominal;
+    lost.set(why, (lost.get(why) ?? 0) + dt);
+    if (dt > (worst.get(why)?.t ?? -1)) worst.set(why, { t: dt, extruder: p.extruder ?? 0 });
   }
   let reason = 0, best = 1e-9;
   for (const [why, t] of lost) if (t > best) [reason, best] = [why, t];
-  let ratio = reason ? (timeNominal.get(reason) ?? 0) / (timeActual.get(reason) || 1) : 1;
-  // Chłodzenie mnoży wszystkie prędkości warstwy – pokazujemy jego mnożnik.
-  if (reason === REASON.layerTime && layer.slow_factor !== undefined && layer.slow_factor < 1) ratio = layer.slow_factor;
-  return { reason, ratio: Math.min(1, Math.max(0, ratio)), roles: [...roles.values()] };
+  if (!reason) return { reason, ratio: 1, extruder: 0, roles: [...roles.values()] };
+  // Czas całej warstwy (z przejazdami); bez niego – suma czasów ścieżek.
+  const total = layer.time_s && layer.time_s > 0 ? layer.time_s : pathTime;
+  let ratio = total > 0 ? (total - best) / total : 1;
+  // Chłodzenie: dokładny czas warstwy bez spowolnienia z silnika (z dociskiem do minimalnej prędkości).
+  if (reason === REASON.layerTime && layer.time_unslowed_s && layer.time_s && layer.time_s > 0) {
+    ratio = layer.time_unslowed_s / layer.time_s;
+  }
+  return {
+    reason,
+    ratio: Math.min(1, Math.max(0, ratio)),
+    extruder: worst.get(reason)?.extruder ?? 0,
+    roles: [...roles.values()],
+  };
 }
 
 /** Przekrój linii [mm²] (prostokąt z zaokrąglonymi bokami, jak w silniku). */

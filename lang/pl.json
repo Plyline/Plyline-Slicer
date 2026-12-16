@@ -1714,7 +1714,7 @@
   "Number of layers slowed down mainly by each reason; the strip next to the layer slider shows them per layer": "Liczba warstw spowolnionych głównie przez każdą przyczynę; pasek przy suwaku warstw pokazuje je warstwa po warstwie",
   "On the first layer every line is limited to the first layer speed ({speed} mm/s) for better bed adhesion.": "Na pierwszej warstwie każda linia jest ograniczona do prędkości pierwszej warstwy ({speed} mm/s) – lepsza przyczepność do stołu.",
   "Open in settings": "W ustawieniach",
-  "Overhangs and bridges": "Nawisy i mosty",
+  "Overhangs": "Nawisy",
   "Printed at the configured speeds": "Drukowana z prędkościami z ustawień",
   "printer: {name}": "drukarka: {name}",
   "process: {name}": "proces: {name}",
@@ -1723,6 +1723,7 @@
   "Slowed to {pct}%": "Spowolniona do {pct}%",
   "The layer would take {fast} – less than the minimum layer time of {min} s, so all lines slowed down to let the plastic cool.": "Warstwa drukowałaby się {fast} – krócej niż minimalny czas {min} s, więc wszystkie linie zwolniły, żeby plastik zdążył ostygnąć.",
   "unsaved change": "niezapisana zmiana",
-  "Wall segments hanging over the layer below and bridges print at their own, lower speeds so they don't droop.": "Odcinki ścian wiszące nad warstwą niżej i mosty drukują się z własnymi, mniejszymi prędkościami, żeby nie opadały.",
+  "Wall segments hanging over the layer below print at the lower overhang speeds so they don't droop.": "Odcinki ścian wiszące nad warstwą niżej drukują się z mniejszymi prędkościami nawisów, żeby nie opadały.",
+  "These lines print with filament {n}. Only filament 1 can be edited in the settings – change this value in the preset of filament {n}.": "Te linie drukuje filament {n}. W ustawieniach można zmieniać tylko filament 1 – zmień tę wartość w presecie filamentu {n}.",
   "without slowdown": "bez spowolnienia"
 }

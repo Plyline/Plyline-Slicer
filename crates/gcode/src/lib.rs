@@ -92,7 +92,7 @@ pub struct GcodeOutput {
     /// Prędkość typu linii z ustawień [mm/s] (przed nawisami, pierwszą warstwą, chłodzeniem
     /// i limitem przepływu) – każda ścieżka, warstwa po warstwie.
     pub path_nominal: Vec<Vec<f64>>,
-    /// Co ograniczyło prędkość każdej ścieżki (ostatnie ograniczenie, które ją obniżyło).
+    /// Co ograniczyło prędkość każdej ścieżki (ograniczenie, które obniżyło ją najbardziej).
     pub path_reasons: Vec<Vec<SlowReason>>,
     /// Spowolnienie warstw przez minimalny czas warstwy (chłodzenie).
     pub layer_slowdown: Vec<LayerSlowdown>,
@@ -112,7 +112,7 @@ pub enum SlowReason {
     LayerTime = 2,
     /// Maksymalny przepływ objętościowy filamentu (`filament_max_volumetric_speed`).
     VolumetricFlow = 3,
-    /// Prędkości nawisów / mostów.
+    /// Prędkości nawisów ścian.
     Overhang = 4,
 }
 
@@ -123,7 +123,7 @@ pub struct LayerSlowdown {
     pub factor: f64,
     /// Czas warstwy przy pełnej prędkości [s] (przed spowolnieniem).
     pub time_unslowed_s: f64,
-    /// Wentylator warstwy [%] (0–100).
+    /// Najmocniejszy wentylator warstwy [%] (0–100), z wentylatorem nawisów na mostach.
     pub fan: f64,
 }
 
@@ -1351,10 +1351,14 @@ impl Emitter<'_> {
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
             let nominal = speed;
-            // Powód: ostatnie ograniczenie, które obniżyło prędkość (to ono ją wyznacza).
+            // Powód: ograniczenie, które zabrało największą część prędkości (stosunek przed / po,
+            // niezależny od kolejności), np. na pierwszej warstwie z chłodzeniem – to, które
+            // obniżyło ją bardziej. Docisk do `slow_down_min_speed` to nadal chłodzenie.
             let mut reason = SlowReason::None;
+            let mut worst = 1.0;
             let mut limit = |speed: &mut f64, v: f64, why: SlowReason| {
-                if v < *speed {
+                if v > 0.0 && *speed / v > worst {
+                    worst = *speed / v;
                     reason = why;
                 }
                 *speed = v;
@@ -1832,7 +1836,13 @@ pub fn generate_with_progress(
         retractions.push(std::mem::take(&mut em.retract_at));
         path_nominal.push(std::mem::take(&mut em.path_nominal));
         path_reasons.push(std::mem::take(&mut em.path_reasons));
-        let layer_fan = if layer.index < s.fan_off_layers { 0.0 } else { fan };
+        let mut layer_fan = if layer.index < s.fan_off_layers { 0.0 } else { fan };
+        // Mosty włączają wentylator nawisów (jak `Emitter::layer`) – pokazujemy najmocniejszy.
+        if layer.index >= s.fan_off_layers
+            && layer.paths.iter().any(|p| p.role == Role::BridgeInfill && p.points.len() >= 2)
+        {
+            layer_fan = layer_fan.max(s.fan_overhang);
+        }
         layer_slowdown.push(LayerSlowdown { factor, time_unslowed_s: total, fan: layer_fan.clamp(0.0, 100.0) });
     }
 
