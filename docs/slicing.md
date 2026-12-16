@@ -119,6 +119,12 @@ Wall order:
 - **inner_outer_inner** – the walls from the third inwards first, then the outer wall, then the
   second one. The outer wall is supported and is not pushed outward by its neighbour (needs 3+ walls).
 
+**Inner walls first where the outer wall overhangs** (`overhang_inner_walls_first`, on by default):
+on an island whose outer wall hangs over the air on this layer (at least one line width of its centre
+line outside the layer below – e.g. the ceiling of an engraved letter), the walls are printed
+inside-out even with `outer_inner` or `inner_outer_inner`, so the hanging outer line can lean on the
+inner ones. Other islands and layers keep `wall_sequence`.
+
 ### Wall generator: Arachne and classic
 
 ![Classic and Arachne walls on the tip of a tapering wedge](images/arachne-vs-classic.png)
@@ -249,6 +255,12 @@ it. Layers that do not cross the painted area use `seam_position` as usual. Seam
 from PrusaSlicer / OrcaSlicer projects) move the seam off the blocked area. Seam paint is saved in
 3MF as `slic3rpe:custom_seam` / `paint_seam`.
 
+**Seams avoid overhangs.** A wall seam never starts on a stretch that hangs in the air: when the
+point chosen by `seam_position` lies outside the layer below (shrunk by a quarter of the outer wall
+width), the seam moves to the nearest supported part of the same loop – a corner inside it, or a
+point 2 mm into the supported piece (inserted as a new vertex). Loops that hang completely keep the
+usual seam; painted seam enforcers take precedence.
+
 ### Scarf joint seam
 
 With **Scarf joint seam** (`seam_slope_type`) the start and the end of a wall loop are cut at a
@@ -278,6 +290,9 @@ overrides are ignored).
 | Reverse on even layers | `overhang_reverse`, `overhang_reverse_threshold` | Wall loops sticking out beyond the layer below by more than the threshold (% of the line width; 0 = all walls) are printed in the opposite direction on even layers. |
 | Extra perimeters on overhangs | `extra_perimeters_on_overhangs` | The part of the infill area that hangs in the air is printed with wall lines parallel to the edge of the supported part, from that edge outwards, instead of bridge infill. |
 | Make overhangs printable | `make_overhang_printable`, `make_overhang_printable_angle`, `make_overhang_printable_hole_size` | Changes the model: under every overhang flatter than the angle (from vertical) a cone of material is added, narrowing downwards by `layer height × tan(angle)` per layer. Holes smaller than the hole area stay open; larger holes in the layer above get filled. |
+| Print short overhangs as bridges | `short_overhang_bridge`, `short_overhang_bridge_max_length` | On by default (5 mm). Short wall stretches hanging in the air are printed like a bridge – see below. |
+| Slow down for curled perimeters | `slowdown_for_curled_perimeters` | On by default. Slows walls over spots where the overhang edge of the layer below probably curled up and lifts the nozzle for travel moves over them – see below. |
+| Teardrop ceilings for small cavities | `ceiling_teardrop`, `ceiling_teardrop_max_depth` | Off by default (changes the model). Small ceilings get a 45° roof – see below. |
 
 The overhang degree is measured per segment against the outline of the layer below: 10–25%,
 25–50%, 50–75%, 75–100% of the line width outside it, or fully in the air. The split pieces keep
@@ -287,7 +302,9 @@ simplifications:
 - Thin walls (variable-width centre lines) are not classified.
 - With fuzzy skin the support outline is grown by the fuzzy thickness, so the jitter is not seen as
   an overhang.
-- Overhang walls keep the normal wall flow and fan (no bridge flow or overhang fan).
+- Overhang walls keep the normal wall flow. Walls completely in the air get the overhang fan
+  (`overhang_fan_speed`, like Orca's default `overhang_fan_threshold` of 95%); short overhangs
+  printed as bridges get bridge flow, speed and fan.
 - Reversal decides per loop (Orca decides per island).
 - The overhang split and speeds, reversal and the scarf joint seam can differ per object and per
   height range ([object modifiers](getting-started.md#object-modifiers-and-height-ranges)); a wall
@@ -295,6 +312,43 @@ simplifications:
 - Extra perimeters on overhangs is a simplified version of PrusaSlicer's: it fills the whole
   unsupported part of the infill area (up to 20 mm from the support), also where a bridge could be
   anchored on both sides.
+
+#### Short overhangs as bridges
+
+The ceiling of a small cavity in a vertical wall – an engraved letter on a calibration cube, a
+narrow slot, a small window – is a 1–5 mm stretch of wall printed over the air. Printed as a normal
+overhanging wall, the line sags, its ends curl up, and the nozzle catches the curled edges on the
+next layer. With **Print short overhangs as bridges** (`short_overhang_bridge`) every run of wall
+pieces whose centre line hangs in the air (more than half of the line width beyond the layer below,
+with at least one piece 75–100% in the air) that is at most `short_overhang_bridge_max_length` long
+and anchored on a supported part of the same wall on both sides **or on one side** (an open line
+ending in the air) is printed with bridge parameters: `bridge_flow`, `bridge_speed` (that object's
+value with object overrides), the bridge acceleration and the overhang fan. Outer and inner walls
+are treated the same; a loop's run may cross the seam. A wall hanging completely (nothing to anchor
+on) and longer overhangs keep the normal overhang speeds.
+
+#### Slow down for curled perimeters
+
+A simplified version of PrusaSlicer's curling estimator (Orca: *slow down for curled perimeters*):
+on each layer, runs of hanging wall pieces (as above) with at least one piece 75–100% in the air and
+longer than two line widths are assumed to curl up along their length and at their ends. On the next
+layer, walls within one line width of such a run are split at its edge and the pieces over it are
+printed at `overhang_4_4_speed`, or at half of the normal speed of that wall type when it is 0 (never
+faster than the speed already chosen). Travel moves (from the end of the previous path, through the
+detour points) that cross a curled spot for more than 0.2 mm retract and lift the nozzle by the
+Z-hop height (`z_hop`, at least 0.2 mm) even inside the island. Only the layer directly above is
+affected; travel moves are not re-routed around curled spots.
+
+#### Teardrop ceilings
+
+**Teardrop ceilings for small cavities** (`ceiling_teardrop`) changes the model like *make overhangs
+printable*, but only under small ceilings: going down from each layer, the area that the layer above
+covers without support is filled with the layer above shrunk by one layer height (a 45° roof), when
+that area is shallower than `ceiling_teardrop_max_depth` (no circle of that diameter fits in it),
+has no holes and is at most 15 mm long. The ceiling of a shallow engraved letter or the top of a
+small horizontal hole becomes a 45° roof that each layer builds on the previous one; large
+ceilings, bridges and long overhang edges stay as they are. Small overhanging lips no deeper than the
+limit also get a 45° chamfer underneath.
 
 ### One wall on top surfaces
 

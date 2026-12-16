@@ -589,6 +589,8 @@ mod tests {
         assert_eq!(convert(&ctx, def("hole_to_polyhole_threshold"), &json!("5%")).unwrap(), json!("5%"));
         let pctx = Ctx { owner: PresetType::Printer, ..ctx };
         assert_eq!(convert(&pctx, def("z_hop_types"), &json!(["Slope Lift"])).unwrap(), json!("slope"));
+        // Orca `fan_speedup_time` (drukarka, sekundy) – ten sam klucz.
+        assert_eq!(convert(&pctx, def("fan_speedup_time"), &json!("0.3")).unwrap(), json!(0.3));
         assert_eq!(
             convert(&pctx, def("retract_lift_enforce"), &json!(["Top and Bottom"])).unwrap(),
             json!("top_and_bottom")
@@ -709,6 +711,7 @@ mod tests {
             ("fuzzy_skin_point_distance", "0.6"),
             ("make_overhang_printable", "1"),
             ("overhang_reverse_threshold", "40%"),
+            ("slowdown_for_curled_perimeters", "0"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), json!(v)))
@@ -728,6 +731,7 @@ mod tests {
         assert_eq!(get("fuzzy_skin"), json!("allwalls"));
         assert_eq!(get("make_overhang_printable"), json!(true));
         assert_eq!(get("overhang_reverse_threshold"), json!(40.0));
+        assert_eq!(get("slowdown_for_curled_perimeters"), json!(false));
     }
     #[test]
     fn motion_settings_import() {

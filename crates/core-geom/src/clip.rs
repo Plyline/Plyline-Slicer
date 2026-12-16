@@ -114,6 +114,21 @@ pub fn offset(a: &[ExPolygon], delta: Coord, join: Join) -> Vec<ExPolygon> {
     build(&paths, &c::Paths64::new(), c::ClipType::Union, FillRule::NonZero)
 }
 
+/// Pas wokół linii otwartych: obszar w odległości `delta` od nich (zaokrąglone końce).
+pub fn offset_polylines(lines: &[Polyline], delta: Coord) -> Vec<ExPolygon> {
+    let open: c::Paths64 = lines
+        .iter()
+        .filter(|l| l.points.len() >= 2)
+        .map(|l| l.points.iter().map(|q| c::Point64::new(q.x, q.y)).collect())
+        .collect();
+    if open.is_empty() || delta <= 0 {
+        return Vec::new();
+    }
+    let arc_tol = ((delta as f64) * 0.25).min(5_000.0);
+    let paths = c::inflate_paths_64(&open, delta as f64, c::JoinType::Round, c::EndType::Round, 2.0, arc_tol);
+    build(&paths, &c::Paths64::new(), c::ClipType::Union, FillRule::NonZero)
+}
+
 /// Otwarcie morfologiczne (najpierw zmniejszenie, potem powiększenie):
 /// usuwa fragmenty węższe niż `2 * delta`.
 pub fn opening(a: &[ExPolygon], delta: Coord) -> Vec<ExPolygon> {
@@ -177,6 +192,15 @@ mod tests {
             ]),
             holes: vec![],
         }
+    }
+
+    #[test]
+    fn polyline_band() {
+        let l = Polyline { points: vec![Point::from_mm(0.0, 0.0), Point::from_mm(10.0, 0.0)] };
+        let band = offset_polylines(&[l], scaled(1.0));
+        // Prostokąt 10 × 2 i dwa półkola.
+        assert!((area_mm2(&band) - (20.0 + std::f64::consts::PI)).abs() < 0.05, "{}", area_mm2(&band));
+        assert!(offset_polylines(&[], scaled(1.0)).is_empty());
     }
 
     #[test]

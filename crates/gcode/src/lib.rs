@@ -4,6 +4,7 @@
 
 pub mod arc;
 pub mod estimate;
+mod fan;
 pub mod lift;
 pub mod objects;
 pub mod package;
@@ -149,6 +150,11 @@ struct S {
     fan_max: f64,
     fan_overhang: f64,
     fan_off_layers: usize,
+    /// Wentylator na nawisy i mosty włączany tyle sekund wcześniej (`fan_speedup_time`).
+    fan_speedup: f64,
+    /// Prędkość ścian nad podwiniętymi krawędziami nawisów (`overhang_4_4_speed`; 0 = połowa
+    /// prędkości typu linii).
+    curl_speed: f64,
     slow_time: f64,
     slow_min: f64,
     /// Z-hop: wysokość, rodzaj i warunki (filament 1).
@@ -328,6 +334,8 @@ impl S {
             fan_max: f("fan_max_speed"),
             fan_overhang: f("overhang_fan_speed"),
             fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
+            fan_speedup: f("fan_speedup_time").max(0.0),
+            curl_speed: f("overhang_4_4_speed"),
             slow_time: f("slow_down_layer_time"),
             slow_min: f("slow_down_min_speed"),
             retract_min_travel: f("retract_before_travel"),
@@ -478,6 +486,8 @@ struct State {
     /// i jego długość [mm].
     wipe_path: VecDeque<(f64, f64)>,
     wipe_len: f64,
+    /// Bieżąca ścieżka wisi w powietrzu – wycieranie nie wraca po niej.
+    hanging: bool,
     /// Po rammingu: zakres X pasa rammingu na wieży (wyładowanie i ładowanie filamentu
     /// z ruchem wzdłuż pasa).
     rammed: Option<(f64, f64)>,
@@ -516,6 +526,11 @@ struct Emitter<'a> {
     /// Nadpisania bieżącej warstwy (zakresy wysokości, ustawienia obiektu) – obowiązują też po
     /// zmianie narzędzia w środku warstwy.
     layer_ov: slicer::LayerOverrides,
+    /// Wcześniejsze włączanie wentylatora: początek ostatniego wiersza w `out`, ruchy od ostatniej
+    /// zmiany wentylatora (albo innej bariery) i miejsce tej bariery.
+    line_at: usize,
+    fan_moves: Vec<fan::FanMove>,
+    fan_barrier: usize,
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -609,6 +624,7 @@ impl Emitter<'_> {
             let zz = self.st.z;
             self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
         }
+        self.fan_barrier_here();
     }
 
     /// Ruch E [mm] w miejscu (ujemny = wyciąganie) z prędkością `speed` [mm/s].
@@ -779,6 +795,7 @@ impl Emitter<'_> {
     }
 
     fn line(&mut self, l: &str) {
+        self.line_at = self.out.len();
         self.out.push_str(l);
         self.out.push('\n');
     }
@@ -838,7 +855,12 @@ impl Emitter<'_> {
             return;
         }
         self.st.fan = v;
-        if v == 0 { self.line("M107") } else { self.line(&format!("M106 S{v}")) }
+        if v == 0 {
+            self.line("M107")
+        } else {
+            self.line(&format!("M106 S{v}"))
+        }
+        self.fan_barrier_here();
     }
 
     fn e_word(&mut self, de: f64) -> String {
@@ -847,6 +869,7 @@ impl Emitter<'_> {
     }
 
     fn push_block(&mut self, dx: f64, dy: f64, dz: f64, de: f64, feed: f64, extruding: bool) {
+        self.note_fan_move(dx, dy, dz, de, feed);
         let accel = self.block_accel(extruding);
         self.blocks.push(Block { dx, dy, dz, de, feed, accel });
         self.extruding.push(extruding);
@@ -944,6 +967,11 @@ impl Emitter<'_> {
         if dist <= 0.0 {
             return;
         }
+        if self.st.hanging {
+            // Wycieranie nie wraca na nawis (zatrzymuje się na jego początku).
+            self.forget_wipe_path();
+            return;
+        }
         let st = &mut self.st;
         if st.wipe_path.is_empty() {
             st.wipe_path.push_back((st.x, st.y));
@@ -1008,7 +1036,9 @@ impl Emitter<'_> {
 
     /// Przejazd przez punkty pośrednie `via` [mm]; `may_retract = false` – przejazd w obrębie
     /// wyspy, bez retrakcji i podnoszenia dyszy.
-    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool, inside: bool) {
+    /// `curled` – przejazd nad podwiniętą krawędzią nawisu: z podniesieniem dyszy zawsze
+    /// (wysokość Z-hopu, co najmniej 0,2 mm).
+    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool, inside: bool, curled: bool) {
         let start = (self.st.x, self.st.y);
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
         if dist < 1e-4 {
@@ -1021,14 +1051,17 @@ impl Emitter<'_> {
             matches!(em.st.role, Some(Role::TopSolidInfill | Role::Ironing))
                 || em.top.as_ref().is_some_and(|t| t.crossed(&route))
         };
-        let hop = if may_retract
-            && !self.no_retract
-            && self.st.known_xy
-            && dist >= self.s.retract_min_travel
-            && self.st.retract_len > 0.0
+        let curled = curled && !self.no_retract && self.st.known_xy;
+        let hop = if curled
+            || (may_retract
+                && !self.no_retract
+                && self.st.known_xy
+                && dist >= self.s.retract_min_travel
+                && self.st.retract_len > 0.0)
         {
             self.retract();
-            self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self))
+            let h = self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self));
+            if curled { h.max(self.tool().lift.height).max(0.2) } else { h }
         } else {
             0.0
         };
@@ -1280,6 +1313,9 @@ impl Emitter<'_> {
         self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
         let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
         self.set_fan(layer_fan);
+        self.fan_barrier_here();
+        // Wentylator nawisów / mostów podniesiony (wraca do `layer_fan` przed inną ścieżką).
+        let mut boosted = false;
         self.first_layer = li == 0;
         let need_top = s
             .tools
@@ -1288,6 +1324,15 @@ impl Emitter<'_> {
         self.top = need_top.then(|| TopCells::from_layer(layer));
 
         for path in &layer.paths {
+            let wall = matches!(path.role, Role::OuterWall | Role::InnerWall);
+            // Wentylator nawisów: mosty, krótkie nawisy jak mosty i ściany całe w powietrzu
+            // (jak `overhang_fan_threshold` 95% w Orce).
+            let fan_up = li >= s.fan_off_layers
+                && (path.role == Role::BridgeInfill || (wall && (path.bridge || path.overhang >= 5)));
+            if boosted && !fan_up {
+                self.set_fan(layer_fan);
+                boosted = false;
+            }
             if path.points.len() < 2 {
                 self.path_speeds.push(0.0);
                 self.path_temps.push(self.nozzle_u16());
@@ -1319,7 +1364,7 @@ impl Emitter<'_> {
                 self.set_object(obj);
             }
             let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
-            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract, path.travel_inside);
+            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract, path.travel_inside, path.hop);
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);
@@ -1328,11 +1373,12 @@ impl Emitter<'_> {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            self.set_accel(s.path_accel(path.role, path.overhang, li == 0));
-            let bridge = path.role == Role::BridgeInfill;
-            if bridge && li >= s.fan_off_layers {
-                self.set_fan(s.fan_overhang.max(layer_fan));
+            self.set_accel(s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0));
+            if fan_up {
+                self.fan_up_early(s.fan_overhang.max(layer_fan));
+                boosted = true;
             }
+            self.st.hanging = wall && (path.bridge || path.overhang >= slicer::overhang::HANGING);
             // Początek rampy szwu szalowego – zejście w dół po przejeździe.
             let start_z = layer.z + path.attrs.first().map_or(0.0, |a| a.dz);
             if !spiral && self.st.z.is_finite() && (self.st.z - start_z).abs() > 1e-6 {
@@ -1373,6 +1419,22 @@ impl Emitter<'_> {
                     limit(&mut speed, v, SlowReason::Overhang);
                 }
             }
+            // Powód zwolnienia: krótki nawis drukowany jak most (`short_overhang_bridge`) –
+            // prędkość mostu z ustawień obiektu (slicer), inaczej z ustawień płyty.
+            if wall && path.bridge {
+                let v = path
+                    .overhang_speed
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or_else(|| s.speed.get(&Role::BridgeInfill).copied().unwrap_or(speed));
+                limit(&mut speed, v, SlowReason::Overhang);
+            }
+            // Powód zwolnienia: podwinięta krawędź nawisu warstwy poniżej
+            // (`slowdown_for_curled_perimeters`).
+            if wall && path.curled {
+                let base = s.speed.get(&path.role).copied().unwrap_or(speed);
+                let v = speed.min(if s.curl_speed > 0.0 { s.curl_speed } else { base * 0.5 });
+                limit(&mut speed, v, SlowReason::Overhang);
+            }
             if li == 0 && s.first_speed > 0.0 {
                 let v = speed.min(s.first_speed);
                 limit(&mut speed, v, SlowReason::FirstLayer);
@@ -1391,6 +1453,7 @@ impl Emitter<'_> {
             self.path_reasons.push(reason);
             let flow = path.flow
                 * match path.role {
+                    _ if wall && path.bridge => tflow * s.bridge_flow,
                     Role::BridgeInfill => tflow * s.bridge_flow,
                     Role::InternalBridgeInfill => tflow * s.internal_bridge_flow,
                     Role::Ironing => tflow * s.ironing_flow,
@@ -1443,9 +1506,9 @@ impl Emitter<'_> {
                     self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
                 }
             }
-            if bridge {
-                self.set_fan(layer_fan);
-            }
+        }
+        if boosted {
+            self.set_fan(layer_fan);
         }
         self.set_object(None);
         self.no_retract = false;
@@ -1666,6 +1729,7 @@ pub fn generate_with_progress(
             object: None,
             wipe_path: VecDeque::new(),
             wipe_len: 0.0,
+            hanging: false,
             rammed: None,
             ram_cut: 0,
         },
@@ -1684,6 +1748,9 @@ pub fn generate_with_progress(
         top: None,
         first_layer: false,
         layer_ov: Default::default(),
+        line_at: 0,
+        fan_moves: Vec::new(),
+        fan_barrier: 0,
     };
 
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
@@ -1815,6 +1882,9 @@ pub fn generate_with_progress(
             top: None,
             first_layer: false,
             layer_ov: Default::default(),
+            line_at: 0,
+            fan_moves: Vec::new(),
+            fan_barrier: 0,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
@@ -1851,7 +1921,7 @@ pub fn generate_with_progress(
     if s.end_move_away && em.st.known_xy {
         if let Some((x, y)) = end_move_target(result.layers.last(), (em.st.x, em.st.y), s.bed) {
             em.line(";END_MOVE_AWAY");
-            em.travel_via(&[], x, y, false, false);
+            em.travel_via(&[], x, y, false, false, false);
         }
     }
     em.set_fan(0.0);
