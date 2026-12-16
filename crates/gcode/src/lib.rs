@@ -148,6 +148,10 @@ struct S {
     end: String,
     before_layer: String,
     after_layer: String,
+    /// Po ostatniej warstwie przejazd w poziomie poza obrys wydruku (przed G-code końcowym).
+    end_move_away: bool,
+    /// Stół: (min x, min y, max x, max y) i czy okrągły (wtedy wpisany w ten prostokąt).
+    bed: ([f64; 4], bool),
     label_objects: bool,
     /// Przepływ prasowania (ułamek zwykłego).
     ironing_flow: f64,
@@ -351,6 +355,12 @@ impl S {
             end: s("end_gcode"),
             before_layer: s("before_layer_change_gcode"),
             after_layer: s("layer_change_gcode"),
+            end_move_away: b("end_move_away"),
+            bed: {
+                let (bx, by) = (f("bed_size_x"), f("bed_size_y"));
+                let (ox, oy) = if s("bed_origin") == "center" { (-bx / 2.0, -by / 2.0) } else { (0.0, 0.0) };
+                ([ox, oy, ox + bx, oy + by], s("bed_shape") == "circle")
+            },
             label_objects: b("label_objects"),
             ironing_flow: f("ironing_flow") / 100.0,
             tools: (0..cfg.extruders.max(1)).map(|e| Tool::new(cfg, e)).collect(),
@@ -1490,6 +1500,39 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
     v
 }
 
+/// Odstęp od obrysu ostatniej warstwy przy zjeździe dyszy w bok na końcu wydruku [mm].
+const END_MOVE_MARGIN: f64 = 3.0;
+
+/// Punkt poza obrysem ostatniej warstwy, do którego dysza zjeżdża w poziomie z `from` przed
+/// G-code końcowym: najbliższy z czterech kierunków osi, który mieści się na stole
+/// (1 mm od krawędzi). `None`, gdy warstwa pusta albo żaden kierunek nie mieści się na stole.
+fn end_move_target(layer: Option<&LayerToolpaths>, from: (f64, f64), bed: ([f64; 4], bool)) -> Option<(f64, f64)> {
+    let mut bb = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for q in layer?.paths.iter().flat_map(|p| &p.points) {
+        let (x, y) = (unscaled(q.x), unscaled(q.y));
+        bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
+    }
+    if bb[0] > bb[2] {
+        return None;
+    }
+    let m = END_MOVE_MARGIN;
+    let (x, y) = from;
+    let candidates = [(bb[0] - m, y), (bb[2] + m, y), (x, bb[1] - m), (x, bb[3] + m)];
+    let ([x0, y0, x1, y1], round) = bed;
+    let on_bed = |(px, py): (f64, f64)| {
+        if round {
+            let (cx, cy, r) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0).min(y1 - y0) / 2.0);
+            (px - cx).hypot(py - cy) <= r - 1.0
+        } else {
+            px >= x0 + 1.0 && px <= x1 - 1.0 && py >= y0 + 1.0 && py <= y1 - 1.0
+        }
+    };
+    candidates
+        .into_iter()
+        .filter(|&p| on_bed(p))
+        .min_by(|a, b| (a.0 - x).hypot(a.1 - y).total_cmp(&(b.0 - x).hypot(b.1 - y)))
+}
+
 pub fn generate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> GcodeOutput {
     generate_with_progress(result, cfg, job, &|_| {})
 }
@@ -1726,6 +1769,13 @@ pub fn generate_with_progress(
     }
 
     em.retract();
+    // Podniesienie dyszy w G-code końcowym nad wydrukiem zostawia kropkę: najpierw w bok.
+    if s.end_move_away && em.st.known_xy {
+        if let Some((x, y)) = end_move_target(result.layers.last(), (em.st.x, em.st.y), s.bed) {
+            em.line(";END_MOVE_AWAY");
+            em.travel_via(&[], x, y, false, false);
+        }
+    }
     em.set_fan(0.0);
     // Zakresy zmieniały PA (kalibracja) – przywróć wartość presetu, żeby nie została
     // na następne wydruki. PA 0 w presecie = wartość z firmware, nieznana slicerowi.
@@ -1983,6 +2033,36 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn square_layer(x0: f64, y0: f64, x1: f64, y1: f64) -> LayerToolpaths {
+        let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            .iter()
+            .map(|&(x, y)| Point::new(core_geom::scaled(x), core_geom::scaled(y)))
+            .collect();
+        LayerToolpaths {
+            index: 0,
+            z: 10.0,
+            height: 0.2,
+            paths: vec![ExtrusionPath::new(Role::OuterWall, pts, true, 0.45, 0.2)],
+            spiral: false,
+            overrides: Default::default(),
+        }
+    }
+
+    #[test]
+    fn end_move_goes_to_nearest_edge_on_the_bed() {
+        let layer = square_layer(100.0, 100.0, 150.0, 150.0);
+        let bed = ([0.0, 0.0, 300.0, 300.0], false);
+        // Bliżej prawej krawędzi: w prawo, 3 mm za obrys.
+        assert_eq!(end_move_target(Some(&layer), (140.0, 125.0), bed), Some((153.0, 125.0)));
+        // Przy dolnej krawędzi: w dół.
+        assert_eq!(end_move_target(Some(&layer), (120.0, 101.0), bed), Some((120.0, 97.0)));
+        // Obrys przy lewej krawędzi stołu: zjazd w lewo nie mieści się na stole – w inną stronę.
+        let edge = square_layer(1.0, 100.0, 50.0, 150.0);
+        assert_eq!(end_move_target(Some(&edge), (2.0, 125.0), bed), Some((2.0, 97.0)));
+        // Pusta warstwa / brak warstwy.
+        assert_eq!(end_move_target(None, (0.0, 0.0), bed), None);
+    }
 
     #[test]
     fn number_format() {

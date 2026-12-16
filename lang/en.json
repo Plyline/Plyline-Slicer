@@ -218,6 +218,7 @@
   "Advanced": "Advanced",
   "After printing, choose the best section in the calibration bar (below the top bar) and click **Apply** – the value goes into the current settings; save the filament preset (or the printer preset – for retraction) to keep it. Order: temperature first, then flow, pressure advance and retraction.": "After printing, choose the best section in the calibration bar (below the top bar) and click **Apply** – the value goes into the current settings; save the filament preset (or the printer preset – for retraction) to keep it. Order: temperature first, then flow, pressure advance and retraction.",
   "after printing: line ridges": "after printing: line ridges",
+  "After the last layer the nozzle first moves sideways at the same height to just outside the outline of the top layer (3 mm past its edge, towards the nearest edge that is still on the bed), and only then the end G-code lifts it. Lifting straight up over the print can leave a small dot of oozed filament on the top surface. Turn off if the end G-code already moves the nozzle away itself.": "After the last layer the nozzle first moves sideways at the same height to just outside the outline of the top layer (3 mm past its edge, towards the nearest edge that is still on the bed), and only then the end G-code lifts it. Lifting straight up over the print can leave a small dot of oozed filament on the top surface. Turn off if the end G-code already moves the nozzle away itself.",
   "All": "All",
   "all printers": "all printers",
   "All printers": "All printers",

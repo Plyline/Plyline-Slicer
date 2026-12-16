@@ -53,6 +53,16 @@ MINIMUM_CRUISE_RATIO=…` after the start G-code (from `machine_square_corner_ve
 jerk – `machine_max_*`) before the start G-code; for RepRapFirmware `M201`, `M203` and `M566` (mm/min).
 Nothing is written for Bambu.
 
+### Moving off the print at the end
+
+With **Move off the print before the end G-code** (`end_move_away`, on by default) the nozzle, after
+the last layer and the final retraction, travels sideways at the same height to 3 mm outside the
+outline of the top layer – along the X or Y axis towards the nearest edge that still lies on the bed
+(1 mm from its border) – and only then runs the end G-code, which usually lifts Z. Lifting straight
+up over the print can leave a small dot of oozed filament on the top surface. The move is marked
+`;END_MOVE_AWAY` in the G-code. Turn it off if your end G-code (or the printer's `END_PRINT` macro)
+already moves the nozzle away.
+
 ### Wipe
 
 With **Wipe while retracting** (`wipe`, per extruder, a filament can override it) every retraction

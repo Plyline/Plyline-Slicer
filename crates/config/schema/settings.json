@@ -62,6 +62,7 @@
 
     {"key": "start_gcode", "owner": "printer", "type": "gcode", "default": "G28 ; home\nG1 Z5 F3000\n", "category": "printer.gcode", "level": "simple", "label": {"en": "Start G-code", "pl": "G-code startowy"}},
     {"key": "end_gcode", "owner": "printer", "type": "gcode", "default": "M104 S0\nM140 S0\nM107\nG91\nG1 Z10\nG90\nM84\n", "category": "printer.gcode", "level": "simple", "label": {"en": "End G-code", "pl": "G-code końcowy"}},
+    {"key": "end_move_away", "owner": "printer", "type": "bool", "default": true, "category": "printer.gcode", "level": "advanced", "label": {"en": "Move off the print before the end G-code", "pl": "Zjazd w bok z wydruku przed G-code końcowym"}},
     {"key": "before_layer_change_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "Before layer change G-code", "pl": "G-code przed zmianą warstwy"}},
     {"key": "layer_change_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "After layer change G-code", "pl": "G-code po zmianie warstwy"}},
     {"key": "toolchange_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "Tool change G-code", "pl": "G-code zmiany narzędzia"}},

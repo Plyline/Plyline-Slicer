@@ -1694,5 +1694,6 @@
   "Ordering paths and travel moves": "Kolejność ścieżek i przejazdy",
   "Writing G-code": "Zapisywanie G-code",
   "Preparing the preview": "Przygotowanie podglądu",
-  "Slicing progress": "Postęp cięcia"
+  "Slicing progress": "Postęp cięcia",
+  "After the last layer the nozzle first moves sideways at the same height to just outside the outline of the top layer (3 mm past its edge, towards the nearest edge that is still on the bed), and only then the end G-code lifts it. Lifting straight up over the print can leave a small dot of oozed filament on the top surface. Turn off if the end G-code already moves the nozzle away itself.": "Po ostatniej warstwie dysza najpierw przesuwa się w bok na tej samej wysokości tuż poza obrys górnej warstwy (3 mm za jej krawędź, w stronę najbliższej krawędzi, która mieści się jeszcze na stole), a dopiero potem G-code końcowy ją podnosi. Podniesienie prosto w górę nad wydrukiem może zostawić na górnej powierzchni małą kropkę wyciekłego filamentu. Wyłącz, jeśli G-code końcowy sam odsuwa dyszę."
 }

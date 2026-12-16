@@ -911,8 +911,11 @@ fn wipe_moves_back_along_the_path_while_retracting() {
                 full += 1;
                 assert!((e + 0.24).abs() < 2e-3, "{e}");
             }
-            // Kolejność: wycieranie, podniesienie Z, dopiero potem przejazd.
-            let upto = lines[i + 1..].iter().position(|l| l.starts_with("G0") || l.starts_with(";WIPE_START"));
+            // Kolejność: wycieranie, podniesienie Z, dopiero potem przejazd (poza zjazdem w bok
+            // na końcu wydruku – ten celowo bez podnoszenia).
+            let upto = lines[i + 1..]
+                .iter()
+                .position(|l| l.starts_with("G0") || l.starts_with(";WIPE_START") || *l == ";END_MOVE_AWAY");
             if let Some(k) = upto.filter(|&k| lines[i + 1 + k].starts_with("G0")) {
                 assert!(lines[i + 1..i + 1 + k].iter().any(|l| l.starts_with("G1 Z")), "{:?}", &lines[i..i + 2 + k]);
             }
