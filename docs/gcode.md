@@ -34,7 +34,12 @@ bridge back in the G-code by that time: the move during which that moment falls 
 them), and the command is inserted between the halves. Time is counted from the feed rates without
 acceleration, like Orca. The command never moves past the previous fan change, a filament change,
 custom G-code or the start of the layer, so on a busy layer it may come less early. After the
-overhang the fan returns to the layer speed right before the next non-overhang path.
+overhang the fan returns to the layer speed right before the next non-overhang path – unless the
+next overhang (or bridge) of the same layer follows within 5 mm of printing or within the speed-up
+time (estimated from the feature speeds): then the fan stays up across the short gap, so a wall
+alternating between hanging and almost-hanging pieces does not toggle the fan and lose the lead.
+The preview's per-layer fan shows the overhang fan on layers with bridges, short overhangs printed
+as bridges and walls or single lines fully in the air.
 
 ### Accelerations per feature
 

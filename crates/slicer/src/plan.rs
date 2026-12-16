@@ -36,6 +36,11 @@ pub struct IslandPlan {
     pub height: Option<f64>,
     /// Grupa obiektów (ustawienia), z której pochodzi wyspa.
     pub group: usize,
+    /// Kontury warstwy poniżej przy wyspie (puste = bez tego): linie pojedyncze (cienkie ściany,
+    /// szczeliny, otwarte linie Arachne) z jednym końcem nad nimi i drugim w powietrzu drukowane
+    /// od podpartego końca (`short_overhang_bridge`): nawis układany od zaczepienia, nigdy od
+    /// końca w powietrzu.
+    pub anchor_below: Vec<ExPolygon>,
 }
 
 impl IslandPlan {
@@ -44,6 +49,7 @@ impl IslandPlan {
     pub fn split_by(self, tool: impl Fn(Role) -> Option<usize>) -> Vec<IslandPlan> {
         let mut parts: Vec<IslandPlan> = Vec::new();
         let (anchor, flow, travel, height, group) = (self.anchor, self.flow, self.travel, self.height, self.group);
+        let anchor_below = self.anchor_below;
         let part = |parts: &mut Vec<IslandPlan>, e: Option<usize>| -> usize {
             if let Some(i) = parts.iter().position(|p| p.extruder == e) {
                 return i;
@@ -55,6 +61,7 @@ impl IslandPlan {
                 extruder: e,
                 height,
                 group,
+                anchor_below: anchor_below.clone(),
                 ..Default::default()
             });
             parts.len() - 1
@@ -375,13 +382,68 @@ fn in_box(b: &core_geom::BoundingBox2, p: Point) -> bool {
     p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y
 }
 
+/// Jak daleko poza konturami warstwy poniżej musi leżeć koniec linii, żeby wisiał w powietrzu
+/// (a nie tylko kończył się przy krawędzi warstwy poniżej) [mm].
+const HANGING_END_MM: f64 = 0.5;
+
+/// Kierunek linii pojedynczej (otwartej), której jeden koniec leży nad warstwą poniżej (`below`),
+/// a drugi w powietrzu (co najmniej [`HANGING_END_MM`] od jej konturów): `Some(true)` – podparty
+/// jest koniec (linię trzeba odwrócić), `Some(false)` – podparty jest początek, `None` – kierunek
+/// dowolny.
+fn anchored_direction(points: &[Point], below: &[ExPolygon]) -> Option<bool> {
+    if below.is_empty() || points.len() < 2 {
+        return None;
+    }
+    let on = |p: Point| below.iter().any(|e| e.contains(p));
+    let margin = scaled(HANGING_END_MM) as f64;
+    // Czy punkt leży poza warstwą poniżej dalej niż `margin` od każdej jej krawędzi.
+    let in_air = |p: Point| {
+        !on(p)
+            && below.iter().flat_map(|e| std::iter::once(&e.contour).chain(&e.holes)).all(|poly| {
+                let n = poly.points.len();
+                (0..n).all(|i| seg_dist(p, poly.points[i], poly.points[(i + 1) % n]) > margin)
+            })
+    };
+    let (a, b) = (points[0], *points.last().unwrap());
+    if on(a) && in_air(b) {
+        Some(false)
+    } else if on(b) && in_air(a) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Najbliższa linia do wydrukowania: (indeks, czy odwrócić). Linia z ustalonym kierunkiem
+/// (`fixed[j]`) może zacząć się tylko w podpartym końcu.
+fn nearest_line<'a>(
+    lines: impl Iterator<Item = &'a [Point]>,
+    fixed: &[Option<bool>],
+    pos: Point,
+) -> Option<(usize, bool)> {
+    lines
+        .enumerate()
+        .map(|(j, pts)| {
+            let a = dist2(pts[0], pos);
+            let b = dist2(*pts.last().unwrap(), pos);
+            match fixed.get(j).copied().flatten() {
+                Some(rev) => (j, rev, if rev { b } else { a }),
+                None if b < a => (j, true, b),
+                None => (j, false, a),
+            }
+        })
+        .min_by_key(|t| t.2)
+        .map(|t| (t.0, t.1))
+}
+
 /// Jak daleko w głąb podpartego kawałka pętli przesuwany jest szew zabrany z nawisu [mm].
 const SEAM_INTO_SUPPORT_MM: f64 = 2.0;
 
 /// Szew nie na nawisie: gdy wybrany punkt `start` pętli leży poza `seam.support`, wybiera
 /// najbliższy mu punkt podpartego kawałka pętli (wierzchołek albo punkt do 2 mm w głąb kawałka od
-/// jego końców, wstawiany jako nowy wierzchołek). Pętla całkiem nad nawisem zostaje bez zmian.
-fn supported_seam(poly: &mut Polygon, start: usize, seam: &SeamState) -> usize {
+/// jego końców, wstawiany jako nowy wierzchołek). Kawałki krótsze niż szerokość linii `width` [mm]
+/// są pomijane. Pętla całkiem nad nawisem zostaje bez zmian.
+fn supported_seam(poly: &mut Polygon, start: usize, seam: &SeamState, width: f64) -> usize {
     let n = poly.points.len();
     if seam.support.is_empty() || n < 3 {
         return start;
@@ -392,21 +454,23 @@ fn supported_seam(poly: &mut Polygon, start: usize, seam: &SeamState) -> usize {
     }
     // Tylko wyspy podparcia, których obrys zachodzi na obrys pętli.
     let Some(lb) = poly.bounding_box() else { return start };
-    let near: Vec<ExPolygon> = seam
+    let mut ring = poly.points.clone();
+    ring.push(ring[0]);
+    let ring = [Polyline::new(ring)];
+    // Wyspy podparcia są rozłączne – przycinanie do każdej osobno (bez kopiowania wysp).
+    let pieces: Vec<Polyline> = seam
         .support
         .iter()
         .filter(|(_, b)| b.min.x <= lb.max.x && b.max.x >= lb.min.x && b.min.y <= lb.max.y && b.max.y >= lb.min.y)
-        .map(|(e, _)| e.clone())
+        .flat_map(|(e, _)| core_geom::clip::clip_polylines(&ring, std::slice::from_ref(e)))
         .collect();
-    let mut ring = poly.points.clone();
-    ring.push(ring[0]);
-    let pieces = core_geom::clip::clip_polylines(&[Polyline::new(ring)], &near);
+    let min_len = scaled(width) as f64;
     let step = scaled(SEAM_INTO_SUPPORT_MM) as f64;
     let mut best: Option<(i128, Point)> = None;
     for piece in &pieces {
         let pts = &piece.points;
         let len: f64 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum();
-        if len < 1.0 {
+        if len < min_len.max(1.0) {
             continue;
         }
         let d = step.min(len / 2.0);
@@ -762,7 +826,7 @@ fn emit_loop(
         painted_seam(&mut poly, *pos, seam, *loop_no)
     } else {
         let i = seam_index(&poly, *pos, seam, *loop_no);
-        if matches!(role, Role::OuterWall | Role::InnerWall) { supported_seam(&mut poly, i, seam) } else { i }
+        if matches!(role, Role::OuterWall | Role::InnerWall) { supported_seam(&mut poly, i, seam, width) } else { i }
     };
     *loop_no += 1;
     if role == Role::OuterWall {
@@ -781,19 +845,34 @@ fn order_wall_group(
     pos: &mut Point,
     seam: &mut SeamState,
     loop_no: &mut usize,
+    anchor_below: &[ExPolygon],
 ) {
     enum Todo {
         Loop(Polygon),
         Line(VarLine, bool),
+        /// Linia otwarta z ustalonym kierunkiem (początek podparty, koniec w powietrzu).
+        Anchored(VarLine),
     }
     let role = g.role;
     let mut todo: Vec<Todo> = g.loops.into_iter().map(Todo::Loop).collect();
-    todo.extend(g.lines.into_iter().filter(|l| l.0.points.len() >= 2).map(|(l, c)| Todo::Line(l, c)));
+    todo.extend(g.lines.into_iter().filter(|l| l.0.points.len() >= 2).map(|(mut l, c)| {
+        match if c { None } else { anchored_direction(&l.points, anchor_below) } {
+            Some(rev) => {
+                if rev {
+                    l.points.reverse();
+                    l.widths.reverse();
+                }
+                Todo::Anchored(l)
+            }
+            None => Todo::Line(l, c),
+        }
+    }));
     while !todo.is_empty() {
         let near = |t: &Todo| match t {
             Todo::Loop(p) => p.points.iter().map(|q| dist2(*q, *pos)).min().unwrap_or(i128::MAX),
             Todo::Line(l, true) => l.points.iter().map(|q| dist2(*q, *pos)).min().unwrap_or(i128::MAX),
             Todo::Line(l, false) => dist2(l.points[0], *pos).min(dist2(*l.points.last().unwrap(), *pos)),
+            Todo::Anchored(l) => dist2(l.points[0], *pos),
         };
         let j = (0..todo.len()).min_by_key(|&j| near(&todo[j])).unwrap();
         match todo.swap_remove(j) {
@@ -816,7 +895,7 @@ fn order_wall_group(
                     painted_seam(&mut poly, *pos, seam, *loop_no)
                 } else {
                     let i = seam_index(&poly, *pos, seam, *loop_no);
-                    supported_seam(&mut poly, i, seam)
+                    supported_seam(&mut poly, i, seam, g.width)
                 };
                 if poly.points.len() > n0 {
                     // Szew wstawiony w odcinek – szerokość jak na początku odcinka.
@@ -844,6 +923,12 @@ fn order_wall_group(
                 let mut path = ExtrusionPath::new(role, pts, true, mean, height);
                 path.widths = seg_w;
                 out.push(path);
+            }
+            Todo::Anchored(l) => {
+                *pos = *l.points.last().unwrap();
+                for (points, width) in medial::width_runs(&l, 0.025) {
+                    out.push(ExtrusionPath::new(role, points, false, width, height));
+                }
             }
             Todo::Line(mut l, false) => {
                 if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
@@ -885,7 +970,7 @@ pub fn order_layer(
         let height = island.height.unwrap_or(height);
 
         for g in island.wall_groups {
-            order_wall_group(&mut out, g, height, pos, seam, &mut loop_no);
+            order_wall_group(&mut out, g, height, pos, seam, &mut loop_no, &island.anchor_below);
         }
 
         for (role, width, loops) in island.loops {
@@ -911,16 +996,11 @@ pub fn order_layer(
 
         for (role, lines) in island.var_lines {
             let mut todo = lines;
+            let mut fixed: Vec<Option<bool>> =
+                todo.iter().map(|l| anchored_direction(&l.points, &island.anchor_below)).collect();
             while !todo.is_empty() {
-                let (j, rev) = (0..todo.len())
-                    .map(|j| {
-                        let a = dist2(todo[j].points[0], *pos);
-                        let b = dist2(*todo[j].points.last().unwrap(), *pos);
-                        if b < a { (j, true, b) } else { (j, false, a) }
-                    })
-                    .min_by_key(|t| t.2)
-                    .map(|t| (t.0, t.1))
-                    .unwrap();
+                let (j, rev) = nearest_line(todo.iter().map(|l| l.points.as_slice()), &fixed, *pos).unwrap();
+                fixed.swap_remove(j);
                 let mut l = todo.swap_remove(j);
                 if rev {
                     l.points.reverse();
@@ -1217,5 +1297,40 @@ mod monotonic_tests {
     fn curved_lines_are_not_monotonic() {
         let l = Polyline::new(vec![Point::from_mm(0.0, 0.0), Point::from_mm(1.0, 1.0), Point::from_mm(2.0, 0.0)]);
         assert!(scan_rows(&[l], 0.45).is_none());
+    }
+
+    #[test]
+    fn hanging_single_lines_start_at_the_supported_end() {
+        let p = |x: f64, y: f64| Point::from_mm(x, y);
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| ExPolygon {
+            contour: Polygon::new(vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)]),
+            holes: vec![],
+        };
+        // Szczelina i otwarta linia Arachne od podparcia (x < 10) w powietrze; dysza przy końcu
+        // w powietrzu.
+        let gap = VarLine { points: vec![p(5.0, 5.0), p(13.0, 5.0)], widths: vec![0.3, 0.3] };
+        let arachne = VarLine { points: vec![p(13.0, 7.0), p(5.0, 7.0)], widths: vec![0.4, 0.4] };
+        let run = |anchored: bool| {
+            let plan = IslandPlan {
+                var_lines: vec![(Role::GapFill, vec![gap.clone()])],
+                wall_groups: vec![WallGroup {
+                    role: Role::OuterWall,
+                    width: 0.4,
+                    loops: vec![],
+                    lines: vec![(arachne.clone(), false)],
+                }],
+                anchor_below: if anchored { vec![rect(0.0, 0.0, 10.0, 10.0)] } else { Vec::new() },
+                ..Default::default()
+            };
+            let mut seam = SeamState::default();
+            let mut pos = p(14.0, 6.0);
+            order_layer(vec![plan], Vec::new(), 0.2, &mut pos, &mut seam, Default::default())
+        };
+        let fixed = run(true);
+        assert_eq!(fixed.len(), 2);
+        assert!(fixed.iter().all(|q| q.first().x == p(5.0, 0.0).x), "{fixed:?}");
+        // Bez ustalonego kierunku – od bliższego końca (linia Arachne od końca w powietrzu).
+        let free = run(false);
+        assert_eq!(free[0].first(), p(13.0, 7.0), "{free:?}");
     }
 }
