@@ -87,7 +87,7 @@
     }
   },
   "travel_mm": 1880.84,
-  "retractions": 92,
+  "retractions": 93,
   "tool_changes": 0,
   "extrusion_bbox": {
     "min": [
@@ -101,7 +101,7 @@
       10.0
     ]
   },
-  "time_s": 393.1,
+  "time_s": 394.7,
   "filament_mm": 409.44,
   "filament_g": 1.221,
   "slice_warnings": 0

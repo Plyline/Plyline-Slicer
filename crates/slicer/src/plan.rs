@@ -358,6 +358,98 @@ pub struct SeamState {
     /// (`enforce`) albo których ma unikać (`block`) – tylko obwód zewnętrzny.
     pub enforce: Vec<(Point, Point)>,
     pub block: Vec<(Point, Point)>,
+    /// Obszar, nad którym szew ściany jest podparty (warstwa poniżej z marginesem), z obrysami
+    /// wysp; pusty = bez ograniczeń. Szew poza nim (na nawisie) przenoszony jest na najbliższe
+    /// podparte miejsce ([`SeamState::set_support`]).
+    pub(crate) support: Vec<(ExPolygon, core_geom::BoundingBox2)>,
+}
+
+impl SeamState {
+    /// Obszar podparcia szwów bieżącej warstwy (pusty = szew bez ograniczeń).
+    pub fn set_support(&mut self, support: Vec<ExPolygon>) {
+        self.support = support.into_iter().filter_map(|e| e.contour.bounding_box().map(|b| (e, b))).collect();
+    }
+}
+
+fn in_box(b: &core_geom::BoundingBox2, p: Point) -> bool {
+    p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y
+}
+
+/// Jak daleko w głąb podpartego kawałka pętli przesuwany jest szew zabrany z nawisu [mm].
+const SEAM_INTO_SUPPORT_MM: f64 = 2.0;
+
+/// Szew nie na nawisie: gdy wybrany punkt `start` pętli leży poza `seam.support`, wybiera
+/// najbliższy mu punkt podpartego kawałka pętli (wierzchołek albo punkt do 2 mm w głąb kawałka od
+/// jego końców, wstawiany jako nowy wierzchołek). Pętla całkiem nad nawisem zostaje bez zmian.
+fn supported_seam(poly: &mut Polygon, start: usize, seam: &SeamState) -> usize {
+    let n = poly.points.len();
+    if seam.support.is_empty() || n < 3 {
+        return start;
+    }
+    let p = poly.points[start];
+    if seam.support.iter().any(|(e, b)| in_box(b, p) && e.contains(p)) {
+        return start;
+    }
+    // Tylko wyspy podparcia, których obrys zachodzi na obrys pętli.
+    let Some(lb) = poly.bounding_box() else { return start };
+    let near: Vec<ExPolygon> = seam
+        .support
+        .iter()
+        .filter(|(_, b)| b.min.x <= lb.max.x && b.max.x >= lb.min.x && b.min.y <= lb.max.y && b.max.y >= lb.min.y)
+        .map(|(e, _)| e.clone())
+        .collect();
+    let mut ring = poly.points.clone();
+    ring.push(ring[0]);
+    let pieces = core_geom::clip::clip_polylines(&[Polyline::new(ring)], &near);
+    let step = scaled(SEAM_INTO_SUPPORT_MM) as f64;
+    let mut best: Option<(i128, Point)> = None;
+    for piece in &pieces {
+        let pts = &piece.points;
+        let len: f64 = pts.windows(2).map(|w| w[0].distance_to(w[1])).sum();
+        if len < 1.0 {
+            continue;
+        }
+        let d = step.min(len / 2.0);
+        // Punkt na długości `s` kawałka.
+        let at = |s: f64| {
+            let mut acc = 0.0;
+            for w in pts.windows(2) {
+                let l = w[0].distance_to(w[1]);
+                if acc + l >= s && l > 0.0 {
+                    let t = (s - acc) / l;
+                    return Point::new(
+                        w[0].x + ((w[1].x - w[0].x) as f64 * t).round() as i64,
+                        w[0].y + ((w[1].y - w[0].y) as f64 * t).round() as i64,
+                    );
+                }
+                acc += l;
+            }
+            *pts.last().unwrap()
+        };
+        let mut cands = vec![at(d), at(len - d)];
+        // Wierzchołki pętli wewnątrz kawałka (z dala od jego końców).
+        cands.extend(pts[1..pts.len() - 1].iter().copied());
+        for q in cands {
+            let r = dist2(q, p);
+            if best.is_none_or(|b| r < b.0) {
+                best = Some((r, q));
+            }
+        }
+    }
+    let Some((_, q)) = best else { return start };
+    if let Some(k) = poly.points.iter().position(|v| *v == q) {
+        return k;
+    }
+    // Punkt w środku odcinka – wstawiany jako wierzchołek.
+    let k = (0..n)
+        .min_by(|&a, &b| {
+            let da = crate::paint::closest_on_segment(q, poly.points[a], poly.points[(a + 1) % n]).0;
+            let db = crate::paint::closest_on_segment(q, poly.points[b], poly.points[(b + 1) % n]).0;
+            da.total_cmp(&db)
+        })
+        .unwrap_or(0);
+    poly.points.insert(k + 1, q);
+    k + 1
 }
 
 /// Jak daleko od pomalowanego odcinka może leżeć szew obwodu zewnętrznego [mm]
@@ -669,7 +761,8 @@ fn emit_loop(
     let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
         painted_seam(&mut poly, *pos, seam, *loop_no)
     } else {
-        seam_index(&poly, *pos, seam, *loop_no)
+        let i = seam_index(&poly, *pos, seam, *loop_no);
+        if matches!(role, Role::OuterWall | Role::InnerWall) { supported_seam(&mut poly, i, seam) } else { i }
     };
     *loop_no += 1;
     if role == Role::OuterWall {
@@ -722,7 +815,8 @@ fn order_wall_group(
                 let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
                     painted_seam(&mut poly, *pos, seam, *loop_no)
                 } else {
-                    seam_index(&poly, *pos, seam, *loop_no)
+                    let i = seam_index(&poly, *pos, seam, *loop_no);
+                    supported_seam(&mut poly, i, seam)
                 };
                 if poly.points.len() > n0 {
                     // Szew wstawiony w odcinek – szerokość jak na początku odcinka.

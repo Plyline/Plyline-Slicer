@@ -73,6 +73,14 @@ pub struct ExtrusionPath {
     /// Prędkość odcinka nawisu z ustawień obiektu / zakresu wysokości, z którego pochodzi
     /// ścieżka (0 = bez zmiany); `None` = prędkość z ustawień płyty.
     pub overhang_speed: Option<f64>,
+    /// Krótki nawis ściany drukowany jak most (`short_overhang_bridge`): przepływ, prędkość
+    /// i wentylator mostu.
+    pub bridge: bool,
+    /// Odcinek ściany nad miejscem, gdzie krawędź nawisu warstwy poniżej mogła się podwinąć
+    /// (`slowdown_for_curled_perimeters`) – wolniej.
+    pub curled: bool,
+    /// Przejazd do początku ścieżki przecina podwiniętą krawędź nawisu – z podniesieniem dyszy.
+    pub hop: bool,
     /// Grupa obiektów (własne ustawienia), z której pochodzi ścieżka; 0 dla ścieżek
     /// wspólnych płyty (skirt, podpory, wieża).
     pub group: usize,
@@ -120,6 +128,9 @@ impl ExtrusionPath {
             extruder: 0,
             overhang: 0,
             overhang_speed: None,
+            bridge: false,
+            curled: false,
+            hop: false,
             group: 0,
             attrs: Vec::new(),
             widths: Vec::new(),

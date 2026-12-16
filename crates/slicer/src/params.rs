@@ -189,6 +189,17 @@ pub struct WallFeatures {
     pub overhang_reverse: Option<f64>,
     /// Nawisy drukowalne (`make_overhang_printable`): (kąt od pionu [°], największe zachowane pole otworu [mm²]).
     pub printable_overhangs: Option<(f64, f64)>,
+    /// Krótkie nawisy ścian jak mosty (`short_overhang_bridge`): (największa długość
+    /// niepodpartego odcinka [mm], prędkość mostu `bridge_speed` [mm/s]).
+    pub short_bridge: Option<(f64, f64)>,
+    /// Zwalnianie nad podwiniętymi krawędziami nawisów warstwy poniżej i podnoszenie dyszy
+    /// przy przejazdach nad nimi (`slowdown_for_curled_perimeters`).
+    pub curled_slowdown: bool,
+    /// Ściany wewnętrzne przed zewnętrzną na wyspach z nawisem ściany zewnętrznej
+    /// (`overhang_inner_walls_first`).
+    pub inner_first_on_overhang: bool,
+    /// Sufity płytkich wnęk jako dach 45° (`ceiling_teardrop`): największa głębokość [mm].
+    pub ceiling_teardrop: Option<f64>,
     /// Jedna ściana na górnych powierzchniach (`only_one_wall_top`): najmniejsza szerokość powierzchni [mm].
     pub one_wall_top: Option<f64>,
     /// Fuzzy skin.
@@ -277,6 +288,14 @@ impl WallFeatures {
                     num(cfg, "make_overhang_printable_hole_size").max(0.0),
                 )
             }),
+            short_bridge: flag(cfg, "short_overhang_bridge")
+                .then(|| (num(cfg, "short_overhang_bridge_max_length"), num(cfg, "bridge_speed")))
+                .filter(|b| b.0 > 0.0),
+            curled_slowdown: flag(cfg, "slowdown_for_curled_perimeters"),
+            inner_first_on_overhang: flag(cfg, "overhang_inner_walls_first"),
+            ceiling_teardrop: flag(cfg, "ceiling_teardrop")
+                .then(|| num(cfg, "ceiling_teardrop_max_depth"))
+                .filter(|d| *d > 0.0),
             one_wall_top: flag(cfg, "only_one_wall_top").then(|| {
                 let w = num(cfg, "min_width_top_surface");
                 if w > 0.0 { w } else { 3.0 * inner_w }

@@ -21,8 +21,20 @@ print-time estimate.
 Other G-code related printer settings: **Relative E distances** (`use_relative_e`, `M83` vs `M82`),
 retraction and z-hop (per extruder, can be overridden by filaments), **Default acceleration**
 (`default_acceleration`, 0 = no acceleration commands), and the fan, which is off for the first
-`disable_fan_first_layers` layers, runs at `fan_min_speed`, at `overhang_fan_speed` on bridges and
-at `fan_max_speed` on short layers.
+`disable_fan_first_layers` layers, runs at `fan_min_speed`, at `overhang_fan_speed` on bridges,
+walls completely in the air and short overhangs printed as bridges, and at `fan_max_speed` on short
+layers.
+
+### Fan speed-up before overhangs
+
+A fan needs a moment to spin up. **Fan speed-up time** (`fan_speedup_time`, printer setting,
+default 0.5 s, OrcaSlicer's key; 0 = off) moves the `M106` that raises the fan for an overhang or a
+bridge back in the G-code by that time: the move during which that moment falls is split in two
+(`G0`/`G1` moves with X and Y; arcs, Z and E-only moves are not split – the command goes before
+them), and the command is inserted between the halves. Time is counted from the feed rates without
+acceleration, like Orca. The command never moves past the previous fan change, a filament change,
+custom G-code or the start of the layer, so on a busy layer it may come less early. After the
+overhang the fan returns to the layer speed right before the next non-overhang path.
 
 ### Accelerations per feature
 
@@ -70,7 +82,10 @@ after a printed line moves the nozzle back along that line by `wipe_distance` (d
 `wipe_speed` (% of the travel speed, lowered if the filament would otherwise be pulled back faster than
 `retraction_speed`). `retract_before_wipe` (default 100%) of the retraction is done in place first,
 the rest during the wipe move – as in PrusaSlicer and OrcaSlicer. If the last line is shorter, the
-wipe is shorter and the remaining retraction is done in place. The order is: retraction, wipe, z-hop,
+wipe is shorter and the remaining retraction is done in place. The wipe never moves back over a
+wall stretch that hangs in the air (more than half of the line beyond the layer below, or a short
+overhang printed as a bridge): it stops where the overhang ends and the rest of the retraction is
+done in place. The order is: retraction, wipe, z-hop,
 travel. The moves are marked:
 
 ```gcode
@@ -311,6 +326,10 @@ including the line width). Orca's `filament_*` overrides of these keys and Prusa
 `retract_lift_top` (`Only on top` / `All surfaces`) and `travel_ramping_lift` (→ `slope`) are
 imported. With several filaments each one uses its own values (after a tool change the lift of the
 new filament applies). The time estimator includes the ramps and helices.
+
+Travel moves that cross a spot where an overhang edge of the layer below probably curled up
+([slow down for curled perimeters](slicing.md#slow-down-for-curled-perimeters)) always retract and
+lift – by `z_hop`, at least 0.2 mm, regardless of the conditions above.
 
 ## Embedded configuration
 

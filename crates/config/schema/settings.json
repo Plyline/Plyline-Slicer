@@ -22,6 +22,7 @@
     {"key": "binary_gcode", "owner": "printer", "type": "bool", "default": false, "category": "printer.general", "level": "advanced", "label": {"en": "Binary G-code (.bgcode)", "pl": "Binarny G-code (.bgcode)"}},
     {"key": "thumbnails", "owner": "printer", "type": "string", "default": "", "category": "printer.general", "level": "advanced", "label": {"en": "G-code thumbnails (e.g. 96x96/PNG)", "pl": "Miniatury w G-code (np. 96x96/PNG)"}},
     {"key": "printer_notes", "owner": "printer", "type": "string", "default": "", "category": "printer.general", "level": "expert", "label": {"en": "Printer notes", "pl": "Notatki drukarki"}},
+    {"key": "fan_speedup_time", "owner": "printer", "type": "float", "unit": "s", "min": 0, "max": 10, "default": 0.5, "category": "printer.general", "level": "advanced", "label": {"en": "Fan speed-up time (overhangs and bridges)", "pl": "Wcześniejsze włączanie wentylatora (nawisy i mosty)"}},
 
     {"key": "nozzle_diameter", "owner": "printer", "type": "float", "unit": "mm", "min": 0.1, "max": 2.0, "default": 0.4, "per_extruder": true, "category": "printer.extruder", "level": "simple", "label": {"en": "Nozzle diameter", "pl": "Średnica dyszy"}},
     {"key": "nozzle_high_flow", "owner": "printer", "type": "bool", "default": false, "per_extruder": true, "category": "printer.extruder", "level": "advanced", "label": {"en": "High-flow nozzle", "pl": "Dysza wysokoprzepływowa"}},
@@ -143,6 +144,8 @@
     {"key": "make_overhang_printable", "owner": "process", "type": "bool", "default": false, "category": "process.quality", "level": "advanced", "label": {"en": "Make overhangs printable", "pl": "Nawisy drukowalne (stożki)"}},
     {"key": "make_overhang_printable_angle", "owner": "process", "type": "float", "unit": "°", "min": 0, "max": 90, "default": 55, "category": "process.quality", "level": "advanced", "label": {"en": "Make overhangs printable – maximum angle", "pl": "Nawisy drukowalne – największy kąt"}},
     {"key": "make_overhang_printable_hole_size", "owner": "process", "type": "float", "unit": "mm²", "min": 0, "max": 10000, "default": 0, "category": "process.quality", "level": "advanced", "label": {"en": "Make overhangs printable – hole area", "pl": "Nawisy drukowalne – pole otworu"}},
+    {"key": "ceiling_teardrop", "owner": "process", "type": "bool", "default": false, "category": "process.quality", "level": "advanced", "label": {"en": "Teardrop ceilings for small cavities", "pl": "Sufity małych wnęk jako dach 45°"}},
+    {"key": "ceiling_teardrop_max_depth", "owner": "process", "type": "float", "unit": "mm", "min": 0.1, "max": 10, "default": 1.5, "category": "process.quality", "level": "advanced", "label": {"en": "Teardrop ceilings – maximum cavity depth", "pl": "Sufity jako dach 45° – największa głębokość wnęki"}},
 
     {"key": "wall_loops", "owner": "process", "type": "int", "min": 0, "max": 100, "default": 2, "category": "process.walls", "level": "simple", "label": {"en": "Wall loops", "pl": "Liczba obwodów"}},
     {"key": "wall_sequence", "owner": "process", "type": "enum", "values": ["inner_outer", "outer_inner", "inner_outer_inner"], "default": "inner_outer", "category": "process.walls", "level": "advanced", "label": {"en": "Wall order", "pl": "Kolejność ścian"}},
@@ -167,6 +170,7 @@
     {"key": "extra_perimeters_on_overhangs", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Extra perimeters on overhangs", "pl": "Dodatkowe obwody nad nawisami"}},
     {"key": "overhang_reverse", "owner": "process", "type": "bool", "default": false, "category": "process.walls", "level": "advanced", "label": {"en": "Reverse on even layers (overhangs)", "pl": "Odwracaj kierunek na parzystych warstwach (nawisy)"}},
     {"key": "overhang_reverse_threshold", "owner": "process", "type": "float", "unit": "%", "min": 0, "max": 1000, "default": 50, "category": "process.walls", "level": "advanced", "label": {"en": "Reversal threshold", "pl": "Próg odwracania"}},
+    {"key": "overhang_inner_walls_first", "owner": "process", "type": "bool", "default": true, "category": "process.walls", "level": "advanced", "label": {"en": "Inner walls first where the outer wall overhangs", "pl": "Najpierw ściany wewnętrzne, gdy zewnętrzna wisi"}},
 
     {"key": "sparse_infill_density", "owner": "process", "type": "float", "unit": "%", "min": 0, "max": 100, "default": 15, "category": "process.infill", "level": "simple", "label": {"en": "Infill density", "pl": "Gęstość wypełnienia"}},
     {"key": "sparse_infill_pattern", "owner": "process", "type": "enum", "values": ["lines", "rectilinear", "grid", "gyroid", "honeycomb", "cubic", "concentric"], "default": "grid", "category": "process.infill", "level": "simple", "label": {"en": "Infill pattern", "pl": "Wzór wypełnienia"}},
@@ -213,6 +217,9 @@
     {"key": "overhang_2_4_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 0, "max": 1000, "default": 0, "category": "process.speed", "level": "advanced", "label": {"en": "Overhang speed 25–50%", "pl": "Prędkość nawisu 25–50%"}},
     {"key": "overhang_3_4_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 0, "max": 1000, "default": 0, "category": "process.speed", "level": "advanced", "label": {"en": "Overhang speed 50–75%", "pl": "Prędkość nawisu 50–75%"}},
     {"key": "overhang_4_4_speed", "owner": "process", "type": "float", "unit": "mm/s", "min": 0, "max": 1000, "default": 0, "category": "process.speed", "level": "advanced", "label": {"en": "Overhang speed 75–100%", "pl": "Prędkość nawisu 75–100%"}},
+    {"key": "short_overhang_bridge", "owner": "process", "type": "bool", "default": true, "category": "process.speed", "level": "advanced", "label": {"en": "Print short overhangs as bridges", "pl": "Krótkie nawisy jak mosty"}},
+    {"key": "short_overhang_bridge_max_length", "owner": "process", "type": "float", "unit": "mm", "min": 0.5, "max": 100, "default": 5, "category": "process.speed", "level": "advanced", "label": {"en": "Short overhang – maximum length", "pl": "Krótki nawis – największa długość"}},
+    {"key": "slowdown_for_curled_perimeters", "owner": "process", "type": "bool", "default": true, "category": "process.speed", "level": "advanced", "label": {"en": "Slow down for curled perimeters", "pl": "Zwalniaj nad podwiniętymi krawędziami"}},
 
     {"key": "default_acceleration", "owner": "process", "type": "float", "unit": "mm/s²", "min": 0, "max": 100000, "default": 1000, "category": "process.acceleration", "level": "advanced", "label": {"en": "Default acceleration (0 = don't set)", "pl": "Domyślne przyspieszenie (0 = nie ustawiaj)"}},
     {"key": "outer_wall_acceleration", "owner": "process", "type": "float", "unit": "mm/s²", "min": 0, "max": 100000, "default": "=default_acceleration", "category": "process.acceleration", "level": "advanced", "label": {"en": "Outer wall acceleration", "pl": "Przyspieszenie zewnętrznej ściany"}},

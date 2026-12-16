@@ -69,8 +69,13 @@ fn overhang_speeds_by_degree() {
     // Prędkość wypisana w G-code.
     assert!(out.text.contains(" F420\n") || out.text.contains(" F420 "), "bridge speed 7 mm/s");
 
-    // Wyłączone: ściany bez podziału.
-    let (r, _) = slice("creality.k1.0.4", &[("enable_overhang_speed", json!(false))], &sphere);
+    // Wyłączone (także krótkie mosty i podwinięte krawędzie, które też dzielą ściany): bez podziału.
+    let off = [
+        ("enable_overhang_speed", json!(false)),
+        ("short_overhang_bridge", json!(false)),
+        ("slowdown_for_curled_perimeters", json!(false)),
+    ];
+    let (r, _) = slice("creality.k1.0.4", &off, &sphere);
     assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| p.overhang == 0));
 }
 
@@ -147,7 +152,12 @@ fn overhang_walls_reversed_on_even_layers() {
         &cuboid(Vec3::new(110.0, 100.0, 0.0), Vec3::new(10.0, 10.0, 10.2)),
         &cuboid(Vec3::new(100.0, 100.0, 10.2), Vec3::new(30.0, 10.0, 3.0)),
     ]);
-    let set = [("overhang_reverse", json!(true)), ("enable_overhang_speed", json!(false))];
+    let set = [
+        ("overhang_reverse", json!(true)),
+        ("enable_overhang_speed", json!(false)),
+        ("short_overhang_bridge", json!(false)),
+        ("slowdown_for_curled_perimeters", json!(false)),
+    ];
     let (r, _) = slice("creality.k1.0.4", &set, &mesh);
     let ccw = |r: &SliceResult, li: usize| {
         let p = walls(r, li, Role::OuterWall)[0];
@@ -160,10 +170,10 @@ fn overhang_walls_reversed_on_even_layers() {
     // Kolejna nieparzysta warstwa leży już na kapeluszu, kolumna też bez nawisu.
     assert!(ccw(&r, li + 2) && ccw(&r, 21) && ccw(&r, 22));
     // Bez opcji – zawsze ten sam kierunek.
-    let (plain, _) = slice("creality.k1.0.4", &[("enable_overhang_speed", json!(false))], &mesh);
+    let (plain, _) = slice("creality.k1.0.4", &set[1..], &mesh);
     assert!(ccw(&plain, li));
     // Próg 0: wszystkie ściany na nieparzystych warstwach.
-    let set = [set[0].clone(), set[1].clone(), ("overhang_reverse_threshold", json!(0))];
+    let set = [set.to_vec(), vec![("overhang_reverse_threshold", json!(0))]].concat();
     let (all, _) = slice("creality.k1.0.4", &set, &mesh);
     assert!(!ccw(&all, 21) && ccw(&all, 22));
 }

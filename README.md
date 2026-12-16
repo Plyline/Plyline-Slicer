@@ -24,7 +24,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   variable-width thin walls and gap fill,
   *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
   seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
-  "make overhangs printable" cones, one wall on top surfaces, fuzzy skin, seven sparse
+  "make overhangs printable" cones, short overhangs printed as bridges, slowdown for curled
+  perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, seven sparse
   infill patterns including gyroid, cubic and honeycomb, OrcaSlicer-style infill anchors, gradual
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges

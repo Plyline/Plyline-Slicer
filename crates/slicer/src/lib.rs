@@ -271,7 +271,17 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
 
     // Obwody.
     let n_walls = walls.var_walls.iter().map(|l| l.inset + 1).fold(walls.walls.len(), usize::max);
-    let depths: Vec<usize> = match p.wall_sequence {
+    // Ściana zewnętrzna z nawisem opiera się na wydrukowanych wcześniej wewnętrznych.
+    let sequence = if p.walls_ext.inner_first_on_overhang
+        && p.wall_sequence != WallSequence::InnerOuter
+        && !first
+        && outer_wall_hangs(walls, below, p.outer_wall_width)
+    {
+        WallSequence::InnerOuter
+    } else {
+        p.wall_sequence
+    };
+    let depths: Vec<usize> = match sequence {
         WallSequence::InnerOuter => (0..n_walls).rev().collect(),
         WallSequence::OuterInner => (0..n_walls).collect(),
         WallSequence::InnerOuterInner => {
@@ -452,6 +462,23 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
     }
     plan
+}
+
+/// Czy ściana zewnętrzna wyspy (pętle stałej i zmiennej szerokości) wisi nad powietrzem.
+fn outer_wall_hangs(walls: &IslandWalls, below: &[ExPolygon], width: f64) -> bool {
+    let mut loops: Vec<Polyline> = walls
+        .walls
+        .first()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let mut pts = p.points.clone();
+            pts.extend(p.points.first().copied());
+            Polyline::new(pts)
+        })
+        .collect();
+    loops.extend(walls.var_walls.iter().filter(|l| l.inset == 0).map(|l| Polyline::new(l.line.points.clone())));
+    overhang::outer_wall_hangs(&loops, below, width)
 }
 
 /// Obszar rzadkiego wypełnienia podzielony na stopnie gęstości (`levels[k]` → gęstość / 2^k).
@@ -968,6 +995,9 @@ pub fn slice_objects_with_progress(
             if let Some((angle, hole)) = gp.walls_ext.printable_overhangs {
                 overhang::make_printable(&mut s, &specs, angle, hole);
             }
+            if let Some(depth) = gp.walls_ext.ceiling_teardrop {
+                overhang::teardrop_ceilings(&mut s, &specs, depth);
+            }
             if p.elephant_foot > 0.0
                 && let Some(first) = s.first_mut()
             {
@@ -1303,6 +1333,17 @@ pub fn slice_objects_with_progress(
     // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
     let seam_mode = if p.spiral { params::Seam::Aligned } else { p.seam };
     let mut seam = SeamState { mode: seam_mode, ..Default::default() };
+    // Szew poza nawisami: oś ściany co najmniej ćwierć linii nad warstwą poniżej.
+    let mut seam_support: Vec<Vec<ExPolygon>> = (0..n)
+        .into_par_iter()
+        .map(|li| {
+            if li > 0 && li < spiral_from {
+                clip::offset(&slices[li - 1], -scaled(p.outer_wall_width / 4.0), Join::Miter)
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
     let mut layers = Vec::with_capacity(n);
     for (li, (tools, spec)) in by_tool.into_iter().zip(&specs).enumerate() {
         let mut pre = if li == 0 {
@@ -1322,6 +1363,7 @@ pub fn slice_objects_with_progress(
             Vec::new()
         };
         seam.layer = li;
+        seam.set_support(std::mem::take(&mut seam_support[li]));
         if let Some(lp) = paint_layers.get(li) {
             seam.enforce.clone_from(&lp.seam_enforce);
             seam.block.clone_from(&lp.seam_block);
@@ -1391,6 +1433,21 @@ pub fn slice_objects_with_progress(
             (0..groups.len()).map(|gi| &params_at(gi, l.index).walls_ext).collect();
         let paths = std::mem::take(&mut l.paths);
         l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &features);
+    });
+    // Podwinięte krawędzie nawisów warstwy poniżej: wolniej nad nimi, przejazdy z podniesieniem.
+    let curled: Vec<Vec<ExPolygon>> = layers
+        .par_iter()
+        .map(|l| {
+            let on = l.index > 0
+                && l.index + 1 < n.min(spiral_from)
+                && (0..groups.len()).any(|gi| params_at(gi, l.index + 1).walls_ext.curled_slowdown);
+            if on { overhang::curled_spots(&l.paths) } else { Vec::new() }
+        })
+        .collect();
+    let ends: Vec<Option<Point>> = layers.iter().map(|l| l.paths.last().map(ExtrusionPath::end)).collect();
+    layers.par_iter_mut().enumerate().skip(1).for_each(|(i, l)| {
+        let paths = std::mem::take(&mut l.paths);
+        l.paths = overhang::slow_down_over_curled(paths, &curled[i - 1], ends[i - 1]);
     });
     // Pętle Arachne o zmiennej szerokości → ścieżki o stałej szerokości (po szwie szalowym
     // i odwracaniu nawisów, które potrzebowały całej pętli).
