@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Przyczyny spowolnień w podglądzie: co ograniczyło prędkość ścieżek warstwy (chłodzenie,
-// pierwsza warstwa, limit przepływu, nawisy, małe obwody, omijanie rezonansu) i o ile. Bez importów – testowane bezpośrednio w Node.
+// pierwsza warstwa, stopniowe przyspieszanie, limit przepływu, nawisy, małe obwody, omijanie rezonansu) i o ile. Bez importów – testowane bezpośrednio w Node.
 
 /** Powód spowolnienia ścieżki (jak `gcode::SlowReason`). */
-export const REASON = { none: 0, firstLayer: 1, layerTime: 2, flow: 3, overhang: 4, smallPerimeter: 5, resonance: 6 } as const;
+export const REASON = { none: 0, firstLayer: 1, layerTime: 2, flow: 3, overhang: 4, smallPerimeter: 5, resonance: 6, slowDownLayers: 7 } as const;
 export type Reason = (typeof REASON)[keyof typeof REASON];
 
 /** Kolor przyczyny (pasek przy suwaku, karta warstwy, legenda). */
@@ -14,12 +14,14 @@ export const REASON_COLOR: Record<number, string> = {
   [REASON.overhang]: "#46cf6b",
   [REASON.smallPerimeter]: "#ff6fb1",
   [REASON.resonance]: "#e5e05a",
+  [REASON.slowDownLayers]: "#7fd8d0",
 };
 
 /** Kolejność przyczyn w legendzie. */
 export const REASONS: Reason[] = [
   REASON.layerTime,
   REASON.firstLayer,
+  REASON.slowDownLayers,
   REASON.flow,
   REASON.overhang,
   REASON.smallPerimeter,
@@ -35,6 +37,7 @@ export const REASON_KEYS: Record<number, string[]> = {
   [REASON.overhang]: ["overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed"],
   [REASON.smallPerimeter]: ["small_perimeter_speed", "small_perimeter_threshold"],
   [REASON.resonance]: ["min_resonance_avoidance_speed", "max_resonance_avoidance_speed"],
+  [REASON.slowDownLayers]: ["slow_down_layers", "initial_layer_speed", "initial_layer_infill_speed"],
 };
 
 /** Ustawienie do edycji w dymku przyczyny (dla ustawień filamentu – wartość filamentu ścieżek warstwy). */

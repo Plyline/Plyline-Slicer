@@ -15,7 +15,6 @@ const ALIASES: &[(&str, &str)] = &[
     ("temperature", "nozzle_temperature"),
     ("first_layer_temperature", "nozzle_temperature_initial_layer"),
     ("first_layer_bed_temperature", "bed_temperature_initial_layer"),
-    ("bed_temperature_initial_layer_single", "bed_temperature_initial_layer"),
     ("nozzle_temperature_initial_layer_single", "nozzle_temperature_initial_layer"),
     ("first_layer_height", "initial_layer_height"),
     ("spiral_vase", "spiral_mode"),
@@ -38,18 +37,9 @@ const ALIASES: &[(&str, &str)] = &[
     ("curr_x_acceleration_limit", "machine_max_acceleration_x"),
     ("hot_plate_temp", "bed_temperature"),
     ("hot_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("textured_plate_temp", "bed_temperature"),
-    ("textured_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("cool_plate_temp", "bed_temperature"),
-    ("cool_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("eng_plate_temp", "bed_temperature"),
-    ("eng_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("supertack_plate_temp", "bed_temperature"),
-    ("supertack_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("textured_cool_plate_temp", "bed_temperature"),
-    ("textured_cool_plate_temp_initial_layer", "bed_temperature_initial_layer"),
-    ("retract_length_toolchange", "retraction_length"),
-    ("filament_retract_length_toolchange", "retraction_length"),
+    ("filament_retract_length_toolchange", "retract_length_toolchange"),
+    ("filament_retract_restart_extra", "retract_restart_extra"),
+    ("filament_retract_restart_extra_toolchange", "retract_restart_extra_toolchange"),
     ("retract_speed", "retraction_speed"),
     ("deretract_speed", "deretraction_speed"),
     ("retract_before_travel", "retract_before_travel"),
@@ -90,9 +80,17 @@ impl EvalContext for TemplateContext<'_> {
         if let Some(v) = self.extra.get(name) {
             return Ok(v.clone());
         }
+        // Ustawienia, w których 0 znaczy „automatycznie” (np. zakres temperatur filamentu).
+        if let Some(v) = self.zero_is_auto(name) {
+            return Ok(v);
+        }
         // Własne ustawienie przed aliasem (np. przyszłe `machine_max_acceleration_retracting`).
         if let Some(v) = self.cfg.get(name) {
             return Ok(v);
+        }
+        // Alias zmiennej wyliczonej (np. `first_layer_bed_temperature` → temperatura płyty).
+        if let Some(v) = self.extra.get(alias_of(name)) {
+            return Ok(v.clone());
         }
         if let Some(v) = self.cfg.get(alias_of(name)) {
             return Ok(v);
@@ -205,6 +203,52 @@ const PER_EXTRUDER_VARS: &[&str] = &[
 ];
 
 impl TemplateContext<'_> {
+    /// Ustawienia filamentu, w których 0 = „wylicz”: wartość ustawienia, a przy 0 – wartość
+    /// zastępcza (z temperatur druku, rodzaju filamentu, `filament_abrasive`).
+    fn zero_is_auto(&self, name: &str) -> Option<Value> {
+        if !matches!(
+            name,
+            "nozzle_temperature_range_low"
+                | "nozzle_temperature_range_high"
+                | "temperature_vitrification"
+                | "required_nozzle_HRC"
+        ) {
+            return None;
+        }
+        Some(self.per_extruder(|e| {
+            let set = self.num_for(name, e).round();
+            Value::Int(if set > 0.0 { set as i64 } else { self.auto_value(name, e) })
+        }))
+    }
+
+    /// Wartość zastępcza ustawienia z [`Self::zero_is_auto`].
+    fn auto_value(&self, name: &str, e: usize) -> i64 {
+        let (t, t0) = (self.num_for("nozzle_temperature", e), self.num_for("nozzle_temperature_initial_layer", e));
+        match name {
+            // Zakres temperatur filamentu (Orca: `nozzle_temperature_range_low/high`) bez danych:
+            // ±20 °C od temperatur druku (wyższej z druku i pierwszej warstwy – jej używa też
+            // płukanie przy zmianie filamentu).
+            "nozzle_temperature_range_low" => (t.min(t0) - 20.0).round() as i64,
+            "nozzle_temperature_range_high" => (t.max(t0) + 20.0).round() as i64,
+            // Temperatura mięknięcia (Orca `temperature_vitrification`) wg rodzaju filamentu.
+            "temperature_vitrification" => match self.text_for("filament_type", e).to_uppercase().as_str() {
+                "PLA" | "PLA-CF" => 45,
+                "TPU" => 30,
+                "PETG" | "PET" | "PCTG" => 64,
+                "ABS" => 94,
+                "ASA" => 100,
+                "PC" => 140,
+                _ => 100,
+            },
+            // Wymagana twardość dyszy: filament ścierny 40 HRC, zwykły 3 (jak profile Bambu).
+            _ => {
+                let abrasive =
+                    self.cfg.get_for("filament_abrasive", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+                if abrasive { 40 } else { 3 }
+            }
+        }
+    }
+
     /// Lista wartości na każdy ekstruder.
     fn per_extruder(&self, f: impl Fn(usize) -> Value) -> Value {
         Value::List((0..self.cfg.extruders.max(1)).map(f).collect())
@@ -231,12 +275,9 @@ impl TemplateContext<'_> {
                 Value::Bool(false)
             }
             // Stan retrakcji (PrusaSlicer `e_retracted`, `e_restart_extra`) – na starcie zero.
-            "e_retracted" | "e_restart_extra" | "retract_restart_extra" | "retract_restart_extra_toolchange" => zeros(),
-            "filament_cooling_before_tower"
-            | "additional_fan_full_speed_layer"
-            | "close_additional_fan_first_x_layers" => zeros(),
-            // Temperatura czuwania narzędzia: 0 = temperatura druku + `standby_temperature_delta`.
-            "idle_temperature" | "filament_flush_volumetric_speed" | "filament_pre_cooling_temperature_nc" => zeros(),
+            "e_retracted" | "e_restart_extra" => zeros(),
+            "filament_cooling_before_tower" => zeros(),
+            "filament_flush_volumetric_speed" | "filament_pre_cooling_temperature_nc" => zeros(),
             // Bambu/Snapmaker: rodzaj dyszy (0 = standardowa, nie wysokoprzepływowa).
             "nozzle_volume_type" => self.per_extruder(|e| {
                 let hf = self.cfg.get_for("nozzle_high_flow", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
@@ -288,35 +329,6 @@ impl TemplateContext<'_> {
             // Bambu: odcięcie filamentu – domyślne długości retrakcji z profili Bambu.
             "retraction_distances_when_cut" | "long_retractions_when_cut" => self.per_extruder(|_| Value::Float(18.0)),
             "enable_pressure_advance" => self.per_extruder(|e| Value::Bool(self.num_for("pressure_advance", e) > 0.0)),
-            "required_nozzle_HRC" => self.per_extruder(|e| {
-                let abrasive =
-                    self.cfg.get_for("filament_abrasive", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
-                Value::Int(if abrasive { 40 } else { 3 })
-            }),
-            // Zakres temperatur filamentu (Orca: `nozzle_temperature_range_low/high`).
-            // Bez danych o zakresie: ±20 °C od temperatur druku (wyższej z druku i pierwszej
-            // warstwy – jej używa też płukanie przy zmianie filamentu).
-            "nozzle_temperature_range_low" => self.per_extruder(|e| {
-                let t = self.num_for("nozzle_temperature", e).min(self.num_for("nozzle_temperature_initial_layer", e));
-                Value::Float(t - 20.0)
-            }),
-            "nozzle_temperature_range_high" => self.per_extruder(|e| {
-                let t = self.num_for("nozzle_temperature", e).max(self.num_for("nozzle_temperature_initial_layer", e));
-                Value::Float(t + 20.0)
-            }),
-            // Temperatura mięknięcia (Orca `temperature_vitrification`) wg rodzaju filamentu.
-            "temperature_vitrification" => self.per_extruder(|e| {
-                let t = self.text_for("filament_type", e).to_uppercase();
-                Value::Int(match t.as_str() {
-                    "PLA" | "PLA-CF" => 45,
-                    "TPU" => 30,
-                    "PETG" | "PET" | "PCTG" => 64,
-                    "ABS" => 94,
-                    "ASA" => 100,
-                    "PC" => 140,
-                    _ => 100,
-                })
-            }),
             // Bambu H2C/H2D: tempo grzania/stygnięcia dyszy [°C/s] (najczęstsza wartość w profilach Orca).
             "hotend_cooling_rate" | "hotend_heating_rate" => self.per_extruder(|_| Value::Float(2.0)),
             "filament_map" => self.per_extruder(|e| Value::Int(e as i64 + 1)),

@@ -5,6 +5,7 @@
 mod accessory;
 pub mod adaptive_pa;
 pub mod arc;
+pub mod bed;
 pub mod estimate;
 mod fan;
 pub mod lift;
@@ -115,6 +116,9 @@ pub struct GcodeOutput {
     pub path_reasons: Vec<Vec<SlowReason>>,
     /// Spowolnienie warstw przez minimalny czas warstwy (chłodzenie).
     pub layer_slowdown: Vec<LayerSlowdown>,
+    /// Temperatura stołu wydruku [°C]: (od drugiej warstwy, pierwsza warstwa) – płyta
+    /// i `bed_temperature_formula` (do metadanych pakietów).
+    pub bed_temps: (i64, i64),
 }
 
 /// Powód, dla którego ścieżka drukuje się wolniej niż prędkość jej typu linii z ustawień.
@@ -138,6 +142,8 @@ pub enum SlowReason {
     SmallPerimeter = 5,
     /// Omijanie pasma rezonansu zewnętrznych ścian (`resonance_avoidance`).
     Resonance = 6,
+    /// Stopniowe przyspieszanie pierwszych warstw (`slow_down_layers`).
+    SlowDownLayers = 7,
 }
 
 /// Spowolnienie jednej warstwy przez chłodzenie.
@@ -351,12 +357,19 @@ struct S {
     spiral_finish_flow: f64,
     t_bed: i64,
     t_bed0: i64,
-    fan_min: f64,
-    fan_max: f64,
-    fan_overhang: f64,
-    fan_off_layers: usize,
     /// Wentylator na nawisy i mosty włączany tyle sekund wcześniej (`fan_speedup_time`).
     fan_speedup: f64,
+    /// Wcześniej włączane tylko na nawisy (`fan_speedup_overhangs`); inaczej każde podniesienie
+    /// wentylatora w warstwie (warstwa łącząca podpór, prasowanie, mosty wewnętrzne).
+    fan_speedup_overhangs_only: bool,
+    /// Rozruch wentylatora (`fan_kickstart`) [s]: przy podniesieniu najpierw 100%, docelowa
+    /// prędkość po tylu sekundach ruchów.
+    fan_kickstart: f64,
+    /// Stopniowe przyspieszanie od prędkości pierwszej warstwy przez tyle warstw
+    /// (`slow_down_layers`).
+    slow_down_layers: usize,
+    /// Retrakcja w firmware (`use_firmware_retraction`): `G10` / `G11`.
+    firmware_retract: bool,
     /// Dodatkowy (boczny) wentylator części (`auxiliary_fan`), wentylator wyciągowy
     /// (`support_air_filtration`) i sterowanie temperaturą komory (`support_chamber_temp_control`).
     aux: Option<accessory::FanCmd>,
@@ -368,8 +381,6 @@ struct S {
     /// Prędkość ścian nad podwiniętymi krawędziami nawisów (`overhang_4_4_speed`; 0 = połowa
     /// prędkości typu linii).
     curl_speed: f64,
-    slow_time: f64,
-    slow_min: f64,
     /// Z-hop: wysokość, rodzaj i warunki (filament 1).
     retract_min_travel: f64,
     retract_layer_change: bool,
@@ -601,6 +612,16 @@ struct Tool {
     air_filter: bool,
     exhaust_during: Option<f64>,
     exhaust_after: Option<f64>,
+    /// Chłodzenie: wentylator wg czasu warstwy i spowolnienie.
+    cool: Cooling,
+    /// Dodatkowa długość po retrakcji (`retract_restart_extra`), retrakcja i dodatkowa długość
+    /// przy zmianie narzędzia z osobnymi dyszami (`retract_length_toolchange`,
+    /// `retract_restart_extra_toolchange`) [mm].
+    restart_extra: f64,
+    retract_toolchange: f64,
+    restart_extra_toolchange: f64,
+    /// Temperatura czekającej dyszy (`idle_temperature`; 0 = temperatura + `standby_temperature_delta`).
+    idle_temp: i64,
     /// Bambu: długa retrakcja przed obcięciem filamentu (`long_retractions_when_cut`,
     /// `retraction_distances_when_cut`) i przy zmianie ekstrudera (H2D, `…_when_ec`).
     long_cut: bool,
@@ -613,6 +634,112 @@ struct Tool {
     flush_speed: f64,
     /// Adaptacyjny pressure advance (None = stała wartość `pa`).
     adaptive: Option<AdaptivePa>,
+}
+
+/// Chłodzenie filamentu (jak `CoolingBuffer::apply_layer_cooldown` w OrcaSlicerze).
+#[derive(Debug, Clone, Default)]
+struct Cooling {
+    fan_min: f64,
+    fan_max: f64,
+    fan_overhang: f64,
+    /// Bez wentylatora przez tyle pierwszych warstw (`disable_fan_first_layers`).
+    off_layers: usize,
+    /// Pełny wentylator od tej warstwy (`full_fan_speed_layer`, 0 = bez narastania).
+    full_layer: usize,
+    /// Spowolnienie (`slow_down_layer_time`, `slow_down_min_speed`) i próg czasu warstwy, poniżej
+    /// którego wentylator rośnie od min do maks. (`fan_cooling_layer_time`) [s].
+    slow_time: f64,
+    slow_min: f64,
+    fan_time: f64,
+    /// Wentylator nie spada poniżej min. (`reduce_fan_stop_start_freq`; inaczej 0 na długich warstwach).
+    keep_min: bool,
+    /// Wentylator nawisów i mostów (`enable_overhang_bridge_fan`) od stopnia nawisu (0 = każda
+    /// zewnętrzna ściana, 1–5 jak stopnie nawisu; `overhang_fan_threshold`).
+    overhang_on: bool,
+    threshold: u8,
+    /// Wentylator mostów wewnętrznych, warstwy łączącej podpór i prasowania [%] (-1 = bez zmiany;
+    /// mosty wewnętrzne: -1 = jak nawisy).
+    internal_bridge: f64,
+    interface: f64,
+    ironing: f64,
+    /// Zewnętrzne ściany bez spowolnienia (`dont_slow_down_outer_wall`).
+    dont_slow_outer: bool,
+}
+
+/// Wentylator jednej warstwy dla jednego filamentu [%]: zwykły i dla szczególnych linii
+/// (`None` = bez zmiany).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct LayerFans {
+    base: f64,
+    overhang: Option<f64>,
+    internal_bridge: Option<f64>,
+    interface: Option<f64>,
+    ironing: Option<f64>,
+}
+
+/// Czas warstwy przed spowolnieniem [s] i jej minimalny czas (`slow_down_layer_time`
+/// najdłuższy z filamentów warstwy – ten sam, co przy spowolnieniu).
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    time: f64,
+    slow: f64,
+}
+
+impl Clock {
+    /// Bez czasu warstwy (przebieg próbny): zwykły wentylator, bez spowolnienia.
+    const NONE: Clock = Clock { time: f64::INFINITY, slow: 0.0 };
+}
+
+impl Cooling {
+    /// Wentylator warstwy `li` – jak Orca `CoolingBuffer::apply_layer_cooldown`: maks. na
+    /// warstwie krótszej niż jej minimalny czas, liniowo od maks. do min. do
+    /// `fan_cooling_layer_time`, potem min. (albo 0 bez `reduce_fan_stop_start_freq`);
+    /// narastanie od `disable_fan_first_layers` do `full_fan_speed_layer`.
+    fn fans(&self, li: usize, clock: Clock) -> LayerFans {
+        if li < self.off_layers {
+            return LayerFans::default();
+        }
+        let mut base = if self.keep_min { self.fan_min } else { 0.0 };
+        let slow = clock.slow.max(self.slow_time);
+        if clock.time < slow {
+            base = self.fan_max;
+        } else if clock.time < self.fan_time {
+            let t = (clock.time - slow) / (self.fan_time - slow);
+            base = (t * self.fan_min + (1.0 - t) * self.fan_max + 0.5).floor();
+        }
+        let mut over = self.fan_overhang;
+        if self.full_layer > 0 && li + 1 < self.full_layer {
+            let f = (li + 1 - self.off_layers) as f64 / (self.full_layer - self.off_layers) as f64;
+            base = (base * f + 0.5).floor();
+            over = (over * f + 0.5).floor();
+        }
+        let pick = |v: f64| (v >= 0.0).then(|| v.clamp(0.0, 100.0));
+        let overhang = (self.overhang_on && over > base).then_some(over.clamp(0.0, 100.0));
+        let internal_bridge = if !self.overhang_on {
+            None
+        } else if self.internal_bridge >= 0.0 {
+            pick(self.internal_bridge)
+        } else {
+            overhang
+        };
+        LayerFans {
+            base: base.clamp(0.0, 100.0),
+            overhang,
+            internal_bridge,
+            interface: pick(self.interface),
+            ironing: pick(self.ironing),
+        }
+    }
+
+    /// Czy ścieżka włącza wentylator nawisów: mosty, krótkie nawisy drukowane jak mosty i ściany
+    /// (albo linie pojedyncze) od stopnia nawisu `threshold` (Orca `overhang_fan_threshold`;
+    /// 0% – każda zewnętrzna ściana).
+    fn boosts(&self, path: &ExtrusionPath) -> bool {
+        let wall = matches!(path.role, Role::OuterWall | Role::InnerWall | Role::GapFill);
+        path.role == Role::BridgeInfill
+            || (wall && (path.bridge || path.overhang >= self.threshold.max(1)))
+            || (self.threshold == 0 && path.role == Role::OuterWall)
+    }
 }
 
 /// Ustawienia wyładowania i ładowania filamentu przy rammingu (jak w PrusaSlicerze).
@@ -687,6 +814,44 @@ impl Tool {
                 .then(|| f("during_print_exhaust_fan_speed")),
             exhaust_after: (filter && b("activate_air_filtration_on_completion"))
                 .then(|| f("complete_print_exhaust_fan_speed")),
+            cool: Cooling {
+                fan_min: f("fan_min_speed"),
+                fan_max: f("fan_max_speed"),
+                fan_overhang: f("overhang_fan_speed"),
+                off_layers: f("disable_fan_first_layers").max(0.0) as usize,
+                full_layer: f("full_fan_speed_layer").max(0.0) as usize,
+                slow_time: f("slow_down_layer_time"),
+                slow_min: f("slow_down_min_speed"),
+                fan_time: f("fan_cooling_layer_time"),
+                // Brak ustawienia (stare konfiguracje) = jak dotąd: zawsze co najmniej min.
+                keep_min: cfg.get_for("reduce_fan_stop_start_freq", e).and_then(|r| r.value.as_bool()).unwrap_or(true),
+                overhang_on: cfg
+                    .get_for("enable_overhang_bridge_fan", e)
+                    .and_then(|r| r.value.as_bool())
+                    .unwrap_or(true),
+                threshold: match s("overhang_fan_threshold").as_str() {
+                    "0%" => 0,
+                    "10%" => 1,
+                    "25%" => 2,
+                    "50%" => 3,
+                    "75%" => 4,
+                    _ => 5,
+                },
+                internal_bridge: cfg
+                    .get_for("internal_bridge_fan_speed", e)
+                    .and_then(|r| r.value.as_f64())
+                    .unwrap_or(-1.0),
+                interface: cfg
+                    .get_for("support_material_interface_fan_speed", e)
+                    .and_then(|r| r.value.as_f64())
+                    .unwrap_or(-1.0),
+                ironing: cfg.get_for("ironing_fan_speed", e).and_then(|r| r.value.as_f64()).unwrap_or(-1.0),
+                dont_slow_outer: b("dont_slow_down_outer_wall"),
+            },
+            restart_extra: f("retract_restart_extra"),
+            retract_toolchange: f("retract_length_toolchange").max(0.0),
+            restart_extra_toolchange: f("retract_restart_extra_toolchange"),
+            idle_temp: f("idle_temperature").round().max(0.0) as i64,
             long_cut: b("long_retractions_when_cut"),
             cut_distance: f("retraction_distances_when_cut"),
             long_ec: b("long_retractions_when_ec"),
@@ -749,13 +914,16 @@ impl S {
             no_m73: b("disable_m73"),
             spiral_start_flow: f("spiral_starting_flow_ratio").clamp(0.0, 1.0),
             spiral_finish_flow: f("spiral_finishing_flow_ratio").clamp(0.0, 1.0),
-            t_bed: i("bed_temperature"),
-            t_bed0: i("bed_temperature_initial_layer"),
-            fan_min: f("fan_min_speed"),
-            fan_max: f("fan_max_speed"),
-            fan_overhang: f("overhang_fan_speed"),
-            fan_off_layers: f("disable_fan_first_layers").max(0.0) as usize,
+            t_bed: bed::filament_temps(cfg, 0).0,
+            t_bed0: bed::filament_temps(cfg, 0).1,
             fan_speedup: f("fan_speedup_time").max(0.0),
+            fan_speedup_overhangs_only: cfg
+                .get_for("fan_speedup_overhangs", 0)
+                .and_then(|r| r.value.as_bool())
+                .unwrap_or(true),
+            fan_kickstart: f("fan_kickstart").max(0.0),
+            slow_down_layers: f("slow_down_layers").max(0.0) as usize,
+            firmware_retract: b("use_firmware_retraction"),
             aux: b("auxiliary_fan").then(|| {
                 accessory::FanCmd::parse(
                     &s("auxiliary_fan_command"),
@@ -781,8 +949,6 @@ impl S {
             }),
             chamber_fan: accessory::valid_name(&s("chamber_fan_name")).unwrap_or("chamber_fan").to_string(),
             curl_speed: f("overhang_4_4_speed"),
-            slow_time: f("slow_down_layer_time"),
-            slow_min: f("slow_down_min_speed"),
             retract_min_travel: f("retract_before_travel"),
             retract_layer_change: b("retract_on_layer_change"),
             speed,
@@ -939,6 +1105,48 @@ impl S {
         }
     }
 
+    fn tool_at(&self, tool: usize) -> &Tool {
+        &self.tools[tool.min(self.tools.len() - 1)]
+    }
+
+    /// Wentylator warstwy `li` (czas warstwy `clock`) dla filamentu `tool`.
+    fn fans_for(&self, li: usize, tool: usize, clock: Clock) -> LayerFans {
+        self.tool_at(tool).cool.fans(li, clock)
+    }
+
+    /// Minimalny czas warstwy: najdłuższy z filamentów warstwy (Orca: `slow_down_layer`).
+    fn layer_slow_time(&self, layer: &LayerToolpaths) -> f64 {
+        let t = layer
+            .paths
+            .iter()
+            .filter(|p| p.points.len() >= 2)
+            .map(|p| self.tool_at(p.extruder).cool.slow_time)
+            .fold(f64::NAN, f64::max);
+        if t.is_nan() { self.tools[0].cool.slow_time } else { t }
+    }
+
+    /// Wentylator szczególnej linii [%] i czy to nawis (z podbiciem bocznego nadmuchu i zawsze
+    /// z wyprzedzeniem `fan_speedup_time`); `None` – zwykły wentylator warstwy.
+    fn path_fan(&self, path: &ExtrusionPath, li: usize, clock: Clock) -> Option<(f64, bool)> {
+        let c = &self.tool_at(path.extruder).cool;
+        if li < c.off_layers {
+            return None;
+        }
+        let f = c.fans(li, clock);
+        if c.boosts(path) {
+            // Wentylator części nie wyżej niż zwykły (Orca: bez zmiany) – i tak nawis: boczny
+            // nadmuch dostaje podbicie (`additional_fan_overhang_speed`).
+            return c.overhang_on.then(|| (f.overhang.unwrap_or(f.base), true));
+        }
+        match path.role {
+            Role::InternalBridgeInfill => f.internal_bridge,
+            Role::SupportInterface => f.interface,
+            Role::Ironing => f.ironing,
+            _ => None,
+        }
+        .map(|v| (v, false))
+    }
+
     /// Przyspieszenie ścieżki (0 w ustawieniu = domyślne). Nawis całą szerokością w powietrzu
     /// i mosty – jak w Orca – przyspieszenie mostów.
     fn path_accel(&self, role: Role, overhang: u8, first_layer: bool) -> f64 {
@@ -1008,8 +1216,10 @@ struct State {
     e: f64,
     f: f64,
     retracted: bool,
-    /// Długość ostatniej retrakcji (powrót o tyle samo).
+    /// Długość powrotu po ostatniej retrakcji (retrakcja + `retract_restart_extra`) i sama
+    /// retrakcja [mm].
     retracted_len: f64,
+    retracted_amt: f64,
     /// Bieżąca długość i prędkość retrakcji (zakresy wysokości mogą je zmieniać).
     retract_len: f64,
     retract_speed: f64,
@@ -1054,6 +1264,14 @@ struct State {
     rammed: Option<(f64, f64)>,
     /// Liczba rammingów uciętych, bo pas na wieży był za krótki.
     ram_cut: usize,
+    /// Rozruch wentylatora w toku: docelowy poziom (0–255) i pozostały czas na 100% [s].
+    kick: Option<(i64, f64)>,
+    /// Wiersz docelowej prędkości zakończonego rozruchu w `out` (do bariery wentylatora).
+    kick_line: Option<(usize, usize)>,
+    /// Osobne dysze: filament cofnięty przy zmianie narzędzia (z dodatkową długością) – wraca
+    /// przy następnym użyciu tej dyszy [mm].
+    /// Para: długość powrotu i cofnięta długość (różnica – dodatkowa długość) [mm].
+    tool_retract: Vec<(f64, f64)>,
     /// Prąd ekstrudera podniesiony do rammingu (`high_current_on_filament_swap`) – do przywrócenia.
     high_current: bool,
 }
@@ -1094,6 +1312,11 @@ struct Emitter<'a> {
     line_at: usize,
     fan_moves: Vec<fan::FanMove>,
     fan_barrier: usize,
+    /// Czas bieżącej warstwy (wentylator wg czasu warstwy).
+    layer_time: Clock,
+    /// Czy blok ekstruzji może zostać spowolniony przy chłodzeniu (bez zewnętrznych ścian
+    /// przy `dont_slow_down_outer_wall`).
+    slowable: Vec<bool>,
     /// Warstwa przejściowa wazy (pierwsza spiralna) i ostatnia warstwa spiralna.
     spiral_edge: (bool, bool),
 }
@@ -1118,13 +1341,18 @@ impl Emitter<'_> {
         let rammed = self.st.rammed.take();
         match rammed {
             Some(lane) => self.unload_filament(lane),
+            None if !self.s.single_nozzle => {
+                self.retract();
+                self.retract_toolchange();
+            }
             None => self.retract(),
         }
         self.set_object(None);
         // Osobne dysze: poprzednia czeka w niższej temperaturze (`M104 T`), nowa jest
-        // dogrzewana po zmianie.
+        // dogrzewana po zmianie. `idle_temperature` > 0 – ta temperatura (jak Orca).
         if let Some(delta) = self.s.ooze {
-            let standby = (self.st.nozzle + delta).max(0);
+            let idle = self.tool().idle_temp;
+            let standby = if idle > 0 { idle } else { (self.st.nozzle + delta).max(0) };
             self.line(&format!("M104 T{prev} S{standby} ; standby (ooze prevention)"));
         }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
@@ -1206,6 +1434,8 @@ impl Emitter<'_> {
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
             self.forget_motion();
         }
+        // Retrakcja w firmware: stan `G10` zostaje w firmware po zmianie narzędzia.
+        let fw_retracted = self.s.firmware_retract && rammed.is_none() && self.st.retracted;
         // Ręczna zmiana filamentu (Orca `manual_filament_change`): bez poleceń `T`.
         if !has_t && !self.s.manual_change {
             self.line(&format!("T{next}"));
@@ -1213,8 +1443,19 @@ impl Emitter<'_> {
         self.st.tool = next;
         self.st.tool_changes += 1;
         self.st.extra_s += self.s.toolchange_time;
-        // Po zmianie filament jest załadowany, położenie głowicy nieznane.
-        self.st.retracted = false;
+        // Po zmianie filament jest załadowany, położenie głowicy nieznane. Osobne dysze: filament
+        // cofnięty przy poprzedniej zmianie z tej dyszy wraca przed pierwszą ścieżką.
+        let slot = next.min(self.s.tools.len() - 1);
+        // Retrakcja w firmware: `G11` przed pierwszą ścieżką (w Marlinie bez skutku na dyszy
+        // niecofniętej), więc stan firmware i nasz są zgodne.
+        let (back, amt) = std::mem::take(&mut self.st.tool_retract[slot]);
+        if self.s.firmware_retract {
+            self.st.retracted = fw_retracted;
+        } else {
+            self.st.retracted = !self.s.single_nozzle && back > 0.0;
+            self.st.retracted_len = back;
+            self.st.retracted_amt = amt;
+        }
         self.st.known_xy = false;
         if !self.s.relative_e {
             self.line("G92 E0");
@@ -1617,13 +1858,45 @@ impl Emitter<'_> {
         if v == self.st.fan {
             return;
         }
+        // Rozruch (`fan_kickstart`, jak FanMover w Orca bez wyprzedzenia): przy podniesieniu
+        // o ponad 10% najpierw 100%, docelowa prędkość po `fan_kickstart` × wzrost / 100%
+        // sekund ruchów (`push_block`).
+        let kick = if v < 255 { self.kick_time(v, 26) } else { 0.0 };
+        self.st.kick = None;
         self.st.fan = v;
         if v == 0 {
             self.line("M107")
+        } else if kick > 0.0 {
+            self.line("M106 S255");
+            self.st.kick = Some((v, kick));
         } else {
             self.line(&format!("M106 S{v}"))
         }
         self.fan_barrier_here();
+    }
+
+    /// Czas rozruchu [s] przy podniesieniu wentylatora do `v` (0–255) o co najmniej `min`
+    /// (Orca FanMover: `fan_kickstart` × wzrost / 100%); 0 = bez rozruchu.
+    fn kick_time(&self, v: i64, min: i64) -> f64 {
+        let up = v - self.st.fan.max(0);
+        if self.s.fan_kickstart <= 0.0 || up <= 0 || up < min {
+            return 0.0;
+        }
+        self.s.fan_kickstart * up as f64 / 255.0
+    }
+
+    /// Koniec rozruchu wentylatora po ruchu trwającym `t` [s]. Bez bariery: późniejsze nawisy
+    /// nadal mogą włączać wentylator wcześniej (wiersz docelowej prędkości jest wtedy usuwany).
+    fn kick_progress(&mut self, t: f64) {
+        let Some((v, left)) = self.st.kick else { return };
+        if t + 1e-9 >= left {
+            self.st.kick = None;
+            let at = self.out.len();
+            self.line(&format!("M106 S{v}"));
+            self.st.kick_line = Some((at, self.out.len()));
+        } else {
+            self.st.kick = Some((v, left - t));
+        }
     }
 
     /// Dodatkowy (boczny) wentylator części [%] – tylko w drukarkach, które go mają
@@ -1650,7 +1923,12 @@ impl Emitter<'_> {
     /// wentylatora (`disable_fan_first_layers`), potem `additional_cooling_fan_speed`.
     fn aux_base_for(&self, li: usize, tool: usize) -> f64 {
         let t = self.s.tools.get(tool.min(self.s.tools.len().saturating_sub(1)));
-        if li < self.s.fan_off_layers { 0.0 } else { t.map_or(0.0, |t| t.aux_fan) }
+        t.map_or(0.0, |t| if li < t.cool.off_layers { 0.0 } else { t.aux_fan })
+    }
+
+    /// Wentylator warstwy `li` dla filamentu `tool` (czas warstwy z `layer_time`).
+    fn fans_for(&self, li: usize, tool: usize) -> LayerFans {
+        self.s.fans_for(li, tool, self.layer_time)
     }
 
     fn e_word(&mut self, de: f64) -> String {
@@ -1665,16 +1943,30 @@ impl Emitter<'_> {
         self.blocks.push(Block { dx, dy, dz, de, feed, accel, jerk });
         self.extruding.push(extruding);
         self.block_roles.push(if extruding { self.st.role } else { None });
+        let fixed = self.st.role == Some(Role::OuterWall) && self.tool().cool.dont_slow_outer;
+        self.slowable.push(extruding && !fixed);
+        if self.st.kick.is_some() && feed > 0.0 {
+            let d = (dx * dx + dy * dy + dz * dz).sqrt();
+            self.kick_progress(if d > 1e-9 { d / feed } else { de.abs() / feed });
+        }
     }
 
     fn retract(&mut self) {
         let len = self.st.retract_len;
-        if self.st.retracted || len <= 0.0 {
+        let fw = self.s.firmware_retract;
+        if self.st.retracted || (len <= 0.0 && !fw) {
             self.forget_wipe_path();
             return;
         }
         if self.st.known_xy {
             self.retract_at.push([self.st.x as f32, self.st.y as f32]);
+        }
+        if fw {
+            // Retrakcja w firmware (Orca `GCodeWriter::_retract`): `G10`, bez wycierania;
+            // długość z ustawień tylko do szacowania czasu.
+            self.firmware_retraction(len);
+            self.forget_wipe_path();
+            return;
         }
         let (dist, before) = (self.tool().wipe_distance, self.tool().retract_before_wipe);
         if dist > 0.0 && self.st.known_xy && self.st.wipe_path.len() >= 2 {
@@ -1688,7 +1980,52 @@ impl Emitter<'_> {
             self.retract_e(len);
         }
         self.st.retracted = true;
+        self.st.retracted_amt = len;
+        // Powrót o retrakcję i `retract_restart_extra` (ujemna – mniej niż retrakcja).
+        self.st.retracted_len = (len + self.tool().restart_extra).max(0.0);
+        self.forget_wipe_path();
+    }
+
+    /// `G10` (retrakcja w firmware); `len` [mm] – do szacowania czasu.
+    fn firmware_retraction(&mut self, len: f64) {
+        self.line("G10 ; retract");
+        if len > 0.0 {
+            let f = self.st.retract_speed;
+            self.push_block(0.0, 0.0, 0.0, -len, f, false);
+        }
+        self.st.retracted = true;
+        self.st.retracted_amt = len;
         self.st.retracted_len = len;
+    }
+
+    /// Retrakcja przed zmianą narzędzia z osobnymi dyszami (`retract_length_toolchange`, jak
+    /// PrusaSlicer/Orca `retract_for_toolchange`: cofa tyle, ile brakuje do tej długości).
+    /// Filament wraca (z `retract_restart_extra_toolchange`) przy następnym użyciu tej dyszy.
+    fn retract_toolchange(&mut self) {
+        let t = self.tool();
+        let (len, extra) = (t.retract_toolchange, t.restart_extra_toolchange);
+        let slot = self.st.tool.min(self.s.tools.len() - 1);
+        if self.s.firmware_retract {
+            // Orca `_retract`: z retrakcją w firmware zawsze jeden `G10` (długość ustawia firmware).
+            if !self.st.retracted {
+                self.firmware_retraction(len);
+            }
+            self.forget_wipe_path();
+            return;
+        }
+        let done = if self.st.retracted { self.st.retracted_amt } else { 0.0 };
+        let normal_extra = if self.st.retracted { self.st.retracted_len - self.st.retracted_amt } else { 0.0 };
+        let more = (len - done).max(0.0);
+        if more > 1e-6 {
+            if self.st.known_xy {
+                self.retract_at.push([self.st.x as f32, self.st.y as f32]);
+            }
+            self.retract_e(more);
+        }
+        let total = done + more;
+        let back = total + if more > 1e-6 { extra } else { normal_extra };
+        self.st.tool_retract[slot] = if total > 1e-6 { (back.max(0.0), total) } else { (0.0, 0.0) };
+        self.st.retracted = total > 1e-6;
         self.forget_wipe_path();
     }
 
@@ -1796,12 +2133,29 @@ impl Emitter<'_> {
             return;
         }
         let len = self.st.retracted_len;
-        let e = self.e_word(len);
         let f = self.tool().deretract_speed;
+        self.st.retracted = false;
+        if self.s.firmware_retract {
+            self.line("G11 ; unretract");
+            if len > 1e-3 {
+                self.push_block(0.0, 0.0, 0.0, len, f, false);
+            }
+            return;
+        }
+        if len <= 1e-9 {
+            return;
+        }
+        // Dodatkowa długość (`retract_restart_extra`) to zużyty filament.
+        let extra = len - self.st.retracted_amt;
+        if extra.abs() > 1e-9 {
+            let slot = self.st.tool.min(self.s.tools.len() - 1);
+            self.st.filament_mm += extra;
+            self.st.tool_mm[slot] += extra;
+        }
+        let e = self.e_word(len);
         self.line(&format!("G1 E{e} F{}", num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, 0.0, len, f, false);
-        self.st.retracted = false;
     }
 
     /// Adaptacyjny pressure advance (Orca `adaptive_pressure_advance`) przed linią `role`:
@@ -1899,7 +2253,8 @@ impl Emitter<'_> {
                 && !self.no_retract
                 && self.st.known_xy
                 && dist >= self.s.retract_min_travel
-                && self.st.retract_len > 0.0)
+                // Retrakcja w firmware zawsze (Orca `_retract`: długość z firmware, także przy 0).
+                && (self.st.retract_len > 0.0 || self.s.firmware_retract))
         {
             self.retract();
             self.tool().lift.height_at(self.st.z, self.first_layer, || over_top(self))
@@ -2112,10 +2467,12 @@ impl Emitter<'_> {
         self.st.z = z;
     }
 
-    /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `fan` w %.
-    fn layer(&mut self, layer: &LayerToolpaths, factor: f64, fan: f64, render_tpl: &RenderTpl) {
+    /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `layer_time` – czas warstwy
+    /// (wentylator wg czasu warstwy).
+    fn layer(&mut self, layer: &LayerToolpaths, factor: f64, layer_time: Clock, render_tpl: &RenderTpl) {
         let s = self.s;
         let li = layer.index;
+        self.layer_time = layer_time;
         // Jak PrusaSlicer: starsze Moonrakery liczą z tego wysokość obiektu (bez z-hopu).
         self.line(";BEFORE_LAYER_CHANGE");
         self.line(&format!(";{}", num(layer.z, 3)));
@@ -2189,15 +2546,15 @@ impl Emitter<'_> {
         }
         self.st.retract_len = ov.retraction_length.unwrap_or(self.tool().retract_len);
         self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
-        let layer_fan = if li < s.fan_off_layers { 0.0 } else { fan };
-        self.set_fan(layer_fan);
-        // Dodatkowy wentylator dla pierwszego filamentu warstwy (nie poprzedniego, gdy warstwa
-        // zaczyna się zmianą filamentu).
+        // Wentylator i dodatkowy wentylator dla pierwszego filamentu warstwy (nie poprzedniego,
+        // gdy warstwa zaczyna się zmianą filamentu).
         let first_tool = layer.paths.iter().find(|p| p.points.len() >= 2).map_or(self.st.tool, |p| p.extruder);
+        self.set_fan(self.fans_for(li, first_tool).base);
         self.set_aux(self.aux_base_for(li, first_tool));
         self.fan_barrier_here();
-        // Wentylator nawisów / mostów podniesiony (wraca do `layer_fan` przed inną ścieżką).
-        let mut boosted = false;
+        // Wentylator szczególnych linii (nawisy, mosty wewnętrzne, warstwa łącząca podpór,
+        // prasowanie) – wraca do zwykłego przed inną ścieżką.
+        let mut boosted: Option<f64> = None;
         self.first_layer = li == 0;
         let need_top = s
             .tools
@@ -2209,15 +2566,22 @@ impl Emitter<'_> {
             // Ściany i linie pojedyncze (cienkie ściany, szczeliny) – nawisy, krótkie mosty,
             // podwinięte krawędzie.
             let wall = matches!(path.role, Role::OuterWall | Role::InnerWall | Role::GapFill);
-            // Wentylator nawisów: mosty, krótkie nawisy jak mosty i ściany całe w powietrzu
-            // (jak `overhang_fan_threshold` 95% w Orce).
-            let fan_up = li >= s.fan_off_layers && boosts_fan(path);
-            // Krótka przerwa między nawisami (np. ściana na przemian 4 i 5 stopnia) – wentylator
-            // zostaje podniesiony, bez przełączania i ponownego rozpędzania.
-            if boosted && !fan_up && !boost_resumes_soon(&layer.paths[k..], &s.speed, s.fan_speedup) {
-                self.set_fan(layer_fan);
+            // Wentylator szczególnej linii: nawisy (mosty, krótkie nawisy jak mosty i ściany od
+            // stopnia `overhang_fan_threshold`), mosty wewnętrzne, warstwa łącząca podpór,
+            // prasowanie (jak `CoolingBuffer` w Orce).
+            let want = (path.points.len() >= 2).then(|| s.path_fan(path, li, layer_time)).flatten();
+            // Krótka przerwa między takimi liniami (np. ściana na przemian 4 i 5 stopnia) –
+            // wentylator zostaje podniesiony, bez przełączania i ponownego rozpędzania.
+            if let Some(cur) = boosted
+                && want.is_none()
+                && !boost_resumes_soon(&layer.paths[k..], &s.speed, s.fan_speedup, |p| {
+                    s.path_fan(p, li, layer_time).map(|w| w.0) == Some(cur)
+                })
+            {
+                let tool = if path.points.len() >= 2 { path.extruder } else { self.st.tool };
+                self.set_fan(self.fans_for(li, tool).base);
                 self.set_aux(self.aux_base(li));
-                boosted = false;
+                boosted = None;
             }
             if path.points.len() < 2 {
                 self.path_speeds.push(0.0);
@@ -2236,7 +2600,10 @@ impl Emitter<'_> {
                 if let Some(r) = ov.retraction_speed {
                     self.st.retract_speed = r;
                 }
-                // Dodatkowy wentylator nowego filamentu.
+                // Wentylator i dodatkowy wentylator nowego filamentu (Orca: `change_extruder_set_fan`).
+                if boosted.is_none() {
+                    self.set_fan(self.fans_for(li, path.extruder).base);
+                }
                 self.set_aux(self.aux_base(li));
             }
             // Zwykły prąd ekstrudera po płukaniu nowego filamentu na wieży.
@@ -2282,11 +2649,21 @@ impl Emitter<'_> {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            if fan_up {
-                // Boczny nadmuch: max(zwykły, podbicie na nawisach) – z tym samym wyprzedzeniem.
-                let aux = self.aux_base(li).max(self.tool().aux_overhang);
-                self.fan_up_early(s.fan_overhang.max(layer_fan), aux);
-                boosted = true;
+            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
+            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
+            if let Some((v, overhang)) = want
+                && boosted != Some(v)
+            {
+                // Nawisy: boczny nadmuch max(zwykły, podbicie na nawisach) – z tym samym
+                // wyprzedzeniem; inne linie z wyprzedzeniem tylko bez `fan_speedup_overhangs`.
+                let aux = if overhang { self.aux_base(li).max(self.tool().aux_overhang) } else { self.aux_base(li) };
+                if overhang || !s.fan_speedup_overhangs_only {
+                    self.fan_up_early(v, aux);
+                } else {
+                    self.set_fan(v);
+                    self.set_aux(aux);
+                }
+                boosted = Some(v);
             }
             self.st.hanging = wall && (path.bridge || path.overhang >= slicer::overhang::HANGING);
             // Dojazd od środka: powrót filamentu obok szwu (na wysokości warstwy), potem ruch
@@ -2407,8 +2784,20 @@ impl Emitter<'_> {
                     }
                 }
             }
-            if factor < 1.0 {
-                let v = (speed * factor).max(s.slow_min.min(speed));
+            // Stopniowe przyspieszanie od prędkości pierwszej warstwy (Orca `GCode::_extrude`,
+            // `slow_down_layers`: ściany od `initial_layer_speed`, inne od
+            // `initial_layer_infill_speed`, liniowo do warstwy `slow_down_layers`).
+            let first = match path.role {
+                Role::OuterWall | Role::InnerWall => s.first_speed,
+                _ => s.first_infill_speed,
+            };
+            if li > 0 && li < s.slow_down_layers && first > 0.0 && first < speed {
+                let v = first + (speed - first) * li as f64 / s.slow_down_layers as f64;
+                limit(&mut speed, v, SlowReason::SlowDownLayers);
+            }
+            let tool = self.tool();
+            if factor < 1.0 && !(path.role == Role::OuterWall && tool.cool.dont_slow_outer) {
+                let v = (speed * factor).max(tool.cool.slow_min.min(speed));
                 limit(&mut speed, v, SlowReason::LayerTime);
             }
             if mvs > 0.0 {
@@ -2506,8 +2895,8 @@ impl Emitter<'_> {
                 self.travel_via(&[], unscaled(q.x), unscaled(q.y), false, true, false, None);
             }
         }
-        if boosted {
-            self.set_fan(layer_fan);
+        if boosted.is_some() {
+            self.set_fan(self.fans_for(li, self.st.tool).base);
             self.set_aux(self.aux_base(li));
         }
         self.restore_current();
@@ -2727,7 +3116,17 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
     v.insert("print_bed_min".into(), pair(ox, oy));
     v.insert("print_bed_max".into(), pair(ox + bx, oy + by));
     v.insert("print_bed_size".into(), pair(bx, by));
-    v.insert("curr_bed_type".into(), Value::Str("Textured PEI Plate".into()));
+    // Płyta stołu (Orca `curr_bed_type`) i temperatury stołu tej płyty: `bed_temperature`
+    // i `bed_temperature_initial_layer` to wartości wybranej płyty (jak Orca `GCode.cpp`),
+    // `bed_temperature_initial_layer_single` – temperatura wydruku (`bed_temperature_formula`).
+    v.insert("curr_bed_type".into(), Value::Str(bed::orca_name(cfg).into()));
+    let n = cfg.extruders.max(1);
+    let temps: Vec<(i64, i64)> = (0..n).map(|e| bed::filament_temps(cfg, e)).collect();
+    v.insert("bed_temperature".into(), Value::List(temps.iter().map(|t| Value::Int(t.0)).collect()));
+    v.insert("bed_temperature_initial_layer".into(), Value::List(temps.iter().map(|t| Value::Int(t.1)).collect()));
+    let first = result.initial_extruder().min(n - 1);
+    let (_, single) = bed::print_temps(cfg, &first_layer_extruders(result), first);
+    v.insert("bed_temperature_initial_layer_single".into(), Value::Int(single));
     // PrusaSlicer 2.8+: minimalna temperatura komory, na którą czeka G-code startowy (CORE One:
     // `M191 S{chamber_minimal_temperature[initial_tool]}`) – u nas temperatura komory filamentu,
     // gdy włączone czekanie (`chamber_temp_wait`), inaczej 0.
@@ -2892,7 +3291,7 @@ pub fn generate_with_progress(
     job: &JobInfo,
     progress: &dyn Fn(f32),
 ) -> GcodeOutput {
-    let s = S::new(cfg);
+    let mut s = S::new(cfg);
     let mut warnings = Vec::new();
     // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
     if let Some(first) = result.layers.first()
@@ -2913,6 +3312,11 @@ pub fn generate_with_progress(
     let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
     let first_tool = result.initial_extruder().min(s.tools.len() - 1);
     let used = result.used_extruders();
+    // Temperatura stołu: wybrana płyta (`curr_bed_type`) i `bed_temperature_formula`.
+    let first_layer_tools = first_layer_extruders(result);
+    (s.t_bed, s.t_bed0) = bed::print_temps(cfg, &first_layer_tools, first_tool);
+    warnings.extend(filament_warnings(cfg, &used, s.single_nozzle));
+    let s = s;
     let t0 = s.tools[first_tool].clone();
     let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64, vars: &[(&str, Value)]| -> String {
         if tpl.is_empty() {
@@ -2947,6 +3351,7 @@ pub fn generate_with_progress(
             f: 0.0,
             retracted: false,
             retracted_len: 0.0,
+            retracted_amt: 0.0,
             retract_len: t0.retract_len,
             retract_speed: t0.retract_speed,
             nozzle: t0.t_nozzle0,
@@ -2974,6 +3379,9 @@ pub fn generate_with_progress(
             hanging: false,
             rammed: None,
             ram_cut: 0,
+            kick: None,
+            kick_line: None,
+            tool_retract: vec![(0.0, 0.0); s.tools.len()],
             high_current: false,
         },
         objects: &labels,
@@ -2994,6 +3402,8 @@ pub fn generate_with_progress(
         line_at: 0,
         fan_moves: Vec::new(),
         fan_barrier: 0,
+        layer_time: Clock::NONE,
+        slowable: Vec::new(),
         spiral_edge: (false, false),
     };
 
@@ -3128,6 +3538,7 @@ pub fn generate_with_progress(
     em.blocks.clear();
     em.extruding.clear();
     em.block_roles.clear();
+    em.slowable.clear();
     let mut path_speeds = Vec::with_capacity(total_layers);
     let mut path_temps = Vec::with_capacity(total_layers);
     let mut retractions = Vec::with_capacity(total_layers);
@@ -3167,21 +3578,26 @@ pub fn generate_with_progress(
             line_at: 0,
             fan_moves: Vec::new(),
             fan_barrier: 0,
+            layer_time: Clock::NONE,
+            slowable: Vec::new(),
             spiral_edge: em.spiral_edge,
         };
-        trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
+        trial.layer(layer, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
         let total: f64 = times.iter().sum::<f64>() + trial.st.extra_s - em.st.extra_s;
-        let extrude: f64 = times.iter().zip(&trial.extruding).filter(|(_, e)| **e).map(|(t, _)| t).sum();
-        let (factor, fan) = if s.slow_time > 0.0 && total < s.slow_time && extrude > 0.0 {
-            let target = extrude + (s.slow_time - total);
-            ((extrude / target).clamp(0.05, 1.0), s.fan_max)
+        // Spowalniana część warstwy (bez zewnętrznych ścian przy `dont_slow_down_outer_wall`).
+        let extrude: f64 = times.iter().zip(&trial.slowable).filter(|(_, e)| **e).map(|(t, _)| t).sum();
+        let slow_time = s.layer_slow_time(layer);
+        let factor = if slow_time > 0.0 && total < slow_time && extrude > 0.0 {
+            let target = extrude + (slow_time - total);
+            (extrude / target).clamp(0.05, 1.0)
         } else {
-            (1.0, s.fan_min)
+            1.0
         };
         let start = em.blocks.len();
         let extra0 = em.st.extra_s;
-        em.layer(layer, factor, fan, &render_tpl);
+        let clock = Clock { time: total, slow: slow_time };
+        em.layer(layer, factor, clock, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
@@ -3189,13 +3605,9 @@ pub fn generate_with_progress(
         retractions.push(std::mem::take(&mut em.retract_at));
         path_nominal.push(std::mem::take(&mut em.path_nominal));
         path_reasons.push(std::mem::take(&mut em.path_reasons));
-        let mut layer_fan = if layer.index < s.fan_off_layers { 0.0 } else { fan };
-        // Mosty, krótkie nawisy jak mosty i ściany całe w powietrzu włączają wentylator nawisów
-        // (jak `Emitter::layer`) – pokazujemy najmocniejszy.
-        if layer.index >= s.fan_off_layers && layer.paths.iter().any(|p| p.points.len() >= 2 && boosts_fan(p)) {
-            layer_fan = layer_fan.max(s.fan_overhang);
-        }
-        let aux_fan = s.aux.is_some().then(|| layer_aux_fan(&s, layer));
+        // Najmocniejszy wentylator warstwy (zwykły i szczególnych linii, jak `Emitter::layer`).
+        let layer_fan = layer_fan_peak(&s, layer, clock);
+        let aux_fan = s.aux.is_some().then(|| layer_aux_fan(&s, layer, clock));
         layer_slowdown.push(LayerSlowdown {
             factor,
             time_unslowed_s: total,
@@ -3433,7 +3845,7 @@ pub fn generate_with_progress(
     let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
     let _ = writeln!(footer, "\n; prusaslicer_config = begin");
     let pairs: [(&str, String); 18] = [
-        ("bed_temperature", txt("bed_temperature")),
+        ("bed_temperature", s.t_bed.to_string()),
         ("chamber_temperature", txt("chamber_temperature")),
         ("filament_colour", txt_all("filament_colour")),
         ("filament_density", txt_all("filament_density")),
@@ -3442,7 +3854,7 @@ pub fn generate_with_progress(
         ("filament_type", txt_all("filament_type")),
         ("filament_vendor", txt_all("filament_vendor")),
         ("extruder_colour", txt_all("filament_colour")),
-        ("first_layer_bed_temperature", txt("bed_temperature_initial_layer")),
+        ("first_layer_bed_temperature", s.t_bed0.to_string()),
         ("first_layer_height", txt("initial_layer_height")),
         ("first_layer_temperature", txt_all("nozzle_temperature_initial_layer")),
         ("layer_height", txt("layer_height")),
@@ -3491,6 +3903,7 @@ pub fn generate_with_progress(
         path_nominal,
         path_reasons,
         layer_slowdown,
+        bed_temps: (s.t_bed, s.t_bed0),
     }
 }
 
@@ -3559,6 +3972,154 @@ fn number_lines(body: &str) -> String {
 }
 
 /// Największa wartość `f` z używanych filamentów (`None`, gdy żaden jej nie ma).
+/// Filamenty drukowane na pierwszej warstwie (dotykają stołu).
+fn first_layer_extruders(result: &SliceResult) -> Vec<usize> {
+    let mut v: Vec<usize> = result
+        .layers
+        .first()
+        .iter()
+        .flat_map(|l| &l.paths)
+        .filter(|p| p.points.len() >= 2)
+        .map(|p| p.extruder)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Ostrzeżenia o filamentach: płyta stołu, której filament nie obsługuje (temperatura 0,
+/// Orca `Print::validate`), dysza za miękka na filament ścierny (`required_nozzle_HRC` /
+/// `filament_abrasive` wobec `nozzle_hrc` / `nozzle_type`, jak `Print::get_hrc_by_nozzle_type`),
+/// temperatura dyszy poza zalecanym zakresem i filamenty o niezgodnych zakresach temperatur
+/// w jednej dyszy (Orca `check_multi_filaments_compatibility`).
+/// Zalecany zakres temperatury dyszy wg typu filamentu (Orca `MaterialType.cpp`, dokładna nazwa;
+/// inne typy 190–300 °C).
+fn material_temp_range(kind: &str) -> (f64, f64) {
+    #[rustfmt::skip]
+    const TABLE: &[(&str, f64, f64)] = &[
+        ("ABS", 190.0, 300.0), ("ABS-CF", 220.0, 300.0), ("ABS-GF", 240.0, 280.0), ("ASA", 220.0, 300.0),
+        ("ASA-CF", 230.0, 300.0), ("ASA-GF", 240.0, 300.0), ("ASA-AERO", 240.0, 280.0), ("BVOH", 190.0, 240.0),
+        ("CoPE", 190.0, 240.0), ("EVA", 175.0, 220.0), ("FLEX", 210.0, 230.0), ("HIPS", 220.0, 270.0),
+        ("PA", 235.0, 280.0), ("PA-CF", 240.0, 315.0), ("PA-GF", 240.0, 290.0), ("PA6", 260.0, 300.0),
+        ("PA6-CF", 230.0, 300.0), ("PA6-GF", 260.0, 300.0), ("PA11", 275.0, 295.0), ("PA11-CF", 275.0, 295.0),
+        ("PA11-GF", 275.0, 295.0), ("PA12", 250.0, 270.0), ("PA12-CF", 250.0, 300.0), ("PA12-GF", 255.0, 270.0),
+        ("PAHT", 260.0, 310.0), ("PAHT-CF", 270.0, 310.0), ("PAHT-GF", 270.0, 310.0), ("PC", 240.0, 300.0),
+        ("PC-ABS", 230.0, 270.0), ("PC-CF", 270.0, 295.0), ("PC-PBT", 260.0, 300.0), ("PCL", 130.0, 170.0),
+        ("PCTG", 220.0, 300.0), ("PE", 175.0, 260.0), ("PE-CF", 175.0, 260.0), ("PE-GF", 230.0, 270.0),
+        ("PEI-1010", 370.0, 430.0), ("PEI-1010-CF", 380.0, 430.0), ("PEI-1010-GF", 380.0, 430.0),
+        ("PEI-9085", 350.0, 390.0), ("PEI-9085-CF", 365.0, 390.0), ("PEI-9085-GF", 370.0, 390.0),
+        ("PEEK", 350.0, 460.0), ("PEEK-CF", 380.0, 410.0), ("PEEK-GF", 375.0, 410.0), ("PEKK", 325.0, 400.0),
+        ("PEKK-CF", 360.0, 400.0), ("PES", 340.0, 390.0), ("PET", 200.0, 290.0), ("PET-CF", 240.0, 320.0),
+        ("PET-GF", 280.0, 320.0), ("PETG", 190.0, 260.0), ("PETG-CF", 230.0, 290.0), ("PETG-GF", 210.0, 270.0),
+        ("PHA", 190.0, 250.0), ("PI", 390.0, 410.0), ("PLA", 180.0, 240.0), ("PLA-AERO", 220.0, 270.0),
+        ("PLA-CF", 190.0, 250.0), ("POM", 210.0, 250.0), ("PP", 200.0, 240.0), ("PP-CF", 210.0, 250.0),
+        ("PP-GF", 220.0, 260.0), ("PPA-CF", 260.0, 300.0), ("PPA-GF", 260.0, 290.0), ("PPS", 300.0, 345.0),
+        ("PPS-CF", 295.0, 350.0), ("PPSU", 360.0, 420.0), ("PSU", 350.0, 380.0), ("PVA", 185.0, 250.0),
+        ("PVB", 190.0, 250.0), ("PVDF", 245.0, 265.0), ("SBS", 195.0, 250.0), ("TPI", 420.0, 445.0),
+        ("TPS", 230.0, 290.0), ("TPU", 175.0, 260.0),
+    ];
+    TABLE.iter().find(|t| t.0 == kind).map_or((190.0, 300.0), |t| (t.1, t.2))
+}
+
+fn filament_warnings(cfg: &ResolvedConfig, used: &[usize], single_nozzle: bool) -> Vec<String> {
+    let mut w = Vec::new();
+    let num = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+    let text =
+        |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+    for e in bed::unsupported(cfg, used) {
+        w.push(i18n::tr!(
+            "Filament {n} does not support the {plate} (bed temperature 0) – its bed temperature ({temp} °C) is used instead.",
+            n = e + 1,
+            plate = bed::orca_name(cfg),
+            temp = num("bed_temperature", e).round()
+        ));
+    }
+    let nozzle_hrc = num("nozzle_hrc", 0).round() as i64;
+    for &e in used {
+        let nozzle = if single_nozzle { 0 } else { e };
+        let kind = text("nozzle_type", nozzle);
+        let hrc = if nozzle_hrc > 0 { nozzle_hrc } else { hrc_of_nozzle(&kind) };
+        let abrasive = cfg.get_for("filament_abrasive", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+        let required = match num("required_nozzle_HRC", e).round() as i64 {
+            r if r > 0 => r,
+            _ if abrasive => ABRASIVE_HRC,
+            _ => 0,
+        };
+        if hrc > 0 && required > hrc {
+            w.push(i18n::tr!(
+                "Filament {n} needs a nozzle of at least {required} HRC (abrasive), but the nozzle ({kind}) has {hrc} HRC – it will wear quickly.",
+                n = e + 1,
+                required = required,
+                kind = kind.replace('_', " "),
+                hrc = hrc
+            ));
+        }
+        let (lo, hi) = (num("nozzle_temperature_range_low", e), num("nozzle_temperature_range_high", e));
+        if lo > 0.0 && hi > 0.0 {
+            for k in ["nozzle_temperature", "nozzle_temperature_initial_layer"] {
+                let t = num(k, e);
+                if t > 0.0 && (t < lo || t > hi) {
+                    w.push(i18n::tr!(
+                        "Filament {n}: nozzle temperature {temp} °C is outside its recommended range {low}–{high} °C.",
+                        n = e + 1,
+                        temp = t.round(),
+                        low = lo.round(),
+                        high = hi.round()
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+    // Kilka filamentów (Orca `Print::check_multi_filaments_compatibility`): temperatura każdego
+    // musi mieścić się w zalecanym zakresie każdego innego; brak zakresu (0) – z tabeli typów.
+    if used.len() > 1 {
+        let range = |e: usize| {
+            let (dlo, dhi) = material_temp_range(&text("filament_type", e));
+            let (lo, hi) = (num("nozzle_temperature_range_low", e), num("nozzle_temperature_range_high", e));
+            (if lo > 0.0 { lo } else { dlo }, if hi > 0.0 { hi } else { dhi })
+        };
+        if let Some(&e) = used.iter().find(|&&e| range(e).0 >= range(e).1) {
+            w.push(i18n::tr!(
+                "Filament {n}: invalid recommended nozzle temperature range – the lower bound must be lower than the upper bound.",
+                n = e + 1
+            ));
+        } else {
+            'pairs: for (i, &a) in used.iter().enumerate() {
+                for &b in &used[i + 1..] {
+                    let ((alo, ahi), (blo, bhi)) = (range(a), range(b));
+                    let (ta, tb) = (num("nozzle_temperature", a), num("nozzle_temperature", b));
+                    if !(ta >= blo && ta <= bhi && tb >= alo && tb <= ahi) {
+                        w.push(i18n::tr!(
+                            "Filaments {a} and {b} have incompatible nozzle temperatures (each filament's temperature must be within the other's recommended range) – the nozzle may clog.",
+                            a = a + 1,
+                            b = b + 1
+                        ));
+                        break 'pairs;
+                    }
+                }
+            }
+        }
+    }
+    w
+}
+
+/// Wymagana twardość dyszy dla filamentu ściernego bez `required_nozzle_HRC` (jak w profilach
+/// Bambu z włóknem węglowym / szklanym).
+const ABRASIVE_HRC: i64 = 40;
+
+/// Twardość dyszy z materiału (Orca `Print::get_hrc_by_nozzle_type`, `nozzle_info.json`);
+/// 0 = nieznana (bez sprawdzania).
+fn hrc_of_nozzle(kind: &str) -> i64 {
+    match kind {
+        "hardened_steel" => 55,
+        "stainless_steel" => 20,
+        "tungsten_carbide" => 85,
+        "brass" => 2,
+        _ => 0,
+    }
+}
+
 fn max_used(s: &S, used: &[usize], f: impl Fn(&Tool) -> Option<f64>) -> Option<f64> {
     used.iter().filter_map(|&e| s.tools.get(e)).filter_map(f).reduce(f64::max)
 }
@@ -3566,18 +4127,34 @@ fn max_used(s: &S, used: &[usize], f: impl Fn(&Tool) -> Option<f64>) -> Option<f
 /// Najmocniejszy dodatkowy wentylator warstwy [%] (do podglądu): `additional_cooling_fan_speed`
 /// filamentów warstwy, a na mostach i nawisach – także ich `additional_fan_overhang_speed`
 /// (jak `Emitter::layer`).
-fn layer_aux_fan(s: &S, layer: &LayerToolpaths) -> f64 {
-    if layer.index < s.fan_off_layers {
-        return 0.0;
-    }
-    let tool = |e: usize| s.tools.get(e.min(s.tools.len().saturating_sub(1)));
+fn layer_aux_fan(s: &S, layer: &LayerToolpaths, layer_time: Clock) -> f64 {
     layer
         .paths
         .iter()
         .filter(|p| p.points.len() >= 2)
-        .filter_map(|p| {
-            let t = tool(p.extruder)?;
-            Some(if boosts_fan(p) { t.aux_fan.max(t.aux_overhang) } else { t.aux_fan })
+        .map(|p| {
+            let t = s.tool_at(p.extruder);
+            if layer.index < t.cool.off_layers {
+                0.0
+            } else if s.path_fan(p, layer.index, layer_time).is_some_and(|f| f.1) {
+                t.aux_fan.max(t.aux_overhang)
+            } else {
+                t.aux_fan
+            }
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Najmocniejszy wentylator części warstwy [%] (do podglądu): zwykły każdego filamentu warstwy
+/// i szczególnych linii (nawisy, mosty wewnętrzne, warstwa łącząca podpór, prasowanie).
+fn layer_fan_peak(s: &S, layer: &LayerToolpaths, layer_time: Clock) -> f64 {
+    layer
+        .paths
+        .iter()
+        .filter(|p| p.points.len() >= 2)
+        .map(|p| {
+            let base = s.fans_for(layer.index, p.extruder, layer_time).base;
+            s.path_fan(p, layer.index, layer_time).map_or(base, |f| f.0.max(base))
         })
         .fold(0.0, f64::max)
 }
@@ -3589,10 +4166,15 @@ const FAN_HOLD_MM: f64 = 5.0;
 /// Czy przed ścieżkami `rest` (od bieżącej) kolejna ścieżka włączająca wentylator nawisów
 /// zaczyna się po krótkiej przerwie: do [`FAN_HOLD_MM`] druku albo do `hold_s` s (szacowanie
 /// z prędkości typów linii).
-fn boost_resumes_soon(rest: &[ExtrusionPath], speed: &HashMap<Role, f64>, hold_s: f64) -> bool {
+fn boost_resumes_soon(
+    rest: &[ExtrusionPath],
+    speed: &HashMap<Role, f64>,
+    hold_s: f64,
+    same: impl Fn(&ExtrusionPath) -> bool,
+) -> bool {
     let (mut mm, mut t) = (0.0, 0.0);
     for p in rest {
-        if p.points.len() >= 2 && boosts_fan(p) {
+        if p.points.len() >= 2 && same(p) {
             return true;
         }
         let l = p.length_mm();
@@ -3603,13 +4185,6 @@ fn boost_resumes_soon(rest: &[ExtrusionPath], speed: &HashMap<Role, f64>, hold_s
         }
     }
     false
-}
-
-/// Czy ścieżka włącza wentylator nawisów: mosty, krótkie nawisy drukowane jak mosty i ściany
-/// albo linie pojedyncze całe w powietrzu (jak `overhang_fan_threshold` 95% w Orce).
-fn boosts_fan(path: &ExtrusionPath) -> bool {
-    let wall = matches!(path.role, Role::OuterWall | Role::InnerWall | Role::GapFill);
-    path.role == Role::BridgeInfill || (wall && (path.bridge || path.overhang >= 5))
 }
 
 #[cfg(test)]

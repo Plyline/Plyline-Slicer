@@ -488,6 +488,15 @@ What the importer handles:
   `extrusion_rate_smoothing_external_perimeter_only`) and the skin/skeleton infill line widths
   (`skin_infill_line_width`, `skeleton_infill_line_width` – that infill pattern is not supported).
 
+- build plates and cooling: Orca's `default_bed_type` (name or number) becomes `curr_bed_type` and
+  Bambu Lab printers (`BBL` vendor) get `support_multi_bed_types`; filament plate temperatures,
+  `fan_cooling_layer_time`, `reduce_fan_stop_start_freq`, `full_fan_speed_layer`,
+  `overhang_fan_threshold`, special-line fan speeds, nozzle type/hardness, temperature ranges and
+  retraction details keep their keys; the filament overrides `filament_retract_restart_extra`,
+  `filament_retract_length_toolchange` and `filament_retract_restart_extra_toolchange` (`NaN` = not
+  set) override the printer values. PrusaSlicer's `fan_below_layer_time` and `fan_always_on` become
+  `fan_cooling_layer_time` and `reduce_fan_stop_start_freq`.
+
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the
 generic presets. Importing the same printer again updates its presets.

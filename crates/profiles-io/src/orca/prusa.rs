@@ -93,6 +93,8 @@ const KEYS: &[(&str, &str)] = &[
     ("max_fan_speed", "fan_max_speed"),
     ("bridge_fan_speed", "overhang_fan_speed"),
     ("slowdown_below_layer_time", "slow_down_layer_time"),
+    ("fan_below_layer_time", "fan_cooling_layer_time"),
+    ("fan_always_on", "reduce_fan_stop_start_freq"),
     ("min_print_speed", "slow_down_min_speed"),
     ("start_filament_gcode", "filament_start_gcode"),
     ("end_filament_gcode", "filament_end_gcode"),

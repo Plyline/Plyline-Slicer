@@ -56,6 +56,19 @@ pub(crate) fn split_move(line: &str, f: f64, from: (f64, f64), de: f64, relative
     Some((a, b))
 }
 
+/// Punkt końcowy (X, Y) wiersza ruchu.
+fn end_xy(line: &str) -> Option<(f64, f64)> {
+    let (mut x, mut y) = (None, None);
+    for w in line.split_whitespace().skip(1) {
+        match w.split_at(1) {
+            ("X", v) => x = v.parse::<f64>().ok(),
+            ("Y", v) => y = v.parse::<f64>().ok(),
+            _ => {}
+        }
+    }
+    Some((x?, y?))
+}
+
 impl Emitter<'_> {
     /// Zapamiętuje ruch ostatniego wiersza (wywoływane z `push_block`).
     pub(crate) fn note_fan_move(&mut self, dx: f64, dy: f64, dz: f64, de: f64, feed: f64) {
@@ -85,7 +98,48 @@ impl Emitter<'_> {
     /// wentylatora, zmiana filamentu, własny G-code, początek warstwy).
     pub(crate) fn fan_barrier_here(&mut self) {
         self.fan_moves.clear();
+        self.st.kick_line = None;
         self.fan_barrier = self.out.len();
+    }
+
+    /// Miejsce `back` sekund ruchów przed bieżącym (najwcześniej przy barierze).
+    fn early_spot(&self, back: f64) -> Spot {
+        let mut left = back;
+        for m in self.fan_moves.iter().rev() {
+            if m.t < left {
+                left -= m.t;
+                continue;
+            }
+            // Ruch, w trakcie którego wypada to miejsce: podział (albo polecenie przed nim).
+            let f = 1.0 - left / m.t;
+            let line = self.out[m.start..m.end].trim_end();
+            if f > 1e-3 && m.single && split_move(line, f, m.from, m.de, self.s.relative_e).is_some() {
+                return Spot { at: m.start, end: m.end, split: Some((f, m.from, m.de)), achieved: back };
+            }
+            return Spot { at: m.start, end: m.end, split: None, achieved: back - left + m.t };
+        }
+        Spot { at: self.fan_barrier, end: self.fan_barrier, split: None, achieved: back - left }
+    }
+
+    /// Tekst zastępujący `out[sp.at..]`: polecenie `cmd` przed wierszem ruchu albo w jego podziale;
+    /// `then` – drugie polecenie w tym samym ruchu (ułamek drogi), dalej niż pierwsze.
+    fn spot_text(&self, sp: &Spot, cmd: &str, then: Option<(f64, &str)>) -> (usize, usize, String) {
+        let Some((f, from, de)) = sp.split else { return (sp.at, sp.at, cmd.to_string()) };
+        let rel = self.s.relative_e;
+        let line = self.out[sp.at..sp.end].trim_end();
+        let Some((a, b)) = split_move(line, f, from, de, rel) else { return (sp.at, sp.at, cmd.to_string()) };
+        let mut tail = format!("{b}\n");
+        if let Some((g, cmd2)) = then {
+            // Drugi podział – w drugiej części ruchu, od punktu pierwszego.
+            // Koniec pierwszej części = początek drugiej.
+            let mid = end_xy(&a).unwrap_or(from);
+            let g2 = ((g - f) / (1.0 - f)).clamp(0.0, 1.0);
+            tail = match split_move(&b, g2, mid, de * (1.0 - f), rel) {
+                Some((b1, b2)) if g2 > 1e-3 => format!("{b1}\n{cmd2}{b2}\n"),
+                _ => format!("{cmd2}{b}\n"),
+            };
+        }
+        (sp.at, sp.end, format!("{a}\n{cmd}{tail}"))
     }
 
     /// Wentylator nawisu / mostu (`fan_speedup_time`): polecenie wstawiane tyle sekund przed
@@ -104,46 +158,65 @@ impl Emitter<'_> {
             self.set_aux(aux);
             return;
         }
+        // Rozruch (`fan_kickstart`, Orca FanMover z wyprzedzeniem: każde podniesienie): 100% przez
+        // `fan_kickstart` × wzrost / 100%, licząc od wcześniej wstawionego polecenia.
+        let kick = if part_up && v < 255 { self.kick_time(v, 0) } else { 0.0 };
         let mut cmd = String::new();
         if part_up {
-            let _ = writeln!(cmd, "M106 S{v}");
+            let _ = writeln!(cmd, "M106 S{}", if kick > 0.0 { 255 } else { v });
         }
         let mut aux_level = None;
         if let Some((l, c)) = aux_cmd.filter(|_| aux_up) {
             let _ = writeln!(cmd, "{}", c.line(l));
             aux_level = Some(l);
         }
-        let mut left = lead;
-        let mut at = self.fan_barrier;
-        let mut replace: Option<(usize, usize, String)> = None;
-        for m in self.fan_moves.iter().rev() {
-            if m.t < left {
-                left -= m.t;
-                continue;
-            }
-            // Ruch, w trakcie którego wypada początek: podział (albo polecenie przed nim).
-            let f = 1.0 - left / m.t;
-            at = m.start;
-            if f > 1e-3
-                && m.single
-                && let Some((a, b)) =
-                    split_move(self.out[m.start..m.end].trim_end(), f, m.from, m.de, self.s.relative_e)
-            {
-                replace = Some((m.start, m.end, format!("{a}\n{cmd}{b}\n")));
-            }
-            break;
+        let spot = self.early_spot(lead);
+        let target_cmd = format!("M106 S{v}\n");
+        // Rozruch krótszy niż osiągnięte wyprzedzenie – docelowa prędkość też w wyprzedzeniu.
+        let target = (kick > 0.0 && kick + 1e-9 < spot.achieved).then(|| self.early_spot(spot.achieved - kick));
+        // Zmiany od końca, żeby wcześniejsze pozycje pozostały ważne; docelowy poziom poprzedniego
+        // rozruchu za nowym poleceniem obniżyłby wentylator – usuwany (jak FanMover).
+        let mut ops: Vec<(usize, usize, String)> = Vec::new();
+        if let Some((a, b)) = self.st.kick_line.take()
+            && a >= spot.at
+        {
+            ops.push((a, b, String::new()));
         }
-        match replace {
-            Some((a, b, text)) => self.out.replace_range(a..b, &text),
-            None => self.out.insert_str(at, &cmd),
+        match &target {
+            // Oba polecenia w tym samym ruchu – dwa podziały.
+            Some(t) if t.at == spot.at => {
+                let g = t.split.map_or(1.0, |x| x.0);
+                if spot.split.is_some() {
+                    ops.push(self.spot_text(&spot, &cmd, Some((g, &target_cmd))));
+                } else {
+                    let (_, _, text) = self.spot_text(t, &target_cmd, None);
+                    ops.push((spot.at, spot.end, format!("{cmd}{text}")));
+                }
+            }
+            Some(t) => {
+                ops.push(self.spot_text(t, &target_cmd, None));
+                ops.push(self.spot_text(&spot, &cmd, None));
+            }
+            None => ops.push(self.spot_text(&spot, &cmd, None)),
+        }
+        // Malejąco wg początku; przy równym – najpierw usunięcie, potem wstawienia.
+        ops.sort_by(|x, y| y.0.cmp(&x.0).then((y.1 - y.0).cmp(&(x.1 - x.0))));
+        for (a, b, text) in ops {
+            self.out.replace_range(a..b, &text);
         }
         if part_up {
             self.st.fan = v;
+            self.st.kick = None;
         }
         if let Some(l) = aux_level {
             self.st.aux = l;
         }
         self.fan_barrier_here();
+        if kick > 0.0 && target.is_none() {
+            // Część rozruchu minęła w wyprzedzeniu; reszta – w kolejnych ruchach.
+            self.st.kick = Some((v, kick - spot.achieved));
+            self.kick_progress(0.0);
+        }
         // Drugi wentylator bez podniesienia (np. niższy) – zmiana w bieżącym miejscu.
         if !part_up {
             self.set_fan(percent);
@@ -152,6 +225,16 @@ impl Emitter<'_> {
             self.set_aux(aux);
         }
     }
+}
+
+/// Miejsce wstawienia polecenia: przed wierszem ruchu `out[at..end]` albo w jego podziale
+/// (ułamek drogi, punkt startu i ruch E wiersza); `achieved` – czas ruchów od tego miejsca do
+/// bieżącego [s].
+struct Spot {
+    at: usize,
+    end: usize,
+    split: Option<(f64, (f64, f64), f64)>,
+    achieved: f64,
 }
 
 #[cfg(test)]
