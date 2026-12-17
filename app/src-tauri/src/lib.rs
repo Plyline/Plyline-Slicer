@@ -580,7 +580,9 @@ async fn slice_model(
     let actions = actions.unwrap_or_default();
     // Konfiguracje obiektów i zakresów: ustawienia płyty + obiektu (+ zakresu).
     struct ObjCfg {
-        config: Option<ResolvedConfig>,
+        /// Wspólna dla obiektów bez własnych ustawień obróconych o ten sam kąt (wyrównanie
+        /// kierunków do modelu) – takie obiekty slicer tnie razem.
+        config: Option<std::sync::Arc<ResolvedConfig>>,
         ranges: Vec<(f64, f64, ResolvedConfig)>,
     }
     let (cfg, mut job, obj_cfgs, rev) = {
@@ -604,6 +606,13 @@ async fn slice_model(
             }
             Ok(c)
         };
+        // Konfiguracja płyty (błędy zgłaszane niżej, jak wcześniej).
+        let cfg = resolve(
+            &lib,
+            Schema::builtin(),
+            &selection(printer.clone(), filaments.clone(), process.clone(), changes.clone(), &slot_changes),
+        )
+        .map_err(|e| e.to_string())?;
         // Kierunki wypełnienia obrócone razem z modelem (`align_infill_direction_to_model`):
         // ustawienia obiektu (zakresu) z kątami przesuniętymi o obrót modelu wokół osi Z.
         let aligned = |c: ResolvedConfig, extra: &[&IndexMap<String, serde_json::Value>], rot: f64| {
@@ -616,18 +625,22 @@ async fn slice_model(
             all.push(&turn);
             resolve_with(&all)
         };
-        let base_cfg = resolve_with(&[])?;
+        // Obiekty bez własnych ustawień obrócone o ten sam kąt dzielą jedną konfigurację.
+        let mut by_rotation: Vec<(f64, std::sync::Arc<ResolvedConfig>)> = Vec::new();
         let mut obj_cfgs = Vec::new();
         for o in &objects {
-            let rot = o.matrix[1].atan2(o.matrix[0]).to_degrees();
-            let config = if o.changes.is_empty() {
-                // Bez własnych ustawień: osobna konfiguracja tylko dla obróconego kierunku.
-                match slicer::params::model_aligned_directions(&base_cfg, rot).is_empty() {
-                    true => None,
-                    false => Some(aligned(base_cfg.clone(), &[], rot)?),
-                }
+            let rot = slicer::params::model_z_rotation(&o.matrix);
+            let config = if !o.changes.is_empty() {
+                Some(std::sync::Arc::new(aligned(resolve_with(&[&o.changes])?, &[&o.changes], rot)?))
+            } else if cfg.has_errors() || slicer::params::model_aligned_directions(&cfg, rot).is_empty() {
+                // Bez wyrównania (albo bez obrotu): obiekt w zwykłej grupie płyty, jak dotąd.
+                None
+            } else if let Some((_, c)) = by_rotation.iter().find(|(r, _)| *r == rot) {
+                Some(c.clone())
             } else {
-                Some(aligned(resolve_with(&[&o.changes])?, &[&o.changes], rot)?)
+                let c = std::sync::Arc::new(aligned(cfg.clone(), &[], rot)?);
+                by_rotation.push((rot, c.clone()));
+                Some(c)
             };
             let mut ranges = Vec::new();
             for r in &o.ranges {
@@ -646,8 +659,6 @@ async fn slice_model(
             layer_actions: actions.clone(),
             ..Default::default()
         };
-        let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
-            .map_err(|e| e.to_string())?;
         (cfg, job, obj_cfgs, rev)
     };
     if cfg.has_errors() {
@@ -694,7 +705,7 @@ async fn slice_model(
                     mesh: m,
                     paint: paint.as_ref(),
                     layer_profile: (!profile.is_empty()).then_some(profile.as_slice()),
-                    config: c.config.as_ref(),
+                    config: c.config.as_deref(),
                     ranges: c
                         .ranges
                         .iter()

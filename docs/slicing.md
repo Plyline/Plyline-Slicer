@@ -174,7 +174,7 @@ don't fit are printed with the thin-wall centre line and gap fill described in t
 | Minimum wall width | `min_bead_width` | 85 % | Of the nozzle diameter. |
 | First layer minimum wall width | `initial_layer_min_bead_width` | 85 % | As above, first layer. |
 | Minimum feature size | `min_feature_size` | 25 % | Of the nozzle diameter; thinner parts are not printed. |
-| Minimum wall length | `min_length_factor` | 0.5 | Open (unclosed) wall lines shorter than this many line spacings are dropped, as in OrcaSlicer's `WallToolPaths::removeSmallLines`; the first layer always uses 0.5 and the longest line of an island is kept. |
+| Minimum wall length | `min_length_factor` | 0.5 | Open (unclosed) wall lines shorter than this many line spacings are dropped after the wall pieces are stitched, as in OrcaSlicer's `WallToolPaths::removeSmallLines`; the first layer always uses 0.5 and the longest line of an island is kept. |
 
 Comparison (Creality K1, generic PLA, 0.20 mm, 2 walls; *walls* = wall generation time of the
 whole model, release build):
@@ -451,15 +451,15 @@ height, honeycomb stacks into vertical cells.
 | `lockedzag` | A crosszag "skin" in a band `skin_infill_depth` wide along the walls and a sparser zigzag "skeleton" (turned by 90°) inside, reaching `infill_lock_depth` into the skin. Each part has its own density and line width (`skin_infill_density`, `skeleton_infill_density`, `skin_infill_line_width`, `skeleton_infill_line_width`). |
 | `lateral-lattice` | Two families of lines perpendicular to `infill_direction`, moving sideways with height by tan(`lateral_lattice_angle_1/2`) per mm: seen from the side, a lattice of inclined walls. |
 | `lateral-honeycomb` | A honeycomb seen from the side: one or two families of lines perpendicular to `infill_direction`, cell walls inclined at `infill_overhang_angle` (60° = regular hexagons). |
-| `lightning` | Branching trees that support only the top surfaces (OrcaSlicer / Cura lightning): grown from the overhangs of each layer downwards, shrinking by `lightning_overhang_angle`, pruned by `lightning_prune_angle` and straightened by `lightning_straightening_angle`. The least material; no strength. |
+| `lightning` | Branching trees that support only the top surfaces (OrcaSlicer / Cura lightning): grown from the overhangs of each layer downwards, shrinking by `lightning_overhang_angle`, pruned by `lightning_prune_angle` and straightened by `lightning_straightening_angle` (per layer, from the actual layer thickness). The least material; no strength. As in OrcaSlicer one tree set is generated per object from the first lightning settings (object or height range) and clipped to the areas that use the pattern; gradual infill and different densities of height ranges do not change the trees. The supporting radius is at least 1 mm (densities above about 45% behave like 45% with 0.45 mm lines). Cura's lightning density is doubled on import (Cura's supporting radius is half the line distance). |
 
 Pattern options (OrcaSlicer):
 
 | Setting | Key | Default | Notes |
 |---|---|---|---|
 | Fill multiline | `fill_multiline` | 1 | 1–10 parallel lines for each infill line, at the same density (groups spaced `n` times wider). Straight patterns repeat each line beside itself; curved ones (gyroid, honeycomb, lightning) get rings around each line, as OrcaSlicer's `multiline_fill`. zigzag, crosszag and lockedzag print single lines, as in OrcaSlicer. |
-| Align directions to model | `align_infill_direction_to_model` | off | Infill, solid infill, fixed bridge and fixed ironing directions (and absolute angles of the rotation templates) rotate with the object's rotation on the plate. Applied by the app to plate objects; the CLI slices meshes without a placement and ignores it. |
-| Symmetric infill Y axis | `symmetric_infill_y_axis` | off | zigzag / crosszag: the pattern is mirrored about the vertical axis through the centre of the objects that share settings. |
+| Align directions to model | `align_infill_direction_to_model` | off | Infill, solid infill (when set), fixed bridge and fixed ironing directions (and absolute angles of the rotation templates) rotate with the object's rotation around Z on the plate (yaw of the placement, rounded to 0.01°; mirroring and tilting handled). Objects without own settings rotated by the same angle are still sliced together. Applied by the app to plate objects; the CLI slices meshes without a placement and ignores it. |
+| Symmetric infill Y axis | `symmetric_infill_y_axis` | off | zigzag / crosszag: the pattern is mirrored about the Y axis through the centre of each object's bounding box (as OrcaSlicer). |
 | Infill shift step | `infill_shift_step` | 0.4 mm | crosszag / lockedzag shift per two layers. |
 
 ### Infill anchors

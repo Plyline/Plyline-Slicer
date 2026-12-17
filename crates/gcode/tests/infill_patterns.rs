@@ -27,11 +27,15 @@ fn cube(size: (f64, f64, f64), at: (f64, f64)) -> TriangleMesh {
 }
 
 fn config(set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
+    config_for("creality.k1.0.4", set)
+}
+
+fn config_for(printer: &str, set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
     for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
         assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
     }
-    let mut sel = Selection::new("creality.k1.0.4", &["generic.filament.pla"], Some("generic.process.0.20.0.4"));
+    let mut sel = Selection::new(printer, &["generic.filament.pla"], Some("generic.process.0.20.0.4"));
     sel.user_layers.push(UserLayer {
         label: "test".into(),
         values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
@@ -200,6 +204,12 @@ fn multiline_keeps_material_and_adds_parallel_lines() {
         let li = if pattern == "lightning" { one.layers.len() - 6 } else { 60 };
         let (a, b) = (sparse_len(&one, li), sparse_len(&three, li));
         assert!(a > 10.0, "{pattern}: {a:.0} mm");
+        // Pętle wokół linii: ścieżki zamknięte, nie otwarte z końcem w punkcie startu.
+        let sparse = || three.layers[li].paths.iter().filter(|p| p.role == Role::SparseInfill);
+        assert!(
+            sparse().all(|p| p.closed || p.points.first() != p.points.last()),
+            "{pattern}: otwarta ścieżka zamknięta w punkcie startu"
+        );
         // Ta sama gęstość: grupy trzech linii trzy razy rzadziej (±35%; przycinanie przy brzegu).
         assert!((b / a - 1.0).abs() < 0.35, "{pattern}: {b:.0} mm vs {a:.0} mm");
         assert_inside(&three, pattern);
@@ -254,4 +264,92 @@ fn lightning_tree_supports() {
         h.layers.iter().flat_map(|l| &l.paths).filter(|p| p.role == Role::Support).map(|p| p.length_mm()).sum();
     assert!(support > hl, "lightning {support:.0} mm vs hollow {hl:.0} mm");
     gcode::generate(&r, &cfg, &job());
+}
+
+#[test]
+#[ignore = "large plate timing – run with `cargo test --release -p gcode --test infill_patterns -- --ignored`"]
+fn lightning_large_plate_performance() {
+    // Płyta 250 × 250 mm (K1 Max): 9 wysokich brył 60 × 60 × 120 mm z dachami na górze.
+    let mut mesh = TriangleMesh::default();
+    let mut add = |m: TriangleMesh, dz: f64| {
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.extend(m.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z + dz)));
+        mesh.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
+    };
+    for i in 0..3 {
+        for j in 0..3 {
+            let (x, y) = (25.0 + i as f64 * 85.0, 25.0 + j as f64 * 85.0);
+            add(cube((60.0, 60.0, 120.0), (x, y)), 0.0);
+        }
+    }
+    let time = |pattern: &str, density: f64| {
+        let set = [("sparse_infill_pattern", json!(pattern)), ("sparse_infill_density", json!(density))];
+        let cfg = config_for("creality.k1max.0.4", &set);
+        let t = std::time::Instant::now();
+        let r = slicer::slice(&mesh, &cfg).unwrap();
+        (t.elapsed().as_secs_f64(), r.layers.len())
+    };
+    let (grid, n) = time("grid", 15.0);
+    let (lightning, _) = time("lightning", 15.0);
+    // Duża gęstość: promień podparcia i komórka pola odległości ograniczone od dołu.
+    let (dense, _) = time("lightning", 60.0);
+    eprintln!("{n} layers: grid {grid:.2} s, lightning {lightning:.2} s, lightning 60% {dense:.2} s");
+    assert!(lightning < 10.0 && dense < 10.0, "lightning {lightning:.2} s, 60% {dense:.2} s");
+}
+
+#[test]
+fn objects_sharing_a_config_are_sliced_together() {
+    // Dwie nachodzące kostki z ustawieniami obiektu (np. wyrównanie kierunków do modelu): ta sama
+    // konfiguracja – jedna wyspa (jak obiekty bez ustawień), osobne – dwie nakładające się.
+    let (a, b) = (cube((20.0, 20.0, 10.0), (100.0, 100.0)), cube((20.0, 20.0, 10.0), (110.0, 100.0)));
+    let plate = config(&[]);
+    let own = config(&[("infill_direction", json!(75))]);
+    let other = config(&[("infill_direction", json!(75))]);
+    let outer = |cfg_b: &ResolvedConfig| {
+        let objs = [
+            slicer::SliceObject { mesh: &a, config: Some(&own), ranges: Vec::new(), paint: None, layer_profile: None },
+            slicer::SliceObject { mesh: &b, config: Some(cfg_b), ranges: Vec::new(), paint: None, layer_profile: None },
+        ];
+        let r = slicer::slice_objects(&objs, &plate).unwrap();
+        r.layers[20].paths.iter().filter(|p| p.role == Role::OuterWall).count()
+    };
+    assert_eq!(outer(&own), 1);
+    assert_eq!(outer(&other), 2);
+}
+
+#[test]
+fn symmetric_infill_mirrors_each_object_about_its_own_centre() {
+    // Dwie kostki w jednej grupie (bez własnych ustawień), różne szerokości: wzór każdej odbity
+    // względem jej własnego środka (Orca: obwiednia obiektu), nie środka płyty.
+    let (a, b) = (cube((20.0, 20.0, 10.0), (100.0, 100.0)), cube((30.0, 20.0, 10.0), (140.0, 100.0)));
+    let segs = |sym: bool| {
+        let cfg = config(&[
+            ("sparse_infill_pattern", json!("zigzag")),
+            ("sparse_infill_density", json!(20)),
+            ("symmetric_infill_y_axis", json!(sym)),
+        ]);
+        let obj =
+            |m| slicer::SliceObject { mesh: m, config: None, ranges: Vec::new(), paint: None, layer_profile: None };
+        sparse_segments(&slicer::slice_objects(&[obj(&a), obj(&b)], &cfg).unwrap(), 20)
+    };
+    let key = |a: (f64, f64), b: (f64, f64)| {
+        let r = |p: (f64, f64)| ((p.0 * 20.0).round() as i64, (p.1 * 20.0).round() as i64);
+        let (a, b) = (r(a), r(b));
+        if a <= b { (a, b) } else { (b, a) }
+    };
+    let (plain, sym) = (segs(false), segs(true));
+    for (x0, x1) in [(100.0, 120.0), (140.0, 170.0)] {
+        let cx = (x0 + x1) / 2.0;
+        let mirror = |p: (f64, f64)| (2.0 * cx - p.0, p.1);
+        // Linie wzoru (ukośne); łączniki zygzaka wzdłuż brzegu zależą od kolejności ścieżek.
+        let inside =
+            |s: &&Segment| s.0.0 > x0 && s.0.0 < x1 && (s.0.0 - s.1.0).abs() > 0.1 && (s.0.1 - s.1.1).abs() > 0.1;
+        let mut want: Vec<_> = plain.iter().filter(inside).map(|s| key(mirror(s.0), mirror(s.1))).collect();
+        let mut got: Vec<_> = sym.iter().filter(inside).map(|s| key(s.0, s.1)).collect();
+        want.sort_unstable();
+        got.sort_unstable();
+
+        assert!(!got.is_empty());
+        assert_eq!(got, want, "obiekt {x0}…{x1}");
+    }
 }

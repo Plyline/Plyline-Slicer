@@ -1135,6 +1135,31 @@ fn simplify_line(pts: &[P2], widths: &[f64], closed: bool, tol: f64, wtol: f64) 
 /// Łączy linie otwartego obwodu, których końce się stykają (np. linia środkowa przechodząca
 /// w boczną w przejściu liczby linii). Pary końców (tej samej głębokości, bliżej niż
 /// `threshold`) z siatki kubełków, łączone od najbliższych; linia nie łączy się sama ze sobą.
+/// Najkrótsza otwarta linia ściany [mm] (niezależnie od `min_length_factor`).
+const MIN_OPEN_LINE: f64 = 0.01;
+
+/// Zszycie otwartych linii, potem Orca `min_length_factor` (`WallToolPaths::removeSmallLines`,
+/// po `stitchToolPaths` jak w Cura / Orca): otwarte linie krótsze niż `factor · s1` (końcówki
+/// ścian, kolce) pomijane; ostatnia drukowana linia wyspy zostaje.
+fn stitch_and_filter(lines: &mut Vec<WallLine>, s1: f64, factor: f64) {
+    stitch(lines, s1);
+    if factor <= 0.5 {
+        return;
+    }
+    let min_open = factor * s1;
+    let short = |l: &WallLine| !l.closed && l.line.length_mm() < min_open;
+    if lines.iter().all(short) {
+        if let Some(k) =
+            (0..lines.len()).max_by(|&a, &b| lines[a].line.length_mm().total_cmp(&lines[b].line.length_mm()))
+        {
+            lines.swap(0, k);
+            lines.truncate(1);
+        }
+    } else {
+        lines.retain(|l| !short(l));
+    }
+}
+
 fn stitch(lines: &mut Vec<WallLine>, threshold: f64) {
     let open: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].closed && lines[i].line.points.len() >= 2).collect();
     if open.len() < 2 || threshold <= 0.0 {
@@ -1295,8 +1320,9 @@ pub fn wall_lines(
     if raw.iter().any(|r| !r.pts.iter().all(finite) || !r.widths.iter().all(|w| w.is_finite())) {
         return None;
     }
-    // Najkrótsze otwarte linie: pół odstępu (domyślne `min_length_factor` Orki) albo mniej.
-    let min_open0 = ap.min_length_factor.min(0.5) * s1;
+    // Odcinki przed zszyciem: krótsze niż pół odstępu (domyślne `min_length_factor` Orki) albo
+    // mniej; nigdy linie zerowej długości.
+    let min_open0 = (ap.min_length_factor.min(0.5) * s1).max(MIN_OPEN_LINE);
     let mut lines: Vec<WallLine> = raw
         .into_iter()
         .filter_map(|r| {
@@ -1316,28 +1342,15 @@ pub fn wall_lines(
                 line.widths.push(w + k);
             }
             let len = line.length_mm();
-            let ok =
-                if r.closed { line.points.len() >= 3 && len >= s1 } else { line.points.len() >= 2 && len >= min_open0 };
+            let ok = if r.closed {
+                line.points.len() >= 3 && len >= s1
+            } else {
+                line.points.len() >= 2 && len >= min_open0 && line.points[0] != *line.points.last().unwrap()
+            };
             ok.then_some(WallLine { inset: r.inset, line, closed: r.closed })
         })
         .collect();
-    // Orca `min_length_factor` (`WallToolPaths::removeSmallLines`): krótkie otwarte linie
-    // (końcówki ścian, kolce) pomijane; ostatnia drukowana linia wyspy zostaje.
-    if ap.min_length_factor > 0.5 {
-        let min_open = ap.min_length_factor * s1;
-        let short = |l: &WallLine| !l.closed && l.line.length_mm() < min_open;
-        if lines.iter().all(short) {
-            if let Some(k) =
-                (0..lines.len()).max_by(|&a, &b| lines[a].line.length_mm().total_cmp(&lines[b].line.length_mm()))
-            {
-                lines.swap(0, k);
-                lines.truncate(1);
-            }
-        } else {
-            lines.retain(|l| !short(l));
-        }
-    }
-    stitch(&mut lines, s1);
+    stitch_and_filter(&mut lines, s1, ap.min_length_factor);
     // Ostatnia kontrola: linia w powietrzu (poza wyspą) albo z absurdalną szerokością – obwody
     // klasyczne zamiast błędnej ekstruzji.
     let max_w = 2.0 * outer_w.max(inner_w).max(min_bead) + k;
@@ -1657,6 +1670,25 @@ mod shape_tests {
         let ap = ArachneParams { min_length_factor: 25.0, ..ArachneParams::default() };
         let (only, _) = wall_lines(&rect(1.5, 0.5), W, W, H, 2, 0.85 * 0.4, &ap).expect("triangulacja");
         assert_eq!(only.len(), 1);
+    }
+
+    #[test]
+    fn min_length_factor_applies_after_stitching() {
+        // Ściana rozbita na trzy kawałki po 0,5 mm (koniec przy początku następnego): po zszyciu
+        // 1,5 mm – zostaje przy progu 2 × 0,4 mm; pojedynczy kawałek 0,5 mm obok – usunięty.
+        let piece = |x0: f64, x1: f64| WallLine {
+            inset: 1,
+            line: VarLine { points: vec![Point::from_mm(x0, 0.0), Point::from_mm(x1, 0.0)], widths: vec![0.45, 0.45] },
+            closed: false,
+        };
+        let mut lines = vec![piece(0.0, 0.5), piece(0.5, 1.0), piece(1.0, 1.5), piece(5.0, 5.5)];
+        stitch_and_filter(&mut lines, 0.4, 2.0);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!((lines[0].line.length_mm() - 1.5).abs() < 1e-6);
+        // Współczynnik ≤ 0,5: bez filtra.
+        let mut lines = vec![piece(0.0, 0.5), piece(5.0, 5.1)];
+        stitch_and_filter(&mut lines, 0.4, 0.0);
+        assert_eq!(lines.len(), 2);
     }
 
     #[test]

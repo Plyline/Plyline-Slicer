@@ -849,6 +849,27 @@ fn pattern_opts(cfg: &ResolvedConfig, nozzle: f64) -> PatternOpts {
     }
 }
 
+/// Obrót obiektu wokół osi Z [°] z macierzy umieszczenia (4 × 4, kolumnami), zaokrąglony do
+/// 0,01°: kąt odchylenia (yaw) z rozkładu Eulera Z-Y-X jak Orca (`atan2(m10, m00)`), po usunięciu
+/// skali; odbicie lustrzane (ujemny wyznacznik) traktowane jak odbicie osi X obiektu, a przy osi X
+/// obiektu skierowanej pionowo (blokada przegubu) kąt z osi Y.
+pub fn model_z_rotation(m: &[f64; 16]) -> f64 {
+    let col = |c: usize| [m[4 * c], m[4 * c + 1], m[4 * c + 2]];
+    let norm = |v: [f64; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if l > 0.0 { [v[0] / l, v[1] / l, v[2] / l] } else { v }
+    };
+    let (mut x, y, z) = (norm(col(0)), norm(col(1)), norm(col(2)));
+    let det =
+        x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]);
+    if det < 0.0 {
+        x = [-x[0], -x[1], -x[2]];
+    }
+    let yaw = if x[2].abs() < 1.0 - 1e-9 { x[1].atan2(x[0]) } else { (-y[0]).atan2(y[1]) };
+    let deg = (yaw.to_degrees() * 100.0).round() / 100.0;
+    if deg.abs() < 1e-9 { 0.0 } else { deg }
+}
+
 /// Kierunki obrócone razem z modelem (Orca `align_infill_direction_to_model`): zmiany ustawień
 /// obiektu obróconego na stole o `rotation_deg` (obrót wokół osi Z, `atan2(m10, m00)`).
 /// Orca dodaje obrót do kąta wypełnienia rzadkiego i pełnego, mostów o stałym kierunku i
@@ -865,10 +886,15 @@ pub fn model_aligned_directions(cfg: &ResolvedConfig, rotation_deg: f64) -> Vec<
         if r <= 0.0 || r >= 360.0 { 360.0 } else { r }
     };
     let mut out = Vec::new();
-    for key in ["infill_direction", "solid_infill_direction"] {
-        if let Some(a) = cfg.f64(key) {
-            out.push((key.to_string(), serde_json::json!(turn(a))));
-        }
+    // Kierunek rzadkiego wypełnienia zawsze (domyślny też jest kątem); pełnego – tylko ustawiony,
+    // bo nieustawiony idzie za `infill_direction` (jak w [`Details`]).
+    if let Some(a) = cfg.f64("infill_direction") {
+        out.push(("infill_direction".to_string(), serde_json::json!(turn(a))));
+    }
+    if !unset(cfg, "solid_infill_direction")
+        && let Some(a) = cfg.f64("solid_infill_direction")
+    {
+        out.push(("solid_infill_direction".to_string(), serde_json::json!(turn(a))));
     }
     for key in ["bridge_angle", "internal_bridge_angle"] {
         if let Some(a) = cfg.f64(key).filter(|a| *a > 0.0) {
@@ -877,7 +903,9 @@ pub fn model_aligned_directions(cfg: &ResolvedConfig, rotation_deg: f64) -> Vec<
     }
     // Prasowanie względne obraca się z kierunkiem pełnego wypełnienia; stałe – samo.
     if flag(cfg, "ironing_angle_fixed") {
-        let a = cfg.f64("ironing_angle").unwrap_or(0.0) + rot;
+        // Nieustawiony kąt prasowania = 45° (jak w `IroningParams`).
+        let base = if unset(cfg, "ironing_angle") { 45.0 } else { num(cfg, "ironing_angle") };
+        let a = base + rot;
         let a = if a > 360.0 { a - 360.0 } else { a };
         out.push(("ironing_angle".to_string(), serde_json::json!((a * 1e6).round() / 1e6)));
     }
@@ -1936,9 +1964,39 @@ mod detail_tests {
     }
 
     #[test]
+    fn z_rotation_from_placement() {
+        // Macierz kolumnami: obrót o `a` wokół Z, skala `k`, przesunięcie.
+        let rz = |a: f64, k: f64| {
+            let (s, c) = a.to_radians().sin_cos();
+            [k * c, k * s, 0.0, 0.0, -k * s, k * c, 0.0, 0.0, 0.0, 0.0, k, 0.0, 10.0, 20.0, 0.0, 1.0]
+        };
+        assert_eq!(model_z_rotation(&rz(30.0, 1.0)), 30.0);
+        assert_eq!(model_z_rotation(&rz(-120.0, 2.5)), -120.0);
+        assert_eq!(model_z_rotation(&rz(0.004, 1.0)), 0.0);
+        // Odbicie osi X przy obrocie 30°: kąt jak bez odbicia (nie 30° ± 180°).
+        let mut m = rz(30.0, 1.0);
+        for v in &mut m[0..3] {
+            *v = -*v;
+        }
+        assert_eq!(model_z_rotation(&m), 30.0);
+        // Pochylenie o 20° wokół X po obrocie o 45° wokół Z: kąt Z bez zmian.
+        let (s, c) = 20f64.to_radians().sin_cos();
+        let (sz, cz) = 45f64.to_radians().sin_cos();
+        // R = Rz(45) · Rx(20), kolumny.
+        let r = [cz, sz, 0.0, 0.0, -sz * c, cz * c, s, 0.0, sz * s, -cz * s, c, 0.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(model_z_rotation(&r), 45.0);
+        // Oś X obiektu pionowo (obrót o 90° wokół Y, potem 60° wokół Z): kąt z osi Y.
+        let (s6, c6) = 60f64.to_radians().sin_cos();
+        // R = Rz(60) · Ry(-90): X → (0,0,1), Y → (−sin60, cos60, 0).
+        let r = [0.0, 0.0, 1.0, 0.0, -s6, c6, 0.0, 0.0, -c6, -s6, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(model_z_rotation(&r), 60.0);
+    }
+
+    #[test]
     fn directions_follow_model_rotation() {
         use config::{Entry, Layer, Resolved, Source, Value};
-        let cfg = |align: bool| ResolvedConfig {
+        // Wartości ustawione w presecie procesu; `defaults` – klucze z wartością domyślną schematu.
+        let make = |align: bool, defaults: &[&str]| ResolvedConfig {
             extruders: 1,
             entries: [
                 ("align_infill_direction_to_model", Value::Bool(align)),
@@ -1952,12 +2010,21 @@ mod detail_tests {
             ]
             .into_iter()
             .map(|(k, value)| {
-                let source = Source { layer: Layer::Default, preset: None };
+                let layer = if defaults.contains(&k) { Layer::Default } else { Layer::Process };
+                let source = Source { layer, preset: None };
                 (k.to_string(), Entry::Global(Resolved { value, source, formula: None }))
             })
             .collect(),
             diagnostics: Vec::new(),
         };
+        let cfg = |align: bool| make(align, &[]);
+        // Nieustawione: pełne wypełnienie idzie za `infill_direction`, prasowanie stałe = 45°.
+        let got: std::collections::HashMap<String, serde_json::Value> =
+            model_aligned_directions(&make(true, &["solid_infill_direction", "ironing_angle"]), 30.0)
+                .into_iter()
+                .collect();
+        assert!(!got.contains_key("solid_infill_direction"));
+        assert_eq!(got["ironing_angle"], serde_json::json!(75.0));
         assert!(model_aligned_directions(&cfg(false), 30.0).is_empty());
         assert!(model_aligned_directions(&cfg(true), 0.0).is_empty());
         let got: std::collections::HashMap<String, serde_json::Value> =
