@@ -54,3 +54,7 @@ jobs:
       - run: npm run build
         working-directory: app
       - run: cargo build -p plyline
+      - name: Licencje zależności (THIRD-PARTY-LICENSES.md aktualny)
+        if: runner.os == 'Linux'
+        run: npm run licenses:check
+        working-directory: app

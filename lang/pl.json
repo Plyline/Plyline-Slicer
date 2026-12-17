@@ -1488,6 +1488,8 @@
   "This program comes with ABSOLUTELY NO WARRANTY, to the extent permitted by applicable law. See the license for details.": "Program jest dostarczany BEZ JAKIEJKOLWIEK GWARANCJI, w zakresie dozwolonym przez obowiązujące prawo. Szczegóły w treści licencji.",
   "License (full text)": "Licencja (pełny tekst)",
   "Third-party components": "Komponenty zewnętrzne",
+  "Third-party licenses (full text)": "Licencje komponentów zewnętrznych (pełny tekst)",
+  "The license texts could not be loaded. They are in THIRD-PARTY-LICENSES.md next to the program and in the source repository.": "Nie udało się wczytać tekstów licencji. Są w pliku THIRD-PARTY-LICENSES.md obok programu i w repozytorium kodu źródłowego.",
   "{n} preset file|{n} preset files": "{n} plik presetu|{n} pliki presetów|{n} plików presetów|{n} pliku presetów",
   "{path}: invalid version `{version}`": "{path}: nieprawidłowa wersja `{version}`",
   "{path}: links are not allowed": "{path}: dowiązania są niedozwolone",

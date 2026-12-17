@@ -1,0 +1,31 @@
+# cargo-about configuration, used by app/scripts/third-party-licenses.mjs (`npm run licenses`)
+# to collect the license texts of the Rust crates shipped in Plyline Slicer.
+#
+# `accepted` lists, in order of preference, the licenses that are compatible with Plyline's
+# AGPL-3.0-or-later and that the dependency tree actually uses; for dual-licensed crates the
+# first accepted license is the one reproduced. A new dependency under any other license makes
+# the generator fail until it has been reviewed and added here.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "IJG",
+]
+# Platforms the desktop app and plyline-cli are built for.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# The workspace's own crates (publish = false) are Plyline itself, not third-party code.
+private = { ignore = true }

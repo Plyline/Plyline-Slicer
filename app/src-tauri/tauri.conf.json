@@ -40,7 +40,10 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../profiles/": "profiles/"
+      "../../profiles/": "profiles/",
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD-PARTY-LICENSES.md": "THIRD-PARTY-LICENSES.md"
     }
   }
 }

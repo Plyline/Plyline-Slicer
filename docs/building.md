@@ -145,11 +145,40 @@ than absolute values.
 | `lang/` | `en.json`, `pl.json`, `example.json`. |
 | `docs/` | This documentation; `docs/tools/` contains the scripts that render the images. |
 
+## Third-party licenses
+
+`THIRD-PARTY-LICENSES.md` in the repository root holds the full license texts of every Rust crate
+and JavaScript package shipped in the app and `plyline-cli`, grouped by identical text, with the
+name and version of each package. It is shown in the app (**About → Third-party licenses**) and is
+bundled with the installers next to `LICENSE` and `NOTICE`. Regenerate it after changing
+dependencies (`Cargo.lock`, `app/package-lock.json`):
+
+```sh
+cargo install cargo-about --locked --features cli   # once
+cd app
+npm ci
+npm run licenses          # rewrites ../THIRD-PARTY-LICENSES.md
+npm run licenses:check    # fails when a shipped crate or package (name + version) is missing
+```
+
+- Rust: the crate list is `cargo tree -e normal` of the workspace (no build or dev dependencies)
+  for Windows x64, Linux x64 and macOS x64/arm64; the texts come from cargo-about
+  (`about.toml`). A dependency under a license that is not in `accepted` in `about.toml` stops the
+  generator – check that it is compatible with the AGPL before adding it there.
+- JavaScript: the `dependencies` of `app/package.json` (three.js, Tauri API and dialog plugin,
+  fonts) with their dependencies, plus the Svelte and SvelteKit client runtime; the texts come
+  from the `LICENSE*` files in `node_modules`.
+- The output is deterministic (sorted, no dates), so an unchanged dependency tree gives an
+  unchanged file.
+
+Code derived from other slicers (OrcaSlicer, Bambu Studio, PrusaSlicer, CuraEngine) and the origin
+of the bundled printer profiles are described in `NOTICE`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `cargo fmt --check`, clippy, the Rust tests and
 `presets validate --strict`, and builds the app (frontend check and build + `cargo build -p plyline`)
-on Linux, Windows and macOS runners.
+on Linux, Windows and macOS runners. The Linux app job also runs `npm run licenses:check`.
 
 ## Documentation images
 

@@ -14,9 +14,49 @@ The full text of the license is in the LICENSE file.
 
 Third-party material
 --------------------
-The project does not contain code copied from other slicers. Presets imported by
-the user from PrusaSlicer, OrcaSlicer or Bambu Studio (all AGPL-3.0) keep their
-origin in the preset's `source` field.
+Code derived from other slicers. Several algorithms and file formats of Plyline
+were implemented in Rust from the source code of other open-source slicers,
+following it closely rather than copying files, and are therefore treated as
+derived from those programs:
+- OrcaSlicer (https://github.com/SoftFever/OrcaSlicer; copyright SoftFever and
+  the OrcaSlicer contributors): IDEX/IQEX copy and mirror modes and print zones
+  (IMEXHelpers.cpp, IMEXZones.cpp, GCode.cpp), adaptive pressure advance
+  (AdaptivePAInterpolator.cpp, PchipInterpolatorHelper.cpp), flush volumes and
+  purging into infill/objects/supports (ToolOrdering.cpp, Print.cpp), wipe tower
+  and ramming behaviour, support and raft rules (SupportMaterial.cpp,
+  SupportCommon.cpp, Slicing.cpp), scarf seams, interlocking beams, the meaning
+  of the OrcaSlicer setting keys and of the G-code template placeholders.
+- Bambu Studio (https://github.com/bambulab/BambuStudio; copyright Bambu Lab):
+  the 3MF project format shared with OrcaSlicer (bbs_3mf.cpp: plates in
+  Metadata/model_settings.config, Metadata/custom_gcode_per_layer.xml, paint
+  data) and the .gcode.3mf print package.
+- PrusaSlicer (https://github.com/prusa3d/PrusaSlicer; copyright Prusa Research)
+  and Slic3r (copyright Alessandro Ranellucci and the Slic3r contributors), on
+  which Bambu Studio and OrcaSlicer are based: the 3MF format (3mf.cpp:
+  Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml, MMU/seam/support paint
+  data and its TriangleSelector encoding), the G-code template language and
+  placeholders, the Arachne wall generator (WallToolPaths, beading strategies),
+  wipe into infill/objects, and the binary G-code format (.bgcode) as
+  implemented in libbgcode (https://github.com/prusa3d/libbgcode).
+- CuraEngine (https://github.com/Ultimaker/CuraEngine; copyright UltiMaker), the
+  origin of the Arachne beading strategies used by PrusaSlicer and OrcaSlicer.
+Cura profile import (.curaprofile, .inst.cfg, .def.json) only reads Cura's file
+formats and contains no Cura code.
+
+License compatibility. All of these programs are licensed under the GNU Affero
+General Public License version 3 – the same license family as Plyline:
+- PrusaSlicer and CuraEngine: "AGPLv3 or higher" (source file headers);
+- OrcaSlicer, Bambu Studio, Slic3r and libbgcode: "GNU Affero General Public
+  License, version 3" (LICENSE file and README), without an "or later" option.
+Plyline's own code is licensed under AGPL-3.0-or-later. Because Plyline contains
+work derived from programs licensed under AGPL-3.0 only, the combined work as a
+whole – including the released binaries – is distributed under the terms of the
+GNU Affero General Public License version 3; the "or later" option applies to
+the parts written for Plyline. Copyright in the derived parts remains with the
+authors of the original programs.
+
+Presets imported by the user from PrusaSlicer, OrcaSlicer or Bambu Studio (all
+AGPL-3.0) keep their origin in the preset's `source` field.
 
 The vendor preset packages in profiles/ (every folder except profiles/generic)
 are generated from the vendor profiles distributed with OrcaSlicer 2.5.0
@@ -29,8 +69,12 @@ contributions; copyright remains with their authors. Each generated preset
 names its source file in the `source` field, and each package's _vendor.json
 names the source version and the command used (plyline-cli presets
 build-library).
+The printer model pictures may show trademarks of, and be copyrighted by, the
+printer manufacturers; they are shown only to identify the printer models.
 
-Dependencies (their own licenses, compatible with AGPL-3.0):
+Dependencies (their own licenses, compatible with AGPL-3.0; the full license
+texts of every Rust crate and JavaScript package shipped in the app, with their
+versions, are in THIRD-PARTY-LICENSES.md):
 - Tauri (MIT / Apache-2.0)
 - Svelte, SvelteKit, Vite (MIT)
 - three.js (MIT)
@@ -43,3 +87,8 @@ Dependencies (their own licenses, compatible with AGPL-3.0):
   truck-modeling, truck-polymesh, truck-base; Apache-2.0, RICOS Co. Ltd.) and
   ruststep (Apache-2.0) – STEP import: B-rep geometry reading and triangulation
 - spade (MIT / Apache-2.0) – Delaunay triangulation used by truck-meshalgo
+- Fonts Inter, JetBrains Mono and Space Grotesk (SIL Open Font License 1.1) via
+  the @fontsource packages
+- MPL-2.0 crates (serialport, option-ext, cssparser, cssparser-macros, selectors,
+  dtoa-short) are used unmodified; their source code is available from
+  https://crates.io

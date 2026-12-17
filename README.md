@@ -253,6 +253,12 @@ directory (or next to the program). See [docs/translations.md](docs/translations
 Copyright (C) 2026 Damian Owczarek (dowczarek@proton.me).
 
 Plyline Slicer is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE)
-(AGPL-3.0-or-later). Third-party notices are in [NOTICE](NOTICE). The same information, the full
-license text and the list of third-party components are shown in the app under **About** (the
-ⓘ button in the header).
+(AGPL-3.0-or-later). Some algorithms and file formats were implemented from the source code of
+OrcaSlicer, Bambu Studio, PrusaSlicer and CuraEngine (all AGPL-3.0); [NOTICE](NOTICE) lists them,
+explains how the licenses combine (the program as a whole is distributed under AGPL-3.0) and
+describes the origin of the bundled printer profiles. The full license texts of all third-party
+Rust crates, JavaScript packages and fonts are in
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) (regenerated with `npm run licenses`, see
+[docs/building.md](docs/building.md#third-party-licenses)). The license, the notices and the
+third-party license texts are shown in the app under **About** (the ⓘ button in the header) and
+are installed with the app.
