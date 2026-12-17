@@ -19,6 +19,7 @@ pub mod paint;
 pub mod params;
 pub mod plan;
 pub mod polyhole;
+pub mod purge;
 pub mod regions;
 pub mod scarf;
 pub mod slice;
@@ -1261,6 +1262,31 @@ pub fn slice_objects_with_progress(
         &p
     };
     let supports = support::generate(&slices, &specs, sup_p, &paint_layers);
+    // Rozpuszczalne podpory: bez wieży (jedna dysza) filamenty mieszają się po każdej zmianie,
+    // bez warstw styku rozpuszczalny styk nie powstaje.
+    let (soluble_base, soluble_interface) = params::soluble_support(cfg);
+    let has_support = supports.iter().any(|l| !l.is_empty());
+    if has_support && extruders > 1 {
+        if (soluble_base || soluble_interface)
+            && p.purge.mode == params::PurgeMode::SingleNozzle
+            && (p.tower.is_none() || p.spiral)
+        {
+            warnings.push(i18n::tr!(
+                "supports use a soluble filament but the prime tower is off – after each filament change the soluble filament mixes into the model; turn on the prime tower"
+            ));
+        }
+        if soluble_interface && !soluble_base && sup_p.support.as_ref().is_some_and(|s| s.interface_layers == 0) {
+            warnings.push(i18n::tr!(
+                "the support interface filament is soluble but there are no interface layers – the supports touch the model with the non-soluble filament"
+            ));
+        }
+    }
+    if p.purge.matrix_bad && extruders > 1 {
+        warnings.push(i18n::tr!(
+            "the purge volume matrix does not match the number of filaments ({n}) – the purge volume per filament change is used instead",
+            n = extruders
+        ));
+    }
     timer.lap(Stage::Supports);
     let mut plans: Vec<Vec<IslandPlan>> = (0..n).map(|_| Vec::new()).collect();
     for gp in group_plans {
@@ -1276,8 +1302,8 @@ pub fn slice_objects_with_progress(
     timer.lap(Stage::Supports);
 
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
-    let mut by_tool: Vec<Vec<(usize, Vec<IslandPlan>)>> = Vec::with_capacity(n);
-    let mut changes = vec![0usize; n];
+    // Płukanie każdej zmiany: na wieży, w obiektach (przeniesione części) albo w drukarce.
+    let mut by_tool: Vec<Vec<purge::Block>> = Vec::with_capacity(n);
     let mut cur: Option<usize> = None;
     for (li, layer) in plans.into_iter().enumerate() {
         let mut any = Vec::new();
@@ -1296,23 +1322,32 @@ pub fn slice_objects_with_progress(
             tools.push((cur.unwrap_or(p.tools.object), Vec::new()));
         }
         tools[0].1.extend(any);
-        let mut prev = cur.unwrap_or(tools[0].0);
-        for (t, _) in &tools {
-            if *t != prev {
-                changes[li] += 1;
-            }
-            prev = *t;
-        }
-        cur = Some(prev);
-        by_tool.push(tools);
+        let mut blocks: Vec<purge::Block> =
+            tools.into_iter().map(|(tool, plans)| purge::Block { tool, plans, ..Default::default() }).collect();
+        let group = |gi: usize| {
+            let pp = params_at(gi.min(groups.len().saturating_sub(1)), li);
+            purge::GroupInfo { into: pp.flush_into, wall_tool: pp.tools.wall, wall_loops: pp.wall_loops }
+        };
+        let ctx = purge::LayerCtx {
+            purge: &p.purge,
+            tower: p.tower.is_some() && !p.spiral,
+            support: p.flush_into.support,
+            group: &group,
+            height: specs[li].height,
+        };
+        cur = purge::plan_layer(&mut blocks, cur, &ctx);
+        by_tool.push(blocks);
     }
+    // Płukanie na wieży kolejnych zmian każdej warstwy [mm³].
+    let tower_volumes: Vec<Vec<f64>> =
+        by_tool.iter().map(|bs| bs.iter().filter(|b| b.change).map(|b| b.tower).collect()).collect();
 
     // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu.
-    let tower = match (p.tower, changes.iter().rposition(|&c| c > 0)) {
+    let tower = match (p.tower, tower_volumes.iter().rposition(|c| !c.is_empty())) {
         (Some(tp), Some(last)) if !p.spiral => {
             let lw = p.infill_width;
             let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
-            let depth = tower::Tower::depth_for(&tp, lw, &changes[..=last], &heights[..=last]);
+            let depth = tower::Tower::depth_for(&tp, lw, &tower_volumes[..=last], &heights[..=last]);
             let (bx0, by0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
             let bed = if p.bed_circle {
                 // Kwadrat wpisany w okrągły stół.
@@ -1389,32 +1424,48 @@ pub fn slice_objects_with_progress(
             seam.block.clone_from(&lp.seam_block);
         }
         let in_tower = tower.as_ref().filter(|t| li <= t.last_layer);
+        let volumes = &tower_volumes[li];
         let mut paths: Vec<ExtrusionPath> = Vec::new();
         let mut visit = 0;
         let mut prev = layers.last().and_then(|l: &LayerToolpaths| l.paths.last()).map(|p| p.extruder);
-        for (k, (tool, plan)) in tools.into_iter().enumerate() {
+        for (k, block) in tools.into_iter().enumerate() {
+            let tool = block.tool;
             let mut lead = std::mem::take(&mut pre);
             let changed = prev.is_some_and(|e| e != tool);
             if let Some(t) = in_tower
-                && (changed || (k == 0 && changes[li] == 0))
+                && (changed || (k == 0 && volumes.is_empty()))
             {
                 // Ramming poprzedniego filamentu na wieży, zanim zostanie wyciągnięty.
                 if changed
                     && let Some(old) = prev
-                    && let Some(ram) = t.ram_lane(spec.height, visit, old)
+                    && let Some(ram) = t.ram_lane(spec.height, volumes, visit, old)
                 {
                     pos = ram.end();
                     paths.push(ram);
                 }
-                lead.extend(t.visit(li, spec.height, changes[li], visit, tool));
+                lead.extend(t.visit(li, spec.height, volumes, visit, tool));
                 visit += 1;
             }
             for l in &mut lead {
                 l.extruder = tool;
             }
-            let mut part = plan::order_layer(plan, lead, spec.height, &mut pos, &mut seam, p.travel);
+            // Części wypłukane w obiekty zaraz po zmianie (po wieży), potem reszta bloku.
+            let lead = if block.wipe.is_empty() {
+                lead
+            } else {
+                let lead_len = lead.len();
+                let mut w = plan::order_layer(block.wipe, lead, spec.height, &mut pos, &mut seam, p.travel);
+                for path in &mut w[lead_len..] {
+                    path.purge = true;
+                }
+                w
+            };
+            let mut part = plan::order_layer(block.plans, lead, spec.height, &mut pos, &mut seam, p.travel);
             for path in &mut part {
                 path.extruder = tool;
+            }
+            if changed && let Some(first) = part.first_mut() {
+                first.flush = block.flush;
             }
             paths.extend(part);
             prev = Some(tool);

@@ -141,6 +141,10 @@ pub struct Params {
     pub tools: Tools,
     /// Wieża czyszcząca przy zmianach filamentu (None = wyłączona).
     pub tower: Option<TowerParams>,
+    /// Objętości płukania przy zmianach filamentu (ustawienia płyty).
+    pub purge: PurgeParams,
+    /// Gdzie wolno wypłukać dyszę po zmianie filamentu zamiast na wieży (ustawienia obiektu).
+    pub flush_into: FlushInto,
     /// Struktura zazębiająca między filamentami (None = wyłączona).
     pub interlock: Option<crate::interlock::InterlockParams>,
     /// Segmentacja malowania kolorów (głębokość regionów).
@@ -382,10 +386,120 @@ pub struct TowerParams {
     /// Położenie lewego dolnego rogu (None = automatycznie).
     pub x: Option<f64>,
     pub y: Option<f64>,
-    /// Objętość czyszczenia przy jednej zmianie, mm³.
-    pub volume: f64,
     /// Ramming przed zmianą filamentu (jedna dysza, MMU) – pas na wieży; None = bez rammingu.
     pub ram: Option<RamParams>,
+}
+
+/// Gdzie wolno wypłukać dyszę po zmianie filamentu zamiast na wieży (Orca `flush_into_infill`,
+/// `flush_into_support`, `flush_into_objects`; PrusaSlicer `wipe_into_infill`,
+/// `wipe_into_objects`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FlushInto {
+    /// Rzadkie wypełnienie obiektu (niewidoczne z zewnątrz).
+    pub infill: bool,
+    /// Podpory drukowane „bieżącym” filamentem (filament podpór / styku 0).
+    pub support: bool,
+    /// Cały obiekt (obiekt ofiarny – jego kolory się mieszają).
+    pub objects: bool,
+}
+
+/// Jak drukarka płucze dyszę przy zmianie filamentu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PurgeMode {
+    /// Jedna dysza, podajnik wielu filamentów (MMU, CFS, AMS bez firmware Bambu): całe płukanie
+    /// na wieży (albo w wypełnieniu / obiektach).
+    #[default]
+    SingleNozzle,
+    /// Bambu Lab (AMS): drukarka wypłukuje dyszę sama w G-code zmiany (`flush_length`), wieża
+    /// dostaje tylko `prime_volume`.
+    Bambu,
+    /// Osobne dysze (IDEX, zmieniacz narzędzi): bez płukania koloru, tylko napełnienie dyszy
+    /// (`prime_volume`) na wieży.
+    MultiNozzle,
+}
+
+/// Objętości płukania przy zmianach filamentu (ustawienia płyty).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PurgeParams {
+    pub mode: PurgeMode,
+    /// Macierz objętości z → na [mm³] (`flush_volumes_matrix`, wierszami: wiersz = filament
+    /// poprzedni) o boku `side`; pusta = brak macierzy.
+    pub matrix: Vec<f64>,
+    pub side: usize,
+    /// Mnożnik macierzy (`flush_multiplier`).
+    pub multiplier: f64,
+    /// Objętość bez macierzy, a przy osobnych dyszach i Bambu – napełnienie na wieży [mm³].
+    pub prime_volume: f64,
+    /// Najmniejsze płukanie na wieży przed płukaniem w wypełnienie / obiekty, każdego filamentu
+    /// (`filament_minimal_purge_on_wipe_tower`) [mm³].
+    pub minimal: Vec<f64>,
+    /// Filamenty rozpuszczalne (nie są płukane w obiekty i nic nie jest w nie płukane).
+    pub soluble: Vec<bool>,
+    /// Macierz z ustawień nie pasuje do liczby filamentów (ostrzeżenie, użyta `prime_volume`).
+    pub matrix_bad: bool,
+}
+
+impl PurgeParams {
+    pub fn from_config(cfg: &ResolvedConfig) -> PurgeParams {
+        let n = cfg.extruders.max(1);
+        let mode = if text(cfg, "gcode_flavor") == "bambu" {
+            PurgeMode::Bambu
+        } else if flag(cfg, "single_extruder_multi_material") {
+            PurgeMode::SingleNozzle
+        } else {
+            PurgeMode::MultiNozzle
+        };
+        let raw = text(cfg, "flush_volumes_matrix");
+        let (matrix, side) = parse_matrix(&raw);
+        let matrix_bad = !raw.trim().is_empty() && side < n;
+        let f = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+        PurgeParams {
+            mode,
+            matrix: if matrix_bad { Vec::new() } else { matrix },
+            side: if matrix_bad { 0 } else { side },
+            multiplier: cfg.f64("flush_multiplier").unwrap_or(1.0).max(0.0),
+            prime_volume: num(cfg, "prime_volume").max(0.0),
+            minimal: (0..n).map(|e| f("filament_minimal_purge_on_wipe_tower", e).max(0.0)).collect(),
+            soluble: (0..n).map(|e| soluble(cfg, e)).collect(),
+            matrix_bad,
+        }
+    }
+
+    /// Objętość płukania przy zmianie `from` → `to` [mm³]: z macierzy razy mnożnik, bez
+    /// macierzy `prime_volume` (jak Orca `flush_volumes_matrix` × `flush_multiplier`).
+    pub fn flush_volume(&self, from: usize, to: usize) -> f64 {
+        if from == to {
+            return 0.0;
+        }
+        if self.side > from.max(to) {
+            return self.matrix[from * self.side + to].max(0.0) * self.multiplier;
+        }
+        self.prime_volume
+    }
+
+    pub fn minimal_for(&self, e: usize) -> f64 {
+        self.minimal.get(e).copied().unwrap_or(0.0)
+    }
+
+    pub fn is_soluble(&self, e: usize) -> bool {
+        self.soluble.get(e).copied().unwrap_or(false)
+    }
+}
+
+/// Macierz z tekstu (liczby rozdzielone przecinkami, średnikami albo spacjami): wartości i bok
+/// macierzy kwadratowej; `(pusta, 0)`, gdy tekst nie jest macierzą kwadratową liczb.
+pub fn parse_matrix(text: &str) -> (Vec<f64>, usize) {
+    let vals: Option<Vec<f64>> = text
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    let Some(vals) = vals else { return (Vec::new(), 0) };
+    let side = (vals.len() as f64).sqrt().round() as usize;
+    if side == 0 || side * side != vals.len() {
+        return (Vec::new(), 0);
+    }
+    (vals, side)
 }
 
 /// Pas rammingu na wieży: szerokość linii i odstęp rzędów [mm], największa objętość
@@ -556,6 +670,32 @@ fn flag(cfg: &ResolvedConfig, key: &str) -> bool {
 }
 
 impl Params {
+    /// Filamenty typów linii z ustawień (bez ograniczenia do liczby filamentów).
+    pub fn tools_from(cfg: &ResolvedConfig) -> Tools {
+        let object = (num(cfg, "extruder").round() as i64 - 1).max(0) as usize;
+        let pick = |k: &str| match num(cfg, k).round() as i64 {
+            n if n >= 1 => (n - 1) as usize,
+            _ => object,
+        };
+        let opt = |k: &str| match num(cfg, k).round() as i64 {
+            n if n >= 1 => Some((n - 1) as usize),
+            _ => None,
+        };
+        let support = opt("support_filament");
+        // Rozpuszczalne podpory w całości: warstwa styku „0 = bieżący” też z filamentu
+        // podpór – inaczej styk z modelem mógłby wypaść nierozpuszczalnym filamentem.
+        let support_interface =
+            opt("support_interface_filament").or(support.filter(|&s| soluble(cfg, s)));
+        Tools {
+            object,
+            wall: pick("wall_filament"),
+            sparse: pick("sparse_infill_filament"),
+            solid: pick("solid_infill_filament"),
+            support,
+            support_interface,
+        }
+    }
+
     pub fn from_config(cfg: &ResolvedConfig) -> Params {
         let mut unsupported = Vec::new();
         let sparse_pattern = match text(cfg, "sparse_infill_pattern").as_str() {
@@ -701,25 +841,7 @@ impl Params {
             }),
             ironing,
             extruders: cfg.extruders.max(1),
-            tools: {
-                let object = (num(cfg, "extruder").round() as i64 - 1).max(0) as usize;
-                let pick = |k: &str| match num(cfg, k).round() as i64 {
-                    n if n >= 1 => (n - 1) as usize,
-                    _ => object,
-                };
-                let opt = |k: &str| match num(cfg, k).round() as i64 {
-                    n if n >= 1 => Some((n - 1) as usize),
-                    _ => None,
-                };
-                Tools {
-                    object,
-                    wall: pick("wall_filament"),
-                    sparse: pick("sparse_infill_filament"),
-                    solid: pick("solid_infill_filament"),
-                    support: opt("support_filament"),
-                    support_interface: opt("support_interface_filament"),
-                }
-            },
+            tools: Params::tools_from(cfg),
             tower: flag(cfg, "enable_prime_tower").then(|| {
                 let pos = |k: &str| Some(num(cfg, k)).filter(|v| *v >= 0.0);
                 TowerParams {
@@ -727,7 +849,6 @@ impl Params {
                     brim: num(cfg, "prime_tower_brim_width").max(0.0),
                     x: pos("wipe_tower_x"),
                     y: pos("wipe_tower_y"),
-                    volume: num(cfg, "prime_volume").max(0.0),
                     ram: if ramming_enabled(cfg) {
                         let lw = num(cfg, "infill_line_width").max(0.1);
                         ram_lane_params(lw, (0..cfg.extruders).filter_map(|e| ramming_profile(cfg, e)))
@@ -736,6 +857,12 @@ impl Params {
                     },
                 }
             }),
+            purge: PurgeParams::from_config(cfg),
+            flush_into: FlushInto {
+                infill: flag(cfg, "flush_into_infill"),
+                support: flag(cfg, "flush_into_support"),
+                objects: flag(cfg, "flush_into_objects"),
+            },
             interlock: flag(cfg, "interlocking_beam").then(|| crate::interlock::InterlockParams {
                 beam_width: num(cfg, "interlocking_beam_width").max(0.1),
                 orientation: num(cfg, "interlocking_orientation"),
@@ -770,7 +897,43 @@ impl Params {
 }
 
 /// Ustawienia podpór z konfiguracji (także gdy podpory są wyłączone – dla malowania).
+///
+/// Rozpuszczalna warstwa styku (`filament_soluble` filamentu styku podpór) dotyka modelu bez
+/// odstępu: odstęp Z od góry 0 i pełna (bez przerw) warstwa styku, jak zalecenie Orca przy
+/// filamencie podporowym w styku (`ConfigManipulation`: „0 top z distance, 0 interface
+/// spacing”) i `soluble_interface` w PrusaSlicerze / Orca (`SlicingParameters`). Odstęp od dołu
+/// znika tylko wtedy, gdy rozpuszczalne są też same podpory (inaczej podstawa podpór stopiłaby
+/// się z górną powierzchnią modelu, na której stoi).
 pub fn support_params(cfg: &ResolvedConfig) -> SupportParams {
+    let mut sp = support_params_raw(cfg);
+    let (base, interface) = soluble_support(cfg);
+    if interface {
+        sp.top_z = 0.0;
+        sp.interface_spacing = 0.0;
+    }
+    if base && interface {
+        sp.bottom_z = 0.0;
+    }
+    sp
+}
+
+/// Czy filament `e` (od 0) jest rozpuszczalny.
+pub fn soluble(cfg: &ResolvedConfig, e: usize) -> bool {
+    let e = e.min(cfg.extruders.max(1) - 1);
+    cfg.get_for("filament_soluble", e).and_then(|r| r.value.as_bool()).unwrap_or(false)
+}
+
+/// Czy podpory (podstawa) i ich warstwa styku są drukowane filamentem rozpuszczalnym
+/// (filament ponad liczbę filamentów – ostatni, jak przy cięciu).
+pub fn soluble_support(cfg: &ResolvedConfig) -> (bool, bool) {
+    let mut tools = Params::tools_from(cfg);
+    tools.clamp(cfg.extruders.max(1));
+    let base = tools.support.is_some_and(|s| soluble(cfg, s));
+    let interface = tools.support_interface.is_some_and(|s| soluble(cfg, s));
+    (base, interface)
+}
+
+fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
     SupportParams {
         threshold_angle: num(cfg, "support_threshold_angle"),
         plate_only: flag(cfg, "support_on_build_plate_only"),

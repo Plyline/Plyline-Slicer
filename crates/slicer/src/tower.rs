@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Wieża czyszcząca: po każdej zmianie filamentu nowy filament przepłukuje dyszę
-//! w pasie wieży (zygzak o zadanej objętości). Warstwy bez zmian drukują obwód
+//! w pasie wieży (zygzak o objętości tej zmiany – z macierzy płukania, po odjęciu tego, co
+//! wypłukano w wypełnienie / obiekty). Warstwy bez zmian drukują obwód
 //! i rzadkie wypełnienie, żeby wieża rosła równo do ostatniej zmiany.
 //!
 //! Przy rammingu (jedna dysza dla wielu filamentów, MMU) pas zmiany zaczyna się od rzędów
@@ -30,7 +31,6 @@ pub struct Tower {
     /// Szerokość linii.
     lw: f64,
     brim: f64,
-    volume: f64,
     /// Pas rammingu (None = bez rammingu).
     ram: Option<RamParams>,
     /// Ostatnia warstwa wieży (ostatnia zmiana filamentu).
@@ -59,15 +59,33 @@ impl Tower {
         (lines, rows)
     }
 
-    /// Wymiary wieży dla zmian w warstwach (`changes[li]` przy wysokości `heights[li]`).
-    pub fn depth_for(p: &TowerParams, lw: f64, changes: &[usize], heights: &[f64]) -> f64 {
-        let need = changes
+    /// Rzędy pasów kolejnych zmian warstwy (objętości `volumes` przy wysokości `h`):
+    /// (początek pasa z rammingiem, początek czyszczenia, koniec) w rzędach od krawędzi wieży.
+    fn bands(&self, h: f64, volumes: &[f64]) -> Vec<(usize, usize, usize)> {
+        let r = Self::ram_lines(self.ram.as_ref(), self.width, self.lw, h).1;
+        let mut at = 0;
+        volumes
+            .iter()
+            .map(|&v| {
+                let n = Self::band_lines(self.width, self.lw, v, h);
+                let band = (at, at + r, at + r + n);
+                at += r + n;
+                band
+            })
+            .collect()
+    }
+
+    /// Wymiary wieży dla zmian w warstwach (`volumes[li]` – objętości płukania kolejnych zmian
+    /// warstwy przy wysokości `heights[li]`).
+    pub fn depth_for(p: &TowerParams, lw: f64, volumes: &[Vec<f64>], heights: &[f64]) -> f64 {
+        let need = volumes
             .iter()
             .zip(heights)
-            .map(|(&c, &h)| {
+            .map(|(vs, &h)| {
                 let sp = spacing(lw, h);
                 let ram = Self::ram_lines(p.ram.as_ref(), p.width, lw, h).1;
-                c as f64 * (Self::band_lines(p.width, lw, p.volume, h) + ram) as f64 * sp + 2.0 * sp
+                let lines: usize = vs.iter().map(|&v| Self::band_lines(p.width, lw, v, h) + ram).sum();
+                lines as f64 * sp + 2.0 * sp
             })
             .fold(0.0, f64::max);
         need.max(10.0)
@@ -103,7 +121,6 @@ impl Tower {
             depth: d,
             lw,
             brim: p.brim,
-            volume: p.volume,
             ram: p.ram,
             last_layer,
         };
@@ -174,16 +191,15 @@ impl Tower {
     }
 
     /// Pas rammingu poprzedniego filamentu (`extruder`) przed zmianą przy wizycie `visit`
-    /// w warstwie wysokości `h`: zygzak wzdłuż X o odstępie rzędów z ustawień rammingu.
-    /// `None` bez rammingu.
-    pub fn ram_lane(&self, h: f64, visit: usize, extruder: usize) -> Option<ExtrusionPath> {
+    /// w warstwie wysokości `h` (objętości płukania zmian warstwy `volumes`): zygzak wzdłuż X
+    /// o odstępie rzędów z ustawień rammingu. `None` bez rammingu.
+    pub fn ram_lane(&self, h: f64, volumes: &[f64], visit: usize, extruder: usize) -> Option<ExtrusionPath> {
         let ram = self.ram.as_ref()?;
         let sp = spacing(self.lw, h);
         let rows = (((self.depth - 2.0 * sp) / sp).floor().max(0.0)) as usize;
-        let (lines, r) = Self::ram_lines(Some(ram), self.width, self.lw, h);
-        let n = Self::band_lines(self.width, self.lw, self.volume, h);
-        let start = visit * (n + r);
-        if start + r > rows {
+        let lines = Self::ram_lines(Some(ram), self.width, self.lw, h).0;
+        let (start, purge, _) = *self.bands(h, volumes).get(visit)?;
+        if purge > rows {
             return None;
         }
         let (xa, xb) = (self.x0 + sp, self.x0 + self.width - sp);
@@ -201,15 +217,14 @@ impl Tower {
         Some(p)
     }
 
-    /// Ścieżki jednej wizyty w wieży na warstwie `li` (wysokość `h`), przy `changes`
-    /// zmianach filamentu w tej warstwie; `visit` – numer wizyty (0 = pierwsza).
-    pub fn visit(&self, li: usize, h: f64, changes: usize, visit: usize, extruder: usize) -> Vec<ExtrusionPath> {
+    /// Ścieżki jednej wizyty w wieży na warstwie `li` (wysokość `h`); `volumes` – objętości
+    /// płukania kolejnych zmian filamentu tej warstwy (pusta = warstwa bez zmian), `visit` –
+    /// numer wizyty (0 = pierwsza).
+    pub fn visit(&self, li: usize, h: f64, volumes: &[f64], visit: usize, extruder: usize) -> Vec<ExtrusionPath> {
         let sp = spacing(self.lw, h);
         let rows = (((self.depth - 2.0 * sp) / sp).floor().max(0.0)) as usize;
-        let r = Self::ram_lines(self.ram.as_ref(), self.width, self.lw, h).1;
-        let n = Self::band_lines(self.width, self.lw, self.volume, h);
-        // Pas zmiany: rzędy rammingu (`r`), potem `n` rzędów czyszczenia.
-        let band = |k: usize| (k * (n + r) + r).min(rows)..((k + 1) * (n + r)).min(rows);
+        // Pas zmiany: rzędy rammingu, potem rzędy czyszczenia.
+        let bands = self.bands(h, volumes);
         let mut out = Vec::new();
         if visit == 0 {
             if li == 0 && self.brim > 0.0 {
@@ -222,12 +237,12 @@ impl Tower {
             }
             out.push(self.rect_loop(sp / 2.0, h, Role::WipeTower));
         }
-        if changes > 0 {
-            out.extend(self.zigzag(band(visit), 1, h));
+        if let Some(&(_, a, b)) = bands.get(visit) {
+            out.extend(self.zigzag(a.min(rows)..b.min(rows), 1, h));
         }
         if visit == 0 {
             // Reszta wieży: na pierwszej warstwie pełna, wyżej rzadka (podpiera pasy wyżej).
-            let used = (changes * (n + r)).min(rows);
+            let used = bands.last().map_or(0, |b| b.2).min(rows);
             let every = if li == 0 { 1 } else { 4 };
             out.extend(self.zigzag(used..rows, every, h));
         }
@@ -243,38 +258,50 @@ mod tests {
     use super::*;
 
     fn params() -> TowerParams {
-        TowerParams { width: 30.0, brim: 2.0, x: Some(10.0), y: Some(10.0), volume: 45.0, ram: None }
+        TowerParams { width: 30.0, brim: 2.0, x: Some(10.0), y: Some(10.0), ram: None }
     }
 
     #[test]
     fn ramming_lane_precedes_purge_band() {
         let ram = RamParams { width: 0.54, step: 0.54, volume: 20.0 };
         let p = TowerParams { ram: Some(ram), ..params() };
-        let depth = Tower::depth_for(&p, 0.45, &[2], &[0.2]);
-        assert!(depth > Tower::depth_for(&params(), 0.45, &[2], &[0.2]));
+        let vols = [vec![45.0, 45.0]];
+        let depth = Tower::depth_for(&p, 0.45, &vols, &[0.2]);
+        assert!(depth > Tower::depth_for(&params(), 0.45, &vols, &[0.2]));
         let t = Tower::place(&p, 0.45, depth, [0.0, 0.0, 200.0, 200.0], &[], 3.0, 5).0.unwrap();
-        let lane = t.ram_lane(0.2, 1, 0).unwrap();
+        let lane = t.ram_lane(0.2, &vols[0], 1, 0).unwrap();
         assert!(lane.ramming && lane.extruder == 0 && lane.role == Role::WipeTower);
         // Długość pasa mieści objętość rammingu.
         assert!(lane.length_mm() * area(0.54, 0.2) >= 20.0);
         // Rzędy czyszczenia tej wizyty leżą za pasem rammingu, przed pasem następnej wizyty.
-        let purge = t.visit(3, 0.2, 2, 1, 1);
+        let purge = t.visit(3, 0.2, &vols[0], 1, 1);
         let max_lane = lane.points.iter().map(|q| q.y).max().unwrap();
         let min_purge = purge.iter().flat_map(|q| &q.points).map(|q| q.y).min().unwrap();
         assert!(min_purge > max_lane, "{min_purge} {max_lane}");
-        let next = t.ram_lane(0.2, 2, 1);
+        let next = t.ram_lane(0.2, &vols[0], 2, 1);
         assert!(next.is_none_or(|l| l.points.iter().map(|q| q.y).min().unwrap() > max_lane));
     }
 
     #[test]
     fn purge_volume_matches() {
         let t = Tower::place(&params(), 0.45, 20.0, [0.0, 0.0, 200.0, 200.0], &[], 3.0, 5).0.unwrap();
-        let paths = t.visit(3, 0.2, 1, 1, 1);
+        let paths = t.visit(3, 0.2, &[45.0, 45.0], 1, 1);
         let len: f64 = paths.iter().map(|p| p.length_mm()).sum();
         // Objętość pasa ≈ zadanej (plus łączniki zygzaka).
         let vol = len * area(0.45, 0.2);
         assert!((45.0..45.0 * 1.4).contains(&vol), "objętość {vol}");
         assert!(paths.iter().all(|p| p.extruder == 1 && p.role == Role::WipeTower));
+    }
+
+    #[test]
+    fn bands_follow_volume_of_each_change() {
+        let vols = [10.0, 120.0];
+        let depth = Tower::depth_for(&params(), 0.45, &[vols.to_vec()], &[0.2]);
+        let t = Tower::place(&params(), 0.45, depth, [0.0, 0.0, 200.0, 200.0], &[], 3.0, 5).0.unwrap();
+        let vol = |k: usize| t.visit(3, 0.2, &vols, k, 1).iter().map(|p| p.length_mm()).sum::<f64>() * area(0.45, 0.2);
+        // Druga wizyta (bez obwodu i reszty wieży) – pas o objętości drugiej zmiany.
+        assert!((120.0..120.0 * 1.3).contains(&vol(1)), "{}", vol(1));
+        assert!(depth < Tower::depth_for(&params(), 0.45, &[vec![120.0, 120.0]], &[0.2]));
     }
 
     #[test]

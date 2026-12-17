@@ -712,6 +712,8 @@ pub(crate) mod tests {
             extruders: 1,
             tools: Default::default(),
             tower: None,
+            purge: Default::default(),
+            flush_into: Default::default(),
             interlock: None,
             mmu: Default::default(),
             infill_opts: Default::default(),
