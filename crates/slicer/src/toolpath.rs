@@ -102,6 +102,9 @@ pub struct ExtrusionPath {
     /// Objętość [mm³], którą drukarka sama wypłukuje w G-code zmiany filamentu przed tą ścieżką
     /// (Bambu `flush_length`); czytana tylko przy zmianie filamentu przed ścieżką.
     pub flush: f64,
+    /// Długość całej pętli ściany [mm], z której pochodzi ścieżka (przed podziałem na odcinki
+    /// nawisów i szerokości); 0 – nie pętla. Do prędkości małych obwodów (`small_perimeter_speed`).
+    pub loop_len: f64,
 }
 
 /// Atrybut punktu ścieżki.
@@ -143,6 +146,7 @@ impl ExtrusionPath {
             ramming: false,
             purge: false,
             flush: 0.0,
+            loop_len: 0.0,
         }
     }
 

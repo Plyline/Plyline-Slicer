@@ -462,6 +462,20 @@ What the importer handles:
   very long). Only printers with a chamber in PrusaSlicer's profiles (CORE One, CORE One L –
   `printer_model` `COREONE…`) get `support_chamber_temp_control`; their start G-code sets the chamber
   itself, so nothing is added.
+- speeds, jerk, flow ratios and adaptive pressure advance ([details](gcode.md#speeds-on-the-first-layer-skirt-and-small-perimeters)):
+  Orca's `initial_layer_infill_speed`, `small_perimeter_speed` / `small_perimeter_threshold`,
+  `skirt_speed`, `initial_layer_travel_speed`, `travel_speed_z`, `role_based_wipe_speed`, the
+  `*_jerk` keys, `accel_to_decel_*`, `*_junction_deviation`, `resonance_avoidance`, the machine limits
+  `machine_max_acceleration_retracting` / `machine_min_*_rate`, `internal_solid_infill_line_width`,
+  `print_flow_ratio` and the other `*_flow_ratio` keys and `adaptive_pressure_advance*` keep their
+  keys; percentages (small perimeters of the outer wall speed, first-layer travel of the travel
+  speed / acceleration) become values. Adaptive pressure advance is turned off for filaments with
+  `enable_pressure_advance` off. From PrusaSlicer: `first_layer_infill_speed`,
+  `solid_infill_extrusion_width`, `small_perimeter_speed` (a percentage of `perimeter_speed`; the
+  threshold is set to PrusaSlicer's fixed 6.5 mm radius), `travel_speed_z` and the machine limits.
+  Not imported: Orca's extrusion rate smoothing (`max_volumetric_extrusion_rate_slope*`,
+  `extrusion_rate_smoothing_external_perimeter_only`) and the skin/skeleton infill line widths
+  (`skin_infill_line_width`, `skeleton_infill_line_width` – that infill pattern is not supported).
 
 - build plates and cooling: Orca's `default_bed_type` (name or number) becomes `curr_bed_type` and
   Bambu Lab printers (`BBL` vendor) get `support_multi_bed_types`; filament plate temperatures,

@@ -51,7 +51,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature;
   a layer card explains why a layer is slower than its configured speed (cooling, first layer, flow
-  limit, overhangs) and lets you change the responsible settings in place. → [Preview](docs/preview.md)
+  limit, overhangs, small perimeters, resonance avoidance) and lets you change the responsible
+  settings in place. → [Preview](docs/preview.md)
 - **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
@@ -59,8 +60,11 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   PrusaSlicer-style metadata; **Bambu Lab `.gcode.3mf`** packages (thumbnails, slice info, AMS
   mapping when sent over LAN); Prusa **`M862` printer checks**, `M73` progress and **binary
   `.bgcode`**; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc
-  fitting (`G2`/`G3`); accelerations per feature and machine limits (jerk, Klipper square corner
-  velocity); wipe while retracting; normal, slope and spiral z-hop with height and top/bottom-surface conditions;
+  fitting (`G2`/`G3`); accelerations and jerk per feature (OrcaSlicer rules, Klipper
+  `SQUARE_CORNER_VELOCITY` / `ACCEL_TO_DECEL`, Marlin junction deviation) and machine limits;
+  OrcaSlicer-style **adaptive pressure advance** (PA from flow and acceleration measurements), flow
+  ratios per feature, small-perimeter, first-layer infill, skirt and Z travel speeds, resonance
+  avoidance for outer walls; wipe while retracting; normal, slope and spiral z-hop with height and top/bottom-surface conditions;
   OrcaSlicer-style cooling (fan by layer time, ramp-up, overhang threshold, interface/ironing/internal
   bridge fans, kick-start), build plate types with per-filament plate temperatures, firmware and
   tool-change retraction, nozzle hardness and temperature range warnings;
