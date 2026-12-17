@@ -372,3 +372,70 @@ fn matrix_of_other_size_falls_back_with_warning() {
     let (plain, _) = two_cubes("creality.k1.0.4", &[], &[]);
     assert!((tower_volume(&r) - tower_volume(&plain)).abs() / tower_volume(&plain) < 0.02);
 }
+
+#[test]
+fn purge_outside_the_tower_goes_to_the_printer() {
+    // Orca `purge_in_prime_tower` = 0: cała objętość z macierzy w G-code zmiany
+    // (`flush_length`), na wieży tylko `prime_volume`, bez płukania w obiekty.
+    let tc = ("toolchange_gcode", json!("; FLUSH {flush_length}\nT{next_extruder}"));
+    let matrix = ("flush_volumes_matrix", json!("0, 400, 400, 0"));
+    let set = [tc.clone(), matrix.clone(), ("purge_in_prime_tower", json!(false)), ("flush_into_infill", json!(true))];
+    let (r, cfg) = two_cubes("creality.k1.0.4", &set, &[]);
+    let (primed, _) = two_cubes("creality.k1.0.4", &[tc, ("flush_volumes_matrix", json!("0, 45, 45, 0"))], &[]);
+    assert!((tower_volume(&r) - tower_volume(&primed)).abs() / tower_volume(&primed) < 0.02);
+    assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| !p.purge));
+    let out = gcode::generate(&r, &cfg, &job());
+    let fil_area = std::f64::consts::PI * 1.75f64.powi(2) / 4.0;
+    let flushes: Vec<f64> =
+        out.text.lines().filter_map(|l| l.strip_prefix("; FLUSH ")).map(|v| v.parse().unwrap()).collect();
+    assert!(!flushes.is_empty() && flushes.iter().all(|&f| (f - 400.0 / fil_area).abs() < 0.01), "{flushes:?}");
+    // `grab_length`: drukarka płucze o 2,4 mm³ na mm mniej (Orca, Bambu H2/X2).
+    let (r, cfg) = two_cubes(
+        "creality.k1.0.4",
+        &[set[0].clone(), set[1].clone(), set[2].clone(), ("grab_length", json!(10))],
+        &[],
+    );
+    let out = gcode::generate(&r, &cfg, &job());
+    let f: f64 = out.text.lines().find_map(|l| l.strip_prefix("; FLUSH ")).unwrap().parse().unwrap();
+    assert!((f - 376.0 / fil_area).abs() < 0.01, "{f}");
+}
+
+#[test]
+fn excluded_bed_area_is_avoided_by_the_tower() {
+    // Wieża domyślnie przy tylnym prawym rogu stołu; obszar wykluczony zajmuje całą tylną część.
+    let tower_box = |set: &[(&str, Value)]| {
+        let (r, _) = two_cubes("creality.k1.0.4", set, &[]);
+        let pts: Vec<(f64, f64)> = r
+            .layers
+            .iter()
+            .flat_map(|l| &l.paths)
+            .filter(|p| p.role == Role::WipeTower)
+            .flat_map(|p| &p.points)
+            .map(|p| (core_geom::unscaled(p.x), core_geom::unscaled(p.y)))
+            .collect();
+        (pts, r.warnings)
+    };
+    let area = ("bed_exclude_area", json!("0x130,220x130,220x220,0x220"));
+    let (pts, warnings) = tower_box(&[area]);
+    assert!(!pts.is_empty());
+    assert!(pts.iter().all(|&(_, y)| y < 130.0), "wieża w obszarze wykluczonym");
+    assert!(warnings.iter().all(|w| !w.contains("excluded")), "{warnings:?}");
+    // Model na wykluczonym obszarze – ostrzeżenie.
+    let (_, warnings) = tower_box(&[("bed_exclude_area", json!("0x0,60x0,60x100,0x100"))]);
+    assert!(warnings.iter().any(|w| w.contains("excluded area")), "{warnings:?}");
+}
+
+#[test]
+fn tower_extra_flow_and_spacing() {
+    let matrix = ("flush_volumes_matrix", json!("0, 200, 200, 0"));
+    let (plain, _) = two_cubes("creality.k1.0.4", std::slice::from_ref(&matrix), &[]);
+    let set = [matrix, ("wipe_tower_extra_flow", json!(150)), ("wipe_tower_extra_spacing", json!(150))];
+    let (wide, _) = two_cubes("creality.k1.0.4", &set, &[]);
+    let lw = |r: &slicer::SliceResult| {
+        r.layers[3].paths.iter().filter(|p| p.role == Role::WipeTower).map(|p| p.width).fold(0.0, f64::max)
+    };
+    assert!((lw(&wide) / lw(&plain) - 1.5).abs() < 0.01, "{} {}", lw(&wide), lw(&plain));
+    // Ta sama objętość płukania (± zaokrąglenie do całych linii i obwód wieży).
+    let (a, b) = (tower_volume(&plain), tower_volume(&wide));
+    assert!((b / a - 1.0).abs() < 0.25, "{a} {b}");
+}
