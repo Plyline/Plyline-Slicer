@@ -220,6 +220,12 @@ fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) ->
     }
 }
 
+/// Kierunek drugiej warstwy mostu wewnętrznego w warstwie `li`: kierunek mostu warstwy niżej
+/// (liczony jak dla niej, z jego obszaru `base`) + 90°.
+fn second_bridge_angle(p: &Params, li: usize, base: &[ExPolygon], s: i64) -> f64 {
+    internal_bridge_angle(p, li.saturating_sub(1), base, s) + std::f64::consts::FRAC_PI_2
+}
+
 /// Próg zmiany kierunku mostu wewnętrznego: drugi kierunek ma dać co najmniej o 15% mniej linii.
 const INTERNAL_BRIDGE_SWITCH: f64 = 0.85;
 
@@ -299,8 +305,10 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
         let width = walls.widths.get(d).or(walls.widths.last()).copied().unwrap_or(p.inner_wall_width);
         // Fuzzy skin szerokością linii (Orca `fuzzy_skin_mode` extrusion/combined, tylko Arachne):
-        // pętle stałej szerokości tej głębokości jako linie o zmiennej szerokości.
-        let width_fuzz = !walls.var_walls.is_empty()
+        // pętle stałej szerokości tej głębokości jako linie o zmiennej szerokości – także na wyspach
+        // bez linii zmiennej szerokości (tryb zależy tylko od generatora Arachne i ustawienia; inne
+        // tryby niż przesunięcie są dopuszczane tylko przy Arachne, `WallFeatures::from_config`).
+        let width_fuzz = p.walls_ext.arachne.is_some()
             && p.walls_ext
                 .fuzzy
                 .filter(|f| (ctx.li > 0 || f.first_layer) && f.mode != params::FuzzyMode::Displacement)
@@ -314,7 +322,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         if p.walls_ext.wall_cw {
             loops.iter_mut().for_each(|l| l.points.reverse());
         }
-        if walls.var_walls.is_empty() {
+        if walls.var_walls.is_empty() && !width_fuzz {
             plan.loops.push((role, width, loops));
         } else {
             // Arachne: pętle stałej szerokości i linie o zmiennej szerokości tej głębokości razem;
@@ -396,18 +404,16 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     // Pełne wypełnienia: (rola, szerokość, wzór, obszar).
     let solid_w = if first { p.first_layer_width } else { p.solid_width };
     let solid_pattern = if first { p.bottom_pattern } else { dt.internal_solid_pattern.unwrap_or(SolidPattern::Lines) };
+    // (rola, szerokość, wzór, obszar, druga warstwa mostu wewnętrznego).
+    let ib_w = p.bridge.thick_internal.unwrap_or(p.infill_width);
     let solids = [
-        (Role::SolidInfill, solid_w, solid_pattern, &surf.solid),
-        (Role::BridgeInfill, p.bridge.thick.unwrap_or(p.infill_width), SolidPattern::Lines, &surf.bridge),
-        (
-            Role::InternalBridgeInfill,
-            p.bridge.thick_internal.unwrap_or(p.infill_width),
-            SolidPattern::Lines,
-            &surf.internal_bridge,
-        ),
-        (Role::TopSolidInfill, if first { p.first_layer_width } else { p.top_width }, p.top_pattern, &surf.top),
+        (Role::SolidInfill, solid_w, solid_pattern, &surf.solid, false),
+        (Role::BridgeInfill, p.bridge.thick.unwrap_or(p.infill_width), SolidPattern::Lines, &surf.bridge, false),
+        (Role::InternalBridgeInfill, ib_w, SolidPattern::Lines, &surf.internal_bridge, false),
+        (Role::InternalBridgeInfill, ib_w, SolidPattern::Lines, &surf.internal_bridge_second, true),
+        (Role::TopSolidInfill, if first { p.first_layer_width } else { p.top_width }, p.top_pattern, &surf.top, false),
     ];
-    for (role, w, pattern, area) in solids {
+    for (role, w, pattern, area, second) in solids {
         if area.is_empty() {
             continue;
         }
@@ -474,11 +480,12 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     Role::InternalBridgeInfill => {
                         let s = (s as f64 / p.bridge.internal_density) as i64;
                         let angle = match p.bridge.internal_angle {
+                            Some(a) if second => a.to_radians() + std::f64::consts::FRAC_PI_2,
                             Some(a) => a.to_radians(),
                             // Druga warstwa mostu wewnętrznego (`enable_extra_bridge_layer`): w poprzek
-                            // pierwszej (Orca: kąt + 90°).
-                            None if surf.internal_bridge_turn && li > 0 => {
-                                internal_bridge_angle(p, li - 1, &region, s) + std::f64::consts::FRAC_PI_2
+                            // mostu warstwy niżej (Orca `bridge_over_infill`: jego kąt + 90°).
+                            None if second && li > 0 => {
+                                second_bridge_angle(p, li, &inset(&surf.internal_bridge_base, w), s)
                             }
                             None => internal_bridge_angle(p, li, &region, s),
                         };
@@ -533,7 +540,14 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             Ironing::Top => surf.top.clone(),
             Ironing::Topmost => clip::difference(&surf.top, ctx.above),
             Ironing::All => clip::union(
-                &[surf.top.clone(), surf.solid.clone(), surf.bridge.clone(), surf.internal_bridge.clone()].concat(),
+                &[
+                    surf.top.clone(),
+                    surf.solid.clone(),
+                    surf.bridge.clone(),
+                    surf.internal_bridge.clone(),
+                    surf.internal_bridge_second.clone(),
+                ]
+                .concat(),
             ),
         };
         // Pół linii od krawędzi – dysza nie zjeżdża z powierzchni; dalej `ironing_inset`.
@@ -2175,6 +2189,10 @@ mod internal_bridge_tests {
         // Prawie kwadrat (o kilka procent dłuższy w jedną lub drugą stronę): zawsze ten sam kierunek.
         for (w, h) in [(20.0, 20.0), (20.0, 19.0), (19.0, 20.0), (20.5, 20.0)] {
             assert_eq!(internal_bridge_angle(&p, 3, &rect(w, h), s), a, "{w} × {h}");
+            // Druga warstwa: w poprzek mostu warstwy niżej (jego obszar, nie obszar drugiej).
+            let below = internal_bridge_angle(&p, 3, &rect(w, h), s);
+            let d = second_bridge_angle(&p, 4, &rect(w, h), s) - below;
+            assert!((d - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         }
         // Wyraźnie wydłużony pas: kierunek z mniejszą liczbą linii (wzdłuż pasa).
         let long_x = internal_bridge_angle(&p, 3, &rect(40.0, 8.0), s);

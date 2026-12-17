@@ -147,6 +147,31 @@ fn fuzzy_skin_outer_wall_only_and_deterministic() {
 }
 
 #[test]
+fn fuzzy_extrusion_mode_varies_width_on_uniform_arachne_walls() {
+    // Kostka: Arachne daje same pętle stałej szerokości – tryb `extrusion` i tak zmienia szerokość.
+    let set = [
+        ("wall_generator", json!("arachne")),
+        ("fuzzy_skin", json!("external")),
+        ("fuzzy_skin_mode", json!("extrusion")),
+        ("fuzzy_skin_point_distance", json!(0.5)),
+    ];
+    let (r, _) = slice("creality.k1.0.4", &set, &cube());
+    let outer = walls(&r, 5, Role::OuterWall);
+    let mut w: Vec<f64> = outer.iter().map(|p| p.width).collect();
+    w.sort_by(f64::total_cmp);
+    w.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    assert!(w.len() >= 3, "{w:?}");
+    // Położenie bez zmian: punkty na obrysie kostki (± pół linii).
+    for p in &outer {
+        for q in &p.points {
+            let (x, y) = (unscaled(q.x), unscaled(q.y));
+            let edge = (x - 100.0).abs().min((x - 120.0).abs()).min((y - 100.0).abs()).min((y - 120.0).abs());
+            assert!(edge < 0.5, "{x},{y}");
+        }
+    }
+}
+
+#[test]
 fn overhang_walls_reversed_on_even_layers() {
     // Kolumna 10.2 mm: pierwsza warstwa kapelusza ma indeks 51 (parzysta w numeracji od 1).
     let mesh = merge([

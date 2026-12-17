@@ -161,6 +161,16 @@ fn adaptive_volumetric_speed_caps_by_fitted_formula() {
         layers(),
     );
     assert!((zeros.path_speeds[1][0] - 250.0).abs() < 1e-6);
+    // Wzór ujemny (poza zakresem dopasowania): zostaje limit filamentu, nie znika.
+    let neg = generate(
+        &[
+            ("filament_adaptive_volumetric_speed", json!(true)),
+            ("volumetric_speed_coefficients", json!("0 0 0 0 0 -5")),
+            ("filament_max_volumetric_speed", json!(6)),
+        ],
+        layers(),
+    );
+    assert!((neg.path_speeds[1][0] * area - 6.0).abs() < 0.05, "{}", neg.path_speeds[1][0]);
 }
 
 #[test]
@@ -229,6 +239,19 @@ fn smooth_spiral_shifts_points_within_limit() {
             .fold(f64::INFINITY, f64::min)
     };
     assert!(b.iter().all(|&p| dist(p) < 0.8 + 0.05), "punkt poza zakresem wygładzania");
+    // Każda warstwa spirali kończy się na swojej wysokości (ostatni punkt nie jest pomijany).
+    let ends = |t: &str| -> Vec<f64> {
+        t.split(";LAYER_CHANGE")
+            .filter_map(|l| {
+                l.lines()
+                    .map(|x| x.split(';').next().unwrap_or(""))
+                    .filter(|c| c.starts_with("G1 ") && c.contains(" E"))
+                    .filter_map(|c| word(c, 'Z'))
+                    .next_back()
+            })
+            .collect()
+    };
+    assert_eq!(ends(&plain), ends(&smooth));
 }
 
 #[test]
@@ -268,4 +291,43 @@ fn extrusion_rate_smoothing_on_a_sliced_model_keeps_material() {
     };
     let (a, b) = (max_e(&run_e(0.0, false).text), max_e(&run_e(30.0, false).text));
     assert!((a - b).abs() < 1e-3 * a, "E {a} → {b}");
+}
+
+#[test]
+fn segment_speeds_index_the_preview_segments_of_closed_loops() {
+    // Zamknięta pętla ściany (punkty co 5 mm) po szybkim wypełnieniu: odcinek k podglądu to ruch
+    // z punktu k do k+1, a ostatni – powrót do punktu 0.
+    let mut pts: Vec<(f64, f64)> = (0..8).map(|k| (50.0 + 5.0 * k as f64, 54.0)).collect();
+    pts.extend((0..8).map(|k| (90.0 - 5.0 * k as f64, 64.0)));
+    let wall = path(Role::OuterWall, &pts, true);
+    let layers = vec![vec![dense(Role::SparseInfill, 52.0, true), wall]];
+    let out = generate(&[("max_volumetric_extrusion_rate_slope", json!(20))], layers);
+    let r = result(vec![vec![dense(Role::SparseInfill, 52.0, true), path(Role::OuterWall, &pts, true)]]);
+    for (layer, segs) in r.layers.iter().zip(&out.path_seg_speeds) {
+        for (p, s) in layer.paths.iter().zip(segs) {
+            let n = if p.closed { p.points.len() } else { p.points.len() - 1 };
+            assert!(s.len() <= n, "{} odcinków, {} prędkości", n, s.len());
+        }
+    }
+    // Wypełnienie hamuje przed wolną ścianą: wolniejsze są jego ostatnie odcinki (indeksy końca
+    // ścieżki – prędkość maleje ku końcowi).
+    let infill = &out.path_seg_speeds[1][0];
+    assert_eq!(infill.len(), 12, "{infill:?}");
+    assert!(infill.windows(2).all(|w| w[1] <= w[0]) && infill[11] < infill[0] - 50.0, "{infill:?}");
+}
+
+/// Czas generowania G-code dużego modelu z wygładzaniem i bez (uruchamiane ręcznie:
+/// `cargo test --release -p gcode --test flow_smoothing timing -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn timing_large_model() {
+    let mesh = mesh::primitives::uv_sphere(Vec3::new(110.0, 110.0, 40.0), 40.0, 128, 256);
+    let base = config(PRINTER, PLA, &[]);
+    let r = slicer::slice(&mesh, &base).unwrap();
+    for slope in [0.0, 30.0] {
+        let cfg = config(PRINTER, PLA, &[("max_volumetric_extrusion_rate_slope", json!(slope))]);
+        let t = std::time::Instant::now();
+        let out = gcode::generate(&r, &cfg, &gcode::JobInfo::default());
+        println!("slope {slope}: {:.2} s, {} lines", t.elapsed().as_secs_f64(), out.text.lines().count());
+    }
 }

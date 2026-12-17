@@ -414,7 +414,10 @@ random offsets above; `perlin`, `billow`, `ridgedmulti` and `voronoi` – cohere
 libnoise) sampled at the point's X, Y and layer Z, so neighbouring points and layers form bumps,
 ridges or cells instead of grain. **Fuzzy skin feature size** (`fuzzy_skin_scale`, mm; frequency =
 1 / size), **noise octaves** (`fuzzy_skin_octaves`) and **noise persistence**
-(`fuzzy_skin_persistence`) shape the coherent noise. OrcaSlicer's `ripple` type is not available.
+(`fuzzy_skin_persistence`) shape the coherent noise. Unlike libnoise, the octaves are normalised by the sum of their
+amplitudes and the noise is clamped to [-1, 1], so a point never moves further than the thickness
+(and in the width modes the line is at most thickness + the OrcaSlicer minimum wider). OrcaSlicer's
+`ripple` type is not available.
 With the Arachne wall generator, **Fuzzy skin generator mode** (`fuzzy_skin_mode`) can also vary the
 line width instead of the position (`extrusion`) or do both (`combined`), as in OrcaSlicer; the
 classic generator always moves the points (`displacement`).
@@ -618,8 +621,10 @@ area wider than a line.
 and `bridge_over_infill`): `external_bridge_only` – the interior of the layer above an external
 bridge is printed as a bridge too, where it is wider than the wall band (outer + inner walls) and
 not next to a top surface; `internal_bridge_only` – the solid or sparse infill above an internal
-bridge becomes a second internal bridge, printed across the first one (+90°); `apply_to_all` – both.
-Only one extra layer is added.
+bridge becomes a second internal bridge, printed across the first one (its direction + 90°, as in
+OrcaSlicer); `apply_to_all` – both. Only one extra layer is added. The second external bridge gets
+its direction like any bridge (OrcaSlicer also re-classifies it as a plain bottom bridge without a
+fixed rotation).
 
 **Bridge counterbore holes** (`counterbore_hole_bridging`, OrcaSlicer `process_no_bridge`, from
 SuperSlicer): on the first layer above a counterbore (a wide recess below a smaller hole) the walls
@@ -627,7 +632,8 @@ are generated only around the supported part, and the area over the recess is fi
 as a bridge). `partiallybridge` leaves the hole open (no wall around it on that layer);
 `sacrificiallayer` closes the hole for one layer (only convex recesses) – drill it out after
 printing. Unlike OrcaSlicer, Plyline applies this only when a hole wall of the island actually hangs
-in the air, so ordinary overhangs of parts with holes keep their walls.
+in the air, and only to the unsupported area connected to such a hole, so flanges and other
+overhangs of the same part keep their walls.
 
 ### Ironing
 
@@ -747,7 +753,8 @@ A raft (`raft_layers` and related keys) is described in [Supports → Raft](supp
   (`filament_adaptive_volumetric_speed`, Bambu/OrcaSlicer) the cap is also limited by
   `volumetric_speed_coefficients` – six numbers `a b c d e f`, limit = a·h² + b·w² + c·h·w + d·h +
   e·w + f for layer height h and line width w (OrcaSlicer `calc_max_volumetric_speed`; all zeros = no
-  limit).
+  limit; a value ≤ 0 keeps the filament limit). OrcaSlicer applies the formula only to features whose
+  speed is 0 (automatic); Plyline has no automatic speeds, so it caps every line.
 - **Extrusion rate smoothing** (`max_volumetric_extrusion_rate_slope`, mm³/s², 0 = off; a port of
   OrcaSlicer's / PrusaSlicer's `PressureEqualizer`): the volumetric flow may change at most this
   fast. The G-code of each layer is scanned forward and backward and moves at a flow change are split
@@ -755,7 +762,7 @@ A raft (`raft_layers` and related keys) is described in [Supports → Raft](supp
   0.5–5 mm, default 3) with stepped speeds – a ramp instead of a jump. **Smooth outer walls only**
   (`extrusion_rate_smoothing_external_perimeter_only`) limits it to outer and overhanging walls.
   Bridges, ironing, the wipe tower, scarf seams, spiral layers and custom G-code are never changed,
-  and arc fitting is off. Differences from OrcaSlicer: smoothing works within a layer (OrcaSlicer
+  and arc fitting is off (with a warning). Differences from OrcaSlicer: smoothing works within a layer (OrcaSlicer
   also ramps across the layer change); PrusaSlicer's separate positive / negative slopes are imported
   as one slope (the positive one) with 5 mm segments. The time estimate and the preview (speed and
   flow colours per segment) follow the smoothed speeds.

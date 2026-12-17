@@ -95,8 +95,10 @@ enum Kind {
 }
 
 #[derive(Debug, Clone)]
-struct Line {
-    raw: String,
+struct Line<'a> {
+    raw: &'a str,
+    /// Względne E po tym wierszu (`M82` / `M83`).
+    rel_e: bool,
     kind: Kind,
     /// X, Y, Z, E (bezwzględne, narastająco), F [mm/min] przed i po ruchu.
     start: [f64; 5],
@@ -116,7 +118,7 @@ struct Line {
     modified: bool,
 }
 
-impl Line {
+impl Line<'_> {
     fn extruding(&self) -> bool {
         self.kind == Kind::Extrude
     }
@@ -124,7 +126,7 @@ impl Line {
         (self.end[0] - self.start[0]).hypot(self.end[1] - self.start[1])
     }
     fn dist_xyz(&self) -> f64 {
-        let d: Vec<f64> = (0..3).map(|i| self.end[i] - self.start[i]).collect();
+        let d = [self.end[0] - self.start[0], self.end[1] - self.start[1], self.end[2] - self.start[2]];
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
     }
     fn feedrate(&self) -> f64 {
@@ -137,7 +139,7 @@ impl Line {
 
 /// Wygładza warstwę `text`; `pos` – pozycja (X, Y, Z, E, F [mm/min]) przed nią, `tool` – filament.
 pub(crate) fn process(text: &str, cfg: &PeConfig, pos: [f64; 5], tool: usize) -> PeOutput {
-    let mut st = Parser { pos, tool, relative: cfg.relative_e };
+    let mut st = Parser { pos, tool, relative: cfg.relative_e, rel_xyz: false };
     let mut lines: Vec<Line> = text.lines().map(|l| st.parse(l, cfg)).collect();
     let slope = cfg.slope * 3600.0;
     let mut slopes = [(slope, slope); ROLES];
@@ -159,39 +161,81 @@ pub(crate) fn process(text: &str, cfg: &PeConfig, pos: [f64; 5], tool: usize) ->
                 break;
             }
         }
-        for i in begin..end {
-            adjust(&mut lines, begin.max(i.saturating_sub(LOOK_BACK)), i, &slopes, cfg.external_only);
+        // Szybkie pominięcie: bez linii do zmiany albo bez różnic przepływu nie ma czego wyrównywać.
+        let range = &lines[begin..=end.min(n - 1)];
+        let any_free = range.iter().any(|l| l.extruding() && !fixed(l, cfg.external_only));
+        let (lo, hi) = range
+            .iter()
+            .filter(|l| l.extruding())
+            .fold((f64::MAX, f64::MIN), |(lo, hi), l| (lo.min(l.rate), hi.max(l.rate)));
+        if any_free && hi - lo >= TRIVIAL_DELTA {
+            for i in begin..end {
+                adjust(&mut lines, begin.max(i.saturating_sub(LOOK_BACK)), i, &slopes, cfg.external_only);
+            }
         }
         end += 1;
     }
+    // Bloki z kilkoma wierszami (ruch podzielony przez wentylator z wyprzedzeniem): odcinki
+    // wszystkich wierszy bloku, także niezmienionych.
+    let mut count: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+    for b in lines.iter().filter_map(|l| l.block) {
+        *count.entry(b).or_default() += 1;
+    }
     let mut out = PeOutput { text: String::with_capacity(text.len() + text.len() / 8), ..Default::default() };
-    let mut w = Writer { f: pos[4], relative: cfg.relative_e, seg: cfg.segment.max(0.1) };
+    let mut w = Writer { f: pos[4], seg: cfg.segment.max(0.1) };
     for line in &mut lines {
-        w.output(line, &mut out);
+        let shared = line.block.is_some_and(|b| count.get(&b).is_some_and(|&c| c > 1));
+        w.output(line, shared, &mut out);
+    }
+    // Prędkość drukarki po warstwie taka, jaką zna generator (następna warstwa może jej nie podać).
+    let last_f = lines.last().map_or(pos[4], |l| l.end[4]);
+    if (w.f - last_f).abs() > 1e-6 && last_f > 0.0 {
+        let _ = writeln!(out.text, "G1 F{}", num(last_f, 0));
     }
     out
+}
+
+/// Litera i wartość słowa G-code (`X12.5` → ('X', "12.5")); `None` dla pustego.
+fn split_word(w: &str) -> Option<(char, &str)> {
+    let c = w.chars().next()?;
+    Some((c.to_ascii_uppercase(), &w[c.len_utf8()..]))
 }
 
 struct Parser {
     pos: [f64; 5],
     tool: usize,
+    /// Względne E (`M83`) i względne X/Y/Z (`G91`).
     relative: bool,
+    rel_xyz: bool,
 }
 
 impl Parser {
-    fn parse(&mut self, raw: &str, cfg: &PeConfig) -> Line {
+    fn parse<'a>(&mut self, raw: &'a str, cfg: &PeConfig) -> Line<'a> {
         let (code, tag) = match raw.find(TAG) {
             Some(i) => (&raw[..i], Some(&raw[i + TAG.len()..])),
             None => (raw, None),
         };
-        let nums: Vec<usize> =
-            tag.map(|t| t.split_whitespace().filter_map(|w| w.parse().ok()).collect()).unwrap_or_default();
-        let tagged = nums.len() == 5;
+        let mut nums = [0usize; 5];
+        let mut count = 0;
+        for w in tag.unwrap_or("").split_whitespace() {
+            match w.parse() {
+                Ok(v) if count < 5 => {
+                    nums[count] = v;
+                    count += 1;
+                }
+                _ => {
+                    count = 6;
+                    break;
+                }
+            }
+        }
+        let tagged = count == 5;
         if tagged {
             self.tool = nums[2];
         }
         let mut line = Line {
-            raw: code.to_string(),
+            raw: code,
+            rel_e: self.relative,
             kind: Kind::Other,
             start: self.pos,
             end: self.pos,
@@ -217,18 +261,24 @@ impl Parser {
                 let mut new = self.pos;
                 let mut changed = [false; 5];
                 for w in words {
-                    let (k, v) = w.split_at(1);
-                    let i = match k.to_ascii_uppercase().as_str() {
-                        "X" => 0,
-                        "Y" => 1,
-                        "Z" => 2,
-                        "E" => 3,
-                        "F" => 4,
+                    let Some((k, v)) = split_word(w) else { continue };
+                    let i = match k {
+                        'X' => 0,
+                        'Y' => 1,
+                        'Z' => 2,
+                        'E' => 3,
+                        'F' => 4,
                         _ => continue,
                     };
                     let Ok(mut x) = v.parse::<f64>() else { continue };
+                    if !x.is_finite() {
+                        continue;
+                    }
                     if i < 3 {
                         line.has[i] = true;
+                        if self.rel_xyz {
+                            x += self.pos[i];
+                        }
                     }
                     if i == 3 && self.relative {
                         x += self.pos[3];
@@ -236,6 +286,8 @@ impl Parser {
                     new[i] = x;
                     changed[i] = new[i] != self.pos[i];
                 }
+                // Ruchy względne X/Y/Z (`G91`) nie są zmieniane – wypisywane są współrzędne bezwzględne.
+                let movable = !self.rel_xyz;
                 if changed[3] {
                     let de = new[3] - self.pos[3];
                     if de < 0.0 {
@@ -244,11 +296,15 @@ impl Parser {
                         line.kind = Kind::Unretract;
                     } else {
                         line.kind = Kind::Extrude;
-                        let d: Vec<f64> = (0..3).map(|i| new[i] - self.pos[i]).collect();
+                        let d = [new[0] - self.pos[0], new[1] - self.pos[1], new[2] - self.pos[2]];
                         let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
                         let area = cfg.fil_area.get(self.tool).or(cfg.fil_area.last()).copied().unwrap_or(2.405);
                         let rate = area * new[4] * (de * de / len2.max(1e-18)).sqrt();
                         (line.rate, line.rate_start, line.rate_end) = (rate, rate, rate);
+                        // Bez prędkości albo długości (F0, ruch zerowy) – nie do zmiany.
+                        if !(rate.is_finite() && rate > 0.0 && len2 > 1e-18) || !movable {
+                            line.adjustable = false;
+                        }
                     }
                 } else if changed[0] || changed[1] || changed[2] {
                     line.kind = Kind::Move;
@@ -257,17 +313,53 @@ impl Parser {
             }
             "G92" => {
                 for w in words {
-                    let (k, v) = w.split_at(1);
-                    let i = match k.to_ascii_uppercase().as_str() {
-                        "X" => 0,
-                        "Y" => 1,
-                        "Z" => 2,
-                        "E" => 3,
+                    let Some((k, v)) = split_word(w) else { continue };
+                    let i = match k {
+                        'X' => 0,
+                        'Y' => 1,
+                        'Z' => 2,
+                        'E' => 3,
                         _ => continue,
                     };
                     self.pos[i] = v.parse().unwrap_or(0.0);
                 }
             }
+            // Łuki: tylko nowe położenie (ruch nie jest zmieniany i przerywa ciągłą linię).
+            "G2" | "G3" => {
+                for w in words {
+                    let Some((k, v)) = split_word(w) else { continue };
+                    let i = match k {
+                        'X' => 0,
+                        'Y' => 1,
+                        'Z' => 2,
+                        'E' => 3,
+                        'F' => 4,
+                        _ => continue,
+                    };
+                    let Ok(mut x) = v.parse::<f64>() else { continue };
+                    if (i < 3 && self.rel_xyz) || (i == 3 && self.relative) {
+                        x += self.pos[i];
+                    }
+                    self.pos[i] = x;
+                }
+            }
+            // Bazowanie: podane osie (albo X, Y, Z) w zerze.
+            "G28" => {
+                let mut any = false;
+                for w in words {
+                    if let Some((k @ ('X' | 'Y' | 'Z'), _)) = split_word(w) {
+                        self.pos[(k as u8 - b'X') as usize] = 0.0;
+                        any = true;
+                    }
+                }
+                if !any {
+                    self.pos[..3].fill(0.0);
+                }
+            }
+            "G90" => self.rel_xyz = false,
+            "G91" => self.rel_xyz = true,
+            "M82" => self.relative = false,
+            "M83" => self.relative = true,
             "G10" | "G22" => line.kind = Kind::Retract,
             "G11" | "G23" => line.kind = Kind::Unretract,
             c if c.starts_with('T') => {
@@ -279,6 +371,7 @@ impl Parser {
         }
         line.end = self.pos;
         line.tool = self.tool;
+        line.rel_e = self.relative;
         line
     }
 }
@@ -418,7 +511,6 @@ fn adjust(lines: &mut [Line], first: usize, last: usize, slopes: &[(f64, f64); R
 struct Writer {
     /// Prędkość ustawiona w drukarce [mm/min].
     f: f64,
-    relative: bool,
     seg: f64,
 }
 
@@ -426,7 +518,7 @@ impl Writer {
     /// Wiersz bez zmian (znacznik usunięty); prędkość dopisana, gdy poprzedni podzielony ruch
     /// zostawił inną.
     fn plain(&mut self, line: &Line, out: &mut PeOutput) {
-        let mut raw = line.raw.trim_end().to_string();
+        let raw = line.raw.trim_end();
         let is_move = matches!(line.kind, Kind::Extrude | Kind::Move | Kind::Retract | Kind::Unretract)
             && raw.split_whitespace().next().is_some_and(|c| c == "G1" || c == "G0");
         if is_move {
@@ -435,17 +527,19 @@ impl Writer {
                 self.f = line.end[4];
             } else if (line.end[4] - self.f).abs() > 1e-6 {
                 let (code, comment) = match raw.find(';') {
-                    Some(i) => (raw[..i].trim_end().to_string(), Some(raw[i..].to_string())),
-                    None => (raw.clone(), None),
+                    Some(i) => (raw[..i].trim_end(), Some(&raw[i..])),
+                    None => (raw, None),
                 };
-                raw = format!("{code} F{}", num(line.end[4], 0));
+                let _ = write!(out.text, "{code} F{}", num(line.end[4], 0));
                 if let Some(c) = comment {
-                    let _ = write!(raw, " {c}");
+                    let _ = write!(out.text, " {c}");
                 }
+                out.text.push('\n');
                 self.f = line.end[4];
+                return;
             }
         }
-        out.text.push_str(&raw);
+        out.text.push_str(raw);
         out.text.push('\n');
     }
 
@@ -458,7 +552,7 @@ impl Writer {
                 let _ = write!(l, " {axis}{}", num(b[i], 3));
             }
         }
-        let e = if self.relative { b[3] - a[3] } else { b[3] };
+        let e = if line.rel_e { b[3] - a[3] } else { b[3] };
         let _ = write!(l, " E{}", num(e, 5));
         if (feed - self.f).abs() > 1e-6 {
             let _ = write!(l, " F{}", num(feed, 0));
@@ -470,9 +564,19 @@ impl Writer {
     }
 
     /// Orca `PressureEqualizer::output_gcode_line`.
-    fn output(&mut self, line: &mut Line, out: &mut PeOutput) {
-        if !line.modified {
+    /// `shared` – blok ma kilka wierszy: odcinek także dla niezmienionego wiersza.
+    fn output(&mut self, line: &mut Line, shared: bool, out: &mut PeOutput) {
+        if !line.modified || line.rate.is_nan() || line.rate <= 0.0 || !line.adjustable {
             self.plain(line, out);
+            if let (true, Some(b), Kind::Extrude) = (shared, line.block, line.kind) {
+                let d = [
+                    line.end[0] - line.start[0],
+                    line.end[1] - line.start[1],
+                    line.end[2] - line.start[2],
+                    line.end[3] - line.start[3],
+                ];
+                out.pieces.push((b, vec![Piece { d, feed: line.end[4] / 60.0 }]));
+            }
             return;
         }
         let l = line.dist_xyz();
@@ -513,10 +617,14 @@ impl Writer {
                     peak = ((2.0 * max_sloped * sp * sn + sn * e02 + sp * e12) / (sp + sn)).sqrt();
                     ok = peak > line.rate_start && peak > line.rate_end;
                 }
-                if ok && (peak - line.rate_start).abs().min((peak - line.rate_end).abs()).round() >= TRIVIAL_DELTA {
-                    let peak_f = original * peak / line.rate;
-                    let l_acc = (peak - line.rate_start) / sp * (peak_f + start_f) / 2.0;
-                    let l_dec = (peak - line.rate_end) / sn * (peak_f + end_f) / 2.0;
+                let peak_f = original * peak / line.rate;
+                let l_acc = (peak - line.rate_start) / sp * (peak_f + start_f) / 2.0;
+                let l_dec = (peak - line.rate_end) / sn * (peak_f + end_f) / 2.0;
+                // Rampy dłuższe niż ruch (zaokrąglenia) – jedno nachylenie.
+                if ok
+                    && l_acc + l_dec <= l
+                    && (peak - line.rate_start).abs().min((peak - line.rate_end).abs()).round() >= TRIVIAL_DELTA
+                {
                     let acc_end = lerp(&s0, &e0, l_acc / l);
                     let k = (l_acc / self.seg).ceil().max(1.0) as usize;
                     let mut a = s0;
@@ -707,5 +815,76 @@ mod tests {
         let mut blocks: Vec<usize> = out.pieces.iter().map(|(b, _)| *b).collect();
         blocks.sort();
         assert!(blocks.iter().all(|b| [4, 23].contains(b)), "{blocks:?}");
+    }
+
+    /// Ostatnia prędkość w tekście.
+    fn last_f(text: &str) -> f64 {
+        text.lines()
+            .filter_map(|l| l.split_whitespace().find(|w| w.starts_with('F')).map(|w| w[1..].parse::<f64>().unwrap()))
+            .next_back()
+            .unwrap_or(0.0)
+    }
+
+    #[test]
+    fn feed_after_layer_matches_the_generator() {
+        // Warstwa kończy się zmienionym ruchem w rampie przyspieszania: na końcu prędkość znana
+        // generatorowi (12000), a nie z rampy.
+        let mut text = String::from("G1 X0 Y0 F1200\n");
+        let mut b = 0;
+        let x = moves(&mut text, &mut b, 0.0, 4, 1200.0, 4);
+        moves(&mut text, &mut b, x, 6, 12000.0, 4);
+        let out = process(&text, &cfg(5.0), [0.0; 5], 0);
+        assert!(out.pieces.iter().any(|(b, _)| *b >= 8), "{}", out.text);
+        assert_eq!(last_f(&out.text), 12000.0, "{}", out.text);
+        let mut text = String::from("G1 X0 Y0 F1200\n");
+        let mut b = 0;
+        let x = moves(&mut text, &mut b, 0.0, 10, 12000.0, 4);
+        moves(&mut text, &mut b, x, 6, 1200.0, 4);
+        let out = process(&text, &cfg(5.0), [0.0; 5], 0);
+        assert_eq!(last_f(&out.text), 1200.0, "{}", out.text);
+    }
+
+    #[test]
+    fn parser_follows_modes_arcs_and_homing() {
+        let mut p = Parser { pos: [0.0; 5], tool: 0, relative: true, rel_xyz: false };
+        let c = cfg(5.0);
+        p.parse("G91", &c);
+        let l = p.parse("G1 X5 Y5 E0.1 F600", &c);
+        assert_eq!((l.end[0], l.end[1]), (5.0, 5.0));
+        assert!(!l.adjustable);
+        p.parse("G1 X5 Y5 E0.1", &c);
+        p.parse("G90", &c);
+        assert_eq!((p.pos[0], p.pos[1]), (10.0, 10.0));
+        p.parse("M82", &c);
+        let l = p.parse("G1 X20 E5", &c);
+        assert!(!l.rel_e && (l.end[3] - 5.0).abs() < 1e-9);
+        p.parse("M83", &c);
+        p.parse("G2 X30 Y10 I5 J0 E1", &c);
+        assert_eq!((p.pos[0], p.pos[3]), (30.0, 6.0));
+        p.parse("G28 X", &c);
+        assert_eq!((p.pos[0], p.pos[1]), (0.0, 10.0));
+        p.parse("G28", &c);
+        assert_eq!(p.pos[..3], [0.0; 3]);
+        // Słowa spoza ASCII i F0 nie psują parsowania.
+        let l = p.parse("G1 Xé Yż E1", &c);
+        assert_eq!(l.kind, Kind::Unretract);
+        let l = p.parse("G1 X1 E1 F0", &c);
+        assert!(!l.adjustable && l.rate == 0.0);
+    }
+
+    #[test]
+    fn split_lines_of_one_block_keep_all_pieces() {
+        // Ruch podzielony przez wentylator: dwa wiersze z tym samym blokiem – odcinki obu.
+        let mut text = slow_fast_slow(4);
+        text = text.replacen(
+            &format!("G1 X25 Y0 E0.25 F12000{TAG}4 4 0 0 4\n"),
+            &format!("G1 X22.5 Y0 E0.125 F12000{TAG}4 4 0 0 4\nM106 S255\nG1 X25 Y0 E0.125{TAG}4 4 0 0 4\n"),
+            1,
+        );
+        assert!(text.contains("M106"));
+        let out = process(&text, &cfg(5.0), [0.0; 5], 0);
+        let len: f64 = out.pieces.iter().filter(|(b, _)| *b == 4).flat_map(|(_, ps)| ps.iter().map(|p| p.d[0])).sum();
+        assert!((len - 5.0).abs() < 1e-6, "{len}");
+        assert!((total_e(&out.text) - 28.0 * 0.25).abs() < 1e-3);
     }
 }

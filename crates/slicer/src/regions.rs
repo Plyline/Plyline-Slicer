@@ -44,9 +44,11 @@ pub struct IslandSurfaces {
     pub bridge: Vec<ExPolygon>,
     /// Most wewnętrzny: pełne wypełnienie leżące na rzadkim wypełnieniu warstwy niżej.
     pub internal_bridge: Vec<ExPolygon>,
-    /// Most wewnętrzny to druga warstwa nad mostem wewnętrznym warstwy niżej
-    /// (`enable_extra_bridge_layer`) – w poprzek jej kierunku.
-    pub internal_bridge_turn: bool,
+    /// Druga warstwa mostu wewnętrznego nad mostem wewnętrznym warstwy niżej
+    /// (`enable_extra_bridge_layer`) – w poprzek jego kierunku.
+    pub internal_bridge_second: Vec<ExPolygon>,
+    /// Most wewnętrzny warstwy niżej pod [`Self::internal_bridge_second`] (do jego kierunku).
+    pub internal_bridge_base: Vec<ExPolygon>,
     /// Wypełnienie stopniowane: podział `sparse` i `combined` według gęstości – indeks `k`
     /// to gęstość / 2^k (pusty = cała gęstość wszędzie).
     pub density_levels: Vec<Vec<ExPolygon>>,
@@ -548,7 +550,29 @@ pub fn counterbore_region(island: &ExPolygon, below: &[ExPolygon], p: &Params) -
         let band = clip::intersection(&clip::difference(&clip::offset(&area, ext / 2, Join::Miter), &area), me);
         !band.is_empty() && clip::intersection(&band, below).is_empty()
     };
-    if !island.holes.iter().any(hanging_hole) {
+    // Tylko spójne części obszaru bez podparcia przy wiszących otworach (pogłębienie); inne nawisy
+    // wyspy (kołnierz, wysięg) zachowują obwody.
+    let hole_zone: Vec<ExPolygon> = island
+        .holes
+        .iter()
+        .filter(|h| hanging_hole(h))
+        .map(|h| {
+            let mut c = h.clone();
+            if !c.is_ccw() {
+                c.reverse();
+            }
+            ExPolygon { contour: c, holes: Vec::new() }
+        })
+        .collect();
+    if hole_zone.is_empty() {
+        return None;
+    }
+    let hole_zone = clip::offset(&hole_zone, ext, Join::Miter);
+    let unsupported: Vec<ExPolygon> = unsupported
+        .into_iter()
+        .filter(|e| !clip::intersection(std::slice::from_ref(e), &hole_zone).is_empty())
+        .collect();
+    if unsupported.is_empty() {
         return None;
     }
     let region = match mode {
@@ -662,8 +686,10 @@ pub fn extra_bridge_layers(surfaces: &mut [Vec<IslandSurfaces>], p: &Params) {
                     }
                 }
                 if !found.is_empty() {
-                    s.internal_bridge = clip::union(&[std::mem::take(&mut s.internal_bridge), found].concat());
-                    s.internal_bridge_turn = true;
+                    s.internal_bridge_base =
+                        clip::intersection(&bridges[li], &clip::offset(&found, scaled(p.solid_width), Join::Miter));
+                    s.internal_bridge_second =
+                        clip::union(&[std::mem::take(&mut s.internal_bridge_second), found].concat());
                 }
             }
         }
@@ -1360,9 +1386,14 @@ pub(crate) mod tests {
         p.details.extra_bridge = ExtraBridge { external: false, internal: true };
         let (mut on, _) = cube_layers_classified(&p, 30, 0.2);
         extra_bridge_layers(&mut on, &p);
-        assert!(clip::area_mm2(&on[28][0].internal_bridge) > 200.0);
-        assert!(on[28][0].internal_bridge_turn && !on[27][0].internal_bridge_turn);
-        assert!(on[29][0].internal_bridge.is_empty() || !on[29][0].internal_bridge_turn);
+        // Druga warstwa osobno (własny kierunek); pierwsze mosty bez zmian.
+        assert!(clip::area_mm2(&on[28][0].internal_bridge_second) > 200.0);
+        assert!(on[28][0].internal_bridge.is_empty() && !on[28][0].internal_bridge_base.is_empty());
+        assert!(on[27][0].internal_bridge_second.is_empty());
+        assert!(
+            (clip::area_mm2(&on[27][0].internal_bridge) - clip::area_mm2(&off[27][0].internal_bridge)).abs() < 1e-6
+        );
+        assert!(on[29][0].internal_bridge_second.is_empty());
     }
 
     #[test]
@@ -1382,6 +1413,16 @@ pub(crate) mod tests {
         let sacrificial = counterbore_region(&island, &below, &p).expect("warstwa do przewiercenia");
         // Otwór zamknięty.
         assert!(clip::area_mm2(&clip::intersection(&sacrificial, &[rect(9.0, 9.0, 11.0, 11.0)])) > 3.9);
+        // Kołnierz wystający poza warstwę niżej (osobny nawis) zachowuje obwody.
+        let flanged = with_hole(rect(0.0, 0.0, 30.0, 20.0), rect(8.5, 8.5, 11.5, 11.5));
+        for mode in [Counterbore::Partial, Counterbore::Sacrificial] {
+            p.details.counterbore = mode;
+            let r = counterbore_region(&flanged, &below, &p).expect("pogłębienie");
+            assert!(
+                clip::intersection(&r, &[rect(22.0, 0.0, 30.0, 20.0)]).is_empty(),
+                "{mode:?}: kołnierz bez obwodów"
+            );
+        }
         // Otwór podparty (ten sam pod spodem) – bez zmian.
         let same = vec![island.clone()];
         assert!(counterbore_region(&island, &same, &p).is_none());

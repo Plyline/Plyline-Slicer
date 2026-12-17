@@ -56,9 +56,11 @@ pub fn fuzz_var(line: &VarLine, f: &FuzzyParams, seed: u64, z: f64, layer_height
                     let w = line.widths[q.edge] + (line.widths[(q.edge + 1) % n] - line.widths[q.edge]) * q.t;
                     match f.mode {
                         FuzzyMode::Displacement => (q.moved, w),
-                        FuzzyMode::Extrusion => (q.base, (w + q.r + min_w).max(min_w)),
+                        // Orca `FuzzySkin.cpp`: max(w + r + min_w, min_w) (stały dodatek min_w jak
+                        // w Orce); górna granica – szerokość + grubość skóry.
+                        FuzzyMode::Extrusion => (q.base, (w + q.r + min_w).clamp(min_w, w + f.thickness + min_w)),
                         FuzzyMode::Combined => {
-                            let rad = (w + q.r + min_w).max(min_w);
+                            let rad = (w + q.r + min_w).clamp(min_w, w + f.thickness + min_w);
                             let shift = scaled((rad - w) / 2.0) as f64;
                             let p = Point::new(
                                 (q.base.x as f64 + q.normal.0 * shift).round() as i64,
@@ -134,28 +136,32 @@ fn fuzz_points(points: &[Point], f: &FuzzyParams, seed: u64, z: f64) -> Option<V
 pub fn noise(kind: FuzzyNoise, f: &FuzzyParams, x: f64, y: f64, z: f64) -> f64 {
     let freq = 1.0 / f.scale.max(1e-6);
     let (x, y, z) = (x * freq, y * freq, z * freq);
-    match kind {
+    // Wynik zawsze w [-1, 1] (przesunięcie punktu najwyżej o grubość skóry).
+    let v = match kind {
         FuzzyNoise::Classic => 0.0,
         FuzzyNoise::Perlin => octaves(x, y, z, f.octaves, f.persistence, |n| n),
         // libnoise `Billow`: 2|n| − 1 w każdej oktawie, na końcu + 0,5.
         FuzzyNoise::Billow => octaves(x, y, z, f.octaves, f.persistence, |n| 2.0 * n.abs() - 1.0) + 0.5,
         FuzzyNoise::Ridged => ridged(x, y, z, f.octaves),
         FuzzyNoise::Voronoi => voronoi(x, y, z),
-    }
+    };
+    v.clamp(-1.0, 1.0)
 }
 
-/// Suma oktaw szumu gradientowego (libnoise `Perlin::GetValue`, lakunarność 2).
+/// Suma oktaw szumu gradientowego (libnoise `Perlin::GetValue`, lakunarność 2), podzielona
+/// przez sumę amplitud – przy `persistence` 1 i wielu oktawach libnoise wychodzi daleko poza
+/// [-1, 1].
 fn octaves(mut x: f64, mut y: f64, mut z: f64, count: usize, persistence: f64, shape: impl Fn(f64) -> f64) -> f64 {
-    let mut value = 0.0;
-    let mut amp = 1.0;
+    let (mut value, mut amp, mut sum) = (0.0, 1.0, 0.0);
     for octave in 0..count.max(1) {
         value += shape(gradient_coherent(int32_range(x), int32_range(y), int32_range(z), octave as i32)) * amp;
+        sum += amp;
         x *= 2.0;
         y *= 2.0;
         z *= 2.0;
         amp *= persistence;
     }
-    value
+    if sum > 1.0 { value / sum } else { value }
 }
 
 /// libnoise `RidgedMulti::GetValue` (przesunięcie 1, wzmocnienie 2, wagi widmowe f^−1).
@@ -341,7 +347,10 @@ mod tests {
         for kind in kinds {
             let f = noisy(kind);
             let vals: Vec<f64> = (0..400).map(|i| noise(kind, &f, i as f64 * 0.05, 3.3, 1.7)).collect();
-            assert!(vals.iter().all(|v| v.abs() <= 2.5), "{kind:?}");
+            assert!(vals.iter().all(|v| v.abs() <= 1.0), "{kind:?}");
+            // Wiele oktaw z pełną persystencją – dalej w [-1, 1].
+            let loud = FuzzyParams { octaves: 10, persistence: 1.0, ..f };
+            assert!((0..400).all(|i| noise(kind, &loud, i as f64 * 0.05, 3.3, 1.7).abs() <= 1.0), "{kind:?}");
             // Gładkość: sąsiednie próbki (0,05 mm przy wzorze 2 mm) blisko siebie (Voronoi – łaty
             // o stałej wartości z nagłymi skokami między komórkami).
             let jumps = vals.windows(2).filter(|w| (w[1] - w[0]).abs() > 0.3).count();
@@ -366,11 +375,11 @@ mod tests {
         let a = fuzz(&square(), &f, 9, 1.0);
         assert_eq!(a, fuzz(&square(), &f, 9, 1.0));
         assert_ne!(a, fuzz(&square(), &f, 9, 3.0));
-        // Perlin z 4 oktawami może wyjść poza [−1, 1], ale niewiele.
+        // Szum znormalizowany do [−1, 1]: przesunięcie najwyżej o grubość skóry.
         for p in &a.points {
             let (x, y) = (core_geom::unscaled(p.x), core_geom::unscaled(p.y));
             let d = x.min(10.0 - x).abs().min(y.min(10.0 - y).abs());
-            assert!(d <= 0.3 * 2.0, "{x},{y}");
+            assert!(d <= f.thickness + 1e-3, "{x},{y}");
         }
     }
 
@@ -388,6 +397,7 @@ mod tests {
         }
         let min_w = 0.2 * (1.0 - std::f64::consts::FRAC_PI_4) * 1.05;
         assert!(ext.widths.iter().all(|&w| w >= min_w - 1e-12));
+        assert!(ext.widths.iter().all(|&w| w <= 0.45 + base.thickness + min_w + 1e-12));
         assert!(ext.widths.iter().any(|&w| (w - 0.45).abs() > 0.02));
         let comb = fuzz_var(&line, &FuzzyParams { mode: FuzzyMode::Combined, ..base }, 3, 0.4, 0.2);
         assert_eq!(comb.widths, ext.widths);

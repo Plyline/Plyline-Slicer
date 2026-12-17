@@ -36,10 +36,13 @@ The detected overhangs are then filtered (OrcaSlicer `SupportMaterial.cpp` seman
 - **Don't support bridges** (`bridge_no_support`) – an overhang that hangs between at least two
   supported places on the layer below is printed as a bridge; only the parts sticking out beyond the
   convex hull of those supports keep their support.
-- **Max bridge length** (`max_bridge_length`, OrcaSlicer `remove_bridges_from_contacts`) – without
-  `bridge_no_support`: bridges whose span between the supports is shorter than this in both X and Y
-  get no support; longer bridges stay fully supported. 0 (Plyline default) supports all bridges;
-  OrcaSlicer imports write OrcaSlicer's default 10 mm when the profile does not set it.
+- **Max bridge length** (`max_bridge_length`, OrcaSlicer `remove_bridges_from_contacts`, called from
+  `TreeSupport::detect_overhangs`) – tree supports only, as in OrcaSlicer: bridges whose span
+  between the supports is shorter than this get no support; longer bridges stay fully supported. The
+  span is measured along the bridge (smallest enclosing rectangle; OrcaSlicer uses the axis-aligned
+  bounding box, which shortens diagonal bridges). 0 (Plyline default) supports all bridges and
+  leaves `bridge_no_support` in charge; OrcaSlicer imports write OrcaSlicer's default 10 mm when the
+  profile does not set it. Normal supports use only `bridge_no_support`.
 - **Ignore small overhangs** (`support_remove_small_overhang`, on) – overhangs that touch each other
   across layers are grouped; a group that is nowhere wider than two line widths (its largest
   inscribed circle, measured after OrcaSlicer's dilate-by-one-line / erode-by-one-line step) gets no
@@ -202,7 +205,7 @@ raft_surface_layers` layers, with `raft_airgap` → contact distance and `raft_m
 | Bottom interface spacing | `support_bottom_interface_spacing` | 0.5 mm | |
 | First layer XY distance | `support_object_first_layer_gap` | 0.2 mm | |
 | Don't support bridges | `bridge_no_support` | off | |
-| Max bridge length | `max_bridge_length` | 0 mm | 0 = support all bridges |
+| Max bridge length | `max_bridge_length` | 0 mm | Tree supports; 0 = support all bridges |
 | Ignore small overhangs | `support_remove_small_overhang` | on | |
 | Enforce support for first layers | `enforce_support_layers` | 0 | |
 | Normal support expansion | `support_expansion` | 0 mm | |

@@ -738,7 +738,9 @@ impl Tool {
     fn max_flow(&self, h: f64, w: f64) -> f64 {
         let Some(c) = self.mvs_fit else { return self.mvs };
         let fit = c[0] * h * h + c[1] * w * w + c[2] * h * w + c[3] * h + c[4] * w + c[5];
-        match (fit > 0.0, self.mvs > 0.0) {
+        // Wzór poza zakresem dopasowania (≤ 0, NaN): zostaje limit filamentu – Orca brałaby
+        // min(limit, wzór) ≤ 0, czyli linię bez prędkości.
+        match (fit.is_finite() && fit > 0.0, self.mvs > 0.0) {
             (false, _) => self.mvs,
             (true, true) => self.mvs.min(fit),
             (true, false) => fit,
@@ -1586,7 +1588,11 @@ impl Emitter<'_> {
         self.out.truncate(from.out);
         self.out.push_str(&res.text);
         if !res.pieces.is_empty() {
-            let mut by_block: HashMap<usize, Vec<pressure_eq::Piece>> = res.pieces.into_iter().collect();
+            // Blok podzielony na kilka wierszy (wentylator z wyprzedzeniem): odcinki wszystkich wierszy.
+            let mut by_block: HashMap<usize, Vec<pressure_eq::Piece>> = HashMap::new();
+            for (b, p) in res.pieces {
+                by_block.entry(b).or_default().extend(p);
+            }
             let n = self.blocks.len();
             let mut blocks = Vec::with_capacity(n);
             let mut extruding = Vec::with_capacity(n);
@@ -3492,7 +3498,11 @@ impl Emitter<'_> {
                 let prev = if first_spiral { Vec::new() } else { std::mem::take(&mut self.spiral_prev) };
                 let mut cur = Vec::with_capacity(pts.len());
                 let mut last = prev.last().copied().unwrap_or((px, py));
-                for &(x, y) in &pts {
+                // Okno szukania najbliższego punktu na poprzedniej warstwie (obie pętle biegną w tę
+                // samą stronę): koszt liniowy zamiast n·m.
+                let mut hint: Option<usize> = None;
+                let n_pts = pts.len();
+                for (pi, &(x, y)) in pts.iter().enumerate() {
                     done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
                     (px, py) = (x, y);
                     let t = (done / total).min(1.0);
@@ -3502,10 +3512,13 @@ impl Emitter<'_> {
                     if let Some((max_xy, min_seg)) = s.spiral_smooth {
                         cur.push((x, y));
                         if prev.len() >= 2 {
-                            match nearest_on_polyline((x, y), &prev) {
-                                Some((n, d)) if d < max_xy => {
+                            let near = nearest_on_polyline((x, y), &prev, hint);
+                            hint = near.map(|(_, _, i)| i);
+                            match near {
+                                Some((n, d, _)) if d < max_xy => {
                                     let target = (n.0 * (1.0 - t) + x * t, n.1 * (1.0 - t) + y * t);
-                                    if (target.0 - last.0).hypot(target.1 - last.1) < min_seg {
+                                    // Krótkie ruchy pomijane – poza ostatnim (koniec pętli na wysokości warstwy).
+                                    if pi + 1 < n_pts && (target.0 - last.0).hypot(target.1 - last.1) < min_seg {
                                         continue;
                                     }
                                     (tx, ty) = target;
@@ -3583,21 +3596,33 @@ impl Emitter<'_> {
 
 /// Najbliższy punkt łamanej `pts` (odcinki między kolejnymi punktami) i odległość od niego
 /// (Orca `SpiralVaseHelpers::nearest_point_on_lines`).
-fn nearest_on_polyline(p: (f64, f64), pts: &[(f64, f64)]) -> Option<((f64, f64), f64)> {
-    let mut best: Option<((f64, f64), f64)> = None;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
+/// `hint` – odcinek najbliższy poprzedniemu punktowi: szukanie tylko w oknie
+/// [`SPIRAL_WINDOW`] odcinków wokół niego (bez – cała linia). Zwraca punkt, odległość i odcinek.
+fn nearest_on_polyline(p: (f64, f64), pts: &[(f64, f64)], hint: Option<usize>) -> Option<((f64, f64), f64, usize)> {
+    let segs = pts.len().checked_sub(1).filter(|&n| n > 0)?;
+    let range: Box<dyn Iterator<Item = usize>> = match hint {
+        Some(h) if segs > 2 * SPIRAL_WINDOW => {
+            Box::new((0..=2 * SPIRAL_WINDOW).map(move |k| (h + segs + k - SPIRAL_WINDOW) % segs))
+        }
+        _ => Box::new(0..segs),
+    };
+    let mut best: Option<((f64, f64), f64, usize)> = None;
+    for i in range {
+        let (a, b) = (pts[i], pts[i + 1]);
         let (abx, aby) = (b.0 - a.0, b.1 - a.1);
         let l2 = abx * abx + aby * aby;
         let t = if l2 > 0.0 { (((p.0 - a.0) * abx + (p.1 - a.1) * aby) / l2).clamp(0.0, 1.0) } else { 0.0 };
         let c = (a.0 + abx * t, a.1 + aby * t);
         let d = (p.0 - c.0).hypot(p.1 - c.1);
-        if best.is_none_or(|(_, bd)| d < bd) {
-            best = Some((c, d));
+        if best.is_none_or(|(_, bd, _)| d < bd) {
+            best = Some((c, d, i));
         }
     }
     best
 }
+
+/// Połowa okna szukania najbliższego punktu przy wygładzaniu spirali [odcinki].
+const SPIRAL_WINDOW: usize = 48;
 
 /// Nazwa typu linii w zmiennych `extrusion_role` / `last_extrusion_role` OrcaSlicera
 /// (`GCode::extrusion_role_to_string_for_parser`); pełne wypełnienie pierwszej warstwy to spód.
@@ -4041,6 +4066,10 @@ pub fn generate_with_progress(
 ) -> GcodeOutput {
     let mut s = S::new(cfg);
     let mut warnings = Vec::new();
+    // Orca: wygładzanie przepływu wyłącza dopasowanie łuków.
+    if s.pe.is_some() && cfg.get_for("enable_arc_fitting", 0).and_then(|r| r.value.as_bool()).unwrap_or(false) {
+        warnings.push(i18n::tr!("Arc fitting is off while extrusion rate smoothing is on"));
+    }
     // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
     if let Some(first) = result.layers.first()
         && first.z + s.z_offset <= 1e-6
@@ -5403,5 +5432,29 @@ mod tests {
     fn time_format() {
         assert_eq!(format_time(59.4), "59s");
         assert_eq!(format_time(3725.0), "1h 2m 5s");
+    }
+}
+
+#[cfg(test)]
+mod spiral_nearest_tests {
+    use super::nearest_on_polyline;
+
+    #[test]
+    fn window_search_matches_full_search_along_the_loop() {
+        // Okrąg z 400 punktów i drugi, nieco większy, obrócony: kolejne punkty z podpowiedzią.
+        let circle = |r: f64, rot: f64| -> Vec<(f64, f64)> {
+            (0..=400)
+                .map(|k| rot + k as f64 * std::f64::consts::TAU / 400.0)
+                .map(|a| (r * a.cos(), r * a.sin()))
+                .collect()
+        };
+        let prev = circle(20.0, 0.0);
+        let mut hint = None;
+        for p in circle(20.3, 0.004) {
+            let full = nearest_on_polyline(p, &prev, None).unwrap();
+            let near = nearest_on_polyline(p, &prev, hint).unwrap();
+            assert!((full.1 - near.1).abs() < 1e-9, "{p:?}: {} vs {}", full.1, near.1);
+            hint = Some(near.2);
+        }
     }
 }

@@ -180,6 +180,8 @@ const HANDLED: &[&str] = &[
     "support_cooling_filter",
     "cooling_filter_enabled",
     "fan_direction",
+    // PrusaSlicer: nachylenie spadku przepływu – Orca ma jedno (z `_positive`); patrz `process()`.
+    "max_volumetric_extrusion_rate_slope_negative",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
@@ -828,6 +830,21 @@ pub(crate) fn process(
         if !file.settings.contains_key("seam_gap") {
             set(&mut file, "seam_gap", json!("15%"));
         }
+        // Tylko ograniczenie spadku przepływu (`_negative`) – bez odpowiednika.
+        let negative = flat
+            .get("max_volumetric_extrusion_rate_slope_negative")
+            .and_then(|v| number(&first_str(Some(v))))
+            .is_some_and(|(x, _)| x > 0.0);
+        let positive =
+            file.settings.get("max_volumetric_extrusion_rate_slope").and_then(Value::as_f64).is_some_and(|x| x > 0.0);
+        if negative && !positive {
+            report.warn(
+                name,
+                i18n::tr!(
+                    "max_volumetric_extrusion_rate_slope_negative: only the decrease is limited – extrusion rate smoothing has one slope for both directions, so it stays off"
+                ),
+            );
+        }
         // Wyrównywanie ciśnienia PrusaSlicera dzieli ruchy na odcinki 5 mm (`max_segment_length`).
         if file.settings.contains_key("max_volumetric_extrusion_rate_slope") {
             set(&mut file, "max_volumetric_extrusion_rate_slope_segment_length", json!(5.0));
@@ -1424,6 +1441,30 @@ mod tests {
         assert_eq!((&p["thick_bridges"], &p["thick_internal_bridges"]), (&json!(false), &json!(false)));
         assert_eq!(p["seam_gap"], json!("15%"));
         assert_eq!(p["ironing_angle"], json!(45.0));
+        let mut r = ImportReport::default();
+        process(
+            schema,
+            App::Prusa,
+            "p3",
+            &flat(&[("max_volumetric_extrusion_rate_slope_negative", "30")]),
+            0.4,
+            &mut r,
+        );
+        assert_eq!(r.warnings.len(), 1, "{r:?}");
+        let mut r = ImportReport::default();
+        let both = process(
+            schema,
+            App::Prusa,
+            "p4",
+            &flat(&[
+                ("max_volumetric_extrusion_rate_slope", "20"),
+                ("max_volumetric_extrusion_rate_slope_negative", "30"),
+            ]),
+            0.4,
+            &mut r,
+        );
+        assert!(r.warnings.is_empty() && r.unmapped.is_empty(), "{r:?}");
+        assert_eq!(both.settings["max_volumetric_extrusion_rate_slope_segment_length"], json!(5.0));
         let newer = process(schema, App::Prusa, "p2", &flat(&[("seam_gap", "0")]), 0.4, &mut report);
         assert_eq!(newer.settings["seam_gap"], json!("0"));
         assert_eq!(newer.settings["thick_internal_bridges"], json!(true));
