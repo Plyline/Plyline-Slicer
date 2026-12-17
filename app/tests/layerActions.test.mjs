@@ -7,6 +7,7 @@ import {
   describeAction,
   layerColors,
   layerOfZ,
+  layerRuns,
   mergeActions,
   putAction,
   resolveActions,
@@ -99,4 +100,34 @@ test("imported actions are merged into a plate that already has some", () => {
   assert.deepEqual(m.map((x) => [x.z, x.kind]), [[0.2, "template"], [0.6, "pause"], [0.6, "template"]]);
   // Własna akcja wygrywa na zajętej warstwie.
   assert.equal(actionAt(m, layers, 2)?.kind, "pause");
+});
+
+test("printing object by object: actions apply in every object at their height (as the backend)", () => {
+  // A: 0.2–1.0 mm, potem B: 0.2–0.6 mm (Z od nowa).
+  const seq = [
+    ...[0.2, 0.4, 0.6, 0.8, 1.0].map((z) => ({ z, object: "A" })),
+    ...[0.2, 0.4, 0.6].map((z) => ({ z, object: "B" })),
+  ];
+  assert.deepEqual(layerRuns(seq), [[0, 5], [5, 8]]);
+  // Te same nazwy obiektów – podział po spadku Z.
+  assert.deepEqual(layerRuns(seq.map(({ z }) => ({ z, object: "X" }))), [[0, 5], [5, 8]]);
+  assert.deepEqual(layerRuns(layers), [[0, 5]]);
+  const a = [
+    { z: 0.4, kind: "pause" },
+    { z: 0.8, kind: "template" },
+    { z: 0.4, kind: "custom", gcode: "G4" },
+    { z: 3, kind: "template" },
+  ];
+  const r = resolveActions(a, seq);
+  assert.deepEqual(r.kept.map((k) => [k.li, k.a.kind]), [[1, "pause"], [3, "template"], [6, "pause"]]);
+  assert.deepEqual(r.shadowed.map((x) => x.kind), ["custom"]);
+  assert.deepEqual(r.stale, [{ z: 3, kind: "template" }]);
+  assert.equal(actionAt(a, seq, 6)?.kind, "pause");
+  // Nowa akcja na warstwie B zastępuje akcję tej wysokości; usunięcie z warstwy B.
+  const put = putAction(a, seq, { z: 0.4, kind: "template" }, 6);
+  assert.deepEqual(put.filter((x) => x.z === 0.4).map((x) => x.kind), ["template"]);
+  assert.deepEqual(removeActionAt(a, seq, 6).map((x) => x.kind), ["template", "template"]);
+  // Kolory w kolejności druku: zmiana w A obowiązuje dalej także w B, aż do jego zmiany.
+  const c = layerColors(seq, [{ z: 0.6, kind: "color_change", extruder: 0, color: "#FF0000" }], ["#FFFFFF"]);
+  assert.deepEqual(c.map((x) => x[0]), ["#FFFFFF", "#FFFFFF", "#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000"]);
 });

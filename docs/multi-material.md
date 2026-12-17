@@ -205,11 +205,15 @@ change G-code; Plyline does not model the two nozzles separately (no per-nozzle 
 
 ### Purging outside the tower
 
-With **Purge in the prime tower** off (`purge_in_prime_tower`, printer setting, OrcaSlicer) a
-single-nozzle printer purges by itself in the tool change G-code – e.g. into a chute next to the
-filament cutter. As for Bambu printers, `flush_length` is the whole matrix volume (minus
-`grab_length` × 2.4 mm³), the tower only gets `prime_volume` and nothing is purged into infill or
-objects.
+With **Purge in the prime tower** off (`purge_in_prime_tower`, printer setting, OrcaSlicer) on a
+single-nozzle printer the slicer doesn't purge: the full flush volume is passed to the tool change
+G-code as `flush_length` (the whole matrix volume minus `grab_length` × 2.4 mm³), and the printer /
+firmware or the vendor's G-code must purge – e.g. into a chute next to the filament cutter. The tower
+only gets `prime_volume` and nothing is purged into infill or objects (as in OrcaSlicer). When the
+print changes filament but neither the tool change G-code (`toolchange_gcode`) nor the filament start
+/ end G-code uses `flush_length`, slicing warns that colours may mix. OrcaSlicer's `wipe_tower_type`
+is not imported: with `type1` on a non-Bambu printer OrcaSlicer ignores `purge_in_prime_tower` and
+purges on the tower, so set **Purge in the prime tower** on for such imported printers.
 
 ### Printers with separate nozzles
 
@@ -289,10 +293,14 @@ bed mesh) use the same shifted frame as the moves; `print_bed_min/max` stay in b
 
 Differences from OrcaSlicer: the mode is a print setting (one for the whole project) rather than a
 setting of each plate; a single-filament print whose filament is mapped to a toolhead other than the
-mode's primary is refused (OrcaSlicer prints with that toolhead as primary); sequential (by-object)
-printing is not checked against the zones – it would need the per-object travel and gantry
-clearance checks to use the primary zone; there is no manual per-plate filament map (`imex_head_filament_map`) and the
-zone colours are fixed (`imex_viz_theme` is ignored).
+mode's primary is refused (OrcaSlicer prints with that toolhead as primary); there is no manual
+per-plate filament map (`imex_head_filament_map`) and the zone colours are fixed (`imex_viz_theme` is
+ignored).
+
+Printing object by object works in copy and mirror modes too (OrcaSlicer does not block it): every
+object must lie in the primary zone (the same check as layer by layer), the travel between objects
+stays inside it, and the move away from the print at the end stays in the primary zone outside the
+carriage collision strip.
 
 ### Manual filament change
 

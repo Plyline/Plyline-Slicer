@@ -1744,7 +1744,12 @@ impl Emitter<'_> {
     /// są nieznane, a Z – jak po zdjęciu poklatkowym. Po zmianie koloru filament jest uznany za
     /// wypchnięty (PrusaSlicer: `M600` kończy się czyszczeniem dyszy, bez powrotu retrakcji).
     /// Czas pauzy nie jest doliczany (jak w Orca).
-    fn layer_actions(&mut self, li: usize, z: f64, spiral: bool, render_tpl: &RenderTpl) {
+    ///
+    /// Druk po obiekcie: przed akcją podniesienie nad wydrukowane obiekty (G-code pauzy czy
+    /// zmiany koloru parkuje głowicę), `layer_z` szablonów co najmniej na tej wysokości, a zejście
+    /// na warstwę – dopiero nad następną ścieżką (jak przy zmianie narzędzia i zdjęciu).
+    fn layer_actions(&mut self, li: usize, layer_z: f64, spiral: bool, render_tpl: &RenderTpl) {
+        let z = self.safe_template_z(layer_z);
         let bambu = self.s.flavor == "bambu";
         let tag = |name: &str| if bambu { format!("; {name}") } else { format!(";{name}") };
         let multi = self.s.tools.len() > 1;
@@ -1788,6 +1793,7 @@ impl Emitter<'_> {
                 self.retract();
             }
             self.set_object(None);
+            self.seq_lift(layer_z);
             self.line(text.trim_end());
             self.forget_motion();
             self.st.f = -1.0;
@@ -1808,10 +1814,14 @@ impl Emitter<'_> {
             match effect.z {
                 SnippetZ::Untouched => {}
                 SnippetZ::Absolute(at) => self.st.z = at,
-                SnippetZ::Unknown => {
-                    self.st.z = f64::NAN;
-                    self.move_z(z);
-                }
+                SnippetZ::Unknown => self.st.z = f64::NAN,
+            }
+            if self.st.seq_hold.is_some() {
+                // Z po akcji nieznane albo niskie – z powrotem nad obiekty, zejście po przejeździe.
+                self.st.z = f64::NAN;
+                self.seq_lift(layer_z);
+            } else if !self.st.z.is_finite() {
+                self.move_z(layer_z);
             }
             self.fan_barrier_here();
         }
@@ -3824,9 +3834,16 @@ pub fn generate_with_progress(
     let mut layer_actions: Vec<Vec<slicer::LayerAction>> = vec![Vec::new(); total_layers];
     {
         // Jedna akcja na warstwę (`slicer::layer_actions::per_layer`: pierwsza wg wysokości),
-        // tak samo jak przełączenia filamentu w silniku cięcia i znaczniki na suwaku.
+        // tak samo jak przełączenia filamentu w silniku cięcia i znaczniki na suwaku. Druk po
+        // obiekcie: w każdym obiekcie na jego warstwie tej wysokości (`per_object`).
         let tops: Vec<f64> = result.layers.iter().map(|l| l.z).collect();
-        let (kept, beyond, shadowed) = slicer::layer_actions::per_layer(&tops, &job.layer_actions);
+        let objects: Vec<Option<usize>> = result.layers.iter().map(|l| l.object).collect();
+        let (kept, beyond, shadowed) = slicer::layer_actions::per_object(&objects, &tops, &job.layer_actions);
+        if kept.len() > 1 && kept.iter().any(|(li, _)| objects[*li] != objects[kept[0].0]) {
+            warnings.push(i18n::tr!(
+                "printing object by object: actions on the layer slider are applied in every object that reaches their height"
+            ));
+        }
         for (li, a) in kept {
             layer_actions[li].push(a);
         }
@@ -3863,6 +3880,7 @@ pub fn generate_with_progress(
     let first_layer_tools = first_layer_extruders(result);
     (s.t_bed, s.t_bed0) = bed::print_temps(cfg, &first_layer_tools, first_tool);
     warnings.extend(filament_warnings(cfg, &used, s.single_nozzle));
+    warnings.extend(printer_purge_warning(&s, cfg, result));
     // IDEX/IQEX (Orca `GCode::_do_export`): tryb wydruku, głowice pomocnicze, zmienne szablonów
     // i ostrzeżenia (modele poza strefą głównej głowicy, wielokolorowość).
     if let Some(run) = &s.imex {
@@ -4258,7 +4276,13 @@ pub fn generate_with_progress(
     }
     // Podniesienie dyszy w G-code końcowym nad wydrukiem zostawia kropkę: najpierw w bok.
     if s.end_move_away && em.st.known_xy {
-        if let Some((x, y)) = end_move_target(result.layers.last(), (em.st.x, em.st.y), s.bed) {
+        // IDEX/IQEX w trybie kopii / lustra: zjazd tylko w strefie głównej głowicy, poza pasem
+        // kolizji karetek (druga karetka powtarza ruch w swojej strefie).
+        let zones = s.imex.as_ref().and_then(|r| r.layout.as_ref());
+        let area = zones.map_or(s.bed, |l| (l.primary_zone, false));
+        let target = end_move_target(result.layers.last(), (em.st.x, em.st.y), area)
+            .filter(|&(x, y)| zones.is_none_or(|l| !imex::violates(l, [x, y, x, y])));
+        if let Some((x, y)) = target {
             em.line(";END_MOVE_AWAY");
             em.travel_via(&[], x, y, false, false, false, None);
         }
@@ -4752,6 +4776,28 @@ pub fn validate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Re
         ));
     }
     Ok(())
+}
+
+/// Płukanie poza wieżą (`purge_in_prime_tower` wyłączone, jedna dysza, nie Bambu): slicer nie
+/// płucze, cała objętość trafia do G-code zmiany jako `flush_length`. Gdy wydruk zmienia filament,
+/// a ani G-code zmiany, ani G-code początku / końca filamentu nie używa `flush_length`, nic nie
+/// płucze dyszy (chyba że firmware sam) – kolory mogą się mieszać.
+fn printer_purge_warning(s: &S, cfg: &ResolvedConfig, result: &SliceResult) -> Option<String> {
+    if slicer::params::PurgeParams::from_config(cfg).mode != slicer::params::PurgeMode::Printer {
+        return None;
+    }
+    let mut order = result.layers.iter().flat_map(|l| &l.paths).filter(|p| p.points.len() >= 2).map(|p| p.extruder);
+    let first = order.next()?;
+    if order.all(|e| e == first) {
+        return None;
+    }
+    let uses = |t: &str| t.contains("flush_length");
+    if uses(&s.toolchange) || s.tools.iter().any(|t| uses(&t.filament_start) || uses(&t.filament_end)) {
+        return None;
+    }
+    Some(i18n::tr!(
+        "colours may mix: with purging in the prime tower off the slicer does not purge – the whole flush volume is passed to the tool change G-code as flush_length, but neither the tool change G-code nor the filament start / end G-code uses it (the printer firmware must purge by itself)"
+    ))
 }
 
 /// Ruchy po przesunięciu ekstrudera (`extruder_offset`) poza stołem: głowica nie dojedzie.

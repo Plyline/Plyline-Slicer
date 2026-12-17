@@ -15,8 +15,9 @@
 //!   minus wypłukane w obiekty; wieża dostaje tylko `prime_volume`;
 //! - osobne dysze (IDEX, zmieniacz narzędzi): kolor się nie miesza, dysza jest tylko napełniana
 //!   (`prime_volume` na wieży), bez płukania w obiekty;
-//! - płukanie poza wieżą (Orca `purge_in_prime_tower` = 0): drukarka płucze dyszę w G-code zmiany
-//!   (cała objętość z macierzy), wieża dostaje tylko `prime_volume`.
+//! - płukanie poza wieżą (Orca `purge_in_prime_tower` = 0): slicer nie płucze – cała objętość
+//!   z macierzy trafia do G-code zmiany jako `flush_length` (płukać musi drukarka / firmware albo
+//!   G-code producenta), wieża dostaje tylko `prime_volume`.
 //!
 //! Przy płukaniu w drukarce objętość jest mniejsza o `grab_length` × 2,4 mm³ (Orca: filament
 //! wytłaczany, gdy ekstruder chwyta nowy filament – Bambu H2/X2).

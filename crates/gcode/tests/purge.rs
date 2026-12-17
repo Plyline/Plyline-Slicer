@@ -404,6 +404,35 @@ fn purge_outside_the_tower_goes_to_the_printer() {
 }
 
 #[test]
+fn purge_outside_the_tower_warns_when_nothing_uses_flush_length() {
+    // Slicer nie płucze – bez `flush_length` w G-code zmiany nic nie płucze dyszy.
+    let matrix = ("flush_volumes_matrix", json!("0, 400, 400, 0"));
+    let off = ("purge_in_prime_tower", json!(false));
+    let mixes = |w: &[String]| w.iter().any(|w| w.contains("colours may mix"));
+    let (r, cfg) = two_cubes(
+        "creality.k1.0.4",
+        &[("toolchange_gcode", json!("T{next_extruder}")), matrix.clone(), off.clone()],
+        &[],
+    );
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(mixes(&out.warnings), "{:?}", out.warnings);
+    // G-code zmiany albo G-code końca filamentu z `flush_length` – bez ostrzeżenia.
+    let tc = ("toolchange_gcode", json!("; FLUSH {flush_length}\nT{next_extruder}"));
+    let (r, cfg) = two_cubes("creality.k1.0.4", &[tc, matrix.clone(), off.clone()], &[]);
+    assert!(!mixes(&gcode::generate(&r, &cfg, &job()).warnings));
+    let fend = ("filament_end_gcode", json!("PURGE L={flush_length}"));
+    let (r, cfg) = two_cubes(
+        "creality.k1.0.4",
+        &[("toolchange_gcode", json!("T{next_extruder}")), fend, matrix.clone(), off.clone()],
+        &[],
+    );
+    assert!(!mixes(&gcode::generate(&r, &cfg, &job()).warnings));
+    // Płukanie na wieży – bez ostrzeżenia.
+    let (r, cfg) = two_cubes("creality.k1.0.4", &[("toolchange_gcode", json!("T{next_extruder}")), matrix], &[]);
+    assert!(!mixes(&gcode::generate(&r, &cfg, &job()).warnings));
+}
+
+#[test]
 fn excluded_bed_area_is_avoided_by_the_tower() {
     // Wieża domyślnie przy tylnym prawym rogu stołu; obszar wykluczony zajmuje całą tylną część.
     let tower_box = |set: &[(&str, Value)]| {

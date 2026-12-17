@@ -35,7 +35,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   spiral vase mode with flow ramps, precise Z height, even-odd slicing, adaptive layer height, XY contour / hole
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage;
   skirt (combined or per object, several layers, minimum length, draft shield) and brim (outer, inner, ears, object gap);
-  printing object by object (OrcaSlicer/PrusaSlicer sequential printing) with print-head clearance checks.
+  printing object by object (OrcaSlicer/PrusaSlicer sequential printing) with print-head clearance checks,
+  layer-slider actions in every object and IDEX copy / mirror modes.
   → [Slicing](docs/slicing.md)
 - **Supports** – normal supports (grid or snug style) and tree supports (organic, slim, strong,
   hybrid), base / interface patterns, top and bottom interface layers, interface ironing, Z/XY gaps,

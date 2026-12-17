@@ -783,6 +783,15 @@ PrusaSlicer `complete_objects`). The implementation follows OrcaSlicer's `GCode:
   object (Orca does the same). `perobject` – every object gets its own skirt. A draft shield is
   always per object.
 - **Prime tower** is not printed (Orca disables it in this mode); a warning says so.
+- **Layer-slider actions** (pause, colour change, filament switch, custom G-code) apply in every
+  object that reaches their height, at that object's layer of this height – a pause at 5 mm pauses
+  once in each object taller than 5 mm. Pauses, colour changes and custom G-code first lift to the
+  safe height above the finished objects (their `layer_z` is at least that height, as for tool
+  changes) and go down again over the next path. A warning notes that the actions repeat per object.
+  PrusaSlicer and OrcaSlicer ignore slider actions in this mode altogether
+  (`ToolOrdering::assign_custom_gcodes` runs only for layer-by-layer printing). A colour change stays
+  in effect for the following objects, so their bottom part is printed in the new colour until their
+  own change at that height.
 - **Progress and time.** `M73`, the time estimate and the layer list cover the whole print in its
   real order. In the preview the layer slider follows the print order: first all layers of the first
   object, then the next object from its first layer (Z goes back down), and the layer card shows the
@@ -821,9 +830,6 @@ filament (the loaded filament first), and every change goes through the prime to
   the per-object skirt width ignores loops added for `min_skirt_length`, supports reaching outside
   the model outline (e.g. tree support bases without a raft) are not part of the footprint, and
   `print_order` other than `default` is not applied when printing layer by layer.
-  Layer-slider actions (pause, colour change, custom G-code) are placed by height on the whole
-  print, which is not meaningful when Z starts again for every object; filament switches apply at
-  that height within each object.
 - **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
   (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
 - **Colour painting** uses a simplified segmentation: the band of a painted face is bounded by angle

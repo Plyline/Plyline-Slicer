@@ -33,45 +33,96 @@ export function sortActions(actions: LayerAction[]): LayerAction[] {
   return actions.filter((a) => Number.isFinite(a.z) && a.z > 0).toSorted((a, b) => a.z - b.z);
 }
 
+/** Warstwa podglądu: góra warstwy i (druk po obiekcie) nazwa obiektu. */
+type Layer = { z: number; object?: string | null };
+
 /**
- * Akcje obowiązujące, jedna na warstwę – jak backend (`slicer::layer_actions::per_layer`):
+ * Odcinki warstw [od, do) z rosnącym Z: przy druku po obiekcie każdy obiekt (warstwy w kolejności
+ * druku, Z od nowa), przy druku warstwami – jeden odcinek.
+ */
+export function layerRuns(layers: Layer[]): [number, number][] {
+  const runs: [number, number][] = [];
+  let start = 0;
+  for (let i = 1; i <= layers.length; i++) {
+    const cut = i === layers.length || layers[i].object !== layers[i - 1].object || layers[i].z <= layers[i - 1].z;
+    if (cut && i > start) {
+      runs.push([start, i]);
+      start = i;
+    }
+  }
+  return runs;
+}
+
+/** Odcinek (obiekt) z warstwą `li`. */
+function runOf(layers: Layer[], li: number): [number, number] {
+  return layerRuns(layers).find(([a, b]) => li >= a && li < b) ?? [0, layers.length];
+}
+
+/** Warstwa akcji na wysokości `z` w odcinku [a, b); -1 – powyżej jego ostatniej warstwy. */
+function layerIn(layers: Layer[], [a, b]: [number, number], z: number): number {
+  const li = layerOfZ(layers.slice(a, b), z);
+  return li < 0 ? -1 : a + li;
+}
+
+/**
+ * Akcje obowiązujące, jedna na warstwę – jak backend (`slicer::layer_actions::per_object`):
  * przy kilku akcjach na tej samej warstwie pierwsza wg wysokości (przy równej – pierwsza z listy).
- * `shadowed` – pozostałe (pomijane), `stale` – powyżej ostatniej warstwy.
+ * Druk po obiekcie: akcja trafia do warstwy na swojej wysokości w każdym obiekcie, który ją
+ * osiąga (`kept` – wszystkie miejsca, rosnąco wg warstwy). `shadowed` – akcje pominięte we
+ * wszystkich obiektach, `stale` – powyżej ostatniej warstwy każdego obiektu.
  */
 export function resolveActions(
   actions: LayerAction[],
-  layers: { z: number }[],
+  layers: Layer[],
 ): { kept: { li: number; a: LayerAction }[]; shadowed: LayerAction[]; stale: LayerAction[] } {
+  const list = sortActions(actions);
   const kept: { li: number; a: LayerAction }[] = [];
-  const shadowed: LayerAction[] = [];
-  const stale: LayerAction[] = [];
-  for (const a of sortActions(actions)) {
-    const li = layerOfZ(layers, a.z);
-    if (li < 0) stale.push(a);
-    else if (kept.length && kept[kept.length - 1].li === li) shadowed.push(a);
-    else kept.push({ li, a });
+  const applied = new Set<LayerAction>();
+  const reached = new Set<LayerAction>();
+  for (const run of layerRuns(layers)) {
+    let last = -1;
+    for (const a of list) {
+      const li = layerIn(layers, run, a.z);
+      if (li < 0) continue;
+      reached.add(a);
+      if (li !== last) {
+        last = li;
+        applied.add(a);
+        kept.push({ li, a });
+      }
+    }
   }
-  return { kept, shadowed, stale };
+  kept.sort((p, q) => p.li - q.li);
+  return {
+    kept,
+    shadowed: list.filter((a) => reached.has(a) && !applied.has(a)),
+    stale: list.filter((a) => !reached.has(a)),
+  };
 }
 
 /** Akcja obowiązująca na warstwie `li` (jedna akcja na warstwę, jak znacznik na suwaku Orca / PrusaSlicera). */
-export function actionAt(actions: LayerAction[], layers: { z: number }[], li: number): LayerAction | undefined {
+export function actionAt(actions: LayerAction[], layers: Layer[], li: number): LayerAction | undefined {
   return resolveActions(actions, layers).kept.find((k) => k.li === li)?.a;
 }
 
-/** Lista z akcją `a` na warstwie o górze `a.z` (zastępuje inną akcję tej warstwy). */
-export function putAction(actions: LayerAction[], layers: { z: number }[], a: LayerAction): LayerAction[] {
-  const li = layerOfZ(layers, a.z);
-  return sortActions([...actions.filter((x) => li < 0 || layerOfZ(layers, x.z) !== li), a]);
+/**
+ * Lista z akcją `a` na warstwie `li` (domyślnie – warstwa o górze `a.z`; zastępuje inną akcję
+ * tej warstwy). Przy druku po obiekcie `li` wskazuje obiekt (warstwy obiektów mają te same Z).
+ */
+export function putAction(actions: LayerAction[], layers: Layer[], a: LayerAction, li?: number): LayerAction[] {
+  const run = li === undefined ? ([0, layers.length] as [number, number]) : runOf(layers, li);
+  const at = layerIn(layers, run, a.z);
+  return sortActions([...actions.filter((x) => at < 0 || layerIn(layers, run, x.z) !== at), a]);
 }
 
 /** Lista bez akcji warstwy `li`. */
-export function removeActionAt(actions: LayerAction[], layers: { z: number }[], li: number): LayerAction[] {
-  return actions.filter((a) => layerOfZ(layers, a.z) !== li);
+export function removeActionAt(actions: LayerAction[], layers: Layer[], li: number): LayerAction[] {
+  const run = runOf(layers, li);
+  return actions.filter((a) => layerIn(layers, run, a.z) !== li);
 }
 
 /** Akcje powyżej ostatniej warstwy (np. po zmianie modelu) – pomijane przy cięciu. */
-export function staleActions(actions: LayerAction[], layers: { z: number }[]): LayerAction[] {
+export function staleActions(actions: LayerAction[], layers: Layer[]): LayerAction[] {
   return resolveActions(actions, layers).stale;
 }
 
@@ -84,9 +135,10 @@ export function mergeActions(current: LayerAction[] | undefined, incoming: Layer
 /**
  * Kolory filamentów każdej warstwy po zmianach koloru i przejściach na inny filament
  * (podgląd w trybie „Filament”): `null`, gdy akcje niczego nie zmieniają (wtedy kolory
- * filamentów). Zmiana koloru filamentu `e` zmienia jego kolor od swojej warstwy w górę.
+ * filamentów). Zmiana koloru filamentu `e` zmienia jego kolor od swojej warstwy w górę (przy druku
+ * po obiekcie – w kolejności druku: filament zostaje zmieniony także w następnych obiektach).
  */
-export function layerColors(layers: { z: number }[], actions: LayerAction[], base: string[]): string[][] | null {
+export function layerColors(layers: Layer[], actions: LayerAction[], base: string[]): string[][] | null {
   // Filament spoza listy – ostatni (jak backend przy zmianie koloru).
   const last = Math.max(0, base.length - 1);
   const changes = resolveActions(actions, layers)
