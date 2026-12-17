@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { Changes, PaintSets, RangeSettings } from "./api";
 import type { PaintNode, PaintSplit } from "./paint";
 import { encodeTree, hasPaint, parseTree } from "./paint";
+import { pileCenter } from "./objectPlacement";
 
 export interface PlateObject {
   id: number;
@@ -254,7 +255,12 @@ export function fitsBed(pl: Placement, bed: Bed): boolean {
  * Rozmieszcza obiekty rzędami (od największego), z odstępem `gap`, i centruje
  * cały układ na stole. Zwraca nowe środki obiektów w kolejności wejścia.
  */
-export function arrange(objects: PlateObject[], bed: Bed, gap = 6): { x: number; y: number }[] {
+export function arrange(
+  objects: PlateObject[],
+  bed: Bed,
+  gap = 6,
+  align: [number, number] = [0.5, 0.5],
+): { x: number; y: number }[] {
   const [x0, y0, x1, y1] = bedRect(bed);
   const width = x1 - x0;
   const items = objects.map((o, i) => {
@@ -275,9 +281,12 @@ export function arrange(objects: PlateObject[], bed: Bed, gap = 6): { x: number;
   }
   const total = rows.reduce((s, r) => s + r.d, 0) + gap * Math.max(0, rows.length - 1);
   const out: { x: number; y: number }[] = objects.map((o) => ({ x: o.x, y: o.y }));
-  let y = (y0 + y1) / 2 + total / 2;
+  // Środek grupy: `best_object_pos` drukarki (Orca), domyślnie środek stołu.
+  const widest = rows.reduce((m, r) => Math.max(m, r.w), 0);
+  const c = pileCenter([x0, y0, x1, y1], { w: widest, d: total }, align);
+  let y = c.y + total / 2;
   for (const r of rows) {
-    let x = (x0 + x1) / 2 - r.w / 2;
+    let x = c.x - r.w / 2;
     for (const it of r.items) {
       out[it.i] = { x: x + it.w / 2, y: y - r.d / 2 };
       x += it.w + gap;

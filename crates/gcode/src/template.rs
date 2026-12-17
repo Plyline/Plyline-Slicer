@@ -84,6 +84,16 @@ impl EvalContext for TemplateContext<'_> {
         if let Some(v) = self.zero_is_auto(name) {
             return Ok(v);
         }
+        // Orca `timelapse_type` to liczba (0 tradycyjne, 1 płynne); u nas wybór z „none” = −1 –
+        // żadna gałąź `{if timelapse_type == …}` szablonów Bambu / Qidi.
+        if name == "timelapse_type" {
+            let kind = self.cfg.get(name).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            return Ok(Value::Int(match kind.as_str() {
+                "traditional" => 0,
+                "smooth" => 1,
+                _ => -1,
+            }));
+        }
         // Własne ustawienie przed aliasem (np. przyszłe `machine_max_acceleration_retracting`).
         if let Some(v) = self.cfg.get(name) {
             return Ok(v);
@@ -270,7 +280,6 @@ impl TemplateContext<'_> {
             "z_offset" | "adaptive_bed_mesh_margin" | "belt_slice_rotation_angle" => Value::Float(0.0),
             "filament_abrasive" => self.per_extruder(|_| Value::Bool(false)),
             "nozzle_high_flow" => Value::List(vec![Value::Bool(false)]),
-            "filament_notes" => Value::List(vec![Value::Str(String::new())]),
             "has_wipe_tower" | "single_extruder_multi_material" | "has_single_extruder_multi_material_priming" => {
                 Value::Bool(false)
             }
@@ -301,14 +310,9 @@ impl TemplateContext<'_> {
             | "is_prime_tower_interface"
             | "long_retraction_when_cut"
             | "long_retraction_when_ec"
-            | "scan_first_layer"
             | "wipe_tower_center_pos_valid"
             | "cooling_filter_enabled" => Value::Bool(false),
             "filament_tower_interface_purge_volume" | "toolchange_count" => Value::Int(0),
-            // Orca: 0 = tradycyjny, 1 = płynny poklatkowy (Qidi: `{if timelapse_type == 1}…{elsif
-            // timelapse_type == 0}…`). −1 – żadna gałąź: bez poleceń poklatkowych, dopóki
-            // nagrywanie nie będzie ustawieniem drukarki.
-            "timelapse_type" => Value::Int(-1),
             "print_settings_id" | "printer_settings_id" => Value::Str(String::new()),
             "has_tpu_in_first_layer" => Value::Bool(
                 (0..self.cfg.extruders.max(1)).any(|e| self.text_for("filament_type", e).eq_ignore_ascii_case("TPU")),
@@ -325,12 +329,14 @@ impl TemplateContext<'_> {
                 v => v,
             },
             "max_print_z" => self.var("max_layer_z").or_else(|_| self.var("max_print_height")).ok()?,
+            // Ustawienia drukarki, gdy konfiguracja ich nie ma (wartości domyślne Orca).
             "parallel_printheads_count" => Value::Int(1),
+            "scan_first_layer" => Value::Bool(false),
+            "filament_notes" => self.per_extruder(|_| Value::Str(String::new())),
+            "hotend_cooling_rate" | "hotend_heating_rate" => self.per_extruder(|_| Value::Float(2.0)),
             // Bambu: odcięcie filamentu – domyślne długości retrakcji z profili Bambu.
             "retraction_distances_when_cut" | "long_retractions_when_cut" => self.per_extruder(|_| Value::Float(18.0)),
             "enable_pressure_advance" => self.per_extruder(|e| Value::Bool(self.num_for("pressure_advance", e) > 0.0)),
-            // Bambu H2C/H2D: tempo grzania/stygnięcia dyszy [°C/s] (najczęstsza wartość w profilach Orca).
-            "hotend_cooling_rate" | "hotend_heating_rate" => self.per_extruder(|_| Value::Float(2.0)),
             "filament_map" => self.per_extruder(|e| Value::Int(e as i64 + 1)),
             "physical_extruder_map" => self.per_extruder(|e| Value::Int(e as i64)),
             "old_retract_length" | "new_retract_length" => {
