@@ -57,7 +57,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   (outer / inner walls, infill, solid infill, top and bottom surfaces, painted colour depth),
   colour painting on the model (brush or smart fill, PrusaSlicer / Orca compatible 3MF), ramming
   before filament changes on MMU printers (with optional high extruder current), manual filament
-  changes, prime tower line flow / spacing / speed and bed exclude areas, optional interlocking structure between touching
+  changes, prime tower line flow / spacing / speed and bed exclude areas, OrcaSlicer tower types 1 / 2 with
+  cone / rib walls, rotation, entry gaps, no sparse layers, wall filament and material interface
+  temperatures, priming all filaments, cyclic change order, stamping and multi-tool ramming, optional interlocking structure between touching
   materials, IDEX / IQEX copy and mirror modes (OrcaSlicer-compatible mode table, zones and preview
   copies), extruder offsets and per-nozzle reach checks (Bambu Lab H2D). → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,

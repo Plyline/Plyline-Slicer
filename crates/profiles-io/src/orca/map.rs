@@ -198,6 +198,25 @@ const HANDLED: &[&str] = &[
     "imex_viz_theme",
     "ixex_viz_theme",
     "imex_head_filament_map",
+    // Orca: wieża / wiele materiałów bez odpowiednika w Plyline.
+    // Objętości płukania z ekstruderów (PrusaSlicer) – Orca ich nie używa przy cięciu; import
+    // PrusaSlicera zamienia je na macierz płukania (`prusa.rs`).
+    "wiping_volumes_extruders",
+    // Tylko tryb szybkiego płukania Bambu (`prime_volume_mode` = Fast) – nie zmienia G-code
+    // (`filament_preheat_temperature_delta` – niżej, H2C).
+    "filament_flush_temp_fast",
+    "support_fast_purge_mode",
+    // Bambu: pomijanie płukania w obiekty pominięte w firmware (kodowanie etykiet obiektów).
+    "support_object_skip_flush",
+    // Orca: ustawienie bez użycia przy cięciu (`GCode.cpp`: „no slicer consumer”).
+    "deretract_speed_extruder_change",
+    // Warianty „_nc” – zmiana głowicy w drukarkach z obrotową głowicą (H2C), nieobsługiwane.
+    "filament_pre_cooling_temperature_nc",
+    "filament_ramming_travel_time_nc",
+    "filament_ramming_volumetric_speed_nc",
+    "filament_retract_length_nc",
+    "filament_prime_volume_nc",
+    "filament_change_length_nc",
     // Połączenie z drukarką (Orca: drukarka fizyczna w presecie) – nigdy w presetach; z własnych
     // drukarek tylko propozycja połączenia bez sekretów ([`connection_hint`]).
     "host_type",
@@ -2027,6 +2046,69 @@ mod tests {
         assert!(!legacy.settings.contains_key("outer_wall_filament"));
         assert_eq!(legacy.settings["inner_wall_filament"], json!(2));
         assert_eq!(legacy.settings["top_surface_filament"], json!(3));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn prime_tower_details_import() {
+        // Orca: szczegóły wieży i wielu materiałów – te same nazwy kluczy, „%” i wyliczenia;
+        // klucze bez odpowiednika (Bambu, warianty „_nc”) pomijane bez wpisu w raporcie.
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let pr = printer(
+            schema,
+            App::Orca,
+            "p",
+            "v",
+            &flat(json!({
+                "wipe_tower_type": "type1", "support_object_skip_flush": "1", "support_fast_purge_mode": "1",
+                "printable_area": ["0x0", "200x0", "200x200", "0x200"],
+                "deretract_speed_extruder_change": ["30"]
+            })),
+            &mut report,
+        );
+        assert_eq!(pr.settings["wipe_tower_type"], json!("type1"));
+        let pc = process(
+            schema,
+            App::Orca,
+            "p",
+            &flat(json!({
+                "wipe_tower_wall_type": "rib", "wipe_tower_cone_angle": "25", "wipe_tower_rib_width": "6",
+                "wipe_tower_extra_rib_length": "4", "wipe_tower_fillet_wall": "0", "wipe_tower_rotation_angle": "45",
+                "wipe_tower_bridging": "8", "wipe_tower_no_sparse_layers": "1", "wipe_tower_filament": "2",
+                "prime_tower_infill_gap": "180%", "prime_tower_skip_points": "0", "prime_tower_enable_framework": "1",
+                "prime_tower_flat_ironing": "1", "enable_tower_interface_features": "1",
+                "enable_tower_interface_cooldown_during_tower": "1", "single_extruder_multi_material_priming": "1",
+                "toolchange_ordering": "cyclic", "interface_shells": "1", "wiping_volumes_extruders": "70,70"
+            })),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(pc.settings["wipe_tower_wall_type"], json!("rib"));
+        assert_eq!(pc.settings["toolchange_ordering"], json!("cyclic"));
+        assert_eq!(pc.settings["prime_tower_infill_gap"].as_f64(), Some(180.0));
+        assert_eq!(pc.settings["wipe_tower_rotation_angle"].as_f64(), Some(45.0));
+        assert_eq!(pc.settings["wipe_tower_filament"], json!(2));
+        assert_eq!(pc.settings["wipe_tower_fillet_wall"], json!(false));
+        assert_eq!(pc.settings["interface_shells"], json!(true));
+        let f = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({
+                "filament_prime_volume": ["30"], "filament_change_length": ["12"], "filament_is_support": ["1"],
+                "filament_ramming_volumetric_speed": ["-1"], "filament_pre_cooling_temperature": ["180"],
+                "filament_tower_interface_print_temp": ["-1"], "filament_multitool_ramming": ["1"],
+                "filament_stamping_distance": ["20"], "filament_prime_volume_nc": ["60"],
+                "filament_retract_length_nc": ["10"], "filament_flush_temp_fast": ["0"],
+                "filament_preheat_temperature_delta": ["10"]
+            })),
+            &mut report,
+        );
+        assert_eq!(f.settings["filament_prime_volume"].as_f64(), Some(30.0));
+        assert_eq!(f.settings["filament_is_support"], json!(true));
+        assert_eq!(f.settings["filament_tower_interface_print_temp"], json!(-1));
+        assert_eq!(f.settings["filament_pre_cooling_temperature"], json!(180));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
     }
 
