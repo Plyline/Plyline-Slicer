@@ -394,12 +394,6 @@ fn to_3mf(e: &[f64; 16]) -> [f64; 12] {
     [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10], e[12], e[13], e[14]]
 }
 
-/// Buduje archiwum projektu (kolory filamentów tylko ze zmian ustawień – testy).
-#[cfg(test)]
-pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Result<Vec<u8>, String> {
-    build_project_with_colors(meshes, settings, &settings.filament_colors())
-}
-
 /// Buduje archiwum projektu z kolorami filamentów (z presetów; puste – kolor ze zmian ustawień).
 pub fn build_project_with_colors(
     meshes: &[ProjectMesh],
@@ -603,6 +597,11 @@ pub fn save_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Buduje archiwum projektu (kolory filamentów tylko ze zmian ustawień).
+    fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Result<Vec<u8>, String> {
+        build_project_with_colors(meshes, settings, &settings.filament_colors())
+    }
 
     fn cube() -> mesh::TriangleMesh {
         let v = core_geom::Vec3::new;
