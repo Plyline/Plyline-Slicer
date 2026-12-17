@@ -684,8 +684,7 @@ impl Params {
         let support = opt("support_filament");
         // Rozpuszczalne podpory w całości: warstwa styku „0 = bieżący” też z filamentu
         // podpór – inaczej styk z modelem mógłby wypaść nierozpuszczalnym filamentem.
-        let support_interface =
-            opt("support_interface_filament").or(support.filter(|&s| soluble(cfg, s)));
+        let support_interface = opt("support_interface_filament").or(support.filter(|&s| soluble(cfg, s)));
         Tools {
             object,
             wall: pick("wall_filament"),

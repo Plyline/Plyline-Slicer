@@ -114,16 +114,7 @@ impl Tower {
                 && r[3] <= bed[3]
                 && !obstacles.iter().any(|o| overlaps(&grown, o))
         };
-        let make = |x0: f64, y0: f64| Tower {
-            x0,
-            y0,
-            width: w,
-            depth: d,
-            lw,
-            brim: p.brim,
-            ram: p.ram,
-            last_layer,
-        };
+        let make = |x0: f64, y0: f64| Tower { x0, y0, width: w, depth: d, lw, brim: p.brim, ram: p.ram, last_layer };
         if let (Some(x), Some(y)) = (p.x, p.y)
             && fits(x, y)
         {
