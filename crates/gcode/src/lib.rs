@@ -1936,15 +1936,7 @@ impl Emitter<'_> {
             // szwu, tam powrót filamentu, dalej ruch bez wytłaczania na początek ściany.
             let approach = path.approach.filter(|_| !spiral).map(|a| (unscaled(a.x), unscaled(a.y)));
             let (tx, ty) = approach.unwrap_or((unscaled(p0.x), unscaled(p0.y)));
-            self.travel_via(
-                &via,
-                tx,
-                ty,
-                path.retract,
-                path.travel_inside,
-                path.hop,
-                Some(path.role),
-            );
+            self.travel_via(&via, tx, ty, path.retract, path.travel_inside, path.hop, Some(path.role));
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);
@@ -2413,6 +2405,15 @@ pub fn generate_with_progress(
 ) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
+    // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
+    if let Some(first) = result.layers.first()
+        && first.z + s.z_offset <= 1e-6
+    {
+        warnings.push(i18n::tr!(
+            "Z offset {offset} mm puts the first layer at Z ≤ 0 – the nozzle would hit the bed",
+            offset = num(s.z_offset, 3)
+        ));
+    }
     let total_layers = result.layers.len();
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };

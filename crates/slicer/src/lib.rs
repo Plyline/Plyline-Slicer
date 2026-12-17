@@ -638,6 +638,8 @@ fn plan_combined(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &L
     let w = p.infill_width + (big_h - h).max(0.0) * (1.0 - std::f64::consts::FRAC_PI_4);
     let ctx = LayerCtx { height: big_h, ..*ctx };
     for (region, density) in density_parts(&surf.combined, &surf.density_levels, p.sparse_density) {
+        // Szablon kątów – kąt warstwy bez naprzemienności.
+        let alt = if p.details.sparse_template.is_some() { 0.0 } else { alt };
         add_sparse(&mut plan, &region, density, w, sparse_angle(p, ctx.li) + alt, &ctx, p);
     }
     Some(plan)
@@ -1076,14 +1078,32 @@ pub fn slice_objects_with_progress(
         }
     });
     let mut specs = specs;
-    // Ostatnie warstwy dopasowane do wysokości modelu (Orca `precise_z_height`) – bez zmiennej
-    // wysokości warstw i profili, które ustalają warstwy same.
-    if p.details.precise_z && adaptive.is_none() && objects.iter().all(|o| o.layer_profile.is_none()) {
-        let nozzle = cfg.f64("nozzle_diameter").filter(|d| *d > 0.0).unwrap_or(0.4);
-        let min_h = cfg.f64("min_layer_height").filter(|h| *h > 0.0).unwrap_or(0.05).min(p.layer_height);
-        let max_h = cfg.f64("max_layer_height").filter(|h| *h > 0.0).unwrap_or(0.75 * nozzle).max(p.layer_height);
-        if !slice::align_top(&mut specs, height, min_h, max_h) {
+    // Ostatnie warstwy dopasowane do wysokości płyty – najwyższego obiektu (Orca
+    // `precise_z_height`; warstwy są wspólne, więc niższe obiekty nie są dopasowywane). Bez
+    // zmiennej wysokości warstw, profili i zakresów z własną wysokością warstwy na górze.
+    if p.details.precise_z {
+        let top_from = specs.len().checked_sub(6).map_or(0.0, |i| specs[i].z);
+        let ranged_top = groups
+            .iter()
+            .flat_map(|g| &g.params.ranges)
+            .any(|(a, b, rp)| *b > top_from && *a < height && (rp.layer_height - p.layer_height).abs() > 1e-9);
+        if adaptive.is_some() || objects.iter().any(|o| o.layer_profile.is_some()) {
+            warnings.push(i18n::tr!("precise Z height is not used with adaptive or manual layer heights"));
+        } else if ranged_top {
+            warnings.push(i18n::tr!(
+                "precise Z height is not used: a height range changes the layer height of the top layers"
+            ));
+        } else if specs.len() < 6 {
             warnings.push(i18n::tr!("precise Z height: too few layers to match the model height"));
+        } else {
+            let nozzle = cfg.f64("nozzle_diameter").filter(|d| *d > 0.0).unwrap_or(0.4);
+            let min_h = cfg.f64("min_layer_height").filter(|h| *h > 0.0).unwrap_or(0.05).min(p.layer_height);
+            let max_h = cfg.f64("max_layer_height").filter(|h| *h > 0.0).unwrap_or(0.75 * nozzle).max(p.layer_height);
+            if !slice::align_top(&mut specs, height, min_h, max_h) {
+                warnings.push(i18n::tr!(
+                    "precise Z height: the model height cannot be matched within the minimum and maximum layer height"
+                ));
+            }
         }
     }
     let n = specs.len();
@@ -1111,11 +1131,13 @@ pub fn slice_objects_with_progress(
             }
             let gp = &g.params.base;
             let mut s = slice::slice_mesh_with(&gm, &specs, p.resolution, gp.details.slicing_mode);
-            // Domknięcie szczelin przekroju (Orca `slice_closing_radius`).
+            // Domknięcie szczelin przekroju (Orca `slice_closing_radius`, `closing_ex`): powiększenie
+            // z zaokrąglonymi narożnikami i zmniejszenie z ostrymi – narożniki wypukłe wracają
+            // dokładnie (bez ścięcia ostrych narożników przez limit miter).
             let r = gp.details.closing_radius;
             if r > 1e-6 {
                 s.par_iter_mut().for_each(|layer| {
-                    *layer = clip::offset(&clip::offset(layer, scaled(r), Join::Miter), -scaled(r), Join::Miter);
+                    *layer = clip::offset(&clip::offset(layer, scaled(r), Join::Round), -scaled(r), Join::Miter);
                 });
             }
             if gp.contour_comp.abs() > 1e-6 || gp.hole_comp.abs() > 1e-6 {
@@ -1668,10 +1690,9 @@ pub fn slice_objects_with_progress(
         let paths = std::mem::take(&mut l.paths);
         l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &features);
     });
-    // Przerwa w szwie na pierwszej warstwie (wyższe – w `post_process_walls`).
-    if spiral_from > 0
-        && let Some(l) = layers.first_mut()
-    {
+    // Przerwa w szwie na pierwszej warstwie (wyższe – w `post_process_walls`; pierwsza warstwa
+    // nigdy nie jest spiralna).
+    if let Some(l) = layers.first_mut() {
         for path in l.paths.iter_mut() {
             let gap = params_at(path.group.min(groups.len().saturating_sub(1)), 0).walls_ext.seam_gap;
             if gap > 0.0 && path.closed && matches!(path.role, Role::OuterWall | Role::InnerWall) {

@@ -629,7 +629,34 @@ pub(crate) fn process(
         let on = !matches!(first_str(Some(v)).trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "disabled");
         set(&mut file, "label_objects", json!(on));
     }
+    if app == App::Orca {
+        // Wartości domyślne Orki zapisane jawnie: brak klucza w presecie Plyline oznacza dawne
+        // zachowanie (kierunek pełnego wypełnienia = rzadkiego, prasowanie pod 45°).
+        for (key, default) in [("solid_infill_direction", json!(45.0)), ("ironing_angle", json!(0.0))] {
+            file.settings.entry(key.to_string()).or_insert(default);
+        }
+    }
     if app == App::Prusa {
+        // Odpowiedniki PrusaSlicera: jeden kąt i jedna zakładka wypełnienia dla wszystkich
+        // powierzchni, prasowanie pod 45° do linii (`Layer::make_ironing`), mosty grube także
+        // wewnętrzne (`thick_bridges`, domyślnie włączone), przerwa w szwie 15% dyszy
+        // (`seam_gap_distance`; starsze wersje – stała `LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER`).
+        if let Some(a) = file.settings.get("infill_direction").cloned() {
+            set(&mut file, "solid_infill_direction", a);
+        }
+        if let Some(o) = file.settings.get("infill_wall_overlap").cloned() {
+            set(&mut file, "top_bottom_infill_wall_overlap", o);
+        }
+        set(&mut file, "ironing_angle", json!(45.0));
+        let thick = flat.get("thick_bridges").is_none_or(|v| first_str(Some(v)).trim() == "1");
+        set(&mut file, "thick_bridges", json!(thick));
+        set(&mut file, "thick_internal_bridges", json!(thick));
+        if !file.settings.contains_key("seam_gap") {
+            set(&mut file, "seam_gap", json!("15%"));
+        }
+        // Przejście wazy: przepływ od 0 i płaska pętla do 0 (`SpiralVase`, jak w Orce).
+        set(&mut file, "spiral_starting_flow_ratio", json!(0.0));
+        set(&mut file, "spiral_finishing_flow_ratio", json!(0.0));
         // Prasowanie włączane osobno od rodzaju (brak klucza = wyłączone).
         if first_str(flat.get("ironing")) != "1" {
             set(&mut file, "ironing_type", json!("none"));
@@ -1128,6 +1155,27 @@ mod tests {
         assert_eq!(s["slicing_mode"], json!("close_holes"));
         assert_eq!(s["elefant_foot_compensation_layers"], json!(3));
         assert_eq!(s["spiral_starting_flow_ratio"], json!(0.5));
+        // Wartości domyślne Orki zapisane jawnie.
+        assert_eq!(s["solid_infill_direction"], json!(45.0));
+        assert_eq!(s["ironing_angle"], json!(0.0));
+        // PrusaSlicer: zachowanie PrusaSlicera, nie domyślne Orki.
+        let prusa = process(
+            schema,
+            App::Prusa,
+            "p",
+            &flat(&[("infill_direction", "30"), ("infill_wall_overlap", "10%"), ("thick_bridges", "0")]),
+            0.4,
+            &mut report,
+        );
+        let p = &prusa.settings;
+        assert_eq!(p["solid_infill_direction"], json!(30.0));
+        assert_eq!(p["top_bottom_infill_wall_overlap"], p["infill_wall_overlap"]);
+        assert_eq!((&p["thick_bridges"], &p["thick_internal_bridges"]), (&json!(false), &json!(false)));
+        assert_eq!(p["seam_gap"], json!("15%"));
+        assert_eq!(p["ironing_angle"], json!(45.0));
+        let newer = process(schema, App::Prusa, "p2", &flat(&[("seam_gap", "0")]), 0.4, &mut report);
+        assert_eq!(newer.settings["seam_gap"], json!("0"));
+        assert_eq!(newer.settings["thick_internal_bridges"], json!(true));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
         let printer =
             printer(schema, App::Orca, "p", "v", &flat(&[("z_offset", "-0.05"), ("disable_m73", "1")]), &mut report);

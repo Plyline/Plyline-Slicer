@@ -362,12 +362,20 @@ pub fn post_process_walls(
                 scarfed = !path.closed;
             }
         }
-        // Przerwa w szwie (Orca `seam_gap`; przy szwie szalowym `clip_slope`).
-        if f.seam_gap > 0.0 && (scarfed || (path.closed && matches!(path.role, Role::OuterWall | Role::InnerWall))) {
-            clip_loop_end(&mut path, f.seam_gap);
-        }
+        // Przerwa w szwie (Orca `seam_gap`; przy szwie szalowym `clip_slope`) – po podziale na
+        // odcinki nawisów, żeby pętla była dzielona jak zamknięta (nawis przez szew).
+        let gap = if f.seam_gap > 0.0
+            && (scarfed || (path.closed && matches!(path.role, Role::OuterWall | Role::InnerWall)))
+        {
+            f.seam_gap
+        } else {
+            0.0
+        };
         if !split(f) || (path.role == Role::GapFill && f.short_bridge.is_none()) {
             flush(&mut out, &mut chain, &mut maps);
+            if gap > 0.0 {
+                clip_loop_end(&mut path, gap);
+            }
             out.push(path);
             continue;
         }
@@ -388,6 +396,9 @@ pub fn post_process_walls(
         let first = out.len();
         out.extend(split_by_overhang(vec![path], &mut maps[g]));
         finish_parts(&mut out[first..], f, closed);
+        if gap > 0.0 {
+            clip_parts_end(&mut out, first, gap);
+        }
     }
     flush(&mut out, &mut chain, &mut maps);
     out
@@ -461,6 +472,51 @@ pub fn loop_is_smooth(pts: &[Point], min_angle: f64, arm: f64) -> bool {
         let (vx, vy) = ((b.x - p.x) as f64, (b.y - p.y) as f64);
         (ux * vy - uy * vx).atan2(ux * vx + uy * vy).abs() >= min_angle - 1e-9
     })
+}
+
+/// Przerwa w szwie dla pętli podzielonej na części `out[first..]` (drukowane jedna po drugiej):
+/// skraca koniec ostatnich części o `gap` [mm]; pojedyncza część zamknięta – jak
+/// [`clip_loop_end`].
+fn clip_parts_end(out: &mut Vec<ExtrusionPath>, first: usize, gap: f64) {
+    if out.len() == first + 1 {
+        clip_loop_end(&mut out[first], gap);
+        return;
+    }
+    let total: f64 = out[first..].iter().map(ExtrusionPath::length_mm).sum();
+    if total <= 2.0 * gap {
+        return;
+    }
+    let mut left = gap;
+    while left > 1e-9 && out.len() > first + 1 {
+        let last = out.last_mut().unwrap();
+        let len = last.length_mm();
+        if len <= left + 1e-6 {
+            // Cała część w przerwie – ruch po końcu ścieżki przechodzi na poprzednią.
+            let exit = last.exit;
+            left -= len;
+            out.pop();
+            if let Some(prev) = out.last_mut() {
+                prev.exit = exit;
+            }
+            continue;
+        }
+        let (mut pts, mut attrs, mut widths) = open_points(last);
+        let cum = cumulative(&pts);
+        let (q, attr, i) = point_at(&pts, &attrs, &cum, cum[cum.len() - 1] - scaled(left) as f64);
+        pts.truncate(i);
+        pts.push(q);
+        if !attrs.is_empty() {
+            attrs.truncate(i);
+            attrs.push(attr.unwrap_or_default());
+        }
+        if !widths.is_empty() {
+            let w = widths[i];
+            widths.truncate(i);
+            widths.push(w);
+        }
+        (last.points, last.attrs, last.widths, last.closed) = (pts, attrs, widths, false);
+        left = 0.0;
+    }
 }
 
 /// Skraca koniec pętli o `gap` [mm] (szew z przerwą, Orca `seam_gap` / `clip_end`): pętla

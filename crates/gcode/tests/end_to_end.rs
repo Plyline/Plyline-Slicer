@@ -1826,3 +1826,109 @@ fn misc_process_options() {
     let (ramped, full, closed) = (vase(0.0, 0.0), vase(1.0, 0.0), vase(1.0, 1.0));
     assert!(ramped < full && full < closed, "{ramped} {full} {closed}");
 }
+
+/// Dojazd od środka (`wipe_before_external_loop`): ściana drukowana z własnym przyspieszeniem,
+/// nie z przyspieszeniem przejazdu; przy szwie szalowym powrót filamentu na wysokości warstwy,
+/// dopiero potem zejście na początek rampy.
+#[test]
+fn approach_keeps_wall_acceleration_and_scarf_order() {
+    use serde_json::json;
+    let mesh = cube(20.0, (100.0, 100.0));
+    let set = [
+        ("wipe_before_external_loop", json!(true)),
+        ("default_acceleration", json!(5000)),
+        ("outer_wall_acceleration", json!(1000)),
+        ("travel_acceleration", json!(8000)),
+        ("seam_slope_type", json!("external")),
+    ];
+    let cfg = config("creality.k1.0.4", &set);
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let text = gcode::generate(&r, &cfg, &job()).text;
+    let mut accel = 0.0;
+    let mut outer = false;
+    let mut checked = 0;
+    let mut layers = 0;
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        layers += usize::from(*l == ";LAYER_CHANGE");
+        if let Some(a) = l.split("ACCEL=").nth(1) {
+            accel = a.split(' ').next().unwrap().parse().unwrap();
+        }
+        if l.starts_with(";TYPE:") {
+            outer = *l == ";TYPE:External perimeter";
+        }
+        // Od drugiej warstwy (pierwsza ma własne przyspieszenie).
+        if outer && layers > 1 && l.starts_with("G1 X") && l.contains(" E") {
+            assert_eq!(accel, 1000.0, "line {i}: {l}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "{checked}");
+    // Szew szalowy: przejazd do punktu obok szwu i na szew (ewentualny powrót filamentu między
+    // nimi), potem przyspieszenie ściany, dopiero na końcu zejście na początek rampy.
+    let layer = &text[text.find(";Z:5\n").unwrap()..];
+    let lines: Vec<&str> = layer.lines().collect();
+    let ty = lines.iter().position(|l| *l == ";TYPE:External perimeter").unwrap();
+    let down = ty + lines[ty..].iter().position(|l| l.starts_with("G1 Z")).unwrap();
+    let travels: Vec<usize> = (ty.saturating_sub(4)..down).filter(|&k| lines[k].starts_with("G0 ")).collect();
+    assert!(travels.len() >= 2, "{:?}", &lines[ty.saturating_sub(4)..down + 1]);
+    let accel_at = (travels[travels.len() - 1]..down).find(|&k| lines[k].contains("ACCEL=1000"));
+    assert!(accel_at.is_some(), "{:?}", &lines[ty.saturating_sub(4)..down + 1]);
+    assert!((travels[travels.len() - 2]..down).all(|k| !lines[k].starts_with("G1 X")));
+}
+
+/// Przerwa w szwie po podziale na odcinki nawisów: nawis przechodzący przez szew dalej
+/// rozpoznawany jako jeden ciąg (pętla dzielona jak zamknięta).
+#[test]
+fn seam_gap_keeps_overhang_split_of_loops() {
+    use serde_json::json;
+    let parts = |gap: &str| {
+        let cfg = config("creality.k1.0.4", &[("seam_gap", json!(gap))]);
+        // Kolumna z kapeluszem: pierwsza warstwa kapelusza wisi po bokach.
+        let mut mesh = prism(&[(110., 100.), (120., 100.), (120., 110.), (110., 110.)], 10.0);
+        let cap = prism(&[(100., 100.), (130., 100.), (130., 110.), (100., 110.)], 3.0);
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.extend(cap.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z + 10.0)));
+        mesh.triangles.extend(cap.triangles.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
+        let r = slicer::slice(&mesh, &cfg).unwrap();
+        r.layers
+            .iter()
+            .map(|l| {
+                let ps: Vec<_> = l.paths.iter().filter(|p| p.role == slicer::Role::OuterWall).collect();
+                (
+                    ps.len(),
+                    ps.iter().map(|p| p.length_mm()).sum::<f64>(),
+                    ps.iter().map(|p| p.overhang).collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (closed, gapped) = (parts("0"), parts("10%"));
+    assert_eq!(closed.len(), gapped.len());
+    let mut split = 0;
+    for ((n0, l0, o0), (n1, l1, o1)) in closed.iter().zip(&gapped) {
+        if *n0 == 0 {
+            continue;
+        }
+        // Te same odcinki (ten sam podział), tylko krótsze o przerwę.
+        assert_eq!(o0, o1);
+        assert!(l0 - l1 > 0.0 && l0 - l1 < 0.05 * *n0 as f64 + 1e-6, "{l0} {l1}");
+        let _ = n1;
+        split += usize::from(*n0 > 1);
+    }
+    assert!(split > 0, "no overhang split in the test model");
+}
+
+/// Ostrzeżenia dokładnej wysokości Z i przesunięcia Z.
+#[test]
+fn precise_z_and_z_offset_warnings() {
+    use serde_json::json;
+    let tall = prism(&[(100., 100.), (120., 100.), (120., 120.), (100., 120.)], 20.1);
+    let cfg = config("creality.k1.0.4", &[("precise_z_height", json!(true)), ("adaptive_layer_height", json!(true))]);
+    let r = slicer::slice(&tall, &cfg).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("precise Z height")), "{:?}", r.warnings);
+    let cfg = config("creality.k1.0.4", &[("z_offset", json!(-0.3))]);
+    let r = slicer::slice(&tall, &cfg).unwrap();
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(out.warnings.iter().any(|w| w.contains("Z offset")), "{:?}", out.warnings);
+}

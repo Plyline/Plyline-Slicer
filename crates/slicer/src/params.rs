@@ -558,6 +558,9 @@ impl Details {
                 value = extra_text
             ));
         }
+        if flag(cfg, "precise_outer_wall") && text(cfg, "wall_generator") != "classic" {
+            unsupported.push(i18n::tr!("precise outer wall is only used with the classic wall generator"));
+        }
         let details = Details {
             one_wall_first_layer: flag(cfg, "only_one_wall_first_layer") && num(cfg, "bottom_shell_layers") >= 1.0,
             alternate_extra_wall: flag(cfg, "alternate_extra_wall"),
@@ -567,7 +570,9 @@ impl Details {
             wipe_before_outer: flag(cfg, "wipe_before_external_loop").then_some(nozzle),
             wipe_on_loops: flag(cfg, "wipe_on_loops").then_some(nozzle),
             gap_fill_min_length: num(cfg, "filter_out_gap_fill").max(0.0),
-            solid_angle: cfg.f64("solid_infill_direction"),
+            // Brak klucza w presetach (dawne presety Plyline, PrusaSlicer, Cura) – jak dawniej:
+            // kierunek rzadkiego wypełnienia. Import z Orki zapisuje go zawsze.
+            solid_angle: cfg.f64("solid_infill_direction").filter(|_| !unset(cfg, "solid_infill_direction")),
             solid_template,
             sparse_template,
             internal_solid_pattern: match text(cfg, "internal_solid_infill_pattern").as_str() {
@@ -596,6 +601,17 @@ impl Details {
             elephant_foot_layers: (num(cfg, "elefant_foot_compensation_layers").round() as i64).max(0) as usize,
         };
         (details, unsupported)
+    }
+}
+
+/// Klucz nieustawiony w żadnym presecie ani zmianie (wartość domyślna schematu).
+fn unset(cfg: &ResolvedConfig, key: &str) -> bool {
+    match cfg.entries.get(key) {
+        Some(config::resolve::Entry::Global(r)) => r.source.layer == config::resolve::Layer::Default,
+        Some(config::resolve::Entry::PerExtruder(rs)) => {
+            rs.iter().all(|r| r.source.layer == config::resolve::Layer::Default)
+        }
+        None => true,
     }
 }
 
@@ -1056,7 +1072,9 @@ impl Params {
             kind,
             spacing: num(cfg, "ironing_spacing").max(0.02),
             inset: num(cfg, "ironing_inset").max(0.0),
-            angle: num(cfg, "ironing_angle"),
+            // Brak klucza w presetach – dawny kierunek (45° do linii górnej powierzchni, jak
+            // PrusaSlicer); import z Orki zapisuje go zawsze (Orca: 0).
+            angle: if unset(cfg, "ironing_angle") { 45.0 } else { num(cfg, "ironing_angle") },
             fixed: flag(cfg, "ironing_angle_fixed"),
             concentric: text(cfg, "ironing_pattern") == "concentric",
         });
