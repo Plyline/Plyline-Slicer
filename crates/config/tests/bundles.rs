@@ -220,7 +220,22 @@ fn archive_safety() {
     };
     reject(link, "symlink");
     // Obrazki modeli: tylko z sygnaturą PNG/JPEG/WebP i do MAX_IMAGE_SIZE.
-    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x60\0\0\0\x40\x08\x06\0\0\0";
+    assert_eq!(bundles::image_size(png), Some((96, 64)));
+    let mut bomb = png.to_vec();
+    bomb[16..20].copy_from_slice(&40_000u32.to_be_bytes());
+    reject(zip_of(&[("cover/a.png", &bomb)]), "png-bomb");
+    // JPEG (SOF0 po segmencie APP0) i WebP (VP8X): wymiary z nagłówka.
+    let jpeg = [
+        &[0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0][..],
+        &[0xff, 0xc0, 0, 11, 8, 0x02, 0x58, 0x03, 0x20, 1, 0, 0],
+    ]
+    .concat();
+    assert_eq!(bundles::image_size(&jpeg), Some((800, 600)));
+    reject(zip_of(&[("cover/a.jpg", &jpeg)]), "jpeg-too-large");
+    let mut webp = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0".to_vec();
+    webp.extend_from_slice(&[99, 0, 0, 49, 0, 0]);
+    assert_eq!(bundles::image_size(&webp), Some((100, 50)));
     reject(zip_of(&[("cover/a.png", b"<svg/>")]), "fake-png");
     reject(zip_of(&[("cover/a.svg", b"<svg/>")]), "svg");
     let mut big_png = png.to_vec();

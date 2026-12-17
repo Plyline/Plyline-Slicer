@@ -4,7 +4,7 @@
 //! Wyrażenia używają tego samego języka co formuły i warunki kompatybilności.
 
 use config::expr::{self, EvalContext, ExprError};
-use config::{ResolvedConfig, Value};
+use config::{Entry, ResolvedConfig, Value};
 use regex::Regex;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -90,8 +90,11 @@ impl EvalContext for TemplateContext<'_> {
         if let Some(v) = self.extra.get(name) {
             return Ok(v.clone());
         }
-        let key = ALIASES.iter().find(|(a, _)| *a == name).map(|(_, k)| *k).unwrap_or(name);
-        if let Some(v) = self.cfg.get(key) {
+        // Własne ustawienie przed aliasem (np. przyszłe `machine_max_acceleration_retracting`).
+        if let Some(v) = self.cfg.get(name) {
+            return Ok(v);
+        }
+        if let Some(v) = self.cfg.get(alias_of(name)) {
             return Ok(v);
         }
         if let Some((_, k)) = TOOL_ALIASES.iter().find(|(a, _)| *a == name) {
@@ -121,21 +124,82 @@ impl EvalContext for TemplateContext<'_> {
                 v => v,
             });
         }
-        // `nazwa_0` = `nazwa[0]` (Snapmaker, Pragostroj: `first_layer_print_min_0`).
+        // `nazwa_0` = `nazwa[0]` – tylko zmienne, których tak używają profile Orca (Snapmaker,
+        // Pragostroj: `first_layer_print_min_0`, `nozzle_temperature_initial_layer_1`).
         if let Some((base, idx)) = name.rsplit_once('_')
+            && INDEXED_NAMES.contains(&base)
             && let Ok(i) = idx.parse::<usize>()
             && let Ok(Value::List(items)) = self.var(base)
-            && !items.is_empty()
+            && let Some(v) = items.get(i).or_else(|| self.lenient_index(base).then(|| items.first()).flatten())
         {
-            return Ok(items.get(i).unwrap_or(&items[0]).clone());
+            return Ok(v.clone());
         }
         Err(ExprError::UnknownVariable(name.to_string()))
     }
 
-    fn lenient_index(&self) -> bool {
-        true
+    /// Indeks poza listą daje pierwszy element tylko dla wartości na ekstruder (ustawień
+    /// i zmiennych Orca na ekstruder) – jak `ConfigOptionVector::get_at` w OrcaSlicerze, gdzie
+    /// G-code drukarki jednoekstruderowej używa np. `nozzle_temperature[1]`.
+    fn lenient_index(&self, name: &str) -> bool {
+        matches!(self.cfg.entries.get(alias_of(name)).or_else(|| self.cfg.entries.get(name)), Some(Entry::PerExtruder(_)))
+            || PER_EXTRUDER_VARS.contains(&name)
     }
 }
+
+fn alias_of(name: &str) -> &str {
+    ALIASES.iter().find(|(a, _)| *a == name).map(|(_, k)| *k).unwrap_or(name)
+}
+
+/// Zmienne `nazwa_N` (= `nazwa[N]`) spotykane w G-code producentów.
+const INDEXED_NAMES: &[&str] = &[
+    "first_layer_print_min",
+    "first_layer_print_max",
+    "first_layer_print_size",
+    "print_bed_min",
+    "print_bed_max",
+    "print_bed_size",
+    "nozzle_temperature_initial_layer",
+    "nozzle_temperature",
+];
+
+/// Zmienne Orca na ekstruder wyliczane w szablonach (indeks poza listą – pierwszy element).
+const PER_EXTRUDER_VARS: &[&str] = &[
+    "is_extruder_used",
+    "filament_abrasive",
+    "nozzle_high_flow",
+    "filament_notes",
+    "e_retracted",
+    "e_restart_extra",
+    "retract_restart_extra",
+    "retract_restart_extra_toolchange",
+    "filament_cooling_before_tower",
+    "additional_fan_full_speed_layer",
+    "close_additional_fan_first_x_layers",
+    "idle_temperature",
+    "filament_flush_volumetric_speed",
+    "filament_pre_cooling_temperature_nc",
+    "filament_minimal_purge_on_wipe_tower",
+    "filament_multitool_ramming",
+    "filament_ids",
+    "nozzle_volume_type",
+    "nozzle_volume_types",
+    "retraction_distances_when_cut",
+    "long_retractions_when_cut",
+    "enable_pressure_advance",
+    "required_nozzle_HRC",
+    "nozzle_temperature_range_low",
+    "nozzle_temperature_range_high",
+    "temperature_vitrification",
+    "filament_map",
+    "physical_extruder_map",
+    "filament_preset",
+    "filament_settings_id",
+    "extruded_volume",
+    "chamber_minimal_temperature",
+    "first_filaments",
+    "first_non_support_filaments",
+    "first_non_support_hotend",
+];
 
 impl TemplateContext<'_> {
     /// Lista wartości na każdy ekstruder.
@@ -198,7 +262,11 @@ impl TemplateContext<'_> {
             | "scan_first_layer"
             | "wipe_tower_center_pos_valid"
             | "cooling_filter_enabled" => Value::Bool(false),
-            "timelapse_type" | "toolchange_count" | "filament_tower_interface_purge_volume" => Value::Int(0),
+            "filament_tower_interface_purge_volume" | "toolchange_count" => Value::Int(0),
+            // Orca: 0 = tradycyjny, 1 = płynny poklatkowy (Qidi: `{if timelapse_type == 1}…{elsif
+            // timelapse_type == 0}…`). −1 – żadna gałąź: bez poleceń poklatkowych, dopóki
+            // nagrywanie nie będzie ustawieniem drukarki.
+            "timelapse_type" => Value::Int(-1),
             "print_settings_id" | "printer_settings_id" => Value::Str(String::new()),
             "has_tpu_in_first_layer" => Value::Bool(
                 (0..self.cfg.extruders.max(1)).any(|e| self.text_for("filament_type", e).eq_ignore_ascii_case("TPU")),
@@ -216,7 +284,6 @@ impl TemplateContext<'_> {
             },
             "max_print_z" => self.var("max_layer_z").or_else(|_| self.var("max_print_height")).ok()?,
             "parallel_printheads_count" => Value::Int(1),
-            "total_toolchanges" => Value::Int(0),
             "standby_temperature_delta" => Value::Int(-5),
             // Bambu: odcięcie filamentu – domyślne długości retrakcji z profili Bambu.
             "retraction_distances_when_cut" | "long_retractions_when_cut" => self.per_extruder(|_| Value::Float(18.0)),
@@ -227,12 +294,16 @@ impl TemplateContext<'_> {
                 Value::Int(if abrasive { 40 } else { 3 })
             }),
             // Zakres temperatur filamentu (Orca: `nozzle_temperature_range_low/high`).
-            "nozzle_temperature_range_low" => {
-                self.per_extruder(|e| Value::Float(self.num_for("nozzle_temperature", e) - 20.0))
-            }
-            "nozzle_temperature_range_high" => {
-                self.per_extruder(|e| Value::Float(self.num_for("nozzle_temperature", e) + 20.0))
-            }
+            // Bez danych o zakresie: ±20 °C od temperatur druku (wyższej z druku i pierwszej
+            // warstwy – jej używa też płukanie przy zmianie filamentu).
+            "nozzle_temperature_range_low" => self.per_extruder(|e| {
+                let t = self.num_for("nozzle_temperature", e).min(self.num_for("nozzle_temperature_initial_layer", e));
+                Value::Float(t - 20.0)
+            }),
+            "nozzle_temperature_range_high" => self.per_extruder(|e| {
+                let t = self.num_for("nozzle_temperature", e).max(self.num_for("nozzle_temperature_initial_layer", e));
+                Value::Float(t + 20.0)
+            }),
             // Temperatura mięknięcia (Orca `temperature_vitrification`) wg rodzaju filamentu.
             "temperature_vitrification" => self.per_extruder(|e| {
                 let t = self.text_for("filament_type", e).to_uppercase();
@@ -254,7 +325,9 @@ impl TemplateContext<'_> {
                 let e = self.var(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
                 let d = self.num_for("filament_diameter", e).max(1.0);
                 let area = std::f64::consts::PI * d * d / 4.0;
-                Value::Int((self.num_for("filament_max_volumetric_speed", e) / area * 60.0).round() as i64)
+                // Bez prędkości objętościowej (0 = bez limitu): 15 mm³/s, nigdy F0.
+                let vol = Some(self.num_for("filament_max_volumetric_speed", e)).filter(|v| *v > 0.0).unwrap_or(15.0);
+                Value::Int(((vol / area * 60.0).round() as i64).max(1))
             }
             "old_retract_length" | "new_retract_length" => {
                 let k = if name.starts_with("old") { "current_extruder" } else { "next_extruder" };
@@ -286,10 +359,6 @@ impl TemplateContext<'_> {
                         .map(|(e, u)| Value::Int(if u.as_bool().unwrap_or(false) { e as i64 } else { -1 }))
                         .collect(),
                 )
-            }
-            "is_extruder_used" => {
-                let first = self.var("initial_extruder").ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
-                self.per_extruder(|e| Value::Bool(e == first))
             }
             "filament_preset" | "filament_settings_id" => {
                 self.per_extruder(|e| Value::Str(self.text_for("filament_type", e)))
@@ -398,7 +467,7 @@ pub fn render_with_globals(
         let src = after[..end].trim();
         // `{if(warunek)}` (Bambu, Raise3D) też jest blokiem `if`.
         // `{if a then … endif}` to makro w jednym bloku, nie blok warunkowy szablonu.
-        let macro_block = THEN.is_match(src);
+        let macro_block = is_macro_if(src);
         let word = |w: &str| {
             src.strip_prefix(w)
                 .filter(|r| !macro_block && (r.is_empty() || r.starts_with(char::is_whitespace) || r.starts_with('(')))
@@ -468,8 +537,8 @@ impl EvalContext for Locals<'_> {
         }
         self.base.var(name)
     }
-    fn lenient_index(&self) -> bool {
-        true
+    fn lenient_index(&self, name: &str) -> bool {
+        self.base.lenient_index(name)
     }
 }
 
@@ -489,52 +558,46 @@ impl Locals<'_> {
 
 /// Blok `{…}` w języku makr PrusaSlicera: instrukcje rozdzielone `;` (albo nową linią) –
 /// wyrażenia (wynik trafia do G-code), przypisania (`local`/`global` opcjonalne)
-/// oraz `if … then … elsif … then … else … endif`.
+/// oraz `if … then … elsif … then … else … endif` (także w jednej linii).
 fn block(src: &str, ctx: &Locals) -> Result<String, ExprError> {
     static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?s)\s*(?:(local|global)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[(.+?)\])?\s*=([^=~].*|)$").unwrap()
     });
-    static IF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?s)(if|elsif)\b(.*?)\bthen\b(.*)$").unwrap());
-    static ELSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?s)else\b(.*)$").unwrap());
     // (rodzic aktywny, gałąź już wybrana, gałąź aktywna)
     let mut stack: Vec<(bool, bool, bool)> = Vec::new();
     let active = |s: &[(bool, bool, bool)]| s.last().is_none_or(|f| f.2);
     let truthy_expr = |e: &str| -> Result<bool, ExprError> { Ok(truthy(&expr::parse(e)?.eval(ctx)?)) };
     let mut out = String::new();
-    let mut pending: Vec<String> = split_statements(src).into_iter().map(str::to_string).rev().collect();
-    while let Some(stmt) = pending.pop() {
-        let stmt = stmt.trim();
-        if stmt.is_empty() {
-            continue;
-        }
-        if let Some(c) = IF.captures(stmt) {
-            if &c[1] == "if" {
+    for stmt in statements(src) {
+        if let Some((kw, cond)) = condition_statement(&stmt) {
+            if kw == "if" {
                 let parent = active(&stack);
-                let ok = parent && truthy_expr(&c[2])?;
+                let ok = parent && truthy_expr(cond)?;
                 stack.push((parent, ok, ok));
             } else if let Some(&(parent, taken, _)) = stack.last() {
-                let ok = parent && !taken && truthy_expr(&c[2])?;
+                let ok = parent && !taken && truthy_expr(cond)?;
                 *stack.last_mut().unwrap() = (parent, taken || ok, ok);
             }
-            pending.push(c[3].to_string());
             continue;
         }
-        if let Some(c) = ELSE.captures(stmt) {
-            if let Some(f) = stack.last_mut() {
-                *f = (f.0, true, f.0 && !f.1);
+        match stmt.as_str() {
+            "else" => {
+                if let Some(f) = stack.last_mut() {
+                    *f = (f.0, true, f.0 && !f.1);
+                }
+                continue;
             }
-            pending.push(c[1].to_string());
-            continue;
-        }
-        if stmt == "endif" {
-            stack.pop();
-            continue;
+            "endif" => {
+                stack.pop();
+                continue;
+            }
+            _ => {}
         }
         if !active(&stack) {
             continue;
         }
-        let Some(c) = ASSIGN.captures(stmt).filter(|c| !c[4].trim().is_empty()) else {
-            out.push_str(&format_value(&expr::parse(stmt)?.eval(ctx)?));
+        let Some(c) = ASSIGN.captures(&stmt).filter(|c| !c[4].trim().is_empty()) else {
+            out.push_str(&format_value(&expr::parse(&stmt)?.eval(ctx)?));
             continue;
         };
         let name = c[2].to_string();
@@ -560,49 +623,145 @@ fn block(src: &str, ctx: &Locals) -> Result<String, ExprError> {
     Ok(out)
 }
 
-/// Podział bloku na instrukcje po `;` i nowych liniach poza napisami i nawiasami.
-fn split_statements(src: &str) -> Vec<&str> {
+/// Instrukcja `if warunek then` / `elsif warunek then` → (słowo, warunek).
+fn condition_statement(stmt: &str) -> Option<(&'static str, &str)> {
+    let body = stmt.strip_suffix("then")?;
+    for kw in ["if", "elsif"] {
+        if let Some(cond) = body.strip_prefix(kw)
+            && cond.starts_with(|c: char| c.is_whitespace() || c == '(')
+        {
+            return Some((if kw == "if" { "if" } else { "elsif" }, cond.trim()));
+        }
+    }
+    None
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Podział bloku na instrukcje: po `;` i nowych liniach poza napisami, wzorcami `/…/`
+/// i nawiasami; `then` kończy instrukcję, `else`/`endif` są osobnymi instrukcjami, `elsif`
+/// zaczyna nową. Warunek `if`/`elsif` bez `then` może ciągnąć się przez kilka linii.
+fn statements(src: &str) -> Vec<String> {
+    let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
-    let (mut depth, mut quote, mut start) = (0i32, None::<char>, 0);
-    for (i, c) in src.char_indices() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(' | '[' | '{') => depth += 1,
-            (None, ')' | ']' | '}') => depth -= 1,
-            (None, ';' | '\n') if depth == 0 => {
-                out.push(&src[start..i]);
-                start = i + 1;
+    let mut cur = String::new();
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        let t = cur.trim();
+        if !t.is_empty() {
+            out.push(t.to_string());
+        }
+        cur.clear();
+    };
+    let open_condition = |cur: &str| {
+        let t = cur.trim_start();
+        ["if", "elsif"].iter().any(|kw| t.strip_prefix(kw).is_some_and(|r| r.starts_with([' ', '\t', '('])))
+    };
+    let keyword_at = |i: usize| -> Option<&'static str> {
+        if i > 0 && is_ident(chars[i - 1]) {
+            return None;
+        }
+        ["then", "elsif", "else", "endif"].into_iter().find(|w| {
+            let n = w.len();
+            chars.get(i..i + n).is_some_and(|s| s.iter().copied().eq(w.chars()))
+                && !chars.get(i + n).copied().is_some_and(is_ident)
+        })
+    };
+    let (mut depth, mut quote, mut regex) = (0i32, None::<char>, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            cur.push(c);
+            if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if regex {
+            cur.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                cur.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            regex = c != '/';
+            i += 1;
+            continue;
+        }
+        if depth == 0
+            && let Some(w) = keyword_at(i)
+        {
+            match w {
+                "then" => {
+                    cur.push_str(w);
+                    flush(&mut cur, &mut out);
+                }
+                "elsif" => {
+                    flush(&mut cur, &mut out);
+                    cur.push_str(w);
+                }
+                _ => {
+                    flush(&mut cur, &mut out);
+                    out.push(w.to_string());
+                }
+            }
+            i += w.len();
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '/' if cur.trim_end().ends_with("=~") || cur.trim_end().ends_with("!~") => regex = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ';' if depth == 0 => {
+                flush(&mut cur, &mut out);
+                i += 1;
+                continue;
+            }
+            '\n' if depth == 0 && !open_condition(&cur) => {
+                flush(&mut cur, &mut out);
+                i += 1;
+                continue;
+            }
+            '\n' => {
+                cur.push(' ');
+                i += 1;
+                continue;
             }
             _ => {}
         }
+        cur.push(c);
+        i += 1;
     }
-    out.push(&src[start..]);
+    flush(&mut cur, &mut out);
     out
 }
 
-static THEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)^\s*if\b.*\bthen\b").unwrap());
+/// Czy blok to makro z `if … then` (pierwsza instrukcja), a nie blok warunkowy szablonu `{if …}`.
+fn is_macro_if(src: &str) -> bool {
+    statements(src).first().and_then(|s| condition_statement(s)).is_some_and(|(kw, _)| kw == "if")
+}
 
-/// Pozycja `}` zamykającej blok (z zagnieżdżonymi `{…}`, np. `{if x{0}==1}`).
+/// Pozycja `}` zamykającej blok (z zagnieżdżonymi `{…}`, np. `{if x{0}==1}`). Zwykły blok
+/// kończy się w tej samej linii; kilka linii mogą zajmować tylko warunki i makra
+/// (`{if …}`, `{local …}`, `{global …}` – Bambu H2D/P2S, Prusa XL / CORE One INDX).
 fn closing_brace(s: &str) -> Option<usize> {
-    // Warunki i przypisania mogą zajmować kilka linii (Bambu H2D/P2S, Prusa CORE One INDX).
     static MULTILINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(if|elsif|local|global)[\s(]").unwrap());
     let multiline = MULTILINE.is_match(s);
     let mut depth = 0usize;
-    let mut parens = 0usize;
     let mut quote: Option<char> = None;
     for (i, c) in s.char_indices() {
         match (quote, c) {
+            (_, '\n') if !multiline => return None,
             (Some(q), c) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c),
             (None, '{') => depth += 1,
             (None, '}') if depth == 0 => return Some(i),
             (None, '}') => depth -= 1,
-            (None, '(') => parens += 1,
-            (None, ')') => parens = parens.saturating_sub(1),
-            (None, '\n') if parens == 0 && !multiline => return None,
             _ => {}
         }
     }
@@ -672,6 +831,15 @@ mod tests {
         );
         assert_eq!((out.as_str(), errs), ("A7\n3", vec![]));
         assert_eq!(globals.borrow().get("t"), Some(&Value::List(vec![Value::Int(0), Value::Int(3)])));
+        // Makro w jednej linii, warunek na kilka linii, słowa kluczowe w napisach i wzorcach.
+        let one = |t: &str| render_with_globals(t, &c, &globals);
+        assert_eq!(one("{if n > 1 then \"x\" else \"y\" endif}"), ("x".to_string(), vec![]));
+        assert_eq!(one("{if n > 5 then \"x\" elsif n == 2 then \"z\" else \"y\" endif}").0, "z");
+        assert_eq!(one("{local a = 1;\nif n > 1 and\n n < 3 then\n a = 2;\nendif\na}").0, "2");
+        assert_eq!(one("{if 'then else' =~ /.*else.*/ then \"then\" endif}").0, "then");
+        // Zwykły blok nie sięga za koniec linii (niedomknięty nawias albo cudzysłów).
+        assert_eq!(run("{(1 +\n2)}", 1).0, "{(1 +\n2)}");
+        assert_eq!(run("; it's {\nG1 '", 1).0, "; it's {\nG1 '");
         let t = "{e_retracted[0] = 1.5 * 2}{e_retracted[0]} {local a = 3; a * 2} {layer_num % 2} {e_retracted[3]}";
         assert_eq!(run(t, 5), ("3 6 1 3".to_string(), vec![]));
         // `nazwa_0` = `nazwa[0]`, daty, zmienne Orca bez ustawień.

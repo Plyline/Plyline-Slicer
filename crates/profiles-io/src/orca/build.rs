@@ -143,6 +143,16 @@ pub fn model_slug(name: &str) -> String {
     if RESERVED.contains(&out.as_str()) { format!("m_{out}") } else { out }
 }
 
+/// Wolny identyfikator `base` albo `base_<skrót>` – początek SHA-256 pełnej nazwy źródłowej
+/// (zależy tylko od tej nazwy, nie od kolejności; dłuższy przy dalszej kolizji).
+fn unique_id(base: &str, name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    let hash = config::bundles::sha256_hex(name.as_bytes());
+    (6..=hash.len()).map(|n| format!("{base}_{}", &hash[..n])).find(|id| !taken(id)).unwrap_or_else(|| format!("{base}_{hash}"))
+}
+
 /// Średnica dyszy w identyfikatorach i tagach: `0.4`, `0.25`, `1.0`.
 fn nozzle_str(d: f64) -> String {
     if d.fract() == 0.0 { format!("{d:.1}") } else { format!("{}", (d * 1000.0).round() / 1000.0) }
@@ -293,8 +303,8 @@ impl Ctx<'_> {
     }
 
     /// Przydziela identyfikatory `<producent>.<rodzaj>.<nazwa>` presetom `names` i ich przodkom:
-    /// w kolejności nazw, nazwy o tym samym fragmencie dostają `_2`, `_3`… (niezależnie od
-    /// kolejności przetwarzania, więc stabilnie między generowaniami).
+    /// z własnej nazwy; przy kolizji fragmentu najmniejsza nazwa (porządek leksykograficzny)
+    /// zachowuje go, pozostałe dostają skrót swojej nazwy ([`unique_id`]).
     fn assign_ids<'n>(&mut self, kind: Kind, names: impl Iterator<Item = &'n str>) {
         let mut all: BTreeSet<String> = BTreeSet::new();
         for n in names {
@@ -306,12 +316,7 @@ impl Ctx<'_> {
                 continue;
             }
             let base = format!("{}.{}.{}", self.vid, kind_word(kind), slug(&name.replace('+', " plus")));
-            let mut id = base.clone();
-            let mut n = 2;
-            while taken.contains(&id) {
-                id = format!("{base}_{n}");
-                n += 1;
-            }
+            let id = unique_id(&base, &name, |id| taken.contains(id));
             taken.insert(id.clone());
             self.ids.insert((kind, name), id);
         }
@@ -529,8 +534,10 @@ fn build_vendor(
     let src_name = lib.vendor_names.get(vendor).cloned().unwrap_or_default();
     let prefixes = [display.as_str(), vendor, first_word.as_str(), src_name.as_str(), "Original Prusa", "Prusa"];
     let mut used_slugs: HashMap<String, String> = HashMap::new();
-    let entries: Vec<_> =
+    // W kolejności nazw: przy kolizji identyfikatorów najmniejsza nazwa zachowuje prosty.
+    let mut entries: Vec<_> =
         lib.printers().into_iter().filter(|p| !p.user && p.vendor == vendor && p.app == app).collect();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
     for e in &entries {
         let flat = lib.flatten(Kind::Machine, &e.name).unwrap_or_default();
         let model_name = match app {
@@ -547,11 +554,8 @@ fn build_vendor(
             if s.is_empty() {
                 s = model_slug(&model_name);
             }
-            let base = s.clone();
-            let mut n = 2;
-            while used_slugs.get(&s).is_some_and(|m| *m != model_name) {
-                s = format!("{base}_{n}");
-                n += 1;
+            if used_slugs.get(&s).is_some_and(|m| *m != model_name) {
+                s = unique_id(&s, &model_name, |id| used_slugs.contains_key(id));
             }
             used_slugs.insert(s.clone(), model_name.clone());
             models.push(ModelOut {
@@ -570,11 +574,9 @@ fn build_vendor(
         } else {
             nozzle.clone()
         };
-        let base = part.clone();
-        let mut n = 2;
-        while printers.iter().any(|p| p.id == format!("{vid}.{}.{part}", models[mi].slug)) {
-            part = format!("{base}_{n}");
-            n += 1;
+        let taken = |part: &str| printers.iter().any(|p| p.id == format!("{vid}.{}.{part}", models[mi].slug));
+        if taken(&part) {
+            part = unique_id(&part, &e.name, taken);
         }
         let id = format!("{vid}.{}.{part}", models[mi].slug);
         models[mi].nozzles.insert(nozzle.clone());
@@ -639,18 +641,7 @@ fn build_vendor(
             nodes.get_mut(n).unwrap().parent = Some(key.clone());
         }
     }
-    // (model, dysza) z kilkoma drukarkami – warunki muszą je rozróżniać tagiem `printer:`.
-    let mut ambiguous: BTreeSet<usize> = BTreeSet::new();
-    for m in &models {
-        for (i, a) in m.printers.iter().enumerate() {
-            for b in &m.printers[i + 1..] {
-                if printers[*a].nozzle == printers[*b].nozzle {
-                    ambiguous.insert(*a);
-                    ambiguous.insert(*b);
-                }
-            }
-        }
-    }
+    let ambiguous = ambiguous_printers(&printers, &models);
     let printer_of: HashMap<&str, usize> = printers.iter().enumerate().map(|(i, p)| (p.src.as_str(), i)).collect();
     emit_nodes(&cx, &nodes, &mut presets, |node, file| {
         if let Some(&i) = printer_of.get(node.name.as_str()) {
@@ -878,6 +869,20 @@ fn emit_nodes(
     }
 }
 
+/// Drukarki modeli, w których jakaś para (model, dysza) ma kilka drukarek – warunki muszą je
+/// rozróżniać tagiem `printer:`. Tag dostają wszystkie drukarki takiego modelu, bo warunek
+/// częściowego modelu wymienia wtedy pojedyncze drukarki (także te jednoznaczne).
+fn ambiguous_printers(printers: &[PrinterOut], models: &[ModelOut]) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    for m in models {
+        let mut nozzles = BTreeSet::new();
+        if m.printers.iter().any(|p| !nozzles.insert(&printers[*p].nozzle)) {
+            out.extend(m.printers.iter().copied());
+        }
+    }
+    out
+}
+
 /// Warunek zgodności z drukarkami `set` na tagach: cały producent, całe modele albo modele
 /// z wybranymi dyszami.
 fn condition(
@@ -926,6 +931,12 @@ fn condition(
 // ---------- okładki modeli ----------
 
 fn cover(opts: &LibraryOptions, vendor: &str, model: &str, report: &mut LibraryReport) -> Option<Vec<u8>> {
+    // Nazwy z plików źródłowych – tylko zwykła nazwa pliku w folderze producenta.
+    let plain = |s: &str| !s.is_empty() && !s.contains(['/', '\\', ':', '\0']) && !s.starts_with('.');
+    if !plain(vendor) || !plain(model) {
+        report.skipped.push(format!("{vendor}/{model}: unsafe cover file name"));
+        return None;
+    }
     let path =
         opts.cover_dirs.iter().map(|d| d.join(vendor).join(format!("{model}_cover.png"))).find(|p| p.is_file())?;
     let bytes = std::fs::read(&path).ok()?;
@@ -942,12 +953,20 @@ fn cover(opts: &LibraryOptions, vendor: &str, model: &str, report: &mut LibraryR
     }
 }
 
+/// Największy bok źródłowego obrazu modelu (px).
+const MAX_SOURCE_SIDE: u32 = 4096;
+
 /// Pomniejsza obraz PNG tak, by dłuższy bok miał najwyżej `size` px (uśrednianie pikseli
 /// z kanałem alfa, 5 bitów na kanał), i zapisuje go jako 8-bitowy PNG RGBA (RGB, gdy obraz jest nieprzezroczysty).
 pub fn shrink_png(bytes: &[u8], size: u32) -> Result<Vec<u8>, String> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = dec.read_info().map_err(|e| e.to_string())?;
+    // Obrazy modeli Orca mają kilkaset px – większe odrzucamy przed przydziałem pamięci.
+    let (iw, ih) = (r.info().width, r.info().height);
+    if iw > MAX_SOURCE_SIDE || ih > MAX_SOURCE_SIDE {
+        return Err(format!("PNG too large ({iw}×{ih} px)"));
+    }
     let mut buf = vec![0; r.output_buffer_size().ok_or("PNG too large")?];
     let info = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
     let (w, h) = (info.width as usize, info.height as usize);
@@ -1063,6 +1082,50 @@ pub fn write_package(root: &Path, pkg: &Package) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditions_tag_every_printer_of_an_ambiguous_model() {
+        let pr = |id: &str, model: usize, nozzle: &str| PrinterOut {
+            src: id.into(),
+            id: format!("v.{id}"),
+            model,
+            nozzle: nozzle.into(),
+        };
+        // Model 0: dwie drukarki 0.4 (np. różne płyty) i jedna 0.6; model 1: 0.4 i 0.6.
+        let printers = vec![pr("a04", 0, "0.4"), pr("b04", 0, "0.4"), pr("a06", 0, "0.6"), pr("c04", 1, "0.4"), pr("c06", 1, "0.6")];
+        let model = |slug: &str, printers: Vec<usize>| ModelOut {
+            display: slug.into(),
+            slug: slug.into(),
+            nozzles: BTreeSet::new(),
+            printers,
+        };
+        let models = vec![model("m0", vec![0, 1, 2]), model("m1", vec![3, 4])];
+        let amb = ambiguous_printers(&printers, &models);
+        assert_eq!(amb, BTreeSet::from([0, 1, 2]));
+        let set = BTreeSet::from([0, 2, 3]);
+        let c = condition("v", &set, &printers, &models, &amb);
+        assert_eq!(
+            c,
+            "has_tag('model:v.m1') && has_tag('nozzle:0.4') || has_tag('printer:v.a04') || has_tag('printer:v.a06')"
+        );
+        // Każda drukarka z zestawu ma tag, który warunek wymienia, a pozostałe – nie.
+        let tags = |i: usize| {
+            let p = &printers[i];
+            let mut t = vec![format!("model:v.{}", models[p.model].slug), format!("nozzle:{}", p.nozzle)];
+            if amb.contains(&i) {
+                t.push(format!("printer:{}", p.id));
+            }
+            t
+        };
+        for i in 0..printers.len() {
+            let t = tags(i);
+            let has = |x: &str| t.iter().any(|y| y == x);
+            let ok = c.split(" || ").any(|term| {
+                term.split(" && ").all(|f| has(f.trim_start_matches("has_tag('").trim_end_matches("')")))
+            });
+            assert_eq!(ok, set.contains(&i), "printer {i}");
+        }
+    }
 
     #[test]
     fn slugs_and_ids() {

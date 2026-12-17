@@ -168,3 +168,36 @@ fn legacy_ids_and_accessories() {
         assert!(path.is_file(), "{}", path.display());
     }
 }
+
+/// Każda drukarka producenta ma co najmniej jeden zgodny filament i proces z własnego pakietu
+/// (warunki na tagach `model:` / `nozzle:` / `printer:` obejmują ją). Wyjątki: producenci, których
+/// profile Orca nie mają własnych filamentów albo procesów – wtedy zostają presety ogólne.
+#[test]
+fn every_printer_has_compatible_filaments_and_processes() {
+    let lib = library();
+    let schema = Schema::builtin();
+    let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let printers: Vec<_> = lib
+        .of_kind(PresetType::Printer)
+        .filter(|p| p.file.instantiable && !p.file.id.starts_with("generic."))
+        .map(|p| p.file.id.clone())
+        .collect();
+    for printer in &printers {
+        let vendor = printer.split('.').next().unwrap();
+        let mut checker = lib.compat_checker(schema, printer).unwrap();
+        for kind in [PresetType::Filament, PresetType::Process] {
+            let own = lib
+                .of_kind(kind)
+                .filter(|p| p.file.instantiable && p.file.id.starts_with(&format!("{vendor}.")))
+                .map(|p| p.file.id.clone())
+                .collect::<Vec<_>>();
+            let any = lib.of_kind(kind).filter(|p| p.file.instantiable).map(|p| p.file.id.clone()).collect::<Vec<_>>();
+            assert!(any.iter().any(|id| checker.matches(id)), "{printer}: no compatible {kind} at all");
+            if !own.is_empty() && !own.iter().any(|id| checker.matches(id)) {
+                missing.entry(format!("{vendor} {kind}")).or_default().push(printer.clone());
+            }
+        }
+    }
+    let report: Vec<String> = missing.iter().map(|(k, v)| format!("{k}: {}", v.join(", "))).collect();
+    assert!(missing.is_empty(), "printers without own compatible presets:\n{}", report.join("\n"));
+}

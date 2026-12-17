@@ -68,7 +68,6 @@ const RENAMES: &[(&str, &str)] = &[
     ("gap_infill_speed", "gap_fill_speed"),
     ("support_interface_top_layers", "support_interface_layers"),
     ("exclude_object", "label_objects"),
-    ("gcode_label_objects", "label_objects"),
     ("minimum_sparse_infill_area", "solid_infill_threshold_area"),
 ];
 
@@ -91,6 +90,7 @@ const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
 
 /// Ustawienia Orca czytane osobno (pochodne) albo celowo pomijane – nie trafiają do raportu.
 const HANDLED: &[&str] = &[
+    "gcode_label_objects",
     "printable_area",
     "nozzle_diameter",
     "printer_structure",
@@ -587,6 +587,12 @@ pub(crate) fn process(
     let mut file = preset_file(app, PresetType::Process, name);
     let ctx = Ctx { schema, owner: PresetType::Process, nozzle, preset: name };
     map_common(&ctx, flat, &mut file, report);
+    // Etykiety obiektów: Orca `gcode_label_objects` (0/1) i PrusaSlicer (`disabled` / `octoprint`
+    // / `firmware`) mają pierwszeństwo przed `exclude_object` (Orca, drukarka).
+    if let Some(v) = flat.get("gcode_label_objects") {
+        let on = !matches!(first_str(Some(v)).trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "disabled");
+        set(&mut file, "label_objects", json!(on));
+    }
     if app == App::Prusa {
         // Prasowanie włączane osobno od rodzaju (brak klucza = wyłączone).
         if first_str(flat.get("ironing")) != "1" {
@@ -647,6 +653,24 @@ pub(crate) fn process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_objects_values() {
+        let label = |pairs: &[(&str, &str)]| {
+            let flat: IndexMap<String, Value> = pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+            let mut report = ImportReport::default();
+            let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            f.settings.get("label_objects").cloned()
+        };
+        assert_eq!(label(&[("gcode_label_objects", "firmware")]), Some(json!(true)));
+        assert_eq!(label(&[("gcode_label_objects", "octoprint")]), Some(json!(true)));
+        assert_eq!(label(&[("gcode_label_objects", "disabled")]), Some(json!(false)));
+        // Pierwszeństwo przed `exclude_object`, niezależnie od kolejności kluczy.
+        assert_eq!(label(&[("exclude_object", "1"), ("gcode_label_objects", "0")]), Some(json!(false)));
+        assert_eq!(label(&[("gcode_label_objects", "0"), ("exclude_object", "1")]), Some(json!(false)));
+        assert_eq!(label(&[("exclude_object", "1")]), Some(json!(true)));
+    }
 
     #[test]
     fn gcode_placeholders() {

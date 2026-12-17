@@ -629,7 +629,9 @@ impl Emitter<'_> {
             ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(next_tool.t_nozzle)
         };
         let old_temp = self.st.nozzle;
-        let vars: [(&str, Value); 8] = [
+        let vars: [(&str, Value); 9] = [
+            // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
+            ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
             ("previous_extruder", Value::Int(prev as i64)),
             ("next_extruder", Value::Int(next as i64)),
             ("current_extruder", Value::Int(next as i64)),
@@ -1738,6 +1740,13 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
         .filter_map(|&e| cfg.get_for("chamber_temperature", e).and_then(|r| r.value.as_f64()))
         .fold(0.0, f64::max);
     v.insert("overall_chamber_temperature".into(), Value::Int(chamber.round() as i64));
+    // Orca/PrusaSlicer: użyte ekstrudery i liczba zmian narzędzia w całym wydruku.
+    let used = result.used_extruders();
+    let used_flags = (0..cfg.extruders.max(1)).map(|e| Value::Bool(used.contains(&e))).collect();
+    v.insert("is_extruder_used".into(), Value::List(used_flags));
+    let order = result.layers.iter().flat_map(|l| &l.paths).map(|p| p.extruder);
+    let changes = order.fold((None, 0i64), |(prev, n), e| (Some(e), n + i64::from(prev.is_some_and(|p| p != e)))).1;
+    v.insert("total_toolchanges".into(), Value::Int(changes));
     let num = |k: &str| match cfg.get(k) {
         Some(Value::List(l)) => l.first().and_then(Value::as_f64),
         Some(x) => x.as_f64(),

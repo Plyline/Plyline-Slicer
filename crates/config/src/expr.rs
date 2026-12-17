@@ -32,9 +32,9 @@ pub trait EvalContext {
     fn has_tag(&self, _tag: &str) -> bool {
         false
     }
-    /// Indeks poza listą daje pierwszy element (jak `vector_element` w PlaceholderParser
-    /// PrusaSlicera/Orca) zamiast błędu – tylko w szablonach G-code.
-    fn lenient_index(&self) -> bool {
+    /// Czy indeks poza listą zmiennej `var` daje pierwszy element zamiast błędu (szablony
+    /// G-code: wartości na ekstruder, jak `ConfigOptionVector::get_at` w OrcaSlicerze).
+    fn lenient_index(&self, _var: &str) -> bool {
         false
     }
 }
@@ -404,20 +404,21 @@ impl Expr {
             Expr::Var(name) => ctx.var(name),
             Expr::Index(target, idx) => {
                 let t = target.eval(ctx)?;
+                let lenient = matches!(target.as_ref(), Expr::Var(n) if ctx.lenient_index(n));
                 let i = num(&idx.eval(ctx)?)?;
                 if i < 0.0 || i.fract() != 0.0 {
                     return Err(ExprError::Type(i18n::tr!("invalid index {i}", i = i)));
                 }
                 let i = i as usize;
                 match t {
-                    Value::List(items) if ctx.lenient_index() && i >= items.len() && !items.is_empty() => {
+                    Value::List(items) if lenient && i >= items.len() && !items.is_empty() => {
                         Ok(items[0].clone())
                     }
                     Value::List(items) => items.get(i).cloned().ok_or_else(|| {
                         ExprError::Type(i18n::tr!("index {i} out of range (length {len})", i = i, len = items.len()))
                     }),
                     // Skalar jak lista jednoelementowa: `nozzle_diameter[0]` działa też dla 1 ekstrudera.
-                    scalar if i == 0 || ctx.lenient_index() => Ok(scalar),
+                    scalar if i == 0 || lenient => Ok(scalar),
                     _ => Err(ExprError::Type(i18n::tr!("index {i} on a scalar value", i = i))),
                 }
             }
@@ -528,22 +529,23 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
         Div => {
             let (x, y) = (num(&a)?, num(&b)?);
             if y == 0.0 {
-                return Err(ExprError::Type("dzielenie przez zero".into()));
+                return Err(ExprError::Type(i18n::tr!("division by zero")));
             }
             Ok(Value::Float(x / y))
         }
         // Reszta z dzielenia (PrusaSlicer/Orca `%`); znak jak w C++.
         Mod => {
+            let zero = || ExprError::Type(i18n::tr!("division by zero"));
             if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
-                return if *y == 0 {
-                    Err(ExprError::Type("dzielenie przez zero".into()))
-                } else {
-                    Ok(Value::Int(x % y))
+                return match x.checked_rem(*y) {
+                    Some(r) => Ok(Value::Int(r)),
+                    None if *y == 0 => Err(zero()),
+                    None => Err(ExprError::Type(i18n::tr!("number out of range"))),
                 };
             }
             let (x, y) = (num(&a)?, num(&b)?);
             if y == 0.0 {
-                return Err(ExprError::Type("dzielenie przez zero".into()));
+                return Err(zero());
             }
             Ok(Value::Float(x % y))
         }
@@ -681,7 +683,7 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
             arity(2)?;
             let v = vals()?;
             match (&v[0], &v[1]) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Int((a + b).div_euclid(2))),
+                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(((*a as i128 + *b as i128).div_euclid(2)) as i64)),
                 (a, b) => Ok(Value::Float((num(a)? + num(b)?) / 2.0)),
             }
         }
@@ -693,7 +695,8 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
             }
             let v = vals()?;
             let x = num(&v[0])?;
-            let width = v.get(1).map(num).transpose()?.unwrap_or(0.0).max(0.0) as usize;
+            // Szerokość do 64 znaków (napis bez końca z błędnego szablonu).
+            let width = v.get(1).map(num).transpose()?.unwrap_or(0.0).clamp(0.0, 64.0) as usize;
             let dec = v.get(2).map(num).transpose()?.unwrap_or(0.0).clamp(0.0, 20.0) as usize;
             let total = if dec > 0 { width + dec + 1 } else { width };
             Ok(Value::Str(if name == "zdigits" { format!("{x:0total$.dec$}") } else { format!("{x:total$.dec$}") }))
@@ -771,6 +774,9 @@ mod tests {
     #[test]
     fn functions() {
         assert_eq!(ev("7 % 3"), Value::Int(1));
+        assert!(parse("7 % 0").unwrap().eval(&ctx()).is_err());
+        assert_eq!(ev("random(-3, 4)"), Value::Int(0));
+        assert_eq!(ev("len(digits(1, 1000))"), Value::Int(64));
         assert_eq!(ev("+0.5 * 2"), Value::Float(1.0));
         assert_eq!(ev("random(2, 8)"), Value::Int(5));
         assert_eq!(ev("digits(3.14159, 0, 2)"), Value::Str("3.14".into()));

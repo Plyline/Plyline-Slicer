@@ -217,8 +217,9 @@ enum PresetsCmd {
         /// can be given several times. Default: all printer vendors.
         #[arg(long)]
         vendor: Vec<String>,
-        /// Package version written to every `_vendor.json`.
-        #[arg(long, default_value = "1.0.0")]
+        /// Package version written to every `_vendor.json` (required: raise it with every
+        /// regeneration so installed copies and online updates see the change).
+        #[arg(long)]
         package_version: String,
         /// Source description used in `source` fields, e.g. "OrcaSlicer 2.5.0".
         #[arg(long, default_value = "OrcaSlicer")]
@@ -237,6 +238,45 @@ enum PresetsCmd {
         #[arg(long)]
         out: PathBuf,
     },
+}
+
+/// Polecenie do opisu zmian pakietu – bez ścieżek z tego komputera (pliki wynikowe takie
+/// same na każdym komputerze): katalogi źródeł jako `<OrcaSlicer>/resources/profiles` itp.
+fn neutral_command(
+    orca: &[PathBuf],
+    prusa: &[PathBuf],
+    vendors: &[String],
+    package_version: &str,
+    source_name: &str,
+    no_covers: bool,
+    out: &Path,
+) -> String {
+    let neutral = |p: &Path, app: &str| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if s.trim_end_matches('/').ends_with("resources/profiles") {
+            format!("<{app}>/resources/profiles")
+        } else if p.extension().is_some_and(|e| e == "ini") {
+            format!("<{}>", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+        } else {
+            format!("<{app} profiles>")
+        }
+    };
+    let mut command = String::from("plyline-cli presets build-library");
+    for d in orca {
+        command += &format!(" --orca \"{}\"", neutral(d, "OrcaSlicer"));
+    }
+    for d in prusa {
+        command += &format!(" --prusa \"{}\"", neutral(d, "PrusaSlicer"));
+    }
+    for v in vendors {
+        command += &format!(" --vendor \"{v}\"");
+    }
+    command += &format!(" --package-version {package_version} --source-name \"{source_name}\"");
+    if no_covers {
+        command += " --no-covers";
+    }
+    let out_name = if out.file_name().is_some_and(|n| n == "profiles") { "profiles" } else { "<out>" };
+    command + " -o " + out_name
 }
 
 fn build_library(
@@ -267,33 +307,29 @@ fn build_library(
     }
     // Wspólne bazy (`fdm.*.common`) z pakietu `generic` w folderze wyjściowym.
     let mut generic = PresetLibrary::new();
-    generic.load_dir(&out.join("generic"), Origin::System);
+    let generic_dir = out.join("generic");
+    if !generic_dir.is_dir() {
+        eprintln!(
+            "{}",
+            tr!(
+                "warning: {dir} not found – presets will store full settings instead of differences from the common bases",
+                dir = generic_dir.display()
+            )
+        );
+    }
+    generic.load_dir(&generic_dir, Origin::System);
     let mut roots = HashMap::new();
     for kind in [PresetType::Printer, PresetType::Filament, PresetType::Process] {
         if let Ok(flat) = generic.flatten(&format!("fdm.{kind}.common")) {
             roots.insert(kind, flat.settings.into_iter().map(|(k, v)| (k, v.raw)).collect());
         }
     }
-    let mut command = String::from("plyline-cli presets build-library");
-    for d in orca {
-        command += &format!(" --orca \"{}\"", d.display());
-    }
-    for d in prusa {
-        command += &format!(" --prusa \"{}\"", d.display());
-    }
-    for v in vendors {
-        command += &format!(" --vendor \"{v}\"");
-    }
-    command += &format!(" --package-version {package_version} --source-name \"{source_name}\"");
-    if no_covers {
-        command += " --no-covers";
-    }
-    command += &format!(" -o {}", out.display());
+    let opts_command = neutral_command(orca, prusa, vendors, package_version, source_name, no_covers, out);
     let opts = build::LibraryOptions {
         vendors: vendors.to_vec(),
         package_version: package_version.to_string(),
         source_name: source_name.to_string(),
-        command,
+        command: opts_command,
         cover_dirs: if no_covers { Vec::new() } else { orca.to_vec() },
         roots,
         ..Default::default()

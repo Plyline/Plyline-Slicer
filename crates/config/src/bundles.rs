@@ -64,11 +64,68 @@ pub fn is_image_path(path: &Path) -> bool {
         .is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Czy dane zaczynają się sygnaturą PNG, JPEG albo WebP.
-pub fn is_image_data(data: &[u8]) -> bool {
-    data.starts_with(b"\x89PNG\r\n\x1a\n")
-        || data.starts_with(&[0xff, 0xd8, 0xff])
-        || (data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP")
+/// Największy bok obrazka modelu (px) – miniatura; większe odrzucane (ochrona przed
+/// „bombami” – mały plik, ogromny obraz po zdekodowaniu).
+pub const MAX_IMAGE_SIDE: u32 = 512;
+
+/// Wymiary obrazka PNG (IHDR), JPEG (SOFn) albo WebP (VP8 / VP8L / VP8X) z nagłówka, bez
+/// dekodowania; `None` – nie jest to obrazek żadnego z tych formatów albo nagłówek uszkodzony.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |i: usize| Some(u16::from_be_bytes(data.get(i..i + 2)?.try_into().ok()?) as u32);
+    let le = |i: usize, n: usize| -> Option<u32> {
+        Some(data.get(i..i + n)?.iter().rev().fold(0u32, |a, b| (a << 8) | *b as u32))
+    };
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if data.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        let w = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?);
+        let h = u32::from_be_bytes(data.get(20..24)?.try_into().ok()?);
+        return Some((w, h));
+    }
+    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        let mut i = 2;
+        while i + 4 <= data.len() {
+            if data[i] != 0xff {
+                return None;
+            }
+            let m = data[i + 1];
+            match m {
+                0xff => i += 1,
+                0x01 | 0xd0..=0xd8 => i += 2,
+                0xc0..=0xcf if !matches!(m, 0xc4 | 0xc8 | 0xcc) => return Some((be16(i + 7)?, be16(i + 5)?)),
+                0xd9 | 0xda => return None,
+                _ => i += 2 + be16(i + 2)? as usize,
+            }
+        }
+        return None;
+    }
+    if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return match data.get(12..16)? {
+            b"VP8 " => Some((le(26, 2)? & 0x3fff, le(28, 2)? & 0x3fff)),
+            b"VP8L" => {
+                let b = le(21, 4)?;
+                Some(((b & 0x3fff) + 1, ((b >> 14) & 0x3fff) + 1))
+            }
+            b"VP8X" => Some((le(24, 3)? + 1, le(27, 3)? + 1)),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Sprawdza obrazek modelu: PNG/JPEG/WebP z poprawnym nagłówkiem, boki 1…[`MAX_IMAGE_SIDE`] px.
+pub fn check_image(data: &[u8]) -> Result<(), String> {
+    match image_size(data) {
+        None => Err(i18n::tr!("not a PNG, JPEG or WebP picture")),
+        Some((w, h)) if w == 0 || h == 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE => Err(i18n::tr!(
+            "picture too large: {w}×{h} px (at most {max} px per side)",
+            w = w,
+            h = h,
+            max = MAX_IMAGE_SIDE
+        )),
+        Some(_) => Ok(()),
+    }
 }
 
 /// `_vendor.json`: opis pakietu producenta.
@@ -675,8 +732,8 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
         if data.len() as u64 > limit {
             return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
         }
-        if image && !is_image_data(&data) {
-            return Err(err(&i18n::tr!("not a PNG, JPEG or WebP picture: {name}", name = shown)));
+        if image && let Err(e) = check_image(&data) {
+            return Err(err(&format!("{shown}: {e}")));
         }
         total += data.len() as u64;
         if total > MAX_UNPACKED_SIZE {
