@@ -498,6 +498,9 @@ struct PreviewPath {
     temp: u16,
     /// Prędkość typu linii z ustawień [mm/s] (przed ograniczeniami).
     nominal: f32,
+    /// Prędkość każdego odcinka [mm/s] po wygładzaniu przepływu (pusta = `speed` na całej ścieżce).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    seg_speeds: Vec<f32>,
     /// Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy (chłodzenie),
     /// 3 przepływ objętościowy, 4 nawis (`gcode::SlowReason`).
     reason: u8,
@@ -696,7 +699,8 @@ async fn slice_model(
                 .zip(&out.retractions)
                 .zip(out.path_nominal.iter().zip(&out.path_reasons))
                 .zip(&out.layer_slowdown)
-                .map(|((((((l, &time_s), speeds), temps), retracts), (nominal, reasons)), slow)| PreviewLayer {
+                .enumerate()
+                .map(|(li, ((((((l, &time_s), speeds), temps), retracts), (nominal, reasons)), slow))| PreviewLayer {
                     z: l.z,
                     height: l.height,
                     time_s,
@@ -712,7 +716,8 @@ async fn slice_model(
                         .zip(speeds)
                         .zip(temps)
                         .zip(nominal.iter().zip(reasons))
-                        .map(|(((p, &speed), &temp), (&nominal, &reason))| {
+                        .enumerate()
+                        .map(|(pi, (((p, &speed), &temp), (&nominal, &reason)))| {
                             let mut pts: Vec<f32> = p
                                 .points
                                 .iter()
@@ -735,6 +740,12 @@ async fn slice_model(
                                 extruder: p.extruder,
                                 temp,
                                 nominal: nominal as f32,
+                                seg_speeds: out
+                                    .path_seg_speeds
+                                    .get(li)
+                                    .and_then(|l| l.get(pi))
+                                    .cloned()
+                                    .unwrap_or_default(),
                                 reason: reason as u8,
                                 purge: p.purge,
                             }

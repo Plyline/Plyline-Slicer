@@ -298,7 +298,18 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
         let width = walls.widths.get(d).or(walls.widths.last()).copied().unwrap_or(p.inner_wall_width);
-        let mut loops = walls.walls.get(d).map_or_else(Vec::new, |l| fuzzy_walls(l, d, p, ctx.li, plan.anchor));
+        // Fuzzy skin szerokością linii (Orca `fuzzy_skin_mode` extrusion/combined, tylko Arachne):
+        // pętle stałej szerokości tej głębokości jako linie o zmiennej szerokości.
+        let width_fuzz = !walls.var_walls.is_empty()
+            && p.walls_ext
+                .fuzzy
+                .filter(|f| (ctx.li > 0 || f.first_layer) && f.mode != params::FuzzyMode::Displacement)
+                .is_some();
+        let mut loops = match walls.walls.get(d) {
+            Some(l) if !width_fuzz => fuzzy_walls(l, d, p, ctx, plan.anchor),
+            Some(l) => l.clone(),
+            None => Vec::new(),
+        };
         // Orca `wall_direction = cw`: kontury zgodnie z ruchem wskazówek zegara, otwory odwrotnie.
         if p.walls_ext.wall_cw {
             loops.iter_mut().for_each(|l| l.points.reverse());
@@ -309,14 +320,35 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             // Arachne: pętle stałej szerokości i linie o zmiennej szerokości tej głębokości razem;
             // pętle o zmiennej szerokości też z fuzzy skin (numeracja po pętlach stałych).
             let first = walls.walls.get(d).map_or(0, Vec::len);
-            let lines = walls
-                .var_walls
+            // Pętle stałej szerokości z fuzzy skin szerokością: jako zamknięte linie o zmiennej
+            // szerokości (numeracja jak dotąd – najpierw pętle stałe).
+            let as_var: Vec<arachne::WallLine> = if width_fuzz {
+                std::mem::take(&mut loops)
+                    .into_iter()
+                    .map(|mut poly| {
+                        // Kierunek jak przed odwróceniem wyżej – linie odwracane niżej.
+                        if p.walls_ext.wall_cw {
+                            poly.points.reverse();
+                        }
+                        poly
+                    })
+                    .map(|poly| arachne::WallLine {
+                        line: medial::VarLine { widths: vec![width; poly.points.len()], points: poly.points },
+                        inset: d,
+                        closed: true,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let first = if width_fuzz { 0 } else { first };
+            let lines = as_var
                 .iter()
-                .filter(|l| l.inset == d)
+                .chain(walls.var_walls.iter().filter(|l| l.inset == d))
                 .enumerate()
                 .map(|(k, l)| {
                     let line = if l.closed {
-                        let mut v = fuzzy_var_wall(&l.line, d, first + k, p, ctx.li, plan.anchor);
+                        let mut v = fuzzy_var_wall(&l.line, d, first + k, p, ctx, plan.anchor);
                         if p.walls_ext.wall_cw {
                             v.points.reverse();
                             v.widths.reverse();
@@ -443,6 +475,11 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                         let s = (s as f64 / p.bridge.internal_density) as i64;
                         let angle = match p.bridge.internal_angle {
                             Some(a) => a.to_radians(),
+                            // Druga warstwa mostu wewnętrznego (`enable_extra_bridge_layer`): w poprzek
+                            // pierwszej (Orca: kąt + 90°).
+                            None if surf.internal_bridge_turn && li > 0 => {
+                                internal_bridge_angle(p, li - 1, &region, s) + std::f64::consts::FRAC_PI_2
+                            }
                             None => internal_bridge_angle(p, li, &region, s),
                         };
                         (angle, s)
@@ -717,7 +754,8 @@ fn fuzzy_seed(li: usize, depth: usize, k: usize, anchor: Point) -> u64 {
 }
 
 /// Fuzzy skin pętli obwodu o głębokości `depth` (0 = zewnętrzny); bez zmian na pierwszej warstwie.
-fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, li: usize, anchor: Point) -> Vec<Polygon> {
+fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, ctx: &LayerCtx, anchor: Point) -> Vec<Polygon> {
+    let li = ctx.li;
     let Some(f) = p.walls_ext.fuzzy.filter(|f| li > 0 || f.first_layer) else {
         return loops.to_vec();
     };
@@ -726,7 +764,7 @@ fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, li: usize, anchor: P
         .enumerate()
         .map(|(k, poly)| {
             if fuzzy_on(&f, depth, poly.is_ccw()) {
-                fuzzy::fuzz(poly, &f, fuzzy_seed(li, depth, k, anchor))
+                fuzzy::fuzz(poly, &f, fuzzy_seed(li, depth, k, anchor), ctx.z)
             } else {
                 poly.clone()
             }
@@ -740,12 +778,13 @@ fn fuzzy_var_wall(
     depth: usize,
     k: usize,
     p: &Params,
-    li: usize,
+    ctx: &LayerCtx,
     anchor: Point,
 ) -> medial::VarLine {
+    let li = ctx.li;
     match p.walls_ext.fuzzy.filter(|f| li > 0 || f.first_layer) {
         Some(f) if fuzzy_on(&f, depth, Polygon::new(line.points.clone()).is_ccw()) => {
-            fuzzy::fuzz_var(line, &f, fuzzy_seed(li, depth, k, anchor))
+            fuzzy::fuzz_var(line, &f, fuzzy_seed(li, depth, k, anchor), ctx.z, ctx.height)
         }
         _ => line.clone(),
     }
@@ -1613,15 +1652,33 @@ fn slice_part(
                 let brick = pp.brick_layers && li % 2 == 1;
                 let upper = pp.walls_ext.one_wall_top.map(|_| slices.get(li + 1).map_or(&[][..], |u| u.as_slice()));
                 let extra = pp.walls_ext.extra_perimeters_on_overhangs && li > 0 && li < spiral_from;
+                let below: &[ExPolygon] = if li > 0 && li < spiral_from { &slices[li - 1] } else { &[] };
                 islands
                     .iter()
-                    .map(|i| {
-                        let mut w = regions::make_walls_with(i, pp, spec.height, li == 0, brick, upper);
-                        if extra {
-                            let iw = w.widths.get(1).copied().unwrap_or(pp.inner_wall_width);
-                            overhang::extra_perimeters(&mut w, &slices[li - 1], iw, spec.height);
-                        }
-                        w
+                    .flat_map(|i| {
+                        let walls_of = |i: &ExPolygon| {
+                            let mut w = regions::make_walls_with(i, pp, spec.height, li == 0, brick, upper);
+                            if extra {
+                                let iw = w.widths.get(1).copied().unwrap_or(pp.inner_wall_width);
+                                overhang::extra_perimeters(&mut w, &slices[li - 1], iw, spec.height);
+                            }
+                            w
+                        };
+                        // Otwór z pogłębieniem (`counterbore_hole_bridging`): obwody tylko wokół
+                        // części podpartej, obszar nad pogłębieniem jako wypełnienie (most).
+                        let Some(region) = regions::counterbore_region(i, below, pp) else {
+                            return vec![walls_of(i)];
+                        };
+                        let rest = clip::difference(std::slice::from_ref(i), &region);
+                        let (held, loose): (Vec<ExPolygon>, Vec<ExPolygon>) = rest
+                            .into_iter()
+                            .partition(|e| !clip::intersection(std::slice::from_ref(e), below).is_empty());
+                        let mut out: Vec<IslandWalls> = held.iter().map(walls_of).collect();
+                        // Osobna „wyspa” bez obwodów: cała wyspa (warstwa wyżej widzi ją jako podparcie),
+                        // wypełnienie – obszar pogłębienia.
+                        let fill = clip::union(&[region, loose].concat());
+                        out.push(IslandWalls { island: i.clone(), fill_area: fill, ..Default::default() });
+                        out
                     })
                     .collect::<Vec<_>>()
             })
@@ -1638,6 +1695,7 @@ fn slice_part(
             &g.params.base,
             outlines[gi].as_deref().map(|o| &o[raft_n..]),
         ));
+        regions::extra_bridge_layers(&mut surfaces[raft_n..], &g.params.base);
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();

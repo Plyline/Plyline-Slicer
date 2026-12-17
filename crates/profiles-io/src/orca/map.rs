@@ -175,6 +175,11 @@ const HANDLED: &[&str] = &[
     "imex_viz_theme",
     "ixex_viz_theme",
     "imex_head_filament_map",
+    // Orca/Bambu: filtr chłodzenia i kierunek wentylatora (tylko definicje i dane maszyn Bambu,
+    // bez wpływu na cięcie ani G-code; `cooling_filter_enabled` – zmienna szablonu = false).
+    "support_cooling_filter",
+    "cooling_filter_enabled",
+    "fan_direction",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
@@ -427,6 +432,10 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
+        // Nadpisania prasowania w filamencie: „nil” = wartość procesu (nasza domyślna -1).
+        if def.key.starts_with("filament_ironing_") {
+            return Err(String::new());
+        }
         return Err(i18n::tr!("no value"));
     }
     let v = match def.kind {
@@ -793,8 +802,11 @@ pub(crate) fn process(
     }
     if app == App::Orca {
         // Wartości domyślne Orki zapisane jawnie: brak klucza w presecie Plyline oznacza dawne
-        // zachowanie (kierunek pełnego wypełnienia = rzadkiego, prasowanie pod 45°).
-        for (key, default) in [("solid_infill_direction", json!(45.0)), ("ironing_angle", json!(0.0))] {
+        // zachowanie (kierunek pełnego wypełnienia = rzadkiego, prasowanie pod 45°, podpory pod
+        // wszystkimi mostami).
+        for (key, default) in
+            [("solid_infill_direction", json!(45.0)), ("ironing_angle", json!(0.0)), ("max_bridge_length", json!(10.0))]
+        {
             file.settings.entry(key.to_string()).or_insert(default);
         }
     }
@@ -815,6 +827,10 @@ pub(crate) fn process(
         set(&mut file, "thick_internal_bridges", json!(thick));
         if !file.settings.contains_key("seam_gap") {
             set(&mut file, "seam_gap", json!("15%"));
+        }
+        // Wyrównywanie ciśnienia PrusaSlicera dzieli ruchy na odcinki 5 mm (`max_segment_length`).
+        if file.settings.contains_key("max_volumetric_extrusion_rate_slope") {
+            set(&mut file, "max_volumetric_extrusion_rate_slope_segment_length", json!(5.0));
         }
         // Przejście wazy: przepływ od 0 i płaska pętla do 0 (`SpiralVase`, jak w Orce).
         set(&mut file, "spiral_starting_flow_ratio", json!(0.0));
@@ -1107,6 +1123,28 @@ mod tests {
             assert_eq!(f.settings[k], v, "{k}");
         }
         assert!(!f.settings.contains_key("chamber_temp_wait"));
+        // Grupa nadpisań Orca: prasowanie w filamencie („nil” = proces), adaptacyjna prędkość
+        // objętościowa, filtr chłodzenia (pomijany).
+        let mut r = ImportReport::default();
+        let f = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({
+                "filament_ironing_flow": ["nil"], "filament_ironing_speed": ["30"],
+                "filament_ironing_spacing": ["0.12"], "filament_ironing_inset": ["nil"],
+                "filament_adaptive_volumetric_speed": ["1"],
+                "volumetric_speed_coefficients": ["0.1 0 0 2 3 4"],
+                "support_cooling_filter": ["1"], "fan_direction": "left"
+            })),
+            &mut r,
+        );
+        assert!(r.warnings.is_empty() && r.unmapped.is_empty(), "{r:?}");
+        assert!(!f.settings.contains_key("filament_ironing_flow"));
+        assert_eq!(f.settings["filament_ironing_speed"], json!(30.0));
+        assert_eq!(f.settings["filament_ironing_spacing"], json!(0.12));
+        assert_eq!(f.settings["filament_adaptive_volumetric_speed"], json!(true));
+        assert_eq!(f.settings["volumetric_speed_coefficients"], json!("0.1 0 0 2 3 4"));
         // Orca bez włącznika: temperatura nie włącza sterowania.
         let f = filament(schema, App::Orca, "ABS", &flat(json!({"chamber_temperature": ["45"]})), &mut report);
         assert!(!f.settings.contains_key("activate_chamber_temp_control"));
@@ -1331,6 +1369,46 @@ mod tests {
         // Wartości domyślne Orki zapisane jawnie.
         assert_eq!(s["solid_infill_direction"], json!(45.0));
         assert_eq!(s["ironing_angle"], json!(0.0));
+        assert_eq!(s["max_bridge_length"], json!(10.0));
+        // Wygładzanie ekstruzji, mosty, waza, fuzzy skin (nazwy Orca).
+        let mut r = ImportReport::default();
+        let o = process(
+            schema,
+            App::Orca,
+            "o2",
+            &flat(&[
+                ("max_volumetric_extrusion_rate_slope", "300"),
+                ("max_volumetric_extrusion_rate_slope_segment_length", "2"),
+                ("extrusion_rate_smoothing_external_perimeter_only", "1"),
+                ("max_bridge_length", "25"),
+                ("enable_extra_bridge_layer", "apply_to_all"),
+                ("counterbore_hole_bridging", "sacrificiallayer"),
+                ("overhang_reverse_internal_only", "1"),
+                ("spiral_mode_smooth", "1"),
+                ("spiral_mode_max_xy_smoothing", "150%"),
+                ("fuzzy_skin_noise_type", "ridgedmulti"),
+                ("fuzzy_skin_scale", "2"),
+                ("fuzzy_skin_octaves", "6"),
+                ("fuzzy_skin_persistence", "0.3"),
+                ("fuzzy_skin_mode", "combined"),
+            ]),
+            0.4,
+            &mut r,
+        );
+        assert!(r.warnings.is_empty() && r.unmapped.is_empty(), "{r:?}");
+        let s = &o.settings;
+        assert_eq!(s["max_volumetric_extrusion_rate_slope"], json!(300.0));
+        assert_eq!(s["max_volumetric_extrusion_rate_slope_segment_length"], json!(2.0));
+        assert_eq!(s["extrusion_rate_smoothing_external_perimeter_only"], json!(true));
+        assert_eq!(s["max_bridge_length"], json!(25.0));
+        assert_eq!(s["enable_extra_bridge_layer"], json!("apply_to_all"));
+        assert_eq!(s["counterbore_hole_bridging"], json!("sacrificiallayer"));
+        assert_eq!(s["overhang_reverse_internal_only"], json!(true));
+        assert_eq!(s["spiral_mode_smooth"], json!(true));
+        assert_eq!(s["spiral_mode_max_xy_smoothing"], json!("150%"));
+        assert_eq!(s["fuzzy_skin_noise_type"], json!("ridgedmulti"));
+        assert_eq!(s["fuzzy_skin_octaves"], json!(6));
+        assert_eq!(s["fuzzy_skin_mode"], json!("combined"));
         // PrusaSlicer: zachowanie PrusaSlicera, nie domyślne Orki.
         let prusa = process(
             schema,

@@ -156,6 +156,22 @@ export function lineArea(width: number, height: number): number {
   return (width - height) * height + (Math.PI * height * height) / 4;
 }
 
+/** Prędkość odcinka `k` ścieżki [mm/s]: po wygładzaniu przepływu (`seg_speeds`, Orca
+ *  `max_volumetric_extrusion_rate_slope`) albo prędkość całej ścieżki. */
+export function segSpeed(p: { speed: number; seg_speeds?: number[] }, k: number): number {
+  return p.seg_speeds?.[k] ?? p.speed;
+}
+
+/** Najmniejsza i największa prędkość odcinków ścieżki [mm/s]. */
+export function speedSpan(p: { speed: number; seg_speeds?: number[] }): [number, number] {
+  let lo = p.speed, hi = p.speed;
+  for (const v of p.seg_speeds ?? []) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}
+
 function rgba(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;

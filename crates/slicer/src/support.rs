@@ -12,7 +12,8 @@
 //! Malowanie na modelu: obszar wymuszenia dodaje nawisy niezależnie od kąta (wystarczy,
 //! że warstwa wystaje poza niższą), obszar blokady usuwa nawisy – pod nim podpór nie ma.
 //!
-//! Filtry nawisów jak w Orca (`SupportMaterial.cpp`): mosty bez podpór (`bridge_no_support`),
+//! Filtry nawisów jak w Orca (`SupportMaterial.cpp`): mosty bez podpór (`bridge_no_support`;
+//! krótsze niż `max_bridge_length` – `TreeSupport::detect_overhangs`),
 //! drobne nawisy pomijane (`support_remove_small_overhang`), tylko miejsca krytyczne
 //! (`support_critical_regions_only`).
 
@@ -98,7 +99,10 @@ impl Below {
 /// Bez podpór pod mostami: część nawisu między co najmniej dwoma oparciami na warstwie niżej
 /// (otoczka wypukła oparć) jest drukowana jak most; zostają wysunięte poza oparcia brzegi
 /// (jak Orca `remove_bridges_from_contacts`: most usuwany, podparte tylko wolne krawędzie).
-fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64) -> Vec<ExPolygon> {
+/// `max_len` – usuwane tylko mosty, których obwiednia jest w obu kierunkach krótsza (Orca
+/// `PrintObject::remove_bridges_from_contacts` z `max_bridge_length`, bez dzielenia długich mostów:
+/// dłuższe zostają podparte w całości).
+fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64, max_len: Option<f64>) -> Vec<ExPolygon> {
     let mut out = Vec::new();
     for e in over {
         let grown = clip::offset(std::slice::from_ref(&e), scaled(fw), Join::Miter);
@@ -112,7 +116,17 @@ fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64) -> Vec<ExP
             out.push(e);
             continue;
         }
-        let hull = vec![ExPolygon { contour: hull, holes: Vec::new() }];
+        let mut hull = vec![ExPolygon { contour: hull, holes: Vec::new() }];
+        if let Some(max) = max_len {
+            // Części mostu (nawisu między oparciami) dłuższe niż `max_len` zostają podparte.
+            let span = scaled(max);
+            hull = clip::intersection(std::slice::from_ref(&e), &hull)
+                .into_iter()
+                .filter(|piece| {
+                    bbox(std::slice::from_ref(piece)).is_some_and(|(a, b)| b.x - a.x < span && b.y - a.y < span)
+                })
+                .collect();
+        }
         out.extend(clip::opening(&clip::difference(std::slice::from_ref(&e), &hull), scaled(0.5 * fw)));
     }
     out
@@ -263,7 +277,9 @@ pub fn overhangs(
                     return (Vec::new(), Vec::new());
                 }
                 if sp.bridge_no_support {
-                    over = remove_bridges(over, below, fw);
+                    over = remove_bridges(over, below, fw, None);
+                } else if let Some(max) = sp.max_bridge_length {
+                    over = remove_bridges(over, below, fw, Some(max));
                 }
                 let mut flags = if need_flags && !over.is_empty() {
                     let b = Below::new(below, fw);
@@ -928,6 +944,14 @@ mod tests {
         let p = with(|s| s.bridge_no_support = true);
         let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
         assert!(clip::area_mm2(&over[cap]) < 1.0, "most podparty: {}", clip::area_mm2(&over[cap]));
+        // `max_bridge_length`: most ~14 mm między słupkami – bez podpór przy limicie 20 mm,
+        // podparty przy 10 mm (jak Orca: dłuższe mosty w całości).
+        let p = with(|s| s.max_bridge_length = Some(20.0));
+        let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
+        assert!(clip::area_mm2(&over[cap]) < 1.0, "krótki most podparty: {}", clip::area_mm2(&over[cap]));
+        let p = with(|s| s.max_bridge_length = Some(10.0));
+        let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
+        assert!(clip::area_mm2(&over[cap]) > 20.0, "długi most bez podpór: {}", clip::area_mm2(&over[cap]));
     }
 
     /// Wąska półka (węższa niż dwie linie) jest pomijana przy `support_remove_small_overhang`.

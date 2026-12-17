@@ -26,6 +26,10 @@ pub(crate) fn split_move(line: &str, f: f64, from: (f64, f64), de: f64, relative
     let g = words.next().filter(|g| *g == "G0" || *g == "G1")?;
     let (mut x, mut y, mut e, mut feed) = (None, None, None, None);
     for w in words {
+        // Komentarz (np. znacznik wygładzania przepływu) – koniec słów ruchu.
+        if w.starts_with(';') {
+            break;
+        }
         let (k, v) = w.split_at(1);
         match k {
             "X" => x = Some((v, v.parse::<f64>().ok()?)),

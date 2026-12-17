@@ -110,6 +110,26 @@ pub enum BridgeFilter {
     None,
 }
 
+/// Mostkowanie otworów z pogłębieniem (Orca `counterbore_hole_bridging`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Counterbore {
+    #[default]
+    None,
+    /// `partiallybridge`: most nad pogłębieniem, otwór zostaje otwarty (bez obwodu na tej warstwie).
+    Partial,
+    /// `sacrificiallayer`: otwór zamknięty mostem (warstwa do przewiercenia).
+    Sacrificial,
+}
+
+/// Druga warstwa mostów nad mostami (Orca `enable_extra_bridge_layer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExtraBridge {
+    /// Nad mostami zewnętrznymi (nad pustką).
+    pub external: bool,
+    /// Nad mostami wewnętrznymi (nad rzadkim wypełnieniem), w poprzek pierwszej.
+    pub internal: bool,
+}
+
 /// Dodatkowe pełne warstwy w rzadkim wypełnieniu (Orca `extra_solid_infills`): co `every`
 /// warstw `count` kolejnych albo warstwy z listy (numerowane od 1).
 #[derive(Debug, Clone, PartialEq)]
@@ -196,6 +216,8 @@ pub struct Details {
     /// Bez linii wzdłuż wąskich pasów pełnego wypełnienia (`detect_narrow_internal_solid_infill` = 0).
     pub no_narrow_solid: bool,
     pub bridge_filter: BridgeFilter,
+    pub extra_bridge: ExtraBridge,
+    pub counterbore: Counterbore,
     pub extra_solid: Option<ExtraSolid>,
     /// Promień domykania szczelin przekroju (`slice_closing_radius`) [mm].
     pub closing_radius: f64,
@@ -493,6 +515,8 @@ pub struct WallFeatures {
     pub extra_perimeters_on_overhangs: bool,
     /// Odwracanie kierunku ścian z nawisem na parzystych warstwach – próg [ułamek szerokości linii].
     pub overhang_reverse: Option<f64>,
+    /// Odwracanie tylko ścian wewnętrznych (`overhang_reverse_internal_only`).
+    pub overhang_reverse_internal_only: bool,
     /// Nawisy drukowalne (`make_overhang_printable`): (kąt od pionu [°], największe zachowane pole otworu [mm²]).
     pub printable_overhangs: Option<(f64, f64)>,
     /// Krótkie nawisy ścian jak mosty (`short_overhang_bridge`): (największa długość
@@ -560,6 +584,34 @@ pub enum FuzzyKind {
     AllWalls,
 }
 
+/// Szum fuzzy skin (Orca `fuzzy_skin_noise_type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FuzzyNoise {
+    /// Losowe przesunięcia (jednostajne).
+    #[default]
+    Classic,
+    /// Szum Perlina (spójna tekstura).
+    Perlin,
+    /// Jak Perlin, ale w skupiskach.
+    Billow,
+    /// Wielofraktalny z grzbietami (ostre, „marmurowe” wzory).
+    Ridged,
+    /// Komórki Voronoi przesunięte o losową wartość (łaty).
+    Voronoi,
+}
+
+/// Jak fuzzy skin zmienia ścianę (Orca `fuzzy_skin_mode`; inne niż przesunięcie tylko z Arachne).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FuzzyMode {
+    /// Przesunięcie dyszy w bok.
+    #[default]
+    Displacement,
+    /// Zmiana szerokości linii (ilości plastiku) bez ruchu w bok.
+    Extrusion,
+    /// Przesunięcie i szerokość razem (bez porów między obwodami).
+    Combined,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FuzzyParams {
     pub kind: FuzzyKind,
@@ -569,6 +621,30 @@ pub struct FuzzyParams {
     pub point_distance: f64,
     /// Także na pierwszej warstwie (`fuzzy_skin_first_layer`).
     pub first_layer: bool,
+    /// Rodzaj szumu i jego parametry (`fuzzy_skin_scale` [mm], `fuzzy_skin_octaves`,
+    /// `fuzzy_skin_persistence`).
+    pub noise: FuzzyNoise,
+    pub scale: f64,
+    pub octaves: usize,
+    pub persistence: f64,
+    pub mode: FuzzyMode,
+}
+
+impl FuzzyParams {
+    /// Klasyczny fuzzy skin (losowe przesunięcia w bok).
+    pub fn classic(kind: FuzzyKind, thickness: f64, point_distance: f64, first_layer: bool) -> Self {
+        FuzzyParams {
+            kind,
+            thickness,
+            point_distance,
+            first_layer,
+            noise: FuzzyNoise::Classic,
+            scale: 1.0,
+            octaves: 4,
+            persistence: 0.5,
+            mode: FuzzyMode::Displacement,
+        }
+    }
 }
 
 impl WallFeatures {
@@ -613,6 +689,7 @@ impl WallFeatures {
             extra_perimeters_on_overhangs: detect && flag(cfg, "extra_perimeters_on_overhangs"),
             overhang_reverse: flag(cfg, "overhang_reverse")
                 .then(|| (num(cfg, "overhang_reverse_threshold") / 100.0).max(0.0)),
+            overhang_reverse_internal_only: flag(cfg, "overhang_reverse_internal_only"),
             printable_overhangs: flag(cfg, "make_overhang_printable").then(|| {
                 (
                     num(cfg, "make_overhang_printable_angle").clamp(0.0, 90.0),
@@ -636,6 +713,22 @@ impl WallFeatures {
                 thickness: num(cfg, "fuzzy_skin_thickness").max(0.0),
                 point_distance: num(cfg, "fuzzy_skin_point_distance").max(0.05),
                 first_layer: flag(cfg, "fuzzy_skin_first_layer"),
+                noise: match text(cfg, "fuzzy_skin_noise_type").as_str() {
+                    "perlin" => FuzzyNoise::Perlin,
+                    "billow" => FuzzyNoise::Billow,
+                    "ridgedmulti" => FuzzyNoise::Ridged,
+                    "voronoi" => FuzzyNoise::Voronoi,
+                    _ => FuzzyNoise::Classic,
+                },
+                scale: cfg.f64("fuzzy_skin_scale").unwrap_or(1.0).max(0.1),
+                octaves: (cfg.f64("fuzzy_skin_octaves").unwrap_or(4.0).round() as i64).clamp(1, 10) as usize,
+                persistence: cfg.f64("fuzzy_skin_persistence").unwrap_or(0.5).clamp(0.01, 1.0),
+                // Orca: tryby szerokości działają tylko z generatorem Arachne.
+                mode: match text(cfg, "fuzzy_skin_mode").as_str() {
+                    "extrusion" if text(cfg, "wall_generator") == "arachne" => FuzzyMode::Extrusion,
+                    "combined" if text(cfg, "wall_generator") == "arachne" => FuzzyMode::Combined,
+                    _ => FuzzyMode::Displacement,
+                },
             }),
             arachne: (text(cfg, "wall_generator") == "arachne").then(|| arachne_params(cfg)),
             // Orca `seam_gap`: mm albo % średnicy dyszy (domyślnie 10%).
@@ -731,6 +824,18 @@ impl Details {
                 "limited" => BridgeFilter::Limited,
                 "nofilter" => BridgeFilter::None,
                 _ => BridgeFilter::Filter,
+            },
+            extra_bridge: {
+                let m = text(cfg, "enable_extra_bridge_layer");
+                ExtraBridge {
+                    external: m == "external_bridge_only" || m == "apply_to_all",
+                    internal: m == "internal_bridge_only" || m == "apply_to_all",
+                }
+            },
+            counterbore: match text(cfg, "counterbore_hole_bridging").as_str() {
+                "partiallybridge" => Counterbore::Partial,
+                "sacrificiallayer" => Counterbore::Sacrificial,
+                _ => Counterbore::None,
             },
             extra_solid,
             closing_radius: num(cfg, "slice_closing_radius").max(0.0),
@@ -1160,6 +1265,9 @@ pub struct SupportParams {
     pub expansion: f64,
     /// Bez podpór pod mostami (`bridge_no_support`).
     pub bridge_no_support: bool,
+    /// Mosty krótsze niż tyle [mm] (w obu kierunkach) bez podpór (Orca `max_bridge_length`;
+    /// None = podpory pod wszystkimi mostami).
+    pub max_bridge_length: Option<f64>,
     /// Tylko krytyczne miejsca: wyspy bez podparcia i długie wysięgi (drzewa,
     /// `support_critical_regions_only`).
     pub critical_only: bool,
@@ -1329,10 +1437,17 @@ impl Params {
             "all" => Some(Ironing::All),
             _ => None,
         }
-        .map(|kind| IroningParams {
+        .map(|kind| {
+            // Orca (`Fill.cpp`, `make_ironing`): odstęp i odsunięcie z filamentu prasującego
+            // (`filament_ironing_spacing`, `filament_ironing_inset`), gdy ustawione.
+            let e = Params::tools_from(cfg).top.min(cfg.extruders.max(1) - 1);
+            let own = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).filter(|v| *v >= 0.0);
+            (kind, own("filament_ironing_spacing"), own("filament_ironing_inset"))
+        })
+        .map(|(kind, spacing, inset)| IroningParams {
             kind,
-            spacing: num(cfg, "ironing_spacing").max(0.02),
-            inset: num(cfg, "ironing_inset").max(0.0),
+            spacing: spacing.unwrap_or_else(|| num(cfg, "ironing_spacing")).max(0.02),
+            inset: inset.unwrap_or_else(|| num(cfg, "ironing_inset")).max(0.0),
             // Brak klucza w presetach – dawny kierunek (45° do linii górnej powierzchni, jak
             // PrusaSlicer); import z Orki zapisuje go zawsze (Orca: 0).
             angle: if unset(cfg, "ironing_angle") { 45.0 } else { num(cfg, "ironing_angle") },
@@ -1671,6 +1786,7 @@ fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
         angle: num(cfg, "support_angle"),
         expansion: num(cfg, "support_expansion"),
         bridge_no_support: flag(cfg, "bridge_no_support"),
+        max_bridge_length: cfg.f64("max_bridge_length").filter(|v| *v > 0.0),
         critical_only: is_tree && flag(cfg, "support_critical_regions_only"),
         remove_small: cfg.get_for("support_remove_small_overhang", 0).and_then(|r| r.value.as_bool()).unwrap_or(true),
         enforce_layers: num(cfg, "enforce_support_layers").max(0.0) as usize,
