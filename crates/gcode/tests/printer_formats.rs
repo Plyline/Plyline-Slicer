@@ -41,6 +41,7 @@ fn slice(cfg: &ResolvedConfig, mesh: TriangleMesh) -> (gcode::GcodeOutput, gcode
         process: "0.20mm".into(),
         objects: vec![gcode::objects::ObjectInfo::from_mesh("kostka & <1>", &mesh)],
         mesh: Some(Arc::new(mesh)),
+        layer_actions: Vec::new(),
     };
     (gcode::generate(&result, cfg, &job), job)
 }

@@ -109,6 +109,8 @@
     {"key": "layer_change_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "After layer change G-code", "pl": "G-code po zmianie warstwy"}},
     {"key": "toolchange_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "Tool change G-code", "pl": "G-code zmiany narzędzia"}},
     {"key": "pause_gcode", "owner": "printer", "type": "gcode", "default": "M601", "category": "printer.gcode", "level": "advanced", "label": {"en": "Pause G-code", "pl": "G-code pauzy"}},
+    {"key": "color_change_gcode", "owner": "printer", "type": "gcode", "default": "M600", "category": "printer.gcode", "level": "advanced", "label": {"en": "Colour change G-code", "pl": "G-code zmiany koloru"}},
+    {"key": "template_custom_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "expert", "label": {"en": "Custom G-code template", "pl": "Szablon własnego G-code"}},
     {"key": "file_start_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "expert", "label": {"en": "File start G-code", "pl": "G-code na początku pliku"}},
     {"key": "time_lapse_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "advanced", "label": {"en": "Timelapse G-code", "pl": "G-code zdjęcia poklatkowego"}},
     {"key": "change_extrusion_role_gcode", "owner": "printer", "type": "gcode", "default": "", "category": "printer.gcode", "level": "expert", "label": {"en": "Line type change G-code", "pl": "G-code zmiany typu linii"}},

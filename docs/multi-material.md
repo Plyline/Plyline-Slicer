@@ -296,6 +296,16 @@ material above and below. Only whole objects with different filaments are interl
 **Filament** of each object); the feature filaments (walls, infill) do not change that. The setting
 is plate-wide; spiral vase mode ignores it.
 
+## Switching filament at a layer
+
+On the [layer slider of the preview](preview.md#pauses-colour-changes-and-custom-g-code-at-a-layer)
+**+ → Switch to filament N** prints everything from that layer up with filament N (PrusaSlicer's
+tool change in single-material objects). It is a normal filament change: the tool change G-code,
+purging into the prime tower (the tower reaches that height) or into infill / objects, and the
+statistics per filament. Several switches can follow each other; a switch to a filament the printer
+does not have is ignored with a warning. **Change filament colour** on the same menu is a manual
+swap in the same nozzle (`M600`), without a tool change.
+
 ## Tool change G-code
 
 On a change the program inserts **Tool change G-code** (`toolchange_gcode`) from the printer preset,

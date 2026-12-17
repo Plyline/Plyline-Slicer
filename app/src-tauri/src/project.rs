@@ -265,6 +265,40 @@ pub struct ProjectSettings {
     /// Płyty projektu (puste = jedna płyta, jak w projektach sprzed płyt).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plates: Vec<ProjectPlate>,
+    /// Akcje z suwaka warstw (pauza, zmiana koloru…) każdej płyty (indeks = numer płyty).
+    /// W 3MF także w plikach PrusaSlicera (pierwsza płyta) i Orca / Bambu Studio.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_actions: Vec<Vec<slicer::LayerAction>>,
+}
+
+impl ProjectSettings {
+    /// Kolory filamentów projektu (pierwszy ze zmian ustawień, jeśli jest).
+    fn filament_colors(&self) -> Vec<String> {
+        let first = self.changes.get("filament_colour").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        std::iter::once(first).chain(self.extra_filaments.iter().map(|e| e.colour.clone())).collect()
+    }
+}
+
+/// Akcje z suwaka warstw z obcego 3MF (indeks = płyta pliku): plik Orca / Bambu Studio
+/// z płytami, a bez niego – plik PrusaSlicera (płyta 0).
+pub fn layer_actions_3mf(archive: &mesh::threemf::Archive) -> Vec<Vec<slicer::LayerAction>> {
+    use mesh::custom_gcode as cg;
+    let text = |path: &str| archive.extra.get(path).map(|b| String::from_utf8_lossy(b).into_owned());
+    let mut out: Vec<Vec<slicer::LayerAction>> = Vec::new();
+    if let Some(plates) = text(cg::ORCA_FILE).and_then(|t| cg::parse_orca(&t)) {
+        for (plate, g) in plates {
+            if out.len() <= plate {
+                out.resize(plate + 1, Vec::new());
+            }
+            out[plate] = slicer::layer_actions::from_3mf(&g);
+        }
+    } else if let Some(g) = text(cg::PRUSA_FILE).and_then(|t| cg::parse_prusa(&t)) {
+        out.push(slicer::layer_actions::from_3mf(&g));
+    }
+    while out.last().is_some_and(Vec::is_empty) {
+        out.pop();
+    }
+    out
 }
 
 /// Kolejny filament płyty: preset i kolor.
@@ -349,6 +383,27 @@ pub fn build_project(meshes: &[ProjectMesh], settings: &ProjectSettings) -> Resu
             .collect(),
     };
     let mut extra = vec![(PROJECT_FILE.to_string(), serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?)];
+    // Akcje z suwaka warstw także dla PrusaSlicera (bez płyt – pierwsza płyta) i Orca / Bambu Studio.
+    {
+        use mesh::custom_gcode as cg;
+        let colors = settings.filament_colors();
+        let per_plate: Vec<(usize, cg::PlateGcodes)> = settings
+            .layer_actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, slicer::layer_actions::to_3mf(&slicer::layer_actions::sorted(a.clone()), &colors)))
+            .collect();
+        let orca = cg::format_orca(&per_plate);
+        if !orca.is_empty() {
+            extra.push((cg::ORCA_FILE.to_string(), orca.into_bytes()));
+        }
+        if let Some((_, first)) = per_plate.first() {
+            let prusa = cg::format_prusa(first);
+            if !prusa.is_empty() {
+                extra.push((cg::PRUSA_FILE.to_string(), prusa.into_bytes()));
+            }
+        }
+    }
     // Miniatura pierwszej płyty z obiektami (podgląd w eksploratorze plików i w innych slicerach).
     let mut plate = mesh::TriangleMesh::default();
     let first = states.iter().map(|s| s.plate).min().unwrap_or(0);
@@ -476,6 +531,7 @@ mod tests {
             changes,
             extra_filaments: vec![ExtraFilament { preset: "generic.filament.petg".into(), colour: "#E53935".into() }],
             plates: Vec::new(),
+            layer_actions: Vec::new(),
         };
         let pl = ObjectPlacement { x: 120.0, y: 80.0, rot: [0.0, 0.0, 45.0], scale: [1.0, 1.0, 2.0] };
         let mut mat = [0.0; 16];
@@ -538,6 +594,7 @@ mod tests {
             changes: IndexMap::new(),
             extra_filaments: Vec::new(),
             plates: Vec::new(),
+            layer_actions: Vec::new(),
         };
         let state = ObjectState {
             placement: ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
@@ -568,7 +625,52 @@ mod tests {
             changes: IndexMap::new(),
             extra_filaments: Vec::new(),
             plates,
+            layer_actions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn layer_actions_roundtrip_through_project_and_other_slicers_files() {
+        use slicer::{ActionKind, LayerAction};
+        let mut settings = settings_with(vec![ProjectPlate::default(), ProjectPlate::default()]);
+        settings.extra_filaments = vec![ExtraFilament { preset: "x".into(), colour: "#0000FF".into() }];
+        let first = vec![
+            LayerAction { z: 1.2, kind: ActionKind::ColorChange { extruder: 0, color: "#FF0000".into() } },
+            LayerAction { z: 0.6, kind: ActionKind::Pause { message: "Magnets".into() } },
+        ];
+        let second = vec![LayerAction { z: 3.0, kind: ActionKind::ToolChange { extruder: 1 } }];
+        settings.layer_actions = vec![first.clone(), second.clone()];
+        let (m0, s0) = at(50.0, 50.0, 0);
+        let (m1, s1) = at(50.0, 50.0, 1);
+        let bytes = build_project(
+            &[("a".into(), cube(), m0, s0, Default::default()), ("b".into(), cube(), m1, s1, Default::default())],
+            &settings,
+        )
+        .unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        // Projekt tej aplikacji: akcje z JSON.
+        let (back, _) = read_project(&archive).unwrap().unwrap();
+        assert_eq!(back.layer_actions, vec![first.clone(), second.clone()]);
+        // Pliki dla Orca (obie płyty, posortowane) i PrusaSlicera (pierwsza płyta).
+        let sorted = slicer::layer_actions::sorted(first);
+        assert_eq!(layer_actions_3mf(&archive), vec![sorted.clone(), second]);
+        let prusa = String::from_utf8(archive.extra[mesh::custom_gcode::PRUSA_FILE].clone()).unwrap();
+        let g = mesh::custom_gcode::parse_prusa(&prusa).unwrap();
+        assert_eq!(g.mode, mesh::custom_gcode::Mode::MultiExtruder);
+        assert_eq!(slicer::layer_actions::from_3mf(&g), sorted);
+        // Sam plik PrusaSlicera (bez pliku Orca) – płyta 0.
+        let mut only_prusa = archive;
+        only_prusa.extra.remove(mesh::custom_gcode::ORCA_FILE);
+        assert_eq!(layer_actions_3mf(&only_prusa), vec![sorted]);
+        // Bez akcji – bez plików.
+        let bytes = build_project(
+            &[("a".into(), cube(), m0, at(1.0, 1.0, 0).1, Default::default())],
+            &settings_with(Vec::new()),
+        )
+        .unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        assert!(!archive.extra.contains_key(mesh::custom_gcode::ORCA_FILE));
+        assert!(!archive.extra.contains_key(mesh::custom_gcode::PRUSA_FILE));
     }
 
     fn at(x: f64, y: f64, plate: u32) -> ([f64; 16], ObjectState) {

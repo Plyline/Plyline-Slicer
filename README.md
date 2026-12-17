@@ -61,7 +61,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature;
   a layer card explains why a layer is slower than its configured speed (cooling, first layer, flow
   limit, overhangs, small perimeters, resonance avoidance) and lets you change the responsible
-  settings in place. → [Preview](docs/preview.md)
+  settings in place; pauses, filament colour changes (`M600`), filament switches and custom G-code
+  at a chosen layer from the layer slider (PrusaSlicer / Orca 3MF compatible). → [Preview](docs/preview.md)
 - **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca

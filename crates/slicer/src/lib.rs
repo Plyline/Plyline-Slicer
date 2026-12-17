@@ -12,6 +12,7 @@ pub mod calib;
 pub mod fuzzy;
 pub mod infill;
 pub mod interlock;
+pub mod layer_actions;
 pub mod layer_profile;
 pub mod medial;
 pub mod mmu;
@@ -34,6 +35,7 @@ pub mod tree;
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
+pub use layer_actions::{ActionKind, LayerAction};
 use mesh::TriangleMesh;
 use params::{Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
@@ -898,6 +900,18 @@ pub fn slice_objects_with_progress(
     cfg: &ResolvedConfig,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
+    slice_plate(objects, cfg, &[], progress)
+}
+
+/// [`slice_objects_with_progress`] z akcjami na warstwach płyty (suwak warstw podglądu):
+/// przejścia na inny filament zmieniają filament linii od swojej warstwy w górę.
+/// Pozostałe akcje (pauza, zmiana koloru, własny G-code) wstawia generator G-code.
+pub fn slice_plate(
+    objects: &[SliceObject],
+    cfg: &ResolvedConfig,
+    actions: &[LayerAction],
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
@@ -1550,6 +1564,21 @@ pub fn slice_objects_with_progress(
     }
     timer.lap(Stage::Supports);
 
+    // Przejścia na inny filament z suwaka warstw: wszystkie linie od warstwy akcji w górę
+    // tym filamentem (PrusaSlicer `extruder_override`), zmiana i płukanie – zwykłą drogą.
+    let tops: Vec<f64> = specs.iter().map(|s| s.z).collect();
+    if actions.iter().any(|a| matches!(a.kind, ActionKind::ToolChange { extruder } if extruder >= extruders)) {
+        warnings.push(i18n::tr!(
+            "a filament change on the layer slider uses a filament the printer does not have – ignored"
+        ));
+    }
+    for (l, tool) in plans.iter_mut().zip(layer_actions::tool_overrides(&tops, actions, extruders)) {
+        if let Some(e) = tool {
+            for ip in l.iter_mut() {
+                ip.extruder = Some(e);
+            }
+        }
+    }
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
     let mut by_tool: Vec<Vec<purge::Block>> = Vec::with_capacity(n);
     let avoid_for_body = if p.tools.support.is_none()

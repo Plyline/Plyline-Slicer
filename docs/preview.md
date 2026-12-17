@@ -28,6 +28,49 @@ Under the legend, **Show** adds markers for the visible layer range:
   temperature of the current path. **← / →** step along the paths. The label shows the
   path count and the print time of the layer.
 
+## Pauses, colour changes and custom G-code at a layer
+
+Like PrusaSlicer and OrcaSlicer, the layer slider can insert actions at the start of a layer. Move
+the top handle to the layer and click **+** under its height; the menu offers:
+
+- **Print pause** – the printer pauses at this layer (e.g. to insert magnets or nuts), with an
+  optional message shown on the display (`M117`). Inserts the printer's **Pause G-code**
+  (`pause_gcode`).
+- **Change filament colour** – the printer stops for a manual filament swap (`M600`), the print
+  continues with the chosen colour. Inserts **Colour change G-code** (`color_change_gcode`). With
+  several filaments you pick which filament changes colour.
+- **Switch to filament N** (printers with several filaments) – from this layer up, everything is
+  printed with filament N: a normal tool change with purging and the prime tower (see
+  [Multi-material printing](multi-material.md#switching-filament-at-a-layer)).
+- **Custom G-code…** – your own G-code for this layer; **Custom G-code template** inserts the
+  printer's `template_custom_gcode` (shown when the printer has one).
+
+Each layer holds one action; a marker on the left of the slider shows it (orange = pause, the new
+colour, the filament colour, violet = custom G-code). Hover a marker for its description, click it to
+jump to the layer; on that layer the **+** button becomes **✎** with **Delete** in the menu. Adding,
+changing or deleting an action slices the plate again.
+
+The action is written right after the move to the new layer (after the after-layer-change G-code and
+temperature changes), before the first line of the layer: the program retracts first – the nozzle is
+already at the new layer height, above the print – and marks the place for G-code viewers
+(`;PAUSE_PRINT`, `;COLOR_CHANGE,T0,#RRGGBB`, `;CUSTOM_GCODE`; Bambu Lab: `; PAUSE_PRINTING`…). After
+a colour change the nozzle is treated as freshly loaded (no extra un-retraction, as in PrusaSlicer).
+The pause time is not added to the time estimate (as in OrcaSlicer).
+
+When **Pause G-code** / **Colour change G-code** are left at the default (or empty, as in many
+OrcaSlicer profiles), the command follows the G-code flavor: Klipper `PAUSE` / `M600` (needs an
+`M600` macro), Bambu Lab `M400 U1` for both (for an AMS colour change use *Switch to filament*),
+RepRapFirmware `M226` / `M600`, others `M601` / `M600` (PrusaSlicer defaults). The templates know
+`layer_num`, `layer_z`, `max_layer_z` and `color_change_extruder` (filament from 0).
+
+In the **Filament** colour mode the preview shows the colours after each colour change, and the
+legend splits the filament usage of that filament by colour (from which layer, metres and grams).
+Actions are saved per plate in the 3MF project and also in the files PrusaSlicer
+(`Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml`, first plate) and OrcaSlicer / Bambu Studio
+(`Metadata/custom_gcode_per_layer.xml`, all plates) read; opening their projects imports the
+actions. An action above the last layer (e.g. after scaling the model down) is skipped – the preview
+shows a warning with a **Remove** button.
+
 ## Why is a layer slower?
 
 Paths are often printed slower than the speed set for their line type. The preview shows why, for

@@ -2,6 +2,7 @@
 // Typowane wywołania komend backendu (app/src-tauri/src/lib.rs).
 import { t } from "./i18n.svelte";
 import { invoke } from "@tauri-apps/api/core";
+import type { LayerAction } from "./layerActions";
 
 export type PresetType = "printer_model" | "printer" | "filament" | "process";
 export type Origin = "system" | "user";
@@ -227,6 +228,8 @@ export interface ProjectSettings {
   extra_filaments?: ExtraFilament[];
   /** Płyty projektu (brak = jedna płyta). */
   plates?: ProjectPlate[];
+  /** Akcje z suwaka warstw każdej płyty (indeks = numer płyty). */
+  layer_actions?: LayerAction[][];
 }
 
 export interface ExtraFilament {
@@ -240,6 +243,8 @@ export interface LoadedModel {
   project: ProjectSettings | null;
   /** Płyty obcego projektu 3MF (Orca / Bambu Studio); płyta i położenie obiektu są w `state`. */
   plates?: ProjectPlate[];
+  /** Akcje z suwaka warstw obcego 3MF (PrusaSlicer / Orca), indeks = płyta pliku. */
+  layer_actions?: LayerAction[][];
 }
 
 export type CalibKind =
@@ -352,6 +357,8 @@ export interface PrintStats {
   /** Płukanie przy zmianach filamentu [mm filamentu / g]: na wieży, w obiektach (wypełnienie,
    *  podpory, obiekty ofiarne) i w drukarce (Bambu: `flush_length` w G-code zmiany). */
   purge?: { tower_mm: number; tower_g: number; objects_mm: number; objects_g: number; nozzle_mm: number; nozzle_g: number };
+  /** Zużycie w podziale na kolory przy zmianach koloru z suwaka warstw (kolejno dla każdego filamentu). */
+  colors?: { extruder: number; color: string; from_layer: number; filament_mm: number; filament_g: number }[];
 }
 
 export interface SliceSummary {
@@ -477,8 +484,9 @@ export const api = {
     changes: Changes,
     objects: PlacedObject[],
     slotChanges: Changes[] = [],
+    actions: LayerAction[] = [],
   ) =>
-    invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }),
+    invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges, actions }),
   /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
   adaptiveLayerProfile: (
     id: number,

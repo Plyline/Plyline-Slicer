@@ -77,6 +77,7 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         process: "test".into(),
         objects: vec![],
         mesh: None,
+        layer_actions: Vec::new(),
     };
     let layers_n = result.layers.len();
     let out = gcode::generate(&result, &cfg, &job);

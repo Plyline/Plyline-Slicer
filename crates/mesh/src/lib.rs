@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Siatka trójkątów z indeksowanymi wierzchołkami.
 
+pub mod custom_gcode;
 pub mod obj;
 pub mod paint;
 pub mod primitives;
