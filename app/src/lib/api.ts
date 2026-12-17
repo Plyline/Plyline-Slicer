@@ -358,6 +358,8 @@ export interface SliceSummary {
   stats: PrintStats;
   warnings: string[];
   layers: PreviewLayer[];
+  /** Nazwa pliku z szablonu `filename_format` (null = szablon domyślny). */
+  file_name?: string | null;
 }
 
 export interface PlacedObject {

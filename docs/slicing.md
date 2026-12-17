@@ -24,6 +24,9 @@ placement and travel planning. Supports are added between these steps (see [Supp
 | Layer height | `layer_height` | Typically 0.1–0.3 mm for a 0.4 mm nozzle. |
 | First layer height | `initial_layer_height` | A slightly thicker first layer forgives bed unevenness. |
 | Min / Max layer height | `min_layer_height`, `max_layer_height` | Printer (extruder) limits; also the range of adaptive layers. |
+| Precise Z height | `precise_z_height` | Off by default. The difference between the plate height (the tallest object) and the top of the last layer is spread over the last five layers (within the min/max layer height), so the print ends exactly at that height (OrcaSlicer `adjust_layer_series_to_align_object_height`). Layers are shared by all objects, so lower objects are not aligned. Skipped with a warning with adaptive or manual layer heights, when a height range changes the layer height of the top layers, with fewer than six layers, or when the min/max layer height cannot absorb the difference. |
+| Slicing mode | `slicing_mode` | `regular` (nested shells are joined), `even_odd` (every other nested outline is a hole – models made of overlapping shells), `close_holes` (all holes filled). |
+| Slice gap closing radius | `slice_closing_radius` | Cross-sections are grown by this radius with rounded corners and shrunk back with sharp ones (default 0.049 mm, as in OrcaSlicer's `closing_ex`), closing cracks of slightly broken meshes without cutting off sharp corners. 0 = off. |
 
 ### Adaptive layer height
 
@@ -261,6 +264,15 @@ width), the seam moves to the nearest supported part of the same loop – a corn
 point 2 mm into the supported piece (inserted as a new vertex). Loops that hang completely keep the
 usual seam; painted seam enforcers take precedence.
 
+### Seam gap, staggered seams and approach moves
+
+| Setting | Key | What it does |
+|---|---|---|
+| Seam gap | `seam_gap` | Every wall loop ends this far before its seam – mm or % of the nozzle diameter (default `10%`, as in OrcaSlicer), so the end does not pile up on the start. With the scarf joint the end of the overlap is shortened. The gap is cut after the overhang split, so overhang detection still treats the wall as a closed loop. Not applied to skirt, brim or concentric infill. Imports: PrusaSlicer `seam_gap_distance` (missing in older versions = their fixed 15 %), Cura = 0. |
+| Staggered inner seams | `staggered_inner_seams` | The seam of each inner wall moves forward along the loop by its distance from the outer wall (at least one line width) – seams of neighbouring walls zigzag instead of lining up (OrcaSlicer `SeamPlacer`). |
+| Approach the outer wall from inside | `wipe_before_external_loop` | With at least two walls: the travel to the outer wall ends inside, at a point one nozzle diameter back along the loop turned inwards by a third of the corner angle; the filament is de-retracted there and the nozzle moves to the seam without extruding (OrcaSlicer `GCode::extrude_loop`). |
+| Move inwards after the outer wall | `wipe_on_loops` | With at least two walls: after the outer wall a short non-extruding move goes inwards (20 % of the nozzle diameter along the loop, turned inwards by a third of the corner angle – OrcaSlicer `wipe_on_loops`). |
+
 ### Scarf joint seam
 
 With **Scarf joint seam** (`seam_slope_type`) the start and the end of a wall loop are cut at a
@@ -281,10 +293,19 @@ inner walls** (`seam_slope_inner_walls`) adds the inner walls. The ramp is writt
 layer or in spiral vase mode. The setting applies to the whole plate (object and height-range
 overrides are ignored).
 
+**Conditional scarf joint** (`seam_slope_conditional`) keeps the normal seam on loops where it hides
+well anyway: a loop with a corner sharper than **Conditional scarf: angle threshold**
+(`scarf_angle_threshold`, 155°; measured with arms one line width long, like OrcaSlicer's
+`ExtrusionLoop::is_smooth`) or whose seam point lies more than **Conditional scarf: overhang
+threshold** (`scarf_overhang_threshold`, % of the line width) outside the layer below. **Scarf joint
+speed** (`scarf_joint_speed`, mm/s or % of the wall speed; never faster than the wall) and **Scarf
+joint flow ratio** (`scarf_joint_flow_ratio`) apply to the ramp and to the overlapping pass.
+
 ### Overhangs
 
 | Setting | Key | What it does |
 |---|---|---|
+| Detect overhang walls | `detect_overhang_wall` | On by default. Off: walls are never split by overhang – no overhang speeds and no extra perimeters on overhangs. |
 | Slow down for overhangs | `enable_overhang_speed` | On by default (as in Orca). Every wall is split by how much of its line hangs beyond the layer below. |
 | Overhang speed 10–25% … 75–100% | `overhang_1_4_speed` … `overhang_4_4_speed` | Speed of each degree; 0 = no change. A wall completely in the air uses `bridge_speed`. |
 | Reverse on even layers | `overhang_reverse`, `overhang_reverse_threshold` | Wall loops sticking out beyond the layer below by more than the threshold (% of the line width; 0 = all walls) are printed in the opposite direction on even layers. |
@@ -383,8 +404,20 @@ infill; the inner walls only go around the covered part. Exposed areas narrower 
 (`fuzzy_skin_point_distance`) apart and moves each of them sideways by a random amount up to
 **Fuzzy skin thickness** (`fuzzy_skin_thickness`) in both directions – a matte, textured surface.
 `external` – outer walls of outer contours, `all` – also around holes, `allwalls` – every wall.
-The first layer is left smooth. The random numbers come from a fixed seed (layer, loop, island), so
-the same model always gives the same G-code.
+The first layer is left smooth unless **Fuzzy skin on the first layer** (`fuzzy_skin_first_layer`)
+is on. The random numbers come from a fixed seed (layer, loop, island), so the same model always
+gives the same G-code.
+
+### Wall direction, count and order options
+
+| Setting | Key | What it does |
+|---|---|---|
+| Wall direction | `wall_direction` | `ccw` (default): outlines counter-clockwise, holes clockwise; `cw`: the other way round. OrcaSlicer's `auto` imports as `ccw`. |
+| Only one wall on the first layer | `only_one_wall_first_layer` | One wall on the first layer, the rest is solid infill (needs at least one bottom layer). |
+| Alternate extra wall | `alternate_extra_wall` | One more wall on every odd layer when sparse infill is used (not in spiral vase mode) – walls interlock with the infill. |
+| Precise outer wall | `precise_outer_wall` | With `wall_sequence` = `inner_outer`: the first inner wall is placed half an outer plus half an inner *line width* (not spacing) from the outer wall, so it does not push the outer wall outwards (OrcaSlicer `PerimeterGenerator`). Classic walls only – with Arachne it is ignored with a warning. |
+| Infill before walls | `is_infill_first` | Sparse and solid infill of each island is printed before its walls (PrusaSlicer `infill_first`); ironing stays last. With different filaments for walls and infill the order applies within each filament; the filament order decides across tool changes (as in OrcaSlicer). |
+| Spiral vase: starting / finishing flow ratio | `spiral_starting_flow_ratio`, `spiral_finishing_flow_ratio` | See [Spiral vase](#spiral-vase). |
 
 ## Infill
 
@@ -400,6 +433,8 @@ height, honeycomb stacks into vertical cells.
 | Infill density | `sparse_infill_density` | 10–20 % for decorative parts, 30–50 % for functional parts. |
 | Infill pattern | `sparse_infill_pattern` | See the table below. Default `grid`. |
 | Infill direction | `infill_direction` | Angle of infill lines to the X axis (default 45°). |
+| Sparse infill rotation template | `sparse_infill_rotate_template` | Angles of consecutive layers instead of `infill_direction`, repeated: `0,90`, `0,45,90,135`; `+15` / `-15` is relative to the previous layer, `25%` = 90°. OrcaSlicer's full metalanguage (`#` repeats, `*` multipliers, sinusoidal/rounding suffixes) is not supported – such a template is ignored with a warning. |
+| Extra solid infill layers | `extra_solid_infills` | Sparse infill of these layers becomes solid: `N` – every N-th layer, `N#K` – K layers at the end of every N, `5,10,20` – these layers (from 1). |
 | Infill line width | `infill_line_width` | Sparse and solid infill. |
 
 | Pattern | Description |
@@ -484,6 +519,13 @@ tall lines; with 0.1 mm layers every fourth. Combined lines are made slightly wi
 | Top / Bottom surface pattern | `top_surface_pattern`, `bottom_surface_pattern` | `monotonic`, `monotonic_lines`, `rectilinear` or `concentric`. |
 | Top surface line width | `top_surface_line_width` | |
 | Ensure vertical shell thickness | `ensure_vertical_shell_thickness` | On by default. See below. |
+| Internal solid infill pattern | `internal_solid_infill_pattern` | Pattern of solid infill inside the model; default `monotonic`. |
+| Solid infill direction | `solid_infill_direction` | Angle of solid lines (default 45°), rotated by 90° every other layer. A preset that does not set it (older Plyline presets, PrusaSlicer and Cura imports) uses `infill_direction`, as before; OrcaSlicer imports always write it. |
+| Solid infill rotation template | `solid_infill_rotate_template` | As the sparse template, for solid layers (top, bottom, internal solid, bridge fallback); a template means no 90° alternation. |
+| Top/bottom infill-wall overlap | `top_bottom_infill_wall_overlap` | Overlap of the top surface and of the bottom on the bed with the inner wall (default 25 %, as in OrcaSlicer); other solid infill uses `infill_wall_overlap`. |
+| Top / Bottom surface density | `top_surface_density`, `bottom_surface_density` | Spacing of top / first-layer lines; below 100 % the lines are spaced apart. |
+| Detect narrow internal solid infill | `detect_narrow_internal_solid_infill` | On by default; off prints narrow solid regions with ordinary zigzag lines (see below). |
+| Filter out tiny gaps | `filter_out_gap_fill` | Gap fill lines shorter than this (mm) are dropped. |
 
 The interior of each layer is classified as **sparse infill** (it is also inside the model
 `top_shell_layers` above and `bottom_shell_layers` below), **top surface** (exposed from above),
@@ -552,6 +594,15 @@ wider than three lines (and larger than a few square lines) become internal brid
 OrcaSlicer's filter of small internal bridges: the narrow strip by which a sloped top shell moves
 inward every layer rests on the solid infill beside it and is printed as ordinary solid infill.
 
+**Thick bridges** (`thick_bridges`, off) and **Thick internal bridges** (`thick_internal_bridges`,
+on, as in OrcaSlicer; PrusaSlicer imports take both from its `thick_bridges`, Cura imports turn
+internal ones off) print bridge lines as round strands one nozzle diameter wide and high, spaced
+diameter + 0.05 mm (OrcaSlicer `BRIDGE_EXTRA_SPACING`). **Internal bridge direction**
+(`internal_bridge_angle`, 0 = automatic) forces the direction of internal bridges. **Don't filter
+out small internal bridges** (`dont_filter_internal_bridges`): `disabled` (default) – the filter
+above; `limited` – areas wider than 1.5 lines and larger than four square lines; `nofilter` – every
+area wider than a line.
+
 ### Ironing
 
 After a top surface is printed, the nozzle passes over it again with dense lines and very little
@@ -563,6 +614,10 @@ flow to smooth it (feature *Ironing*).
 | Ironing flow | `ironing_flow` | % of normal flow, 10–20 %. Too little leaves grooves, too much leaves blobs. |
 | Ironing line spacing | `ironing_spacing` | Typically 0.1 mm. |
 | Ironing (speed) | `ironing_speed` | |
+| Ironing pattern | `ironing_pattern` | `rectilinear` (lines) or `concentric` (loops along the outline). |
+| Ironing angle | `ironing_angle` | Offset from the direction of the top surface lines of the layer (OrcaSlicer `Layer::make_ironing`; OrcaSlicer imports write its default 0 – along the lines). A preset that does not set it irons at 45° to the lines, as Plyline did before and as PrusaSlicer does. |
+| Fixed ironing angle | `ironing_angle_fixed` | `ironing_angle` is absolute (to the X axis), the same on every layer. |
+| Ironing inset | `ironing_inset` | Extra distance of the ironed area from the edges, on top of half a line. |
 
 ### Spiral vase
 
@@ -571,11 +626,19 @@ is printed and the nozzle rises continuously during each revolution – one spir
 retractions or layer jumps. There is no infill and no top. The model needs a single outline at every
 height (vases, pots, lampshades).
 
+On the first spiral layer the flow rises from **Spiral starting flow ratio**
+(`spiral_starting_flow_ratio`, default 0) to 100 % over one revolution, and after the last spiral
+layer one flat loop at the top height is added with the flow falling from 100 % to **Spiral
+finishing flow ratio** (`spiral_finishing_flow_ratio`) – a smooth start and an even top edge
+(OrcaSlicer `SpiralVase` transition layers; OrcaSlicer applies them only with relative E, Plyline
+always).
+
 ## Dimensional accuracy
 
 | Setting | Key | What it does |
 |---|---|---|
 | Elephant foot compensation | `elephant_foot_compensation` | Shrinks the outline of the first layer by this amount to cancel the squished first layer. |
+| Elephant foot compensation layers | `elefant_foot_compensation_layers` | Over how many layers: layer *i* is shrunk by `efc − efc / n · i` (as in OrcaSlicer). |
 | XY contour compensation | `xy_contour_compensation` | Offsets outer contours per side; negative shrinks the object. Holes are not changed. |
 | XY hole compensation | `xy_hole_compensation` | Enlarges vertical holes per side (holes usually come out small). |
 | Horizontal hole sag compensation | `horizontal_hole_compensation` | Raises ceilings over empty space (upper halves of holes parallel to the bed, bridges) by this height, rounded to whole layers. |

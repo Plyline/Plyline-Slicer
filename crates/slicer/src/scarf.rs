@@ -60,6 +60,14 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
     stops.sort_by(f64::total_cmp);
     stops.dedup_by(|b, a| (*b - *a).abs() < 1e-6);
 
+    // Rampa i drugie przejście: własna prędkość i mnożnik przepływu (Orca `scarf_joint_speed`,
+    // `scarf_joint_flow_ratio` – ścieżki „sloped”).
+    let speed = match sc.speed {
+        (v, true) if v > 0.0 => -(v / 100.0),
+        (v, false) if v > 0.0 => v,
+        _ => 0.0,
+    };
+    let fr = sc.flow_ratio;
     let mut out = Vec::with_capacity(stops.len() * 2 + pts.len());
     let mut attrs = Vec::with_capacity(out.capacity());
     // 1. Rampa: Z w górę, przepływ rośnie.
@@ -67,7 +75,7 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
     for &s in &stops {
         let flow = if s > 0.0 { ramp_flow(step_of((prev + s) / 2.0)) } else { 1.0 };
         out.push(point_at(&pts, &cum, s));
-        attrs.push(PointAttr { dz: dz(s), flow });
+        attrs.push(PointAttr { dz: dz(s), flow: flow * if s > 0.0 { fr } else { 1.0 }, speed });
         if var {
             out_w.push(widths[seg_at(&pts, &cum, s)]);
         }
@@ -88,7 +96,7 @@ pub fn apply(path: &mut ExtrusionPath, height: f64, sc: &ScarfParams) {
     for &s in stops.iter().filter(|&&s| s > 0.0) {
         let flow = 1.0 - ramp_flow(step_of((prev + s) / 2.0));
         out.push(point_at(&pts, &cum, s));
-        attrs.push(PointAttr { dz: 0.0, flow });
+        attrs.push(PointAttr { dz: 0.0, flow: flow * fr, speed });
         if var {
             out_w.push(widths[seg_at(&pts, &cum, s)]);
         }
@@ -124,6 +132,9 @@ mod tests {
             length,
             steps: 10,
             inner_walls: false,
+            conditional: None,
+            speed: (100.0, true),
+            flow_ratio: 1.0,
         }
     }
 

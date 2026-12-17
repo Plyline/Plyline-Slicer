@@ -518,6 +518,9 @@ struct SliceSummary {
     stats: gcode::PrintStats,
     warnings: Vec<String>,
     layers: Vec<PreviewLayer>,
+    /// Nazwa pliku G-code z szablonu `filename_format` (None = szablon domyślny – nazwę
+    /// składa interfejs z nazw obiektów płyty).
+    file_name: Option<String>,
 }
 
 fn placed_mesh(m: &mesh::TriangleMesh, e: &[f64; 16]) -> mesh::TriangleMesh {
@@ -633,6 +636,8 @@ async fn slice_model(
     }
 
     let post = gcode::post_process::PostProcess::from_config(&cfg);
+    let input_name = objects.first().map(|o| o.name.clone()).unwrap_or_default();
+    let num_objects = objects.len();
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
     let progress = SliceProgress::new(app, plate, key.clone());
@@ -659,6 +664,7 @@ async fn slice_model(
                 .map_err(|e| e.to_string())?;
             let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
+            let (file_name, name_errors) = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);
             let layers = result
                 .layers
                 .iter()
@@ -716,7 +722,10 @@ async fn slice_model(
             progress.report("preview", 0.98, 1.0, 1.0);
             let mut warnings = result.warnings;
             warnings.extend(out.warnings);
-            Ok((SliceSummary { stats: out.stats, warnings, layers }, out.text, meta))
+            warnings.extend(
+                name_errors.into_iter().map(|e| i18n::tr!("file name template (filename_format): {error}", error = e)),
+            );
+            Ok((SliceSummary { stats: out.stats, warnings, layers, file_name }, out.text, meta))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -724,6 +733,26 @@ async fn slice_model(
     // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
     plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
     Ok(summary)
+}
+
+/// Nazwa pliku z szablonu `filename_format` (OrcaSlicer); None przy szablonie domyślnym
+/// (`{input_filename_base}.gcode` – wtedy interfejs nazywa plik jak dotąd, z nazw obiektów).
+fn custom_file_name(
+    cfg: &config::ResolvedConfig,
+    result: &slicer::SliceResult,
+    stats: &gcode::PrintStats,
+    input: &str,
+    plate: u32,
+    num_objects: usize,
+) -> (Option<String>, Vec<String>) {
+    let tpl = cfg.get("filename_format").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    if matches!(tpl.trim(), "" | "{input_filename_base}.gcode") {
+        return (None, Vec::new());
+    }
+    let name =
+        gcode::OutputName { input_filename: input, plate_number: plate as usize + 1, plate_name: "", num_objects };
+    let (file, errors) = gcode::output_filename(cfg, result, stats, &name);
+    (Some(file), errors)
 }
 
 /// Postęp cięcia płyty dla interfejsu: zdarzenie `slice-progress` z etapem i procentem całości.

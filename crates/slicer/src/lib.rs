@@ -197,8 +197,12 @@ fn bridge_angle(region: &[ExPolygon], below: &[ExPolygon], s: i64, fallback: f64
 /// zbliżony do kwadratu, nieco inny na kolejnych warstwach) kierunek nie przeskakuje.
 fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) -> f64 {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
-    let base = p.infill_angle.to_radians();
+    let base = sparse_angle(p, li);
     match p.sparse_pattern {
+        // Szablon kątów: prostopadle do linii warstwy niżej.
+        SparsePattern::Lines if p.details.sparse_template.is_some() => {
+            sparse_angle(p, li.saturating_sub(1)) + FRAC_PI_2
+        }
         // Linie zmieniają kierunek co warstwę – kierunek tej warstwy jest prostopadły do niższej.
         SparsePattern::Lines if li % 2 == 1 => base + FRAC_PI_2,
         SparsePattern::Lines => base,
@@ -275,10 +279,24 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
             if n >= 3 { (2..n).rev().chain([0, 1]).collect() } else { (0..n).rev().collect() }
         }
     };
+    let dt = &p.details;
+    plan.infill_first = dt.infill_first;
+    plan.loop_opts = plan::LoopOpts {
+        stagger: dt.stagger_inner_seams,
+        approach: dt.wipe_before_outer.filter(|_| n_walls > 1),
+        exit: dt.wipe_on_loops.filter(|_| n_walls > 1),
+        material_left: !p.walls_ext.wall_cw,
+    };
+    plan.thick_bridge = p.bridge.thick;
+    plan.thick_internal_bridge = p.bridge.thick_internal;
     for d in depths {
         let role = if d == 0 { Role::OuterWall } else { Role::InnerWall };
         let width = walls.widths.get(d).or(walls.widths.last()).copied().unwrap_or(p.inner_wall_width);
-        let loops = walls.walls.get(d).map_or_else(Vec::new, |l| fuzzy_walls(l, d, p, ctx.li, plan.anchor));
+        let mut loops = walls.walls.get(d).map_or_else(Vec::new, |l| fuzzy_walls(l, d, p, ctx.li, plan.anchor));
+        // Orca `wall_direction = cw`: kontury zgodnie z ruchem wskazówek zegara, otwory odwrotnie.
+        if p.walls_ext.wall_cw {
+            loops.iter_mut().for_each(|l| l.points.reverse());
+        }
         if walls.var_walls.is_empty() {
             plan.loops.push((role, width, loops));
         } else {
@@ -292,7 +310,12 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 .enumerate()
                 .map(|(k, l)| {
                     let line = if l.closed {
-                        fuzzy_var_wall(&l.line, d, first + k, p, ctx.li, plan.anchor)
+                        let mut v = fuzzy_var_wall(&l.line, d, first + k, p, ctx.li, plan.anchor);
+                        if p.walls_ext.wall_cw {
+                            v.points.reverse();
+                            v.widths.reverse();
+                        }
+                        v
                     } else {
                         l.line.clone()
                     };
@@ -313,35 +336,71 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         plan.var_lines.push((Role::OuterWall, walls.thin.clone()));
     }
     if !walls.gaps.is_empty() {
-        plan.var_lines.push((Role::GapFill, walls.gaps.clone()));
+        // Orca `filter_out_gap_fill`: bez linii szczelin krótszych niż próg.
+        let min = dt.gap_fill_min_length;
+        let gaps: Vec<_> = walls.gaps.iter().filter(|g| min <= 0.0 || g.length_mm() >= min).cloned().collect();
+        if !gaps.is_empty() {
+            plan.var_lines.push((Role::GapFill, gaps));
+        }
     }
 
-    let base_angle = p.infill_angle.to_radians();
+    let base_angle = sparse_angle(p, li);
     let alt = if li % 2 == 1 { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-    // Region dla osi linii: pół odstępu od wewnętrznej krawędzi obwodu, minus zakładka.
-    let inset = |area: &[ExPolygon], w: f64| {
+    let solid_dir = solid_angle(p, li);
+    // Region dla osi linii: pół odstępu od wewnętrznej krawędzi obwodu, minus zakładka
+    // (górne i dolne powierzchnie – własna zakładka, Orca `top_bottom_infill_wall_overlap`).
+    let inset_with = |area: &[ExPolygon], w: f64, overlap: f64| {
         let s = spacing(w, height);
-        clip::offset(area, -scaled(s / 2.0 - p.infill_overlap * s), Join::Miter)
+        clip::offset(area, -scaled(s / 2.0 - overlap * s), Join::Miter)
     };
+    let surface_overlap = dt.top_bottom_overlap.unwrap_or(p.infill_overlap);
 
     // Pełne wypełnienia: (rola, szerokość, wzór, obszar).
     let solid_w = if first { p.first_layer_width } else { p.solid_width };
-    let solid_pattern = if first { p.bottom_pattern } else { SolidPattern::Lines };
+    let solid_pattern = if first { p.bottom_pattern } else { dt.internal_solid_pattern.unwrap_or(SolidPattern::Lines) };
     let solids = [
         (Role::SolidInfill, solid_w, solid_pattern, &surf.solid),
-        (Role::BridgeInfill, p.infill_width, SolidPattern::Lines, &surf.bridge),
-        (Role::InternalBridgeInfill, p.infill_width, SolidPattern::Lines, &surf.internal_bridge),
+        (Role::BridgeInfill, p.bridge.thick.unwrap_or(p.infill_width), SolidPattern::Lines, &surf.bridge),
+        (
+            Role::InternalBridgeInfill,
+            p.bridge.thick_internal.unwrap_or(p.infill_width),
+            SolidPattern::Lines,
+            &surf.internal_bridge,
+        ),
         (Role::TopSolidInfill, if first { p.first_layer_width } else { p.top_width }, p.top_pattern, &surf.top),
     ];
     for (role, w, pattern, area) in solids {
         if area.is_empty() {
             continue;
         }
-        let s = scaled(spacing(w, height));
+        // Powierzchnie widoczne: góra i spód na stole (własna zakładka i gęstość).
+        let visible = role == Role::TopSolidInfill || (first && role == Role::SolidInfill);
+        let overlap = if visible { surface_overlap } else { p.infill_overlap };
+        let inset = |a: &[ExPolygon], w: f64| inset_with(a, w, overlap);
+        // Gęstość górnej / dolnej powierzchni (Orca `top_surface_density`, `bottom_surface_density`).
+        let density = match role {
+            Role::TopSolidInfill => dt.top_density.unwrap_or(1.0),
+            Role::SolidInfill if first => dt.bottom_density.unwrap_or(1.0),
+            _ => 1.0,
+        };
+        if density <= 0.0 {
+            continue;
+        }
+        // Most gruby (Orca `thick_bridges`): linia okrągła o średnicy dyszy, odstęp średnica
+        // + 0,05 mm (`BRIDGE_EXTRA_SPACING`).
+        let thick = match role {
+            Role::BridgeInfill => p.bridge.thick,
+            Role::InternalBridgeInfill => p.bridge.thick_internal,
+            _ => None,
+        };
+        let s = match thick {
+            Some(d) => scaled(d + 0.05),
+            None => scaled(spacing(w, height) / density),
+        };
         // Wąskie obszary wewnętrznego pełnego wypełnienia (pasy przy ścianach, małe kolumny):
         // linie wzdłuż obszaru zamiast krótkich zygzaków w poprzek.
         let narrow_split;
-        let area = if role == Role::SolidInfill && !first {
+        let area = if role == Role::SolidInfill && !first && !dt.no_narrow_solid {
             let (narrow, wide): (Vec<ExPolygon>, Vec<ExPolygon>) =
                 area.iter().cloned().partition(|e| infill::is_narrow(e, scaled(NARROW_SOLID_HALF_WIDTH)));
             if !narrow.is_empty() {
@@ -370,20 +429,23 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                     Role::BridgeInfill => {
                         let angle = match p.bridge.angle {
                             Some(a) => a.to_radians(),
-                            None => bridge_angle(&region, below, s, base_angle + alt),
+                            None => bridge_angle(&region, below, s, solid_dir),
                         };
                         (angle, (s as f64 / p.bridge.density) as i64)
                     }
                     Role::InternalBridgeInfill => {
                         let s = (s as f64 / p.bridge.internal_density) as i64;
-                        (internal_bridge_angle(p, li, &region, s), s)
+                        let angle = match p.bridge.internal_angle {
+                            Some(a) => a.to_radians(),
+                            None => internal_bridge_angle(p, li, &region, s),
+                        };
+                        (angle, s)
                     }
-                    _ => (base_angle + alt, s),
+                    _ => (solid_dir, s),
                 };
                 // Powierzchnie widoczne (góra, spód na stole) dostają pętlę wzdłuż krawędzi
                 // (jak „extra skin wall” w Curze): końce linii kończą się pod nią, więc
                 // trójkątne wnęki zygzaka nie wychodzą na krawędź.
-                let visible = role == Role::TopSolidInfill || (first && role == Role::SolidInfill);
                 let region = if visible {
                     let edge: Vec<Polygon> = region
                         .iter()
@@ -416,8 +478,9 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     // Rzadkie wypełnienie (z wypełnieniem stopniowanym: każdy stopień gęstości osobno).
     if p.sparse_density > 0.0 {
         let w = if first { p.first_layer_width } else { p.infill_width };
+        let line_angle = base_angle + if p.details.sparse_template.is_some() { 0.0 } else { alt };
         for (region, density) in density_parts(&surf.sparse, &surf.density_levels, p.sparse_density) {
-            add_sparse(&mut plan, &region, density, w, base_angle + alt, ctx, p);
+            add_sparse(&mut plan, &region, density, w, line_angle, ctx, p);
         }
     }
 
@@ -430,10 +493,22 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
                 &[surf.top.clone(), surf.solid.clone(), surf.bridge.clone(), surf.internal_bridge.clone()].concat(),
             ),
         };
-        // Pół linii od krawędzi – dysza nie zjeżdża z powierzchni.
-        let region = clip::offset(&area, -scaled(p.top_width / 2.0), Join::Miter);
-        if !region.is_empty() {
-            let angle = base_angle + alt + std::f64::consts::FRAC_PI_4;
+        // Pół linii od krawędzi – dysza nie zjeżdża z powierzchni; dalej `ironing_inset`.
+        let region = clip::offset(&area, -scaled(p.top_width / 2.0 + ir.inset), Join::Miter);
+        if !region.is_empty() && ir.concentric {
+            // Pętle jako linie zamknięte – prasowanie zostaje na końcu wyspy.
+            let rings = infill::concentric(&region, scaled(ir.spacing))
+                .into_iter()
+                .map(|mut l| {
+                    l.points.extend(l.points.first().copied());
+                    Polyline::new(l.points)
+                })
+                .collect();
+            plan.free_lines.push((Role::Ironing, p.top_width, rings));
+        } else if !region.is_empty() {
+            // Orca: kąt względem kierunku górnego wypełnienia warstwy, a przy `ironing_angle_fixed`
+            // bezwzględny (`Layer::make_ironing`).
+            let angle = if ir.fixed { 0.0 } else { solid_dir } + ir.angle.to_radians();
             let lines = infill::lines(&region, scaled(ir.spacing), angle, 0);
             let link_area = clip::offset(&region, scaled(ir.spacing), Join::Miter);
             plan.ordered_lines.push(LineGroup {
@@ -448,6 +523,28 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
         }
     }
     plan
+}
+
+/// Kierunek bazowy rzadkiego wypełnienia warstwy `li` [rad]: `infill_direction` albo kąt
+/// z szablonu `sparse_infill_rotate_template` (wtedy bez naprzemienności co warstwę).
+fn sparse_angle(p: &Params, li: usize) -> f64 {
+    match &p.details.sparse_template {
+        Some(t) => t.angle(li).to_radians(),
+        None => p.infill_angle.to_radians(),
+    }
+}
+
+/// Kierunek pełnego wypełnienia warstwy `li` [rad]: `solid_infill_direction` obrócony o 90° co
+/// drugą warstwę albo kąt z szablonu `solid_infill_rotate_template` (Orca
+/// `calculate_infill_rotation_angle`, szablon = stały kąt warstwy).
+fn solid_angle(p: &Params, li: usize) -> f64 {
+    match &p.details.solid_template {
+        Some(t) => t.angle(li).to_radians(),
+        None => {
+            let alt = if li % 2 == 1 { std::f64::consts::FRAC_PI_2 } else { 0.0 };
+            p.details.solid_angle.unwrap_or(p.infill_angle).to_radians() + alt
+        }
+    }
 }
 
 /// Czy ściana zewnętrzna wyspy (pętle stałej i zmiennej szerokości) wisi nad powietrzem.
@@ -505,7 +602,9 @@ fn plan_combined(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &L
     let w = p.infill_width + (big_h - h).max(0.0) * (1.0 - std::f64::consts::FRAC_PI_4);
     let ctx = LayerCtx { height: big_h, ..*ctx };
     for (region, density) in density_parts(&surf.combined, &surf.density_levels, p.sparse_density) {
-        add_sparse(&mut plan, &region, density, w, p.infill_angle.to_radians() + alt, &ctx, p);
+        // Szablon kątów – kąt warstwy bez naprzemienności.
+        let alt = if p.details.sparse_template.is_some() { 0.0 } else { alt };
+        add_sparse(&mut plan, &region, density, w, sparse_angle(p, ctx.li) + alt, &ctx, p);
     }
     Some(plan)
 }
@@ -516,7 +615,7 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
     if area.is_empty() || density <= 0.0 {
         return;
     }
-    let base_angle = p.infill_angle.to_radians();
+    let base_angle = sparse_angle(p, ctx.li);
     let inset = |a: &[ExPolygon], w: f64| {
         let s = spacing(w, ctx.height);
         clip::offset(a, -scaled(s / 2.0 - p.infill_overlap * s), Join::Miter)
@@ -613,7 +712,7 @@ fn fuzzy_seed(li: usize, depth: usize, k: usize, anchor: Point) -> u64 {
 
 /// Fuzzy skin pętli obwodu o głębokości `depth` (0 = zewnętrzny); bez zmian na pierwszej warstwie.
 fn fuzzy_walls(loops: &[Polygon], depth: usize, p: &Params, li: usize, anchor: Point) -> Vec<Polygon> {
-    let Some(f) = p.walls_ext.fuzzy.filter(|_| li > 0) else {
+    let Some(f) = p.walls_ext.fuzzy.filter(|f| li > 0 || f.first_layer) else {
         return loops.to_vec();
     };
     loops
@@ -638,7 +737,7 @@ fn fuzzy_var_wall(
     li: usize,
     anchor: Point,
 ) -> medial::VarLine {
-    match p.walls_ext.fuzzy.filter(|_| li > 0) {
+    match p.walls_ext.fuzzy.filter(|f| li > 0 || f.first_layer) {
         Some(f) if fuzzy_on(&f, depth, Polygon::new(line.points.clone()).is_ccw()) => {
             fuzzy::fuzz_var(line, &f, fuzzy_seed(li, depth, k, anchor))
         }
@@ -693,7 +792,17 @@ impl RegionParams {
     /// Te same ustawienia z filamentem `tool` dla wszystkich linii obiektu (region koloru).
     fn recolored(&self, tool: usize) -> RegionParams {
         let set = |q: &Params| {
-            let tools = params::Tools { object: tool, wall: tool, sparse: tool, solid: tool, ..q.tools };
+            let tools = params::Tools {
+                object: tool,
+                wall: tool,
+                sparse: tool,
+                solid: tool,
+                outer_wall: tool,
+                inner_wall: tool,
+                top: tool,
+                bottom: tool,
+                ..q.tools
+            };
             Params { tools, ..q.clone() }
         };
         RegionParams { base: set(&self.base), ranges: self.ranges.iter().map(|(a, b, q)| (*a, *b, set(q))).collect() }
@@ -704,9 +813,16 @@ impl RegionParams {
     fn uniform(&self, tool: usize) -> bool {
         std::iter::once(&self.base).chain(self.ranges.iter().map(|r| &r.2)).all(|q| {
             let t = &q.tools;
-            t.object == tool && t.wall == tool && t.sparse == tool && t.solid == tool
+            [t.object, t.wall, t.sparse, t.solid, t.outer_wall, t.inner_wall, t.top, t.bottom]
+                .iter()
+                .all(|&x| x == tool)
         })
     }
+}
+
+/// Warstwy barwione kolorem pomalowanej góry / spodu: z ustawienia, a przy 0 – powłoka.
+fn color_layers(penetration: usize, shell: usize) -> usize {
+    if penetration > 0 { penetration } else { shell.max(1) }
 }
 
 /// Tnie jedną siatkę z jedną konfiguracją.
@@ -964,6 +1080,36 @@ pub fn slice_objects_with_progress(
         );
         specs
     };
+    let mut specs = specs;
+    // Ostatnie warstwy dopasowane do wysokości płyty – najwyższego obiektu (Orca
+    // `precise_z_height`; warstwy są wspólne, więc niższe obiekty nie są dopasowywane). Bez
+    // zmiennej wysokości warstw, profili i zakresów z własną wysokością warstwy na górze.
+    if p.details.precise_z {
+        let top_from = specs.len().checked_sub(6).map_or(0.0, |i| specs[i].z);
+        let ranged_top = groups
+            .iter()
+            .flat_map(|g| &g.params.ranges)
+            .any(|(a, b, rp)| *b > top_from && *a < height && (rp.layer_height - p.layer_height).abs() > 1e-9);
+        if adaptive.is_some() || objects.iter().any(|o| o.layer_profile.is_some()) {
+            warnings.push(i18n::tr!("precise Z height is not used with adaptive or manual layer heights"));
+        } else if ranged_top {
+            warnings.push(i18n::tr!(
+                "precise Z height is not used: a height range changes the layer height of the top layers"
+            ));
+        } else if specs.len() < raft_n + 6 {
+            warnings.push(i18n::tr!("precise Z height: too few layers to match the model height"));
+        } else {
+            let nozzle = cfg.f64("nozzle_diameter").filter(|d| *d > 0.0).unwrap_or(0.4);
+            let min_h = cfg.f64("min_layer_height").filter(|h| *h > 0.0).unwrap_or(0.05).min(p.layer_height);
+            let max_h = cfg.f64("max_layer_height").filter(|h| *h > 0.0).unwrap_or(0.75 * nozzle).max(p.layer_height);
+            // Z tratwą dopasowywane tylko warstwy obiektu.
+            if !slice::align_top(&mut specs[raft_n..], height, min_h, max_h) {
+                warnings.push(i18n::tr!(
+                    "precise Z height: the model height cannot be matched within the minimum and maximum layer height"
+                ));
+            }
+        }
+    }
     let n = specs.len();
     timer.lap(Stage::Prepare);
 
@@ -987,8 +1133,17 @@ pub fn slice_objects_with_progress(
                 gm.vertices.extend(&m.vertices);
                 gm.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
             }
-            let mut s = slice::slice_mesh(&gm, &specs, p.resolution);
             let gp = &g.params.base;
+            let mut s = slice::slice_mesh_with(&gm, &specs, p.resolution, gp.details.slicing_mode);
+            // Domknięcie szczelin przekroju (Orca `slice_closing_radius`, `closing_ex`): powiększenie
+            // z zaokrąglonymi narożnikami i zmniejszenie z ostrymi – narożniki wypukłe wracają
+            // dokładnie (bez ścięcia ostrych narożników przez limit miter).
+            let r = gp.details.closing_radius;
+            if r > 1e-6 {
+                s.par_iter_mut().for_each(|layer| {
+                    *layer = clip::offset(&clip::offset(layer, scaled(r), Join::Round), -scaled(r), Join::Miter);
+                });
+            }
             if gp.contour_comp.abs() > 1e-6 || gp.hole_comp.abs() > 1e-6 {
                 for layer in s.iter_mut() {
                     *layer = compensate_xy(layer, gp.contour_comp, gp.hole_comp);
@@ -1006,10 +1161,14 @@ pub fn slice_objects_with_progress(
             if let Some(depth) = gp.walls_ext.ceiling_teardrop {
                 overhang::teardrop_ceilings(&mut s, &specs, depth);
             }
-            if p.elephant_foot > 0.0
-                && let Some(first) = s.first_mut()
-            {
-                *first = clip::offset(first, -scaled(p.elephant_foot), Join::Miter);
+            // Kompensacja stopy słonia na pierwszych warstwach, malejąca liniowo (Orca
+            // `elefant_foot_compensation_layers`: warstwa i dostaje efc − efc/n·i).
+            if p.elephant_foot > 0.0 {
+                let n = p.details.elephant_foot_layers.max(1);
+                for (i, layer) in s.iter_mut().take(n).enumerate() {
+                    let amount = p.elephant_foot - p.elephant_foot / n as f64 * i as f64;
+                    *layer = clip::offset(layer, -scaled(amount), Join::Miter);
+                }
             }
             s
         })
@@ -1033,8 +1192,9 @@ pub fn slice_objects_with_progress(
                 + base.contour_comp.abs()
                 + base.hole_comp.abs()
                 + p.elephant_foot.max(0.0),
-            top_depth: base.top_layers.max(1) as f64 * base.layer_height,
-            bottom_depth: base.bottom_layers.max(1) as f64 * base.layer_height,
+            // Orca: liczba warstw koloru pomalowanej góry / spodu, 0 = grubość powłoki.
+            top_depth: color_layers(base.mmu.top_layers, base.top_layers) as f64 * base.layer_height,
+            bottom_depth: color_layers(base.mmu.bottom_layers, base.bottom_layers) as f64 * base.layer_height,
             min_width: base.outer_wall_width,
         };
         let seg = mmu::segment(&inp);
@@ -1200,7 +1360,7 @@ pub fn slice_objects_with_progress(
     }
     if has_support && extruders > 1 {
         if (soluble_base || soluble_interface)
-            && p.purge.mode == params::PurgeMode::SingleNozzle
+            && matches!(p.purge.mode, params::PurgeMode::SingleNozzle | params::PurgeMode::Printer)
             && (p.tower.is_none() || p.spiral)
         {
             warnings.push(i18n::tr!(
@@ -1275,7 +1435,23 @@ pub fn slice_objects_with_progress(
             .zip(specs.par_iter())
             .enumerate()
             .map(|(li, (islands, spec))| {
-                let pp = params_at(gi, li);
+                let base = params_at(gi, li);
+                // Orca: jedna ściana na pierwszej warstwie (`only_one_wall_first_layer`), dodatkowa
+                // ściana co drugą warstwę przy rzadkim wypełnieniu (`alternate_extra_wall`).
+                let d = &base.details;
+                let one = d.one_wall_first_layer && li == 0 && base.wall_loops > 1;
+                let extra = d.alternate_extra_wall
+                    && li % 2 == 1
+                    && li < spiral_from
+                    && base.sparse_density > 0.0
+                    && base.wall_loops > 0;
+                let adjusted;
+                let pp = if one || extra {
+                    adjusted = Params { wall_loops: if one { 1 } else { base.wall_loops + 1 }, ..base.clone() };
+                    &adjusted
+                } else {
+                    base
+                };
                 let brick = pp.brick_layers && li % 2 == 1;
                 let upper = pp.walls_ext.one_wall_top.map(|_| slices.get(li + 1).map_or(&[][..], |u| u.as_slice()));
                 let extra = pp.walls_ext.extra_perimeters_on_overhangs && li > 0 && li < spiral_from;
@@ -1334,8 +1510,9 @@ pub fn slice_objects_with_progress(
                         ip.flow = flow;
                         ip.group = gi;
                         let combined = plan_combined(w, s, pp, &ctx).map(|c| IslandPlan { flow, group: gi, ..c });
-                        let mut parts = ip.split_by(|r| pp.tools.for_role(r));
-                        parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role(r))));
+                        let first = li == 0;
+                        let mut parts = ip.split_by(|r| pp.tools.for_role_at(r, first));
+                        parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role_at(r, first))));
                         parts
                     })
                     .collect::<Vec<_>>()
@@ -1440,8 +1617,25 @@ pub fn slice_objects_with_progress(
     } else {
         [bx0, by0, bx0 + p.bed_x, by0 + p.bed_y]
     };
-    let obstacles: Vec<tower::Rect> =
+    let mut obstacles: Vec<tower::Rect> =
         meshes.iter().filter_map(|m| m.bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).collect();
+    // Wykluczony obszar stołu (Orca `bed_exclude_area`): wieża go omija, model na nim – ostrzeżenie.
+    if !p.bed_exclude.is_empty() {
+        let pts: Vec<Point> = p.bed_exclude.iter().map(|&(x, y)| Point::new(scaled(x), scaled(y))).collect();
+        let mut contour = Polygon::new(pts);
+        if !contour.is_ccw() {
+            contour.reverse();
+        }
+        let area = [ExPolygon { contour, holes: Vec::new() }];
+        let first = slices.first().map(Vec::as_slice).unwrap_or_default();
+        if clip::area_mm2(&clip::intersection(first, &area)) > 0.01 {
+            warnings.push(i18n::tr!("objects are placed on the excluded area of the bed (bed_exclude_area)"));
+        }
+        let (xs, ys): (Vec<f64>, Vec<f64>) = p.bed_exclude.iter().copied().unzip();
+        let lo = |v: &[f64]| v.iter().copied().fold(f64::MAX, f64::min);
+        let hi = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
+        obstacles.push([lo(&xs), lo(&ys), hi(&xs), hi(&ys)]);
+    }
     let raft_margin = p.adhesion.raft.map_or(0.0, |r| r.expansion + r.first_layer_expansion);
     let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + raft_margin + 3.0;
     let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
@@ -1573,7 +1767,7 @@ pub fn slice_objects_with_progress(
                 // Ramming poprzedniego filamentu na wieży, zanim zostanie wyciągnięty.
                 if changed
                     && let Some(old) = prev
-                    && let Some(ram) = t.ram_lane(spec.height, volumes, visit, old)
+                    && let Some(ram) = t.ram_lane(li, spec.height, volumes, visit, old)
                 {
                     pos = ram.end();
                     paths.push(ram);
@@ -1646,6 +1840,16 @@ pub fn slice_objects_with_progress(
         let paths = std::mem::take(&mut l.paths);
         l.paths = overhang::post_process_walls(paths, &slices[l.index - 1], l.index, l.height, &features);
     });
+    // Przerwa w szwie na pierwszej warstwie (wyższe – w `post_process_walls`; pierwsza warstwa
+    // nigdy nie jest spiralna).
+    if let Some(l) = layers.first_mut() {
+        for path in l.paths.iter_mut() {
+            let gap = params_at(path.group.min(groups.len().saturating_sub(1)), 0).walls_ext.seam_gap;
+            if gap > 0.0 && path.closed && matches!(path.role, Role::OuterWall | Role::InnerWall) {
+                overhang::clip_loop_end(path, gap);
+            }
+        }
+    }
     // Podwinięte krawędzie nawisów warstwy poniżej: wolniej nad nimi, przejazdy z podniesieniem.
     let curled: Vec<Vec<ExPolygon>> = layers
         .par_iter()

@@ -333,6 +333,7 @@ const COMPOSITE: &[&str] = &[
     "raft_interface_layers",
     "raft_surface_layers",
     "draft_shield_enabled",
+    "skin_overlap",
     "brim_location",
     "brim_outside_only",
     "ironing_enabled",
@@ -816,6 +817,17 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
         }
     }
 
+    // Funkcji Orki, których Cura nie ma, nie włączamy: bez przerwy w szwie i bez grubych mostów
+    // wewnętrznych; zakładka górnych/dolnych powierzchni jak `skin_overlap` (inaczej jak zakładka
+    // wypełnienia).
+    m.put("seam_gap", json!("0"));
+    m.put("thick_internal_bridges", json!(false));
+    if let Some(x) = m.num("skin_overlap") {
+        m.put_num("top_bottom_infill_wall_overlap", x);
+    } else if let Some(o) = m.out.values.get("infill_wall_overlap").cloned() {
+        m.put("top_bottom_infill_wall_overlap", o);
+    }
+
     for k in keys {
         let known = DIRECT.iter().any(|(c, _, _)| c == k)
             || ACCELERATIONS.iter().any(|(c, _)| c == k)
@@ -888,6 +900,8 @@ mod tests {
         assert_eq!(v["support_interface_layers"], json!(3));
         assert_eq!(v["support_type"], json!("tree"));
         assert_eq!(v["seam_position"], json!("rear"));
+        // Funkcje Orki, których Cura nie ma – wyłączone.
+        assert_eq!((v["seam_gap"].clone(), v["thick_internal_bridges"].clone()), (json!("0"), json!(false)));
         assert_eq!(v["sparse_infill_pattern"], json!("cubic"));
         assert_eq!(v["top_surface_pattern"], json!("monotonic"));
         assert_eq!(v["z_hop"], json!(0.4));

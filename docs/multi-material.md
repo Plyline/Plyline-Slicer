@@ -67,8 +67,23 @@ Spiral vase mode ignores colour paint (with a warning).
 | Walls filament | `wall_filament` | 0 = the object's filament. |
 | Sparse infill filament | `sparse_infill_filament` | 0 = the object's filament. |
 | Solid infill filament | `solid_infill_filament` | Solid infill and top/bottom surfaces. |
+| Outer wall filament | `outer_wall_filament` | 0 = the walls filament. |
+| Inner wall filament | `inner_wall_filament` | Inner walls and gap fill; 0 = the walls filament. |
+| Top surface filament | `top_surface_filament` | Top surfaces and ironing; 0 = the solid infill filament. |
+| Bottom surface filament | `bottom_surface_filament` | Solid infill of the first layer; 0 = the solid infill filament. |
 | Support filament | `support_filament` | 0 = whatever is loaded (no extra changes). |
 | Support interface filament | `support_interface_filament` | E.g. a soluble or "releasing" filament (PETG under PLA). |
+
+The outer/inner wall and top/bottom surface filaments follow OrcaSlicer 2.4 (`outer_wall_filament_id`
+… `bottom_surface_filament_id`, imported under these names). As in OrcaSlicer, the "bottom surface"
+is the solid infill on the bed (Orca's `erBottomSurface`, solid non-bridge bottom surfaces); the
+bottom shell layers above it are internal solid infill and bottoms of overhanging parts higher up
+are bridges, both using the solid infill filament.
+
+**Painted colour on top and bottom surfaces** goes **Top / Bottom colour penetration layers**
+(`top_color_penetration_layers`, `bottom_color_penetration_layers`, as in OrcaSlicer) deep into the
+model, counting the surface layer; 0 = the number of top / bottom shell layers (the previous
+behaviour). Fewer layers mean fewer filament changes, more give a more opaque colour.
 
 Within a layer the islands are grouped by filament: the filament currently loaded is printed first,
 then the others in ascending order, which keeps the number of changes low.
@@ -105,6 +120,9 @@ the models instead of in the model.
 | Prime tower width | `prime_tower_width` | Depth follows from the purge volume. |
 | Prime tower brim width | `prime_tower_brim_width` | |
 | Prime tower X / Y | `wipe_tower_x`, `wipe_tower_y` | −1 = automatic: as close to the models as possible in free space. |
+| Extra flow / spacing of purge lines | `wipe_tower_extra_flow`, `wipe_tower_extra_spacing` | %, 100 = normal. As in OrcaSlicer's `WipeTower2`: purge lines are `extra_flow` × wider and spaced `extra_flow` × `extra_spacing` × the normal spacing (no extra spacing on the first layer); the purged volume stays the same, the tower gets deeper. |
+| Maximum purge speed | `wipe_tower_max_purge_speed` | mm/s (default 90, as in OrcaSlicer). The tower is printed at the sparse infill speed but not faster than this. |
+| Excluded bed area | `bed_exclude_area` | Printer setting: polygon `XxY,…` (e.g. the Bambu waste chute) in the bed's coordinates (with the bed origin in the centre, negative values for the left / front half). Imported points move with the bed when OrcaSlicer's `printable_area` starts elsewhere. The automatic tower placement avoids its bounding box; objects whose first layer touches the polygon give a warning. |
 
 Layers without a change get a sparse tower layer so the tower keeps growing.
 
@@ -120,7 +138,7 @@ Filament card (shown with two or more filaments):
   distance and luminance difference of the two colours, at least 60 mm³, plus the printer's
   **Nozzle volume** `nozzle_volume`; transparent colours count as white). As in OrcaSlicer, a change
   *to* a soluble filament gets 230 mm³ and a change *from* it at least 700 mm³. OrcaSlicer's
-  measured colour datasets and the long retraction on cut of Bambu printers are not used;
+  measured colour datasets and the purge reduction for the long retraction on cut are not used;
 - **Multiplier** (`flush_multiplier`) scales the whole matrix;
 - **No matrix** clears it – every change then purges `prime_volume` (in mm mode shown as mm of
   filament 1).
@@ -171,6 +189,28 @@ filament statistics count what the change G-code actually extrudes: the sum of `
 `flush_length_4` when the G-code uses them (0 below half a 135 mm³ segment, as in OrcaSlicer),
 otherwise `flush_length`.
 
+Printers whose extruder pushes out filament while grabbing a new one (Bambu Lab H2 series,
+**Grab length** `grab_length`) purge `grab_length` × 2.4 mm³ less, as in OrcaSlicer
+(`GCode::set_extruder`: `wipe_volume = max(0, wipe_volume - grab_length[new_extruder] * 2.4)`);
+the value of the (single) nozzle is used.
+**Long retraction when cut** (`long_retractions_when_cut`, `retraction_distances_when_cut`, printer
+extruder settings that a filament may override) and **on extruder change** (`long_retractions_when_ec`,
+`retraction_distances_when_ec`, filament) are passed to the tool change G-code as
+`long_retraction_when_cut`, `retraction_distance_when_cut`, `long_retraction_when_ec` and
+`retraction_distance_when_ec` for the filament being unloaded – the bundled Bambu G-code uses them in
+`M620.11`. `flush_temperatures` and `flush_volumetric_speeds` come from **Flush temperature** /
+**Flush volumetric speed** of each filament (`filament_flush_temp`, `filament_flush_volumetric_speed`).
+The printer's own nozzle change on the H2D (`M620.1`… in the vendor G-code) runs from the tool
+change G-code; Plyline does not model the two nozzles separately (no per-nozzle filament grouping).
+
+### Purging outside the tower
+
+With **Purge in the prime tower** off (`purge_in_prime_tower`, printer setting, OrcaSlicer) a
+single-nozzle printer purges by itself in the tool change G-code – e.g. into a chute next to the
+filament cutter. As for Bambu printers, `flush_length` is the whole matrix volume (minus
+`grab_length` × 2.4 mm³), the tower only gets `prime_volume` and nothing is purged into infill or
+objects.
+
 ### Printers with separate nozzles
 
 On printers with several toolheads (IDEX, tool changer – **Single extruder multi-material** off) the
@@ -179,6 +219,17 @@ filaments do not mix: the matrix is not used and the tower (if on) only primes t
 temperature plus `standby_temperature_delta` (−5 °C by default, as in PrusaSlicer); the nozzle is
 heated back and waited for (`M109`) after the change. Without ooze prevention the program waits only
 when the temperature changes.
+
+**Tool change time** (`machine_tool_change_time`) is added to the time estimate of every change
+between separate nozzles / toolheads; on single-nozzle printers each change adds the filament
+load and unload times instead – the same split as OrcaSlicer's `GCodeProcessor` (tool change time
+on an extruder change, load/unload on a filament change in the same nozzle). IDEX copy / mirror modes and other multi-head
+modes are not supported (each object is printed by one toolhead at a time).
+
+### Manual filament change
+
+**Manual filament change** (`manual_filament_change`): no `T` commands are written, not even the
+first tool select; put `M600` (or your pause macro) in the tool change G-code to swap by hand.
 
 ## Ramming (MMU)
 
@@ -207,6 +258,10 @@ sequence (`WipeTower::toolchange_Unload` / `toolchange_Load`):
 5. The tool change G-code / `T<n>`, then **loading** of the new filament by
    `parking_pos_retraction` + `extra_loading_move` (20 % at `filament_loading_speed_start`, 70 % at
    `filament_loading_speed`, 10 % slowly), and the normal purge.
+
+With **High extruder current on filament swap** (`high_current_on_filament_swap`, as in PrusaSlicer)
+the extruder motor current is raised for the ramming (`M907 E750`, RepRapFirmware `M906 E750`) and
+restored (`550`) once the new filament has been purged; not for Klipper.
 
 Ramming needs the prime tower; it is not used with the `bambu` G-code flavor (the AMS cuts the
 filament itself). Details of the G-code: [G-code](gcode.md#ramming-before-a-filament-change).

@@ -44,6 +44,28 @@ pub struct IslandPlan {
     /// Dodatkowy mnożnik przepływu linii prasowania wyspy (prasowanie styku podpór ma własny
     /// przepływ, `support_ironing_flow`).
     pub ironing_flow: Option<f64>,
+    /// Wypełnienie przed ścianami (Orca `is_infill_first`); prasowanie zawsze na końcu.
+    pub infill_first: bool,
+    /// Szwy i dojazdy pętli ścian.
+    pub loop_opts: LoopOpts,
+    /// Mosty grube (`thick_bridges`, `thick_internal_bridges`): wysokość linii mostu = średnica
+    /// dyszy [mm].
+    pub thick_bridge: Option<f64>,
+    pub thick_internal_bridge: Option<f64>,
+}
+
+/// Opcje pętli ścian wyspy (Orca: `staggered_inner_seams`, `wipe_before_external_loop`,
+/// `wipe_on_loops`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LoopOpts {
+    /// Szew ściany wewnętrznej przesunięty wzdłuż pętli o jej odległość od ściany zewnętrznej.
+    pub stagger: bool,
+    /// Długość dojazdu do szwu ściany zewnętrznej od środka [mm] (`None` – bez dojazdu).
+    pub approach: Option<f64>,
+    /// Średnica dyszy dla ruchu do środka po ścianie zewnętrznej [mm] (`None` – bez ruchu).
+    pub exit: Option<f64>,
+    /// Materiał po lewej stronie kierunku druku pętli (kontury CCW, otwory CW).
+    pub material_left: bool,
 }
 
 impl IslandPlan {
@@ -54,6 +76,8 @@ impl IslandPlan {
         let (anchor, flow, travel, height, group) = (self.anchor, self.flow, self.travel, self.height, self.group);
         let ironing_flow = self.ironing_flow;
         let anchor_below = self.anchor_below;
+        let (infill_first, loop_opts) = (self.infill_first, self.loop_opts);
+        let (thick_bridge, thick_internal_bridge) = (self.thick_bridge, self.thick_internal_bridge);
         let part = |parts: &mut Vec<IslandPlan>, e: Option<usize>| -> usize {
             if let Some(i) = parts.iter().position(|p| p.extruder == e) {
                 return i;
@@ -67,6 +91,10 @@ impl IslandPlan {
                 group,
                 anchor_below: anchor_below.clone(),
                 ironing_flow,
+                infill_first,
+                loop_opts,
+                thick_bridge,
+                thick_internal_bridge,
                 ..Default::default()
             });
             parts.len() - 1
@@ -812,6 +840,158 @@ fn greedy_order(lines: &[Polyline], from: Point) -> Vec<(usize, bool)> {
     order
 }
 
+/// Pętle ściany zewnętrznej wyspy (stałej i zmiennej szerokości) – do przesuwania szwów ścian
+/// wewnętrznych.
+fn outer_loops(wall_groups: &[WallGroup], loops: &[(Role, f64, Vec<Polygon>)]) -> Vec<Polygon> {
+    let mut out: Vec<Polygon> =
+        loops.iter().filter(|l| l.0 == Role::OuterWall).flat_map(|l| l.2.iter().cloned()).collect();
+    for g in wall_groups.iter().filter(|g| g.role == Role::OuterWall) {
+        out.extend(g.loops.iter().cloned());
+        out.extend(g.lines.iter().filter(|l| l.1).map(|l| Polygon::new(l.0.points.clone())));
+    }
+    out
+}
+
+/// Odległość punktu od najbliższej pętli (jednostki całkowite).
+fn dist_to_loops(q: Point, loops: &[Polygon]) -> f64 {
+    let mut best = f64::INFINITY;
+    for l in loops {
+        let n = l.points.len();
+        for k in 0..n {
+            best = best.min(seg_dist(q, l.points[k], l.points[(k + 1) % n]));
+        }
+    }
+    best
+}
+
+/// Szew ściany wewnętrznej przesunięty w kierunku druku o jej odległość od ściany zewnętrznej,
+/// co najmniej szerokość linii (Orca `staggered_inner_seams`, `SeamPlacer::place_seam`): szwy
+/// kolejnych ścian układają się w zygzak. Wstawia punkt w pętlę i zwraca jego indeks
+/// (`widths` – szerokości odcinków kończących się w punktach, wstawiane razem).
+fn stagger_seam(
+    poly: &mut Polygon,
+    start: usize,
+    width: f64,
+    outer: &[Polygon],
+    widths: Option<&mut Vec<f64>>,
+) -> usize {
+    let n = poly.points.len();
+    if n < 3 {
+        return start;
+    }
+    let total: f64 = (0..n).map(|k| poly.points[k].distance_to(poly.points[(k + 1) % n])).sum();
+    if total <= 0.0 {
+        return start;
+    }
+    let depth = dist_to_loops(poly.points[start], outer);
+    let depth = if depth.is_finite() { depth.max(scaled(width) as f64) } else { scaled(width) as f64 };
+    let mut left = depth % total;
+    let mut k = start;
+    loop {
+        let (a, b) = (poly.points[k], poly.points[(k + 1) % n]);
+        let l = a.distance_to(b);
+        if l >= left {
+            if l - left < 1.0 {
+                return (k + 1) % n;
+            }
+            if left < 1.0 {
+                return k;
+            }
+            let t = left / l;
+            let q = Point::new(
+                a.x + ((b.x - a.x) as f64 * t).round() as i64,
+                a.y + ((b.y - a.y) as f64 * t).round() as i64,
+            );
+            poly.points.insert(k + 1, q);
+            if let Some(w) = widths {
+                let wk = w[(k + 1) % n];
+                w.insert(k + 1, wk);
+            }
+            return k + 1;
+        }
+        left -= l;
+        k = (k + 1) % n;
+    }
+}
+
+/// Punkt pętli `pts` (zamkniętej, start = `pts[0]`) w odległości `d` od startu, do przodu
+/// (kierunek druku) albo wstecz.
+fn along_loop(pts: &[Point], d: f64, forward: bool) -> Point {
+    let n = pts.len();
+    let mut left = d;
+    let mut cur = pts[0];
+    for i in 1..=n {
+        let next = if forward { pts[i % n] } else { pts[(n - i) % n] };
+        let l = cur.distance_to(next);
+        if l >= left && l > 0.0 {
+            let t = left / l;
+            return Point::new(
+                cur.x + ((next.x - cur.x) as f64 * t).round() as i64,
+                cur.y + ((next.y - cur.y) as f64 * t).round() as i64,
+            );
+        }
+        left -= l;
+        cur = next;
+    }
+    cur
+}
+
+/// Kąt od wektora `a` do `b` mierzony przeciwnie do ruchu wskazówek zegara, w [0, 2π).
+fn ccw_angle(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1).rem_euclid(std::f64::consts::TAU)
+}
+
+fn rotate_about(p: Point, c: Point, angle: f64) -> Point {
+    let (dx, dy) = ((p.x - c.x) as f64, (p.y - c.y) as f64);
+    let (s, co) = angle.sin_cos();
+    Point::new(c.x + (dx * co - dy * s).round() as i64, c.y + (dx * s + dy * co).round() as i64)
+}
+
+/// Punkt w głąb materiału przy początku pętli: punkt pętli w odległości `d` (do przodu albo
+/// wstecz) obrócony wokół początku o trzecią część kąta wierzchołka w stronę materiału – jak
+/// `wipe_on_loops_destination` i dojazd `wipe_before_external_loop` w Orce (`GCode.cpp`).
+fn inward_point(pts: &[Point], d: f64, sample: f64, forward: bool, material_left: bool) -> Option<Point> {
+    let start = pts[0];
+    let total: f64 = (0..pts.len()).map(|k| pts[k].distance_to(pts[(k + 1) % pts.len()])).sum();
+    let sample = sample.min(total / 4.0);
+    if sample <= 0.0 {
+        return None;
+    }
+    let a = along_loop(pts, sample, true);
+    let b = along_loop(pts, sample, false);
+    if a == b || a == start || b == start {
+        return None;
+    }
+    let v = |p: Point| ((p.x - start.x) as f64, (p.y - start.y) as f64);
+    // Kąt wierzchołka po stronie materiału (od kierunku „do przodu” do „wstecz”).
+    let alpha = if material_left { ccw_angle(v(a), v(b)) } else { ccw_angle(v(b), v(a)) };
+    let third = alpha / 3.0;
+    if !(0.01..std::f64::consts::TAU / 3.0 - 0.01).contains(&third) {
+        return None;
+    }
+    let p = along_loop(pts, d.min(sample), forward);
+    // Od kierunku do przodu obrót w stronę materiału, od kierunku wstecz – przeciwnie.
+    let turn = if forward == material_left { third } else { -third };
+    Some(rotate_about(p, start, turn))
+}
+
+/// Dojazd do początku i ruch po końcu ściany zewnętrznej (`pts[0]` = szew).
+fn set_loop_moves(path: &mut ExtrusionPath, opts: LoopOpts) {
+    if path.role != Role::OuterWall || path.points.len() < 3 {
+        return;
+    }
+    if let Some(nozzle) = opts.approach {
+        // Orca: odległość min(średnica dyszy, szerokość linii), wstecz wzdłuż pętli (tam, gdzie
+        // pętla się kończy), obrót o 1/3 kąta wierzchołka do środka.
+        let d = scaled(nozzle.min(path.width)) as f64;
+        path.approach = inward_point(&path.points, d, d, false, opts.material_left);
+    }
+    if let Some(nozzle) = opts.exit {
+        let d = scaled(nozzle) as f64;
+        path.exit = inward_point(&path.points, 0.2 * d, d, true, opts.material_left);
+    }
+}
+
 /// Szew i ścieżka pętli stałej szerokości (wspólne dla obwodów klasycznych i Arachne).
 #[allow(clippy::too_many_arguments)]
 fn emit_loop(
@@ -823,26 +1003,35 @@ fn emit_loop(
     pos: &mut Point,
     seam: &mut SeamState,
     loop_no: &mut usize,
+    opts: LoopOpts,
+    outer: &[Polygon],
 ) {
     if poly.points.len() < 3 {
         return;
     }
-    let start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
+    let mut start = if role == Role::OuterWall && (!seam.enforce.is_empty() || !seam.block.is_empty()) {
         painted_seam(&mut poly, *pos, seam, *loop_no)
     } else {
         let i = seam_index(&poly, *pos, seam, *loop_no);
         if matches!(role, Role::OuterWall | Role::InnerWall) { supported_seam(&mut poly, i, seam, width) } else { i }
     };
+    if role == Role::InnerWall && opts.stagger {
+        start = stagger_seam(&mut poly, start, width, outer, None);
+    }
     *loop_no += 1;
     if role == Role::OuterWall {
         seam.current = Some(poly.points[start]);
     }
     push_loop(out, role, width, height, &poly, start);
+    if let Some(last) = out.last_mut() {
+        set_loop_moves(last, opts);
+    }
     *pos = poly.points[start];
 }
 
 /// Obwody Arachne jednej głębokości: pętle i linie od najbliższej. Pętla o zmiennej szerokości
 /// zaczyna się w szwie i zostaje jedną ścieżką zamkniętą z szerokościami odcinków.
+#[allow(clippy::too_many_arguments)]
 fn order_wall_group(
     out: &mut Vec<ExtrusionPath>,
     g: WallGroup,
@@ -851,6 +1040,8 @@ fn order_wall_group(
     seam: &mut SeamState,
     loop_no: &mut usize,
     anchor_below: &[ExPolygon],
+    opts: LoopOpts,
+    outer: &[Polygon],
 ) {
     enum Todo {
         Loop(Polygon),
@@ -881,13 +1072,13 @@ fn order_wall_group(
         };
         let j = (0..todo.len()).min_by_key(|&j| near(&todo[j])).unwrap();
         match todo.swap_remove(j) {
-            Todo::Loop(poly) => emit_loop(out, role, g.width, height, poly, pos, seam, loop_no),
+            Todo::Loop(poly) => emit_loop(out, role, g.width, height, poly, pos, seam, loop_no, opts, outer),
             Todo::Line(l, true) => {
                 let (lo, hi) = l.widths.iter().fold((f64::MAX, f64::MIN), |a, &w| (a.0.min(w), a.1.max(w)));
                 if hi - lo <= crate::arachne::CONSTANT_WIDTH_TOL {
                     let mut pts = l.points;
                     pts.dedup();
-                    emit_loop(out, role, (lo + hi) / 2.0, height, Polygon::new(pts), pos, seam, loop_no);
+                    emit_loop(out, role, (lo + hi) / 2.0, height, Polygon::new(pts), pos, seam, loop_no, opts, outer);
                     continue;
                 }
                 let mut poly = Polygon::new(l.points.clone());
@@ -906,6 +1097,11 @@ fn order_wall_group(
                     // Szew wstawiony w odcinek – szerokość jak na początku odcinka.
                     widths.insert(start, widths[start - 1]);
                 }
+                let start = if role == Role::InnerWall && opts.stagger {
+                    stagger_seam(&mut poly, start, g.width, outer, Some(&mut widths))
+                } else {
+                    start
+                };
                 *loop_no += 1;
                 if role == Role::OuterWall {
                     seam.current = Some(poly.points[start]);
@@ -927,6 +1123,7 @@ fn order_wall_group(
                 let mean = if sl > 0.0 { sw / sl } else { (lo + hi) / 2.0 };
                 let mut path = ExtrusionPath::new(role, pts, true, mean, height);
                 path.widths = seg_w;
+                set_loop_moves(&mut path, opts);
                 out.push(path);
             }
             Todo::Anchored(l) => {
@@ -945,6 +1142,81 @@ fn order_wall_group(
                     out.push(ExtrusionPath::new(role, points, false, width, height));
                 }
             }
+        }
+    }
+}
+
+/// Linie wypełnienia w kolejności skanowania (zygzak z łącznikami wzdłuż brzegu).
+fn emit_line_groups(out: &mut Vec<ExtrusionPath>, groups: Vec<LineGroup>, height: f64, pos: &mut Point) {
+    for LineGroup { role, width, lines, link_area, max_link_mm, monotonic, edges } in groups {
+        // Linie łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
+        // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
+        let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
+        let todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
+        let order = match monotonic.then(|| scan_rows(&todo, width)).flatten() {
+            Some(rows) => monotonic_order(&todo, &rows, *pos),
+            None => greedy_order(&todo, *pos),
+        };
+        // Indeksy brzegu i końców linii – dopiero przy pierwszym łączniku wzdłuż brzegu.
+        let mut index: Option<(EdgeIndex, EndIndex)> = None;
+        let mut prev: Option<(usize, usize)> = None;
+        for (j, rev) in order {
+            let mut l = todo[j].clone();
+            if rev {
+                l.reverse();
+            }
+            let start = l.points[0];
+            let prev_end = prev.map(|p| p.0);
+            let near = max_link_mm > 0.0 && prev_end.is_some() && dist2(start, *pos) <= max_link;
+            let link = if near && link_inside(*pos, start, &link_area, width) {
+                Some(Vec::new())
+            } else if near && !edges.is_empty() {
+                let (edge_idx, ends) = index.get_or_insert_with(|| (EdgeIndex::new(&edges), EndIndex::new(&todo)));
+                let prev_line = prev.map_or(j, |p| p.1);
+                // Łącznik nie może przejść przez koniec innej linii: po wydrukowanej
+                // przeszedłby drugi raz, a niewydrukowana zaczęłaby się na nim.
+                edge_path(*pos, start, edge_idx, scaled(max_link_mm) as f64)
+                    .filter(|c| !ends.passes_end(c, [prev_line, j], scaled(0.02) as f64))
+                    .map(|c| simplify_link(&c))
+            } else {
+                None
+            };
+            *pos = *l.points.last().unwrap();
+            match (prev_end, link) {
+                (Some(k), Some(via)) => {
+                    out[k].points.extend(via);
+                    out[k].points.extend(l.points);
+                    prev = Some((k, j));
+                }
+                _ => {
+                    out.push(ExtrusionPath::new(role, l.points, false, width, height));
+                    prev = Some((out.len() - 1, j));
+                }
+            }
+        }
+    }
+}
+
+/// Linie bez wymaganej kolejności – od najbliższego końca.
+fn emit_free_lines(out: &mut Vec<ExtrusionPath>, lines: Vec<(Role, f64, Vec<Polyline>)>, height: f64, pos: &mut Point) {
+    for (role, width, lines) in lines {
+        let mut todo = lines;
+        while !todo.is_empty() {
+            let (j, rev) = (0..todo.len())
+                .map(|j| {
+                    let a = dist2(todo[j].points[0], *pos);
+                    let b = dist2(*todo[j].points.last().unwrap(), *pos);
+                    if b < a { (j, true, b) } else { (j, false, a) }
+                })
+                .min_by_key(|t| t.2)
+                .map(|t| (t.0, t.1))
+                .unwrap();
+            let mut l = todo.swap_remove(j);
+            if rev {
+                l.reverse();
+            }
+            *pos = *l.points.last().unwrap();
+            out.push(ExtrusionPath::new(role, l.points, false, width, height));
         }
     }
 }
@@ -974,22 +1246,37 @@ pub fn order_layer(
         let group = island.group;
         let height = island.height.unwrap_or(height);
 
-        for g in island.wall_groups {
-            order_wall_group(&mut out, g, height, pos, seam, &mut loop_no, &island.anchor_below);
+        let opts = island.loop_opts;
+        let outer = if opts.stagger { outer_loops(&island.wall_groups, &island.loops) } else { Vec::new() };
+        // Prasowanie zawsze na końcu wyspy; reszta wypełnienia przed albo po ścianach.
+        let (ironing, fills): (Vec<LineGroup>, Vec<LineGroup>) =
+            island.ordered_lines.into_iter().partition(|g| g.role == Role::Ironing);
+        let (free_ironing, free): (Vec<_>, Vec<_>) = island.free_lines.into_iter().partition(|l| l.0 == Role::Ironing);
+        let anchor_below = island.anchor_below;
+        let (wall_groups, loops, chains, var_lines) =
+            (island.wall_groups, island.loops, island.chains, island.var_lines);
+        let infill_first = island.infill_first;
+        let mut fills = Some((fills, free));
+        if infill_first && let Some((f, fr)) = fills.take() {
+            emit_line_groups(&mut out, f, height, pos);
+            emit_free_lines(&mut out, fr, height, pos);
+        }
+        for g in wall_groups {
+            order_wall_group(&mut out, g, height, pos, seam, &mut loop_no, &anchor_below, opts, &outer);
         }
 
-        for (role, width, loops) in island.loops {
+        for (role, width, loops) in loops {
             let mut todo = loops;
             while !todo.is_empty() {
                 let j = (0..todo.len())
                     .min_by_key(|&j| todo[j].points.iter().map(|p| dist2(*p, *pos)).min().unwrap_or(i128::MAX))
                     .unwrap();
                 let poly = todo.swap_remove(j);
-                emit_loop(&mut out, role, width, height, poly, pos, seam, &mut loop_no);
+                emit_loop(&mut out, role, width, height, poly, pos, seam, &mut loop_no, opts, &outer);
             }
         }
 
-        for (role, width, lines) in island.chains {
+        for (role, width, lines) in chains {
             for mut l in lines.into_iter().filter(|l| l.points.len() >= 2) {
                 if dist2(*l.points.last().unwrap(), *pos) < dist2(l.points[0], *pos) {
                     l.reverse();
@@ -999,10 +1286,10 @@ pub fn order_layer(
             }
         }
 
-        for (role, lines) in island.var_lines {
+        for (role, lines) in var_lines {
             let mut todo = lines;
             let mut fixed: Vec<Option<bool>> =
-                todo.iter().map(|l| anchored_direction(&l.points, &island.anchor_below)).collect();
+                todo.iter().map(|l| anchored_direction(&l.points, &anchor_below)).collect();
             while !todo.is_empty() {
                 let (j, rev) = nearest_line(todo.iter().map(|l| l.points.as_slice()), &fixed, *pos).unwrap();
                 fixed.swap_remove(j);
@@ -1019,72 +1306,17 @@ pub fn order_layer(
             }
         }
 
-        for LineGroup { role, width, lines, link_area, max_link_mm, monotonic, edges } in island.ordered_lines {
-            // Linie łączymy odcinkiem wzdłuż krawędzi (zygzak) – bez szczelin przy obwodzie
-            // i bez retrakcji; dalsze przerwy to przejazdy jałowe.
-            let max_link = dist2(Point::new(0, 0), Point::new(scaled(max_link_mm), 0));
-            let todo: Vec<Polyline> = lines.into_iter().filter(|l| l.points.len() >= 2).collect();
-            let order = match monotonic.then(|| scan_rows(&todo, width)).flatten() {
-                Some(rows) => monotonic_order(&todo, &rows, *pos),
-                None => greedy_order(&todo, *pos),
-            };
-            // Indeksy brzegu i końców linii – dopiero przy pierwszym łączniku wzdłuż brzegu.
-            let mut index: Option<(EdgeIndex, EndIndex)> = None;
-            let mut prev: Option<(usize, usize)> = None;
-            for (j, rev) in order {
-                let mut l = todo[j].clone();
-                if rev {
-                    l.reverse();
-                }
-                let start = l.points[0];
-                let prev_end = prev.map(|p| p.0);
-                let near = max_link_mm > 0.0 && prev_end.is_some() && dist2(start, *pos) <= max_link;
-                let link = if near && link_inside(*pos, start, &link_area, width) {
-                    Some(Vec::new())
-                } else if near && !edges.is_empty() {
-                    let (edge_idx, ends) = index.get_or_insert_with(|| (EdgeIndex::new(&edges), EndIndex::new(&todo)));
-                    let prev_line = prev.map_or(j, |p| p.1);
-                    // Łącznik nie może przejść przez koniec innej linii: po wydrukowanej
-                    // przeszedłby drugi raz, a niewydrukowana zaczęłaby się na nim.
-                    edge_path(*pos, start, edge_idx, scaled(max_link_mm) as f64)
-                        .filter(|c| !ends.passes_end(c, [prev_line, j], scaled(0.02) as f64))
-                        .map(|c| simplify_link(&c))
-                } else {
-                    None
-                };
-                *pos = *l.points.last().unwrap();
-                match (prev_end, link) {
-                    (Some(k), Some(via)) => {
-                        out[k].points.extend(via);
-                        out[k].points.extend(l.points);
-                        prev = Some((k, j));
-                    }
-                    _ => {
-                        out.push(ExtrusionPath::new(role, l.points, false, width, height));
-                        prev = Some((out.len() - 1, j));
-                    }
-                }
-            }
+        if let Some((f, fr)) = fills.take() {
+            emit_line_groups(&mut out, f, height, pos);
+            emit_free_lines(&mut out, fr, height, pos);
         }
-
-        for (role, width, lines) in island.free_lines {
-            let mut todo = lines;
-            while !todo.is_empty() {
-                let (j, rev) = (0..todo.len())
-                    .map(|j| {
-                        let a = dist2(todo[j].points[0], *pos);
-                        let b = dist2(*todo[j].points.last().unwrap(), *pos);
-                        if b < a { (j, true, b) } else { (j, false, a) }
-                    })
-                    .min_by_key(|t| t.2)
-                    .map(|t| (t.0, t.1))
-                    .unwrap();
-                let mut l = todo.swap_remove(j);
-                if rev {
-                    l.reverse();
-                }
-                *pos = *l.points.last().unwrap();
-                out.push(ExtrusionPath::new(role, l.points, false, width, height));
+        emit_line_groups(&mut out, ironing, height, pos);
+        emit_free_lines(&mut out, free_ironing, height, pos);
+        // Mosty grube: linia okrągła o średnicy dyszy (wysokość = szerokość).
+        for p in out[first_path..].iter_mut() {
+            match (p.role, island.thick_bridge, island.thick_internal_bridge) {
+                (Role::BridgeInfill, Some(d), _) | (Role::InternalBridgeInfill, _, Some(d)) => p.height = d,
+                _ => {}
             }
         }
         if let Some(f) = flow {
@@ -1106,6 +1338,22 @@ pub fn order_layer(
 #[cfg(test)]
 mod monotonic_tests {
     use super::*;
+
+    #[test]
+    fn inward_point_and_staggered_seam() {
+        let mm = Point::from_mm;
+        // Kontur CCW: materiał po lewej (w środku kwadratu).
+        let square = vec![mm(0.0, 0.0), mm(10.0, 0.0), mm(10.0, 10.0), mm(0.0, 10.0)];
+        let p = inward_point(&square, scaled(0.4) as f64, scaled(0.4) as f64, false, true).unwrap();
+        assert!(p.x > 0 && p.y > 0, "{p:?}");
+        let q = inward_point(&square, scaled(0.08) as f64, scaled(0.4) as f64, true, true).unwrap();
+        assert!(q.x > 0 && q.y > 0, "{q:?}");
+        // Szew ściany wewnętrznej przesunięty o odległość od ściany zewnętrznej (≥ szerokość).
+        let outer = vec![Polygon::new(vec![mm(-1.0, -1.0), mm(11.0, -1.0), mm(11.0, 11.0), mm(-1.0, 11.0)])];
+        let mut inner = Polygon::new(square.clone());
+        let i = stagger_seam(&mut inner, 1, 0.4, &outer, None);
+        assert_eq!(inner.points[i], mm(10.0, 1.0));
+    }
 
     fn square_edges() -> Vec<Polygon> {
         let mm = Point::from_mm;

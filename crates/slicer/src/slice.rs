@@ -48,6 +48,52 @@ pub fn layer_specs_with(
     out
 }
 
+/// Dokładna wysokość modelu (Orca `precise_z_height`, `adjust_layer_series_to_align_object_height`):
+/// różnica między górą ostatniej warstwy a wysokością obiektu rozłożona na pięć ostatnich warstw,
+/// w granicach `min_h`…`max_h` (co się nie zmieści, dostają pozostałe). Potrzeba co najmniej
+/// sześciu warstw; zwraca `false`, gdy nie dało się dopasować.
+pub fn align_top(specs: &mut [LayerSpec], object_height: f64, min_h: f64, max_h: f64) -> bool {
+    let n = specs.len();
+    let Some(last) = specs.last() else { return false };
+    let mut gap = object_height - last.z;
+    if gap.abs() < 1e-6 {
+        return true;
+    }
+    if n < 6 {
+        return false;
+    }
+    let mut h: Vec<f64> = specs[n - 5..].iter().map(|s| s.height).collect();
+    let mut free = [true; 5];
+    let grow = gap > 0.0;
+    while gap.abs() > 1e-9 {
+        let k = free.iter().filter(|f| **f).count();
+        if k == 0 {
+            return false;
+        }
+        let delta = gap / k as f64;
+        let mut rest = 0.0;
+        for i in 0..5 {
+            if !free[i] {
+                continue;
+            }
+            let want = h[i] + delta;
+            let limited = if grow { want.min(max_h) } else { want.max(min_h) };
+            if (limited - want).abs() > 1e-12 {
+                free[i] = false;
+            }
+            rest += want - limited;
+            h[i] = limited;
+        }
+        gap = rest;
+    }
+    let mut z = specs[n - 6].z;
+    for (s, hi) in specs[n - 5..].iter_mut().zip(h) {
+        *s = LayerSpec { z: z + hi, height: hi, slice_z: z + hi / 2.0 };
+        z += hi;
+    }
+    true
+}
+
 type EdgeKey = (u32, u32);
 
 struct Segment {
@@ -176,6 +222,18 @@ fn chain(segments: Vec<Segment>, gap: i64) -> Vec<Polygon> {
 
 /// Kontury wszystkich warstw. Zwraca wyspy (z dziurami) dla każdej warstwy.
 pub fn slice_mesh(mesh: &TriangleMesh, layers: &[LayerSpec], resolution_mm: f64) -> Vec<Vec<ExPolygon>> {
+    slice_mesh_with(mesh, layers, resolution_mm, crate::params::SlicingMode::Regular)
+}
+
+/// Jak [`slice_mesh`] z trybem tworzenia konturów (Orca `slicing_mode`): `EvenOdd` – reguła
+/// parzysto-nieparzysta, `CloseHoles` – bez otworów.
+pub fn slice_mesh_with(
+    mesh: &TriangleMesh,
+    layers: &[LayerSpec],
+    resolution_mm: f64,
+    mode: crate::params::SlicingMode,
+) -> Vec<Vec<ExPolygon>> {
+    use crate::params::SlicingMode;
     let zs: Vec<f64> = layers.iter().map(|l| l.slice_z).collect();
     // Przydział trójkątów do warstw, które przecinają (zamiast O(warstwy × trójkąty)).
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); zs.len()];
@@ -201,7 +259,17 @@ pub fn slice_mesh(mesh: &TriangleMesh, layers: &[LayerSpec], resolution_mm: f64)
             let segments: Vec<Segment> =
                 tris.iter().filter_map(|&t| cut_triangle(mesh, mesh.triangles[t as usize], z)).collect();
             let polys = chain(segments, resolution.max(scaled(0.05)));
-            let islands = clip::union_polygons(&polys);
+            let islands = match mode {
+                SlicingMode::Regular => clip::union_polygons(&polys),
+                SlicingMode::EvenOdd => clip::union_polygons_even_odd(&polys),
+                SlicingMode::CloseHoles => {
+                    let solid: Vec<ExPolygon> = clip::union_polygons(&polys)
+                        .into_iter()
+                        .map(|e| ExPolygon { contour: e.contour, holes: Vec::new() })
+                        .collect();
+                    clip::union(&solid)
+                }
+            };
             clip::simplify(&islands, resolution)
         })
         .collect()
@@ -228,6 +296,20 @@ pub(crate) mod tests {
         TriangleMesh::from_triangle_soup(
             quads.iter().flat_map(|q| [[v[q[0]], v[q[1]], v[q[2]]], [v[q[0]], v[q[2]], v[q[3]]]]),
         )
+    }
+
+    #[test]
+    fn align_top_spreads_the_difference_over_the_last_layers() {
+        let mut specs: Vec<LayerSpec> = (0..10)
+            .map(|i| LayerSpec { z: 0.2 * (i + 1) as f64, height: 0.2, slice_z: 0.2 * i as f64 + 0.1 })
+            .collect();
+        assert!(align_top(&mut specs, 2.1, 0.08, 0.3));
+        assert!((specs.last().unwrap().z - 2.1).abs() < 1e-9);
+        assert!(specs[5..].iter().all(|s| (s.height - 0.22).abs() < 1e-9));
+        assert!((specs[4].z - 1.0).abs() < 1e-9);
+        // Mniej niż sześć warstw – bez zmiany.
+        let mut few = specs[..3].to_vec();
+        assert!(!align_top(&mut few, 0.65, 0.08, 0.3));
     }
 
     #[test]

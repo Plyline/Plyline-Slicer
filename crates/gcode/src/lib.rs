@@ -166,10 +166,189 @@ pub fn format_time(s: f64) -> String {
     }
 }
 
+/// Krótki czas jak w nazwach plików OrcaSlicera (`short_time`): „1d2h3m”, „2h5m”, „7m”, „40s”.
+pub fn short_time(s: f64) -> String {
+    let s = s.max(0.0).round() as u64;
+    let (d, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60);
+    if d > 0 {
+        format!("{d}d{h}h{m}m")
+    } else if h > 0 {
+        format!("{h}h{m}m")
+    } else if m > 0 {
+        format!("{m}m")
+    } else {
+        format!("{s}s")
+    }
+}
+
+/// Statystyki wydruku jako zmienne szablonów (OrcaSlicer `PrintStatistics::config`):
+/// dostępne w `file_start_gcode` i w szablonie nazwy pliku (`filename_format`).
+pub fn print_stat_vars(stats: &PrintStats) -> Vec<(&'static str, Value)> {
+    let per_g: Vec<Value> = stats.extruders.iter().map(|e| Value::Float(e.filament_g)).collect();
+    vec![
+        ("print_time", Value::Str(short_time(stats.time_s))),
+        ("normal_print_time", Value::Str(short_time(stats.time_s))),
+        ("silent_print_time", Value::Str(short_time(stats.time_s))),
+        ("used_filament", Value::Float(stats.filament_mm / 1000.0)),
+        ("extruded_volume", Value::Float(stats.filament_cm3 * 1000.0)),
+        ("total_weight", Value::Float(stats.filament_g)),
+        ("total_cost", Value::Float(stats.cost)),
+        ("total_toolchanges", Value::Int(stats.tool_changes as i64)),
+        ("total_layer_count", Value::Int(stats.layers as i64)),
+        ("total_wipe_tower_filament", Value::Float(stats.purge.tower_mm)),
+        ("extruded_weight", Value::List(if per_g.is_empty() { vec![Value::Float(stats.filament_g)] } else { per_g })),
+    ]
+}
+
+/// Dane do nazwy pliku G-code (`filename_format`).
+#[derive(Debug, Clone, Default)]
+pub struct OutputName<'a> {
+    /// Nazwa pierwszego modelu z rozszerzeniem (np. „kostka.stl”).
+    pub input_filename: &'a str,
+    /// Numer płyty od 1 i jej nazwa (pusta, gdy bez nazwy).
+    pub plate_number: usize,
+    pub plate_name: &'a str,
+    pub num_objects: usize,
+}
+
+/// Nazwa pliku G-code z szablonu `filename_format` (jak OrcaSlicer `Print::output_filename`):
+/// zmienne `input_filename_base`, `input_filename`, `plate_number`, `plate_name`,
+/// `num_objects`, `num_filaments`, `filament_name`, statystyki wydruku (`print_time`,
+/// `used_filament`, `total_weight`…), ustawienia (`filament_type[initial_tool]`,
+/// `layer_height`…) i data (`year`, `timestamp`…). Pusta nazwa (albo błąd w szablonie) – nazwa
+/// modelu; wynik zawsze przez [`safe_file_name`]. Zwraca nazwę i błędy szablonu.
+pub fn output_filename(
+    cfg: &ResolvedConfig,
+    result: &SliceResult,
+    stats: &PrintStats,
+    name: &OutputName,
+) -> (String, Vec<String>) {
+    let base = model_base(name.input_filename);
+    let base = if base.trim().is_empty() { "plyline" } else { base };
+    let tpl = cfg.get("filename_format").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let tpl = if tpl.trim().is_empty() { "{input_filename_base}.gcode".to_string() } else { tpl };
+    let mut extra = orca_variables(result, cfg);
+    let first = result.initial_extruder() as i64;
+    let filament_name = cfg
+        .get_for("filament_settings_id", result.initial_extruder())
+        .and_then(|r| r.value.as_str().map(str::to_string))
+        .unwrap_or_default();
+    let n_fil = cfg.extruders.max(1) as i64;
+    let vars: Vec<(&str, Value)> = vec![
+        ("input_filename_base", Value::Str(base.to_string())),
+        ("input_filename", Value::Str(name.input_filename.to_string())),
+        ("plate_number", Value::Int(name.plate_number.max(1) as i64)),
+        ("plate_name", Value::Str(name.plate_name.to_string())),
+        ("num_objects", Value::Int(name.num_objects as i64)),
+        ("num_instances", Value::Int(name.num_objects as i64)),
+        ("num_filaments", Value::Int(n_fil)),
+        ("num_extruders", Value::Int(n_fil)),
+        ("initial_tool", Value::Int(first)),
+        ("initial_extruder", Value::Int(first)),
+        // Orca: nazwa filamentu do „@” (bez dopisku drukarki).
+        ("filament_name", Value::Str(filament_name.split('@').next().unwrap_or_default().trim().to_string())),
+        ("model_name", Value::Str(base.to_string())),
+        // PrusaSlicer: typy używanych filamentów (`printing_filament_types`, np. „PLA,PETG”).
+        ("printing_filament_types", Value::Str(filament_types(cfg, result))),
+        ("version", Value::Str(env!("CARGO_PKG_VERSION").to_string())),
+    ];
+    for (k, v) in vars.into_iter().chain(print_stat_vars(stats)) {
+        extra.insert(k.to_string(), v);
+    }
+    let (text, errors) = template::render(&tpl, &TemplateContext { cfg, extra });
+    // Błąd w szablonie albo pusta nazwa – nazwa modelu (też oczyszczana niżej).
+    let raw = if errors.is_empty() && !text.trim().is_empty() { text } else { base.to_string() };
+    let out = safe_file_name(&raw);
+    (out, errors)
+}
+
+/// Typy używanych filamentów bez powtórzeń, rozdzielone przecinkami.
+fn filament_types(cfg: &ResolvedConfig, result: &SliceResult) -> String {
+    let mut types: Vec<String> = Vec::new();
+    for e in result.used_extruders() {
+        if let Some(t) = cfg.get_for("filament_type", e).and_then(|r| r.value.as_str().map(str::to_string))
+            && !types.contains(&t)
+        {
+            types.push(t);
+        }
+    }
+    types.join(",")
+}
+
+/// Nazwa modelu bez rozszerzenia pliku modelu (`stl`, `3mf`, `obj`, `step`, `stp`, `amf`, `ply`);
+/// inne kropki zostają („part_v1.2.stl” → „part_v1.2”, „part_v1.2” → „part_v1.2”).
+fn model_base(name: &str) -> &str {
+    const EXT: [&str; 7] = ["stl", "3mf", "obj", "step", "stp", "amf", "ply"];
+    match name.rsplit_once('.') {
+        Some((b, e)) if EXT.iter().any(|x| x.eq_ignore_ascii_case(e)) => b,
+        _ => name,
+    }
+}
+
+/// Najdłuższa nazwa pliku G-code (bez rozszerzenia) [znaki].
+const MAX_FILE_STEM: usize = 200;
+
+/// Nazwa pliku bezpieczna w Windows, macOS i Linuksie: znaki niedozwolone i sterujące → „_”,
+/// bez kropek i spacji na końcu i bez kropki na początku, nazwy zarezerwowane Windows (`CON`,
+/// `NUL`, `COM1`… – także z rozszerzeniem) poprzedzone „_”, najwyżej [`MAX_FILE_STEM`] znaków
+/// przed rozszerzeniem; bez rozszerzenia (litery i cyfry, od litery – „0.2mm” to nie
+/// rozszerzenie) dopisywane `.gcode`.
+pub fn safe_file_name(raw: &str) -> String {
+    let mut out: String =
+        raw.trim()
+            .chars()
+            .map(|c| {
+                if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+    out = out.trim_end_matches(['.', ' ']).trim_start().to_string();
+    let ext_at = out.rfind('.').filter(|&i| {
+        let e = &out[i + 1..];
+        i > 0 && e.starts_with(|c: char| c.is_ascii_alphabetic()) && e.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    let (stem, ext) = match ext_at {
+        Some(i) => (out[..i].to_string(), out[i..].to_string()),
+        None => (out.clone(), ".gcode".to_string()),
+    };
+    let mut stem: String = stem.chars().take(MAX_FILE_STEM).collect();
+    stem = stem.trim_end_matches(['.', ' ']).to_string();
+    if stem.is_empty() {
+        stem = "plyline".into();
+    }
+    if stem.starts_with('.') {
+        stem.insert(0, '_');
+    }
+    // Windows: nazwa urządzenia przed pierwszą kropką, bez względu na wielkość liter.
+    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_lowercase();
+    let reserved = matches!(device.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((device.starts_with("com") || device.starts_with("lpt"))
+            && device.len() == 4
+            && device.as_bytes()[3].is_ascii_digit()
+            && device.as_bytes()[3] != b'0');
+    if reserved {
+        stem.insert(0, '_');
+    }
+    stem + &ext
+}
+
 /// Ustawienia odczytane raz z konfiguracji.
 struct S {
     flavor: String,
     relative_e: bool,
+    /// Przesunięcie wszystkich ruchów w Z [mm] (`z_offset`).
+    z_offset: f64,
+    /// Numery linii `N…` przed poleceniami (`gcode_add_line_number`).
+    line_numbers: bool,
+    /// Bez `M73 P… R…` (postęp i czas do końca, `disable_m73`).
+    no_m73: bool,
+    /// Tryb wazy: przepływ na początku warstwy przejściowej i na końcu ostatniej pętli
+    /// (`spiral_starting_flow_ratio`, `spiral_finishing_flow_ratio`).
+    spiral_start_flow: f64,
+    spiral_finish_flow: f64,
     t_bed: i64,
     t_bed0: i64,
     fan_min: f64,
@@ -288,6 +467,19 @@ struct S {
     cooling_tube_length: f64,
     parking_pos_retraction: f64,
     extra_loading_move: f64,
+    /// G-code na samym początku pliku (Orca `file_start_gcode`).
+    file_start: String,
+    /// G-code zdjęcia poklatkowego w każdej warstwie (Orca `time_lapse_gcode`; nie dla Bambu –
+    /// tam nagrywa firmware) i czy na końcu warstwy (drukarki z ruchomym stołem, Orca `psI3`).
+    timelapse: String,
+    timelapse_at_end: bool,
+    /// G-code przy każdej zmianie typu linii (Orca `change_extrusion_role_gcode`).
+    role_gcode: String,
+    /// Ręczna zmiana filamentu: bez poleceń `T` (Orca `manual_filament_change`).
+    manual_change: bool,
+    /// Wyższy prąd silnika ekstrudera w czasie rammingu (`high_current_on_filament_swap`):
+    /// polecenie ustawienia prądu (`M907 E` / `M906 E`; None = wyłączone albo Klipper).
+    trimpot: Option<&'static str>,
 }
 
 /// Jerk na typ linii jak w Orca (`default_jerk`, `outer_wall_jerk`, …; 0 w typie = domyślny).
@@ -409,6 +601,16 @@ struct Tool {
     air_filter: bool,
     exhaust_during: Option<f64>,
     exhaust_after: Option<f64>,
+    /// Bambu: długa retrakcja przed obcięciem filamentu (`long_retractions_when_cut`,
+    /// `retraction_distances_when_cut`) i przy zmianie ekstrudera (H2D, `…_when_ec`).
+    long_cut: bool,
+    cut_distance: f64,
+    long_ec: bool,
+    ec_distance: f64,
+    /// Temperatura [°C] i prędkość objętościowa [mm³/s] płukania w drukarce (Orca
+    /// `flush_temperatures`, `flush_volumetric_speeds`).
+    flush_temp: i64,
+    flush_speed: f64,
     /// Adaptacyjny pressure advance (None = stała wartość `pa`).
     adaptive: Option<AdaptivePa>,
 }
@@ -485,6 +687,25 @@ impl Tool {
                 .then(|| f("during_print_exhaust_fan_speed")),
             exhaust_after: (filter && b("activate_air_filtration_on_completion"))
                 .then(|| f("complete_print_exhaust_fan_speed")),
+            long_cut: b("long_retractions_when_cut"),
+            cut_distance: f("retraction_distances_when_cut"),
+            long_ec: b("long_retractions_when_ec"),
+            ec_distance: f("retraction_distances_when_ec"),
+            // Orca: `filament_flush_temp`, 0 = górna temperatura filamentu
+            // (`nozzle_temperature_range_high`, gdy jest takie ustawienie), inaczej temperatura druku.
+            flush_temp: if f("filament_flush_temp") > 0.0 {
+                f("filament_flush_temp").round() as i64
+            } else if f("nozzle_temperature_range_high") > 0.0 {
+                f("nozzle_temperature_range_high").round() as i64
+            } else {
+                f("nozzle_temperature").round() as i64
+            },
+            // Orca: `filament_flush_volumetric_speed`, 0 = maksymalna prędkość objętościowa.
+            flush_speed: if f("filament_flush_volumetric_speed") > 0.0 {
+                f("filament_flush_volumetric_speed")
+            } else {
+                f("filament_max_volumetric_speed")
+            },
             adaptive: b("adaptive_pressure_advance").then(|| AdaptivePa {
                 model: adaptive_pa::Model::parse(&s("adaptive_pressure_advance_model")),
                 overhangs: b("adaptive_pressure_advance_overhangs"),
@@ -514,11 +735,20 @@ impl S {
             (Role::Support, f("support_speed")),
             (Role::SupportInterface, f("support_interface_speed")),
             (Role::Ironing, f("ironing_speed")),
-            (Role::WipeTower, f("sparse_infill_speed")),
+            // Orca `wipe_tower_max_purge_speed`: wieża nie szybciej niż ta prędkość.
+            (Role::WipeTower, {
+                let max = f("wipe_tower_max_purge_speed");
+                if max > 0.0 { f("sparse_infill_speed").min(max) } else { f("sparse_infill_speed") }
+            }),
         ]);
         S {
             flavor: s("gcode_flavor"),
             relative_e: b("use_relative_e"),
+            z_offset: f("z_offset"),
+            line_numbers: b("gcode_add_line_number"),
+            no_m73: b("disable_m73"),
+            spiral_start_flow: f("spiral_starting_flow_ratio").clamp(0.0, 1.0),
+            spiral_finish_flow: f("spiral_finishing_flow_ratio").clamp(0.0, 1.0),
             t_bed: i("bed_temperature"),
             t_bed0: i("bed_temperature_initial_layer"),
             fan_min: f("fan_min_speed"),
@@ -682,12 +912,29 @@ impl S {
             toolchange_segments: s("toolchange_gcode").contains("flush_length_"),
             ooze: (!b("single_extruder_multi_material") && b("ooze_prevention") && cfg.extruders > 1)
                 .then(|| i("standby_temperature_delta")),
-            toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
+            // Orca (`GCodeProcessor::process_filament_change`): przy zmianie filamentu w tej samej
+            // dyszy – wyładowanie + ładowanie, przy zmianie dyszy / głowicy – `machine_tool_change_time`.
+            toolchange_time: if b("single_extruder_multi_material") {
+                f("machine_load_filament_time") + f("machine_unload_filament_time")
+            } else {
+                f("machine_tool_change_time").max(0.0)
+            },
             arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
             small_area: if b("small_area_infill_flow_compensation") {
                 small_area::FlowModel::parse(&s("small_area_infill_flow_compensation_model"))
             } else {
                 None
+            },
+            file_start: s("file_start_gcode"),
+            timelapse: if s("gcode_flavor") == "bambu" { String::new() } else { s("time_lapse_gcode") },
+            timelapse_at_end: !b("spiral_mode") && matches!(s("kinematics").as_str(), "cartesian" | ""),
+            role_gcode: s("change_extrusion_role_gcode"),
+            manual_change: b("manual_filament_change"),
+            trimpot: match s("gcode_flavor").as_str() {
+                _ if !b("high_current_on_filament_swap") => None,
+                "klipper" => None,
+                "reprapfirmware" => Some("M906 E"),
+                _ => Some("M907 E"),
             },
         }
     }
@@ -807,6 +1054,8 @@ struct State {
     rammed: Option<(f64, f64)>,
     /// Liczba rammingów uciętych, bo pas na wieży był za krótki.
     ram_cut: usize,
+    /// Prąd ekstrudera podniesiony do rammingu (`high_current_on_filament_swap`) – do przywrócenia.
+    high_current: bool,
 }
 
 struct Emitter<'a> {
@@ -845,6 +1094,8 @@ struct Emitter<'a> {
     line_at: usize,
     fan_moves: Vec<fan::FanMove>,
     fan_barrier: usize,
+    /// Warstwa przejściowa wazy (pierwsza spiralna) i ostatnia warstwa spiralna.
+    spiral_edge: (bool, bool),
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -853,6 +1104,11 @@ type RenderTpl<'a> = dyn Fn(&str, usize, f64, f64, &[(&str, Value)]) -> String +
 impl Emitter<'_> {
     fn tool(&self) -> &Tool {
         &self.s.tools[self.st.tool.min(self.s.tools.len() - 1)]
+    }
+
+    /// Współrzędna Z w G-code z przesunięciem `z_offset`.
+    fn zw(&self, z: f64) -> String {
+        num(z + self.s.z_offset, 3)
     }
 
     /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`; `flush` – objętość [mm³],
@@ -894,7 +1150,11 @@ impl Emitter<'_> {
             if v == 0 { 100 } else { v }
         };
         let old_feed = feedrate(self.tool());
-        let vars: [(&str, Value); 17] = [
+        let (long_cut, cut_distance, long_ec, ec_distance) = {
+            let t = self.tool();
+            (t.long_cut, t.cut_distance, t.long_ec, t.ec_distance)
+        };
+        let vars: [(&str, Value); 22] = [
             // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
             ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
             ("previous_extruder", Value::Int(prev as i64)),
@@ -913,6 +1173,13 @@ impl Emitter<'_> {
             ("old_filament_e_feedrate", Value::Int(old_feed)),
             ("new_filament_e_feedrate", Value::Int(feedrate(&next_tool))),
             ("max_layer_z", Value::Float(z)),
+            // Orca: zmienne obecnego (wyładowywanego) filamentu – ustawiane po poprzedniej zmianie
+            // (`GCode::set_extruder`), więc w G-code zmiany dotyczą filamentu obcinanego.
+            ("current_filament_id", Value::Int(prev as i64)),
+            ("long_retraction_when_cut", Value::Bool(long_cut)),
+            ("retraction_distance_when_cut", Value::Float(cut_distance)),
+            ("long_retraction_when_ec", Value::Bool(long_ec)),
+            ("retraction_distance_when_ec", Value::Float(ec_distance)),
         ];
         let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
         // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu: tyle, ile
@@ -939,7 +1206,8 @@ impl Emitter<'_> {
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
             self.forget_motion();
         }
-        if !has_t {
+        // Ręczna zmiana filamentu (Orca `manual_filament_change`): bez poleceń `T`.
+        if !has_t && !self.s.manual_change {
             self.line(&format!("T{next}"));
         }
         self.st.tool = next;
@@ -956,6 +1224,9 @@ impl Emitter<'_> {
             // Zapobieganie wyciekom: nowa dysza czekała w niższej temperaturze – zawsze M109.
             if self.s.single_nozzle && new_temp < self.st.nozzle {
                 self.line(&format!("M104 S{new_temp}"));
+            } else if self.s.manual_change && !self.s.single_nozzle {
+                // Bez polecenia `T` aktywne narzędzie się nie zmienia – dysza wskazana jawnie.
+                self.line(&format!("M109 T{next} S{new_temp}"));
             } else {
                 self.line(&format!("M109 S{new_temp}"));
             }
@@ -964,7 +1235,12 @@ impl Emitter<'_> {
         if let Some(lane) = rammed {
             self.load_filament(lane, (self.st.x, self.st.y), &next_tool.unload);
         }
-        let fstart = render_tpl(&next_tool.filament_start, li, z, self.st.filament_mm, &[]);
+        // Orca: G-code startowy filamentu dostaje wartości retrakcji przed cięciem nowego filamentu.
+        let cut = [
+            ("long_retraction_when_cut", Value::Bool(next_tool.long_cut)),
+            ("retraction_distance_when_cut", Value::Float(next_tool.cut_distance)),
+        ];
+        let fstart = render_tpl(&next_tool.filament_start, li, z, self.st.filament_mm, &cut);
         if !fstart.trim().is_empty() {
             self.line(fstart.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
@@ -982,7 +1258,62 @@ impl Emitter<'_> {
         self.st.retract_speed = ov.retraction_speed.unwrap_or(next_tool.retract_speed);
         if self.st.z.is_finite() {
             let zz = self.st.z;
-            self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.z_speed() * 60.0, 0)));
+            self.line(&format!("G1 Z{} F{}", self.zw(zz), num(self.s.z_speed() * 60.0, 0)));
+        }
+        self.fan_barrier_here();
+    }
+
+    /// Przywraca zwykły prąd ekstrudera po rammingu (`high_current_on_filament_swap`). Stała
+    /// wartość 550 jak w PrusaSlicerze / Orce (`WipeTower2::tool_change`: `set_extruder_trimpot(550)`
+    /// – prąd oryginalnego MMU2 na Prusie MK3); własnego prądu drukarka nie zgłasza, więc innej
+    /// wartości przywrócić się nie da.
+    fn restore_current(&mut self) {
+        if self.st.high_current {
+            if let Some(cmd) = self.s.trimpot {
+                self.line(&format!("{cmd}550"));
+            }
+            self.st.high_current = false;
+        }
+    }
+
+    /// G-code zdjęcia poklatkowego (Orca `time_lapse_gcode`): po retrakcji (w trybie wazy bez
+    /// niej – jak w Orce, gdzie waza nie dostaje retrakcji przy zdjęciu), poza obiektem. Potem
+    /// położenie XY, prędkość i przyspieszenie są nieznane; Z – ostatnie bezwzględne z tego G-code,
+    /// a gdy G-code przesuwa Z względnie (`G91`) albo bazuje osie (`G28`) – Z jest ustawiane od
+    /// nowa na wysokość warstwy. Pozostawiony tryb względny jest wyłączany (`G90`).
+    fn timelapse(&mut self, li: usize, z: f64, spiral: bool, render_tpl: &RenderTpl) {
+        if self.s.timelapse.trim().is_empty() {
+            return;
+        }
+        let vars = [
+            ("timelapse_pos_x", Value::Int(0)),
+            ("timelapse_pos_y", Value::Int(0)),
+            ("has_timelapse_safe_pos", Value::Bool(false)),
+        ];
+        let g = render_tpl(&self.s.timelapse, li, z, self.st.filament_mm, &vars);
+        if g.trim().is_empty() {
+            return;
+        }
+        if self.st.known_xy && !spiral {
+            self.retract();
+        }
+        self.set_object(None);
+        self.line(g.trim_end());
+        self.forget_motion();
+        // Następny ruch zawsze z prędkością F (−1 nie jest żadną prędkością).
+        self.st.f = -1.0;
+        self.st.known_xy = false;
+        let effect = snippet_z(&g);
+        if effect.relative_at_end {
+            self.line("G90");
+        }
+        match effect.z {
+            SnippetZ::Untouched => {}
+            SnippetZ::Absolute(at) => self.st.z = at,
+            SnippetZ::Unknown => {
+                self.st.z = f64::NAN;
+                self.move_z(z);
+            }
         }
         self.fan_barrier_here();
     }
@@ -1061,6 +1392,12 @@ impl Emitter<'_> {
         let (xl, xr) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
         let area = S::area(path.width, path.height);
         let per_mm = area / self.tool().fil_area;
+        // PrusaSlicer / Orca (`WipeTower2::set_extruder_trimpot`): wyższy prąd silnika ekstrudera
+        // na ramming, przywracany po płukaniu nowego filamentu.
+        if let Some(cmd) = self.s.trimpot {
+            self.line(&format!("{cmd}750"));
+            self.st.high_current = true;
+        }
         self.line("; CP TOOLCHANGE UNLOAD (ramming)");
         let mut next = 1;
         'steps: for &v in &profile.speeds {
@@ -1521,7 +1858,7 @@ impl Emitter<'_> {
     fn move_z(&mut self, z: f64) {
         let f = self.s.z_speed();
         let dz = if self.st.z.is_finite() { z - self.st.z } else { 0.0 };
-        self.line(&format!("G1 Z{} F{}", num(z, 3), num(f * 60.0, 0)));
+        self.line(&format!("G1 Z{} F{}", self.zw(z), num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, dz, 0.0, f, false);
         self.st.z = z;
@@ -1638,7 +1975,7 @@ impl Emitter<'_> {
             done += len;
             targets.push((b.0, b.1, z + hop * (done / ramp).min(1.0)));
             for (px, py, pz) in targets {
-                self.line(&format!("G1 X{} Y{} Z{} F{}", num(px, 3), num(py, 3), num(pz, 3), num(f * 60.0, 0)));
+                self.line(&format!("G1 X{} Y{} Z{} F{}", num(px, 3), num(py, 3), self.zw(pz), num(f * 60.0, 0)));
                 self.st.f = f;
                 self.push_block(px - self.st.x, py - self.st.y, pz - self.st.z, 0.0, f, false);
                 self.st.x = px;
@@ -1659,7 +1996,7 @@ impl Emitter<'_> {
         // Środek po prawej stronie kierunku (G2 – zgodnie z ruchem wskazówek zegara).
         let (i, j) = (uy * r, -ux * r);
         let f = self.travel_f();
-        self.line(&format!("G2 Z{} I{} J{} F{}", num(to_z, 3), num(i, 3), num(j, 3), num(f * 60.0, 0)));
+        self.line(&format!("G2 Z{} I{} J{} F{}", self.zw(to_z), num(i, 3), num(j, 3), num(f * 60.0, 0)));
         self.st.f = f;
         let c = 2.0 * PI * r;
         self.push_block(ux * c, uy * c, dz, 0.0, f, false);
@@ -1761,7 +2098,7 @@ impl Emitter<'_> {
         let e = self.e_word(de);
         self.st.filament_mm += de;
         self.st.tool_mm[self.st.tool] += de;
-        let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), num(z, 3));
+        let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), self.zw(z));
         if (speed - self.st.f).abs() > 1e-3 {
             let _ = write!(l, " F{}", num(speed * 60.0, 0));
             self.st.f = speed;
@@ -1806,6 +2143,11 @@ impl Emitter<'_> {
         }
         if s.flavor == "klipper" {
             self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
+        }
+        // Orca: zdjęcie poklatkowe przy zmianie warstwy, przed G-code po zmianie warstwy (drukarki
+        // z ruchomym stołem – na końcu warstwy).
+        if !s.timelapse_at_end || spiral {
+            self.timelapse(li, layer.z, spiral, render_tpl);
         }
         let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &[]);
         if !after.trim().is_empty() {
@@ -1897,6 +2239,10 @@ impl Emitter<'_> {
                 // Dodatkowy wentylator nowego filamentu.
                 self.set_aux(self.aux_base(li));
             }
+            // Zwykły prąd ekstrudera po płukaniu nowego filamentu na wieży.
+            if self.st.high_current && path.role != Role::WipeTower {
+                self.restore_current();
+            }
             self.no_retract = spiral;
             // Po rampie szwu szalowego dysza może być niżej niż góra warstwy.
             let moves = !self.st.known_xy
@@ -1910,25 +2256,32 @@ impl Emitter<'_> {
                 self.set_object(obj);
             }
             let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
-            self.travel_via(
-                &via,
-                unscaled(p0.x),
-                unscaled(p0.y),
-                path.retract,
-                path.travel_inside,
-                path.hop,
-                Some(path.role),
-            );
+            // Dojazd do szwu od środka (`wipe_before_external_loop`): przejazd kończy się obok
+            // szwu, tam powrót filamentu, dalej ruch bez wytłaczania na początek ściany.
+            let approach = path.approach.filter(|_| !spiral).map(|a| (unscaled(a.x), unscaled(a.y)));
+            let (tx, ty) = approach.unwrap_or((unscaled(p0.x), unscaled(p0.y)));
+            self.travel_via(&via, tx, ty, path.retract, path.travel_inside, path.hop, Some(path.role));
             if self.st.role != Some(path.role) {
+                let last = self.st.role;
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);
+                // Orca `change_extrusion_role_gcode`: przy każdej zmianie typu linii.
+                if !s.role_gcode.trim().is_empty() {
+                    let vars = [
+                        ("extrusion_role", Value::Str(orca_role(path.role, li == 0).into())),
+                        ("last_extrusion_role", Value::Str(last.map_or("Mixed", |r| orca_role(r, li == 0)).into())),
+                    ];
+                    let g = render_tpl(&s.role_gcode, li + 1, layer.z, self.st.filament_mm, &vars);
+                    if !g.trim().is_empty() {
+                        self.line(g.trim_end());
+                        self.st.accel = -1.0;
+                    }
+                }
             }
             if (self.st.width - path.width).abs() > 1e-6 {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
-            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
             if fan_up {
                 // Boczny nadmuch: max(zwykły, podbicie na nawisach) – z tym samym wyprzedzeniem.
                 let aux = self.aux_base(li).max(self.tool().aux_overhang);
@@ -1936,6 +2289,15 @@ impl Emitter<'_> {
                 boosted = true;
             }
             self.st.hanging = wall && (path.bridge || path.overhang >= slicer::overhang::HANGING);
+            // Dojazd od środka: powrót filamentu obok szwu (na wysokości warstwy), potem ruch
+            // bez wytłaczania na początek ściany (Orca `wipe_before_external_loop`).
+            if approach.is_some() {
+                self.deretract();
+                self.travel_via(&[], unscaled(p0.x), unscaled(p0.y), false, true, false, Some(path.role));
+            }
+            // Przyspieszenie ściany dopiero po przejazdach (przejazd ustawia własne).
+            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
+            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
             // Początek rampy szwu szalowego – zejście w dół po przejeździe.
             let start_z = layer.z + path.attrs.first().map_or(0.0, |a| a.dz);
             if !spiral && self.st.z.is_finite() && (self.st.z - start_z).abs() > 1e-6 {
@@ -2091,12 +2453,30 @@ impl Emitter<'_> {
                 let total = path.length_mm().max(1e-9);
                 let mut done = 0.0;
                 let (mut px, mut py) = (self.st.x, self.st.y);
-                for p in pts {
-                    let (x, y) = (unscaled(p.x), unscaled(p.y));
+                let pts: Vec<(f64, f64)> = pts.map(|p| (unscaled(p.x), unscaled(p.y))).collect();
+                // Warstwa przejściowa: przepływ rośnie od `spiral_starting_flow_ratio` do 100%
+                // (Orca `SpiralVase`, `transition_in`).
+                let (first_spiral, last_spiral) = self.spiral_edge;
+                let start_flow = s.spiral_start_flow;
+                for &(x, y) in &pts {
                     done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
                     (px, py) = (x, y);
-                    let z = spiral_from + (layer.z - spiral_from) * (done / total).min(1.0);
-                    self.extrude_to_z(x, y, z, mm_per_mm, speed);
+                    let t = (done / total).min(1.0);
+                    let z = spiral_from + (layer.z - spiral_from) * t;
+                    let k = if first_spiral { start_flow + t * (1.0 - start_flow) } else { 1.0 };
+                    self.extrude_to_z(x, y, z, mm_per_mm * k, speed);
+                }
+                // Ostatnia warstwa: płaska pętla na górze z przepływem malejącym od 100% do
+                // `spiral_finishing_flow_ratio` (Orca `transition_out`) – równa krawędź.
+                if last_spiral {
+                    let finish = s.spiral_finish_flow;
+                    let mut done = 0.0;
+                    for &(x, y) in &pts {
+                        done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
+                        (px, py) = (x, y);
+                        let t = (done / total).min(1.0);
+                        self.extrude_to(x, y, mm_per_mm * (finish + (1.0 - t) * (1.0 - finish)), speed);
+                    }
                 }
             } else if !path.attrs.is_empty() && path.attrs.len() == path.points.len() {
                 // Punkty z własnym Z i przepływem (szew szalowy).
@@ -2104,10 +2484,12 @@ impl Emitter<'_> {
                 for (k, p) in pts.enumerate() {
                     let a = path.attrs[(k + 1) % n];
                     let (x, y, z) = (unscaled(p.x), unscaled(p.y), layer.z + a.dz);
+                    // Rampa szwu szalowego: własna prędkość (`scarf_joint_speed`).
+                    let v = a.limit(speed);
                     if !spiral && (z - self.st.z).abs() > 1e-6 {
-                        self.extrude_to_z(x, y, z, mm_per_mm * a.flow, speed);
+                        self.extrude_to_z(x, y, z, mm_per_mm * a.flow, v);
                     } else {
-                        self.extrude_to(x, y, mm_per_mm * a.flow, speed);
+                        self.extrude_to(x, y, mm_per_mm * a.flow, v);
                     }
                 }
             } else if let Some(tol) = s.arc_tol {
@@ -2119,10 +2501,18 @@ impl Emitter<'_> {
                 }
             }
             self.note_purge(path, used_before);
+            // Ruch do środka po ścianie zewnętrznej (`wipe_on_loops`).
+            if let Some(q) = path.exit.filter(|_| !spiral) {
+                self.travel_via(&[], unscaled(q.x), unscaled(q.y), false, true, false, None);
+            }
         }
         if boosted {
             self.set_fan(layer_fan);
             self.set_aux(self.aux_base(li));
+        }
+        self.restore_current();
+        if s.timelapse_at_end && !layer.spiral {
+            self.timelapse(li, layer.z, false, render_tpl);
         }
         self.set_object(None);
         self.no_retract = false;
@@ -2132,6 +2522,72 @@ impl Emitter<'_> {
             self.move_z(layer.z);
         }
     }
+}
+
+/// Nazwa typu linii w zmiennych `extrusion_role` / `last_extrusion_role` OrcaSlicera
+/// (`GCode::extrusion_role_to_string_for_parser`); pełne wypełnienie pierwszej warstwy to spód.
+fn orca_role(role: Role, first_layer: bool) -> &'static str {
+    match role {
+        Role::OuterWall => "ExternalPerimeter",
+        Role::InnerWall => "Perimeter",
+        Role::GapFill => "GapFill",
+        Role::SparseInfill => "InternalInfill",
+        Role::SolidInfill if first_layer => "BottomSurface",
+        Role::SolidInfill => "SolidInfill",
+        Role::TopSolidInfill => "TopSolidInfill",
+        Role::BridgeInfill | Role::InternalBridgeInfill => "BridgeInfill",
+        Role::Ironing => "Ironing",
+        Role::Skirt => "Skirt",
+        Role::Brim => "Brim",
+        Role::Support => "SupportMaterial",
+        Role::SupportInterface => "SupportMaterialInterface",
+        Role::WipeTower => "WipeTower",
+    }
+}
+
+/// Wpływ własnego G-code na Z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SnippetZ {
+    /// Bez ruchu w Z.
+    Untouched,
+    /// Ostatni ruch w Z bezwzględny – na tę wysokość.
+    Absolute(f64),
+    /// Z względne (`G91`) albo bazowanie (`G28`) – wysokość nieznana.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SnippetEffect {
+    z: SnippetZ,
+    /// G-code kończy w trybie względnym (`G91` bez `G90`).
+    relative_at_end: bool,
+}
+
+/// Z po własnym G-code (Orca `GCodeProcessor::get_last_z_from_gcode` – tu z trybem `G90`/`G91`
+/// i bazowaniem `G28`, żeby nie wziąć przesunięcia względnego za wysokość).
+fn snippet_z(gcode: &str) -> SnippetEffect {
+    let mut relative = false;
+    let mut z = SnippetZ::Untouched;
+    for l in gcode.lines() {
+        let code = l.split(';').next().unwrap_or_default().trim();
+        let mut words = code.split_whitespace();
+        let Some(cmd) = words.next().map(str::to_ascii_uppercase) else { continue };
+        match cmd.as_str() {
+            "G90" => relative = false,
+            "G91" => relative = true,
+            "G28" => z = SnippetZ::Unknown,
+            "G0" | "G1" | "G2" | "G3" => {
+                if let Some(v) = words.find_map(|w| w.strip_prefix(['Z', 'z'])) {
+                    z = match v.parse::<f64>() {
+                        Ok(v) if !relative => SnippetZ::Absolute(v),
+                        _ => SnippetZ::Unknown,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    SnippetEffect { z, relative_at_end: relative }
 }
 
 /// Odcinki płukania w drukarce `flush_length_1` … `flush_length_4` [mm] z objętości [mm³]
@@ -2307,7 +2763,89 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
     if let (Some(s), Some(w), Some(h)) = (num("outer_wall_speed"), num("outer_wall_line_width"), num("layer_height")) {
         v.insert("outer_wall_volumetric_speed".into(), Value::Float(s * w * h));
     }
+    if x0 <= x1 {
+        let text = |k: &str| cfg.get(k).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let klipper = text("gcode_flavor") == "klipper";
+        let margin = num("adaptive_bed_mesh_margin").unwrap_or(0.0);
+        let mesh = bed_mesh(
+            [x0, y0, x1, y1],
+            point(&text("bed_mesh_min")).unwrap_or((-99999.0, -99999.0)),
+            point(&text("bed_mesh_max")).unwrap_or((99999.0, 99999.0)),
+            point(&text("bed_mesh_probe_distance")).unwrap_or((50.0, 50.0)),
+            margin,
+            klipper,
+        );
+        let pair = |a: f64, b: f64| Value::List(vec![Value::Float(a), Value::Float(b)]);
+        v.insert("adaptive_bed_mesh_min".into(), pair(mesh.min.0, mesh.min.1));
+        v.insert("adaptive_bed_mesh_max".into(), pair(mesh.max.0, mesh.max.1));
+        v.insert("bed_mesh_probe_count".into(), Value::List(vec![Value::Int(mesh.count.0), Value::Int(mesh.count.1)]));
+        v.insert("bed_mesh_algo".into(), Value::Str(mesh.algo.into()));
+    }
+    // Orca: wartości punktów jako listy liczb (`bed_mesh_min[0]`).
+    for k in ["bed_mesh_min", "bed_mesh_max", "bed_mesh_probe_distance"] {
+        if let Some((a, b)) = cfg.get(k).and_then(|v| v.as_str().and_then(point)) {
+            v.insert(k.into(), Value::List(vec![Value::Float(a), Value::Float(b)]));
+        }
+    }
+    // Orca: płukanie w drukarce (Bambu) – temperatura i prędkość objętościowa każdego filamentu.
+    let tools: Vec<Tool> = (0..cfg.extruders.max(1)).map(|e| Tool::new(cfg, e)).collect();
+    v.insert("flush_temperatures".into(), Value::List(tools.iter().map(|t| Value::Int(t.flush_temp)).collect()));
+    v.insert(
+        "flush_volumetric_speeds".into(),
+        Value::List(tools.iter().map(|t| Value::Float(t.flush_speed)).collect()),
+    );
+    // Orca: długa retrakcja przed cięciem – wartości filamentu pierwszego (w G-code zmiany:
+    // filamentu wyładowywanego).
+    let t0 = &tools[result.initial_extruder().min(tools.len() - 1)];
+    v.insert("long_retraction_when_cut".into(), Value::Bool(t0.long_cut));
+    v.insert("retraction_distance_when_cut".into(), Value::Float(t0.cut_distance));
+    v.insert("long_retraction_when_ec".into(), Value::Bool(t0.long_ec));
+    v.insert("retraction_distance_when_ec".into(), Value::Float(t0.ec_distance));
     v
+}
+
+/// Punkt „XxY” (format OrcaSlicera, np. `bed_mesh_min` = „-99999x-99999”).
+fn point(text: &str) -> Option<(f64, f64)> {
+    let (x, y) = text.trim().split_once(['x', 'X', ','])?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+/// Adaptacyjna siatka poziomowania stołu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BedMesh {
+    pub min: (f64, f64),
+    pub max: (f64, f64),
+    pub count: (i64, i64),
+    pub algo: &'static str,
+}
+
+/// Obszar i liczba punktów adaptacyjnej siatki stołu jak w OrcaSlicerze (`GCode::_do_export`):
+/// obrys pierwszej warstwy `[x0, y0, x1, y1]` powiększony o margines i przycięty do
+/// dozwolonego obszaru siatki (`bed_mesh_min` / `bed_mesh_max`), punkty co
+/// `bed_mesh_probe_distance` (co najmniej 3 w osi); najwyżej 6 punktów – `lagrange`, inaczej
+/// `bicubic` (w Klipperze co najmniej 4 w osi).
+pub fn bed_mesh(
+    first_layer: [f64; 4],
+    allowed_min: (f64, f64),
+    allowed_max: (f64, f64),
+    probe_distance: (f64, f64),
+    margin: f64,
+    klipper: bool,
+) -> BedMesh {
+    let min = ((first_layer[0] - margin).max(allowed_min.0), (first_layer[1] - margin).max(allowed_min.1));
+    let max = ((first_layer[2] + margin).min(allowed_max.0), (first_layer[3] + margin).min(allowed_max.1));
+    let count = |size: f64, dist: f64| (((size / dist.max(1.0)).ceil() as i64) + 1).max(3);
+    let (mut cx, mut cy) = (count(max.0 - min.0, probe_distance.0), count(max.1 - min.1, probe_distance.1));
+    let algo = if cx * cy <= 6 {
+        "lagrange"
+    } else {
+        if klipper {
+            cx = cx.max(4);
+            cy = cy.max(4);
+        }
+        "bicubic"
+    };
+    BedMesh { min, max, count: (cx, cy), algo }
 }
 
 /// Odstęp od obrysu ostatniej warstwy przy zjeździe dyszy w bok na końcu wydruku [mm].
@@ -2356,6 +2894,15 @@ pub fn generate_with_progress(
 ) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
+    // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
+    if let Some(first) = result.layers.first()
+        && first.z + s.z_offset <= 1e-6
+    {
+        warnings.push(i18n::tr!(
+            "Z offset {offset} mm puts the first layer at Z ≤ 0 – the nozzle would hit the bed",
+            offset = num(s.z_offset, 3)
+        ));
+    }
     let total_layers = result.layers.len();
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
@@ -2427,6 +2974,7 @@ pub fn generate_with_progress(
             hanging: false,
             rammed: None,
             ram_cut: 0,
+            high_current: false,
         },
         objects: &labels,
         out: String::new(),
@@ -2446,6 +2994,7 @@ pub fn generate_with_progress(
         line_at: 0,
         fan_moves: Vec::new(),
         fan_barrier: 0,
+        spiral_edge: (false, false),
     };
 
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
@@ -2544,7 +3093,7 @@ pub fn generate_with_progress(
         em.line(&l);
     }
     // Pierwszy filament, jeśli wydruk używa kilku albo zaczyna od innego niż pierwszy.
-    if used.len() > 1 || first_tool != 0 {
+    if (used.len() > 1 || first_tool != 0) && !s.manual_change {
         let want = format!("T{first_tool}");
         if !start.lines().any(|l| l.split(';').next().unwrap_or("").trim() == want) {
             em.line(&want);
@@ -2593,6 +3142,9 @@ pub fn generate_with_progress(
     let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
     for (layer_no, layer) in result.layers.iter().enumerate() {
         progress(layer_no as f32 / total_layers.max(1) as f32);
+        let prev_spiral = layer_no > 0 && result.layers[layer_no - 1].spiral;
+        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral);
+        em.spiral_edge = (layer.spiral && !prev_spiral, layer.spiral && !next_spiral);
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
@@ -2615,6 +3167,7 @@ pub fn generate_with_progress(
             line_at: 0,
             fan_moves: Vec::new(),
             fan_barrier: 0,
+            spiral_edge: em.spiral_edge,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
@@ -2789,6 +3342,12 @@ pub fn generate_with_progress(
     };
     let max_z = result.layers.last().map(|l| l.z).unwrap_or(0.0);
     let mut header = String::new();
+    // Orca `file_start_gcode`: na samym początku pliku, ze statystykami wydruku.
+    let file_start = render_tpl(&s.file_start, 0, 0.0, stats.filament_mm, &print_stat_vars(&stats));
+    if !file_start.trim().is_empty() {
+        header.push_str(file_start.trim_end());
+        header.push('\n');
+    }
     // Format pierwszej linii jak w PrusaSlicerze: po nim Moonraker, OctoPrint i drukarki
     // rozpoznają metadane (czas, filament, warstwy, temperatury, miniatury).
     let now = utc_now();
@@ -2916,11 +3475,12 @@ pub fn generate_with_progress(
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
     let body = match s.flavor.as_str() {
-        "prusa" | "bambu" => {
-            insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu")
+        "prusa" | "bambu" if !(s.no_m73 && s.flavor == "prusa") => {
+            insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu", !s.no_m73)
         }
         _ => std::mem::take(&mut em.out),
     };
+    let body = if s.line_numbers { number_lines(&body) } else { body };
     GcodeOutput {
         text: header + &body + &footer,
         stats,
@@ -2940,7 +3500,15 @@ pub fn generate_with_progress(
 ///
 /// `start_s` – czas przed pierwszą warstwą (G-code startowy): postęp pierwszej warstwy już
 /// go uwzględnia, a `R` ostatniej warstwy to czas tej warstwy i końcówki wydruku.
-fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64, total: f64, bambu: bool) -> String {
+fn insert_progress(
+    body: &str,
+    end_at: usize,
+    layer_times: &[f64],
+    start_s: f64,
+    total: f64,
+    bambu: bool,
+    percent: bool,
+) -> String {
     const MARK: &str = ";BEFORE_LAYER_CHANGE\n";
     let mut out = String::with_capacity(body.len() + layer_times.len() * 32);
     let (mut last, mut layer, mut elapsed) = (0usize, 0usize, start_s.max(0.0));
@@ -2953,7 +3521,9 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
             continue;
         }
         out.push_str(&body[last..at]);
-        out.push_str(&progress(elapsed));
+        if percent {
+            out.push_str(&progress(elapsed));
+        }
         if bambu {
             out.push_str(&format!("M73 L{}\n", layer + 1));
         }
@@ -2963,8 +3533,28 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
     }
     let end_at = end_at.clamp(last, body.len());
     out.push_str(&body[last..end_at]);
-    out.push_str("M73 P100 R0\n");
+    if percent {
+        out.push_str("M73 P100 R0\n");
+    }
     out.push_str(&body[end_at..]);
+    out
+}
+
+/// Numery linii `N1 …` przed każdym poleceniem (bez komentarzy i pustych linii), jak Orca
+/// `gcode_add_line_number`.
+fn number_lines(body: &str) -> String {
+    let mut out = String::with_capacity(body.len() + body.len() / 6);
+    let mut n = 0usize;
+    for line in body.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.trim_end().is_empty() || t.starts_with(';') {
+            out.push_str(line);
+            continue;
+        }
+        n += 1;
+        let _ = write!(out, "N{n} ");
+        out.push_str(t);
+    }
     out
 }
 
@@ -3024,6 +3614,19 @@ fn boosts_fan(path: &ExtrusionPath) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn snippet_z_tracks_absolute_and_relative_moves() {
+        let e = |g: &str| super::snippet_z(g);
+        assert_eq!(e("M400\nG1 X10").z, super::SnippetZ::Untouched);
+        assert_eq!(e("G1 Z5 F600\nG1 X1 ; Z9").z, super::SnippetZ::Absolute(5.0));
+        assert_eq!(e("G91\nG1 Z2\nG90").z, super::SnippetZ::Unknown);
+        assert_eq!(e("G91\nG1 Z2\nG90\nG1 Z7").z, super::SnippetZ::Absolute(7.0));
+        assert_eq!(e("G28 X\n").z, super::SnippetZ::Unknown);
+        assert!(e("G91\nG1 Z2").relative_at_end);
+        assert!(!e("G91\nG1 Z2\nG90").relative_at_end);
+    }
+
     use super::*;
 
     fn square_layer(x0: f64, y0: f64, x1: f64, y1: f64) -> LayerToolpaths {
@@ -3065,11 +3668,25 @@ mod tests {
     }
 
     #[test]
+    fn line_numbers_skip_comments() {
+        let out = number_lines("G90\n; comment\n\nG1 X1 ; move\n");
+        assert_eq!(out, "N1 G90\n; comment\n\nN2 G1 X1 ; move\n");
+    }
+
+    #[test]
+    fn progress_without_percent_keeps_bambu_layers() {
+        let body = ";BEFORE_LAYER_CHANGE\nG1\n;BEFORE_LAYER_CHANGE\nG1\nEND\n";
+        let end_at = body.find("END").unwrap();
+        let out = insert_progress(body, end_at, &[60.0, 60.0], 0.0, 120.0, true, false);
+        assert!(!out.contains("M73 P") && out.contains("M73 L1") && out.contains("M73 L2"));
+    }
+
+    #[test]
     fn progress_counts_start_gcode_time() {
         // Start 120 s, warstwy 60 s i 180 s, koniec 30 s → razem 390 s.
         let body = ";BEFORE_LAYER_CHANGE\nG1 X1\n;BEFORE_LAYER_CHANGE\nG1 X2\nEND\n";
         let end_at = body.find("END").unwrap();
-        let out = insert_progress(body, end_at, &[60.0, 180.0], 120.0, 390.0, false);
+        let out = insert_progress(body, end_at, &[60.0, 180.0], 120.0, 390.0, false, true);
         let m73: Vec<&str> = out.lines().filter(|l| l.starts_with("M73")).collect();
         // Pierwsza warstwa: 120 s za nami (30%), zostało 270 s = 5 min (dawniej P0 R7).
         // Ostatnia: zostało 180 + 30 s = 3,5 min → R4 (dawniej R6).

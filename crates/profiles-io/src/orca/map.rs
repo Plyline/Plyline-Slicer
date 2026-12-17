@@ -69,6 +69,15 @@ const RENAMES: &[(&str, &str)] = &[
     ("support_interface_top_layers", "support_interface_layers"),
     ("exclude_object", "label_objects"),
     ("minimum_sparse_infill_area", "solid_infill_threshold_area"),
+    // Filamenty typów linii (Orca 2.4: `*_filament_id`, 0 = filament obiektu – jak u nas).
+    ("sparse_infill_filament_id", "sparse_infill_filament"),
+    ("internal_solid_filament_id", "solid_infill_filament"),
+    ("outer_wall_filament_id", "outer_wall_filament"),
+    ("inner_wall_filament_id", "inner_wall_filament"),
+    ("top_surface_filament_id", "top_surface_filament"),
+    ("bottom_surface_filament_id", "bottom_surface_filament"),
+    ("top_solid_infill_filament", "top_surface_filament"),
+    ("bottom_solid_infill_filament", "bottom_surface_filament"),
 ];
 
 /// Nadpisania ustawień drukarki w filamencie (Orca: `filament_*`, „nil” = brak).
@@ -86,6 +95,8 @@ const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
     ("filament_retract_lift_above", "retract_lift_above"),
     ("filament_retract_lift_below", "retract_lift_below"),
     ("filament_retract_lift_enforce", "retract_lift_enforce"),
+    ("filament_long_retractions_when_cut", "long_retractions_when_cut"),
+    ("filament_retraction_distances_when_cut", "retraction_distances_when_cut"),
 ];
 
 /// Ustawienia Orca czytane osobno (pochodne) albo celowo pomijane – nie trafiają do raportu.
@@ -113,6 +124,8 @@ const HANDLED: &[&str] = &[
     "perimeter_extruder",
     "infill_extruder",
     "solid_infill_extruder",
+    // Orca: przełącznik interfejsu (tryb deweloperski) – długą retrakcję włącza filament.
+    "enable_long_retraction_when_cut",
     // Orca – przeliczane w `filament()` / `printer()`
     "enable_pressure_advance",
     "slow_down_for_layer_cooling",
@@ -130,11 +143,18 @@ const HANDLED: &[&str] = &[
     "support_material_synchronize_layers",
     // PrusaSlicer: domknięcie obszaru podpór stylu „snug” – stałe (szerokość linii).
     "support_material_closing_radius",
+    // Komentarze opisowe w G-code – Plyline zawsze zapisuje komentarze potrzebne podglądowi.
+    "gcode_comments",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
 /// filament przypisany obiektowi.
 const SKIPPED: &[&str] = &["wall_filament", "sparse_infill_filament", "solid_infill_filament"];
+
+/// Dawne (sprzed Orca 2.4) filamenty typów linii numerowane od 1, gdzie „1” znaczyło filament
+/// obiektu (Orca `handle_legacy`: „1” → 0) – wartość „1” pomijana.
+const LEGACY_FEATURE_FILAMENTS: &[&str] =
+    &["outer_wall_filament", "inner_wall_filament", "top_solid_infill_filament", "bottom_solid_infill_filament"];
 
 /// Wartości, które PrusaSlicer może podać jako procent innej (nasze klucze: ta → podstawa).
 const PERCENT_SPEEDS: &[(&str, &str)] = &[
@@ -178,12 +198,23 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("sparse_infill_pattern", "honeycomb" | "3dhoneycomb") => "honeycomb",
         ("sparse_infill_pattern", "gyroid") => "gyroid",
         ("sparse_infill_pattern", "concentric") => "concentric",
-        ("top_surface_pattern" | "bottom_surface_pattern", "monotonic") => "monotonic",
-        ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline" | "monotoniclines") => "monotonic_lines",
-        ("top_surface_pattern" | "bottom_surface_pattern", "rectilinear" | "alignedrectilinear" | "zig-zag") => {
-            "rectilinear"
+        ("top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern", "monotonic") => {
+            "monotonic"
         }
-        ("top_surface_pattern" | "bottom_surface_pattern", "concentric") => "concentric",
+        (
+            "top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern",
+            "monotonicline" | "monotoniclines",
+        ) => "monotonic_lines",
+        (
+            "top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern",
+            "rectilinear" | "alignedrectilinear" | "zig-zag",
+        ) => "rectilinear",
+        ("top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern", "concentric") => {
+            "concentric"
+        }
+        // Orca `auto` – kierunek domyślny (kontury przeciwnie do ruchu wskazówek zegara).
+        ("wall_direction", "auto" | "ccw") => "ccw",
+        ("wall_direction", "cw") => "cw",
         ("seam_position", "back" | "rear") => "rear",
         ("seam_position", "aligned" | "aligned_back") => "aligned",
         ("seam_position", "nearest") => "nearest",
@@ -329,6 +360,10 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         ("flush_volumes_matrix", Value::Array(a)) => {
             a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(", ")
         }
+        // Wielokąt wykluczonego obszaru stołu: lista punktów „XxY” – cała.
+        ("bed_exclude_area", Value::Array(a)) => {
+            a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(",")
+        }
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
@@ -378,10 +413,14 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
         // Długość „mm albo %” (kotwice wypełnienia): zostaje tekst, np. „400%” albo „20”.
-        VKind::String if matches!(def.key.as_str(), "infill_anchor" | "infill_anchor_max") => match number(&text) {
-            Some((x, pct)) if x >= 0.0 => json!(if pct { format!("{x}%") } else { format!("{x}") }),
-            _ => return Err(i18n::tr!("`{text}` is not a length in mm or %", text = text)),
-        },
+        VKind::String
+            if matches!(def.key.as_str(), "infill_anchor" | "infill_anchor_max" | "seam_gap" | "scarf_joint_speed") =>
+        {
+            match number(&text) {
+                Some((x, pct)) if x >= 0.0 => json!(if pct { format!("{x}%") } else { format!("{x}") }),
+                _ => return Err(i18n::tr!("`{text}` is not a length in mm or %", text = text)),
+            }
+        }
         VKind::String => json!(text),
         // Polecenia systemu, nie G-code – bez zamiany zmiennych.
         VKind::Gcode if def.key == "post_process" => json!(text),
@@ -407,6 +446,9 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
         if SKIPPED.contains(&okey.as_str()) {
             continue;
         }
+        if LEGACY_FEATURE_FILAMENTS.contains(&okey.as_str()) && first_str(Some(raw)).trim() == "1" {
+            continue;
+        }
         let key = RENAMES.iter().find(|(o, _)| o == okey).map(|(_, k)| *k).unwrap_or(okey.as_str());
         let def = match ctx.schema.get(key) {
             Some(d) if d.owner == ctx.owner => d,
@@ -427,6 +469,18 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
             Err(e) => report.warn(ctx.preset, format!("{key}: {e}")),
         }
     }
+}
+
+/// Punkty „XxY,…” przesunięte o (dx, dy); niepoprawne pomijane.
+fn shift_points(text: &str, dx: f64, dy: f64) -> String {
+    let r = |v: f64| (v * 1000.0).round() / 1000.0;
+    text.split(',')
+        .filter_map(|w| {
+            let (x, y) = w.trim().split_once(['x', 'X'])?;
+            Some(format!("{}x{}", r(x.trim().parse::<f64>().ok()? + dx), r(y.trim().parse::<f64>().ok()? + dy)))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn set(file: &mut PresetFile, key: &str, v: Value) {
@@ -472,6 +526,16 @@ pub(crate) fn printer(
                 name,
                 i18n::tr!("print area starts at ({x}, {y}) – bed assumed to start at (0, 0)", x = x0, y = y0),
             );
+        }
+        // Wykluczony obszar stołu jest w układzie `printable_area` – przesunięty tak samo jak stół
+        // (narożnik w (0, 0) albo środek w (0, 0)), żeby leżał w tym samym miejscu stołu.
+        let (nx0, ny0) = if centered { (-(x1 - x0) / 2.0, -(y1 - y0) / 2.0) } else { (0.0, 0.0) };
+        let (dx, dy) = (nx0 - x0, ny0 - y0);
+        if (dx.abs() > 1e-9 || dy.abs() > 1e-9)
+            && let Some(area) = file.settings.get("bed_exclude_area").and_then(Value::as_str)
+        {
+            let moved = shift_points(area, dx, dy);
+            set(&mut file, "bed_exclude_area", json!(moved));
         }
     } else {
         report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
@@ -624,7 +688,34 @@ pub(crate) fn process(
         let on = !matches!(first_str(Some(v)).trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "disabled");
         set(&mut file, "label_objects", json!(on));
     }
+    if app == App::Orca {
+        // Wartości domyślne Orki zapisane jawnie: brak klucza w presecie Plyline oznacza dawne
+        // zachowanie (kierunek pełnego wypełnienia = rzadkiego, prasowanie pod 45°).
+        for (key, default) in [("solid_infill_direction", json!(45.0)), ("ironing_angle", json!(0.0))] {
+            file.settings.entry(key.to_string()).or_insert(default);
+        }
+    }
     if app == App::Prusa {
+        // Odpowiedniki PrusaSlicera: jeden kąt i jedna zakładka wypełnienia dla wszystkich
+        // powierzchni, prasowanie pod 45° do linii (`Layer::make_ironing`), mosty grube także
+        // wewnętrzne (`thick_bridges`, domyślnie włączone), przerwa w szwie 15% dyszy
+        // (`seam_gap_distance`; starsze wersje – stała `LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER`).
+        if let Some(a) = file.settings.get("infill_direction").cloned() {
+            set(&mut file, "solid_infill_direction", a);
+        }
+        if let Some(o) = file.settings.get("infill_wall_overlap").cloned() {
+            set(&mut file, "top_bottom_infill_wall_overlap", o);
+        }
+        set(&mut file, "ironing_angle", json!(45.0));
+        let thick = flat.get("thick_bridges").is_none_or(|v| first_str(Some(v)).trim() == "1");
+        set(&mut file, "thick_bridges", json!(thick));
+        set(&mut file, "thick_internal_bridges", json!(thick));
+        if !file.settings.contains_key("seam_gap") {
+            set(&mut file, "seam_gap", json!("15%"));
+        }
+        // Przejście wazy: przepływ od 0 i płaska pętla do 0 (`SpiralVase`, jak w Orce).
+        set(&mut file, "spiral_starting_flow_ratio", json!(0.0));
+        set(&mut file, "spiral_finishing_flow_ratio", json!(0.0));
         // Prasowanie włączane osobno od rodzaju (brak klucza = wyłączone).
         if first_str(flat.get("ironing")) != "1" {
             set(&mut file, "ironing_type", json!("none"));
@@ -1089,6 +1180,80 @@ mod tests {
     }
 
     #[test]
+    fn seam_wall_and_infill_details_import() {
+        let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {
+            pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+        };
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let orca = process(
+            schema,
+            App::Orca,
+            "o",
+            &flat(&[
+                ("seam_gap", "15%"),
+                ("scarf_joint_speed", "35"),
+                ("scarf_overhang_threshold", "40%"),
+                ("staggered_inner_seams", "1"),
+                ("wall_direction", "auto"),
+                ("internal_solid_infill_pattern", "monotonicline"),
+                ("top_bottom_infill_wall_overlap", "5%"),
+                ("top_surface_density", "90%"),
+                ("dont_filter_internal_bridges", "limited"),
+                ("solid_infill_rotate_template", "0,90"),
+                ("ironing_pattern", "concentric"),
+                ("slicing_mode", "close_holes"),
+                ("elefant_foot_compensation_layers", "3"),
+                ("spiral_starting_flow_ratio", "0.5"),
+                ("gcode_comments", "0"),
+            ]),
+            0.4,
+            &mut report,
+        );
+        let s = &orca.settings;
+        assert_eq!(s["seam_gap"], json!("15%"));
+        assert_eq!(s["scarf_joint_speed"], json!("35"));
+        assert_eq!(s["scarf_overhang_threshold"], json!(40.0));
+        assert_eq!(s["staggered_inner_seams"], json!(true));
+        assert_eq!(s["wall_direction"], json!("ccw"));
+        assert_eq!(s["internal_solid_infill_pattern"], json!("monotonic_lines"));
+        assert_eq!(s["top_bottom_infill_wall_overlap"], json!(5.0));
+        assert_eq!(s["top_surface_density"], json!(90.0));
+        assert_eq!(s["dont_filter_internal_bridges"], json!("limited"));
+        assert_eq!(s["solid_infill_rotate_template"], json!("0,90"));
+        assert_eq!(s["ironing_pattern"], json!("concentric"));
+        assert_eq!(s["slicing_mode"], json!("close_holes"));
+        assert_eq!(s["elefant_foot_compensation_layers"], json!(3));
+        assert_eq!(s["spiral_starting_flow_ratio"], json!(0.5));
+        // Wartości domyślne Orki zapisane jawnie.
+        assert_eq!(s["solid_infill_direction"], json!(45.0));
+        assert_eq!(s["ironing_angle"], json!(0.0));
+        // PrusaSlicer: zachowanie PrusaSlicera, nie domyślne Orki.
+        let prusa = process(
+            schema,
+            App::Prusa,
+            "p",
+            &flat(&[("infill_direction", "30"), ("infill_wall_overlap", "10%"), ("thick_bridges", "0")]),
+            0.4,
+            &mut report,
+        );
+        let p = &prusa.settings;
+        assert_eq!(p["solid_infill_direction"], json!(30.0));
+        assert_eq!(p["top_bottom_infill_wall_overlap"], p["infill_wall_overlap"]);
+        assert_eq!((&p["thick_bridges"], &p["thick_internal_bridges"]), (&json!(false), &json!(false)));
+        assert_eq!(p["seam_gap"], json!("15%"));
+        assert_eq!(p["ironing_angle"], json!(45.0));
+        let newer = process(schema, App::Prusa, "p2", &flat(&[("seam_gap", "0")]), 0.4, &mut report);
+        assert_eq!(newer.settings["seam_gap"], json!("0"));
+        assert_eq!(newer.settings["thick_internal_bridges"], json!(true));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+        let printer =
+            printer(schema, App::Orca, "p", "v", &flat(&[("z_offset", "-0.05"), ("disable_m73", "1")]), &mut report);
+        assert_eq!(printer.settings["z_offset"], json!(-0.05));
+        assert_eq!(printer.settings["disable_m73"], json!(true));
+    }
+
+    #[test]
     fn wall_features_import() {
         let flat: IndexMap<String, Value> = [
             ("layer_height", "0.2"),
@@ -1240,5 +1405,124 @@ mod tests {
         );
         assert_eq!(mm.settings.get("max_travel_detour_distance").and_then(Value::as_f64), Some(12.0));
         assert!(!mm.settings.contains_key("max_travel_detour_percent"));
+    }
+
+    #[test]
+    fn multi_material_hooks_and_bed_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Bambu H2D / X1: drukarka z obcinaczem, wykluczonym obszarem stołu i siatką stołu.
+        let p = printer(
+            schema,
+            App::Orca,
+            "H2D",
+            "BBL",
+            &flat(json!({
+                "printable_area": ["0x0", "350x0", "350x320", "0x320"],
+                "bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"],
+                "bed_mesh_min": "-99999,-99999", "bed_mesh_probe_distance": "40,40",
+                "adaptive_bed_mesh_margin": "5", "grab_length": ["17.4"],
+                "long_retractions_when_cut": ["1"], "retraction_distances_when_cut": ["15"],
+                "enable_long_retraction_when_cut": "2", "purge_in_prime_tower": "0",
+                "machine_tool_change_time": "8", "manual_filament_change": "1",
+                "time_lapse_gcode": "M971 S11 C10 O0 ; [layer_num]", "file_start_gcode": "; start",
+                "change_extrusion_role_gcode": "; role {extrusion_role}"
+            })),
+            &mut report,
+        );
+        assert_eq!(p.settings["bed_exclude_area"], json!("0x0,18x0,18x28,0x28"));
+        // Stół ze środkiem w (0, 0) w Orce zaczyna się w (−175, −160): obszar przesunięty razem ze stołem,
+        // stół zaczynający się w (5, 5) – też.
+        let moved = |area: Value| {
+            let p = printer(
+                schema,
+                App::Orca,
+                "x",
+                "v",
+                &flat(json!({"printable_area": area, "bed_exclude_area": ["10x10", "20x10", "20x20"]})),
+                &mut ImportReport::default(),
+            );
+            p.settings["bed_exclude_area"].clone()
+        };
+        assert_eq!(moved(json!(["-175x-160", "175x-160", "175x160", "-175x160"])), json!("10x10,20x10,20x20"));
+        assert_eq!(moved(json!(["-150x-150", "200x-150", "200x150", "-150x150"])), json!("-15x10,-5x10,-5x20"));
+        assert_eq!(moved(json!(["5x5", "305x5", "305x305", "5x305"])), json!("5x5,15x5,15x15"));
+        assert_eq!(p.settings["bed_mesh_min"], json!("-99999,-99999"));
+        assert_eq!(p.settings["bed_mesh_probe_distance"], json!("40,40"));
+        assert_eq!(p.settings["adaptive_bed_mesh_margin"].as_f64(), Some(5.0));
+        assert_eq!(p.settings["grab_length"].as_f64(), Some(17.4));
+        assert_eq!(p.settings["long_retractions_when_cut"], json!(true));
+        assert_eq!(p.settings["retraction_distances_when_cut"].as_f64(), Some(15.0));
+        assert_eq!(p.settings["purge_in_prime_tower"], json!(false));
+        assert_eq!(p.settings["machine_tool_change_time"].as_f64(), Some(8.0));
+        assert_eq!(p.settings["manual_filament_change"], json!(true));
+        assert_eq!(p.settings["time_lapse_gcode"], json!("M971 S11 C10 O0 ; {layer_num}"));
+        assert_eq!(p.settings["file_start_gcode"], json!("; start"));
+        assert_eq!(p.settings["change_extrusion_role_gcode"], json!("; role {extrusion_role}"));
+        // Filament: płukanie w drukarce, długa retrakcja (nadpisanie drukarki, „nil” = brak).
+        let f = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({
+                "filament_flush_temp": ["240"], "filament_flush_volumetric_speed": ["18"],
+                "long_retractions_when_ec": ["1"], "retraction_distances_when_ec": ["8"],
+                "filament_long_retractions_when_cut": ["1"], "filament_retraction_distances_when_cut": ["nil"]
+            })),
+            &mut report,
+        );
+        assert_eq!(f.settings["filament_flush_temp"], json!(240));
+        assert_eq!(f.settings["filament_flush_volumetric_speed"].as_f64(), Some(18.0));
+        assert_eq!(f.settings["long_retractions_when_ec"], json!(true));
+        assert_eq!(f.settings["retraction_distances_when_ec"].as_f64(), Some(8.0));
+        assert_eq!(f.overrides["long_retractions_when_cut"], json!(true));
+        assert!(!f.overrides.contains_key("retraction_distances_when_cut"));
+        // Proces: filamenty typów linii (Orca 2.4 `*_filament_id`, dawne klucze z „1” = domyślny),
+        // wieża, kolor na powierzchniach i szablon nazwy pliku.
+        let pr = process(
+            schema,
+            App::Orca,
+            "p",
+            &flat(json!({
+                "outer_wall_filament_id": "2", "inner_wall_filament_id": "0", "sparse_infill_filament_id": "3",
+                "internal_solid_filament_id": "0", "top_surface_filament_id": "4", "bottom_surface_filament_id": "1",
+                "wipe_tower_extra_flow": "120%", "wipe_tower_extra_spacing": "110%", "wipe_tower_max_purge_speed": "80",
+                "top_color_penetration_layers": "3", "bottom_color_penetration_layers": "2",
+                "filename_format": "{input_filename_base}_{filament_type[0]}_{print_time}.gcode"
+            })),
+            0.4,
+            &mut report,
+        );
+        for (k, v) in [
+            ("outer_wall_filament", 2),
+            ("inner_wall_filament", 0),
+            ("sparse_infill_filament", 3),
+            ("solid_infill_filament", 0),
+            ("top_surface_filament", 4),
+            ("bottom_surface_filament", 1),
+            ("top_color_penetration_layers", 3),
+            ("bottom_color_penetration_layers", 2),
+        ] {
+            assert_eq!(pr.settings[k], json!(v), "{k}");
+        }
+        assert_eq!(pr.settings["wipe_tower_extra_flow"].as_f64(), Some(120.0));
+        assert_eq!(pr.settings["wipe_tower_extra_spacing"].as_f64(), Some(110.0));
+        assert_eq!(pr.settings["wipe_tower_max_purge_speed"].as_f64(), Some(80.0));
+        assert_eq!(
+            pr.settings["filename_format"],
+            json!("{input_filename_base}_{filament_type[0]}_{print_time}.gcode")
+        );
+        let legacy = process(
+            schema,
+            App::Orca,
+            "old",
+            &flat(json!({"outer_wall_filament": "1", "inner_wall_filament": "2", "top_solid_infill_filament": "3"})),
+            0.4,
+            &mut report,
+        );
+        assert!(!legacy.settings.contains_key("outer_wall_filament"));
+        assert_eq!(legacy.settings["inner_wall_filament"], json!(2));
+        assert_eq!(legacy.settings["top_surface_filament"], json!(3));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
     }
 }
