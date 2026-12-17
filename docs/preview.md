@@ -39,9 +39,11 @@ largest share of the speed; a path held at `slow_down_min_speed` still counts as
 | Reason | Colour | Responsible settings |
 |---|---|---|
 | **Overhangs** | green (`#46cf6b`) | `overhang_1_4_speed` … `overhang_4_4_speed` (walls over overhangs, when **Slow down for overhangs** is on) |
-| **First layer speed** | blue (`#59c2ff`) | `initial_layer_speed` (caps every line of the first layer) |
+| **First layer speed** | blue (`#59c2ff`) | `initial_layer_speed` (caps walls, brim and skirt of the first layer), `initial_layer_infill_speed` (caps the other first-layer lines) |
 | **Minimum layer time** | amber (`#f5a524`) | `slow_down_layer_time`, `slow_down_min_speed` (cooling: a layer that would print faster than the minimum time slows down; the fan runs at `fan_max_speed`) |
 | **Flow limit** | purple (`#b18cff`) | `filament_max_volumetric_speed` (line width × height × speed may not exceed it) |
+| **Small perimeters** | pink (`#ff6fb1`) | `small_perimeter_speed`, `small_perimeter_threshold` (wall loops no longer than a circle of that radius – holes, thin details) |
+| **Resonance avoidance** | yellow (`#e5e05a`) | `min_resonance_avoidance_speed`, `max_resonance_avoidance_speed` (printer, when `resonance_avoidance` is on: outer walls in the lower half of the band drop to its lower speed) |
 
 Bridges and ironing have their own speeds; they count as *configured*, not as a slowdown.
 Acceleration and the printer's maximum feed rates also make short moves slower, but they are part of
