@@ -12,6 +12,8 @@
   import SlowdownPopover from "./SlowdownPopover.svelte";
   import type { SettingInfo } from "./slowdown";
   import { REASON, REASON_COLOR, REASONS, layerReason, lineArea, stripGradient } from "./slowdown";
+  import type { LayerAction } from "./layerActions";
+  import { describeAction, putAction, removeActionAt, resolveActions } from "./layerActions";
 
   interface Props {
     sliced: SliceSummary;
@@ -36,6 +38,12 @@
     onapply: (values: Record<string, number>) => void;
     /** Pokaż ustawienie w panelu ustawień. */
     onopensetting: (key: string) => void;
+    /** Akcje z suwaka warstw płyty (pauza, zmiana koloru, filamentu, własny G-code). */
+    actions: LayerAction[];
+    /** Nowa lista akcji płyty (płyta jest cięta od nowa). */
+    onactions: (list: LayerAction[]) => void;
+    /** Czy drukarka ma szablon własnego G-code (`template_custom_gcode`). */
+    templateReady: boolean;
   }
   let {
     sliced,
@@ -56,7 +64,48 @@
     setting,
     onapply,
     onopensetting,
+    actions,
+    onactions,
+    templateReady,
   }: Props = $props();
+
+  // ---------- akcje na warstwach (suwak warstw: „+” na bieżącej warstwie, znaczniki) ----------
+  /** Otwarte menu akcji i jego widok: lista rodzajów, wybór koloru, własny G-code, komunikat pauzy. */
+  let actMenu = $state<null | "menu" | "color" | "custom" | "pause">(null);
+  let draftColor = $state("#FF0000");
+  let draftExtruder = $state(0);
+  let draftText = $state("");
+  // Jedna akcja na warstwę jak w backendzie: pozostałe na tej samej warstwie i powyżej ostatniej
+  // warstwy są pomijane (ostrzeżenie z przyciskiem „Usuń”).
+  const resolved = $derived(resolveActions(actions, sliced.layers));
+  const marks = $derived(resolved.kept);
+  const curAction = $derived(marks.find((m) => m.li === layerHi)?.a);
+  const stale = $derived(resolved.stale);
+  const shadowed = $derived(resolved.shadowed);
+  function markColor(a: LayerAction): string {
+    switch (a.kind) {
+      case "pause": return "#f0a030";
+      case "color_change": return a.color;
+      case "tool_change": return filamentColors[a.extruder] ?? "#f2efe9";
+      default: return "#8f94ff";
+    }
+  }
+  function openActions() {
+    if (actMenu) {
+      actMenu = null;
+      return;
+    }
+    const a = curAction;
+    draftExtruder = a && (a.kind === "color_change" || a.kind === "tool_change") ? a.extruder : 0;
+    draftColor = a?.kind === "color_change" ? a.color : "#FF0000";
+    draftText = a?.kind === "custom" ? a.gcode : a?.kind === "pause" ? (a.message ?? "") : "";
+    actMenu = "menu";
+  }
+  function put(a: LayerAction) {
+    onactions(putAction(actions, sliced.layers, a));
+    actMenu = null;
+  }
+  const zHere = $derived(sliced.layers[layerHi]?.z ?? 0);
 
   const n = $derived(sliced.layers.length);
   const pathsInTop = $derived(sliced.layers[layerHi]?.paths.filter((p) => shownPath(p, roles)).length ?? 0);
@@ -297,6 +346,14 @@
             <td>{s ? (s.filament_mm / 1000).toFixed(2) : i === 0 && !sliced.stats.extruders.length ? (sliced.stats.filament_mm / 1000).toFixed(2) : "—"}</td>
             <td>{s ? s.filament_g.toFixed(1) : i === 0 && !sliced.stats.extruders.length ? sliced.stats.filament_g.toFixed(1) : "—"}</td>
           </tr>
+          {#each (sliced.stats.colors ?? []).filter((c) => c.extruder === i) as c, k (k)}
+            <tr class="sub" style:--i={i} title={t("From layer {n}", { n: c.from_layer + 1 })}>
+              <td></td>
+              <td><i class="chip" style:background={c.color}></i>{t("from layer {n}", { n: c.from_layer + 1 })}</td>
+              <td>{(c.filament_mm / 1000).toFixed(2)}</td>
+              <td>{c.filament_g.toFixed(1)}</td>
+            </tr>
+          {/each}
         {/each}
       </tbody>
     </table>
@@ -453,11 +510,20 @@
   <div class="vlabel glass top" title={sliced.layers[layerHi]?.object ? t("Printing object by object: {name}", { name: sliced.layers[layerHi].object ?? "" }) : undefined}>
     <b>{sliced.layers[layerHi]?.z.toFixed(2)}</b>
     <span>{layerHi + 1}</span>
+    <button class="act-add" class:has={!!curAction} class:open={!!actMenu} onclick={openActions}
+      title={curAction ? describeAction(curAction, t) : t("Add a pause, colour change or custom G-code at this layer")}
+      aria-label={t("Layer actions")} aria-expanded={!!actMenu}>{curAction ? "✎" : "+"}</button>
   </div>
   <div class="vtrack glass" style:--hi={n > 1 ? layerHi / (n - 1) : 1} style:--lo={n > 1 ? layerLo / (n - 1) : 0}>
     <span class="rail" aria-hidden="true"></span>
     <span class="reason-strip" aria-hidden="true" style:background={strip}></span>
     <span class="fill" aria-hidden="true"></span>
+    {#each marks as m, i (i)}
+      <button class="mark" style:--at={n > 1 ? m.li / (n - 1) : 1} style:--c={markColor(m.a)}
+        title={`${t("Layer {n}", { n: m.li + 1 })} (${sliced.layers[m.li].z.toFixed(2)} mm): ${describeAction(m.a, t)}`}
+        aria-label={describeAction(m.a, t)}
+        onclick={() => { layerHi = m.li; if (layerLo > layerHi) layerLo = layerHi; actMenu = null; }}></button>
+    {/each}
     <input class="v hi" type="range" min="0" max={n - 1} step="1" bind:value={layerHi}
       oninput={() => { if (layerHi < layerLo) layerLo = layerHi; }} />
     <input class="v lo" type="range" min="0" max={n - 1} step="1" bind:value={layerLo}
@@ -468,6 +534,69 @@
     <span>{layerLo + 1}</span>
   </div>
 </div>
+
+{#if actMenu}
+  <div class="act-menu glass" role="dialog" aria-label={t("Layer actions")}>
+    <header>{t("Layer {n}", { n: layerHi + 1 })} · {zHere.toFixed(2)} mm</header>
+    {#if curAction}
+      <p class="act-cur"><i style:background={markColor(curAction)}></i>{describeAction(curAction, t)}</p>
+    {/if}
+    {#if actMenu === "menu"}
+      <button onclick={() => (actMenu = "pause")}>{t("Print pause")}</button>
+      <button onclick={() => (actMenu = "color")}>{t("Change filament colour")}</button>
+      {#if filamentNames.length > 1}
+        {#each filamentNames as name, i (i)}
+          <button onclick={() => put({ z: zHere, kind: "tool_change", extruder: i })}>
+            <i class="chip" style:background={filamentColors[i]}></i>{t("Switch to filament {n}", { n: i + 1 })} <small>{name}</small>
+          </button>
+        {/each}
+      {/if}
+      <button onclick={() => (actMenu = "custom")}>{t("Custom G-code…")}</button>
+      {#if templateReady}
+        <button onclick={() => put({ z: zHere, kind: "template" })}>{t("Custom G-code template")}</button>
+      {/if}
+      {#if curAction}
+        <button class="danger" onclick={() => { onactions(removeActionAt(actions, sliced.layers, layerHi)); actMenu = null; }}>{t("Delete")}</button>
+      {/if}
+    {:else if actMenu === "pause"}
+      <label>{t("Message (optional)")}<input type="text" bind:value={draftText} placeholder={t("e.g. Insert magnets")} /></label>
+      <div class="act-row">
+        <button onclick={() => (actMenu = "menu")}>{t("Back")}</button>
+        <button class="primary" onclick={() => put({ z: zHere, kind: "pause", message: draftText.trim() || undefined })}>{t("Add pause")}</button>
+      </div>
+    {:else if actMenu === "color"}
+      {#if filamentNames.length > 1}
+        <label>{t("Filament")}
+          <select bind:value={draftExtruder}>
+            {#each filamentNames as name, i (i)}<option value={i}>{i + 1}. {name}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <label class="act-color">{t("New colour")}<input type="color" bind:value={draftColor} /></label>
+      <div class="act-row">
+        <button onclick={() => (actMenu = "menu")}>{t("Back")}</button>
+        <button class="primary" onclick={() => put({ z: zHere, kind: "color_change", extruder: draftExtruder, color: draftColor.toUpperCase() })}>{t("Add colour change")}</button>
+      </div>
+    {:else if actMenu === "custom"}
+      <label>{t("G-code inserted at the start of this layer")}<textarea rows="5" bind:value={draftText} spellcheck="false"></textarea></label>
+      <div class="act-row">
+        <button onclick={() => (actMenu = "menu")}>{t("Back")}</button>
+        <button class="primary" disabled={!draftText.trim()} onclick={() => put({ z: zHere, kind: "custom", gcode: draftText.trim() })}>{t("Add G-code")}</button>
+      </div>
+    {/if}
+  </div>
+{/if}
+{#if stale.length || shadowed.length}
+  <div class="act-stale glass" role="status">
+    {#if stale.length}
+      <span>{tn(stale.length, "{n} layer action is above the last layer and will be skipped|{n} layer actions are above the last layer and will be skipped")}</span>
+    {/if}
+    {#if shadowed.length}
+      <span>{tn(shadowed.length, "{n} layer action shares a layer with another one and will be skipped|{n} layer actions share a layer with another one and will be skipped")}</span>
+    {/if}
+    <button onclick={() => onactions(actions.filter((a) => !stale.includes(a) && !shadowed.includes(a)))}>{t("Remove")}</button>
+  </div>
+{/if}
 
 <div class="hslider glass">
   <input type="range" min="0" max={pathsInTop} step="1"
@@ -1105,6 +1234,130 @@
   /* Górny uchwyt zawsze nad dolnym. */
   input.v.hi {
     z-index: 2;
+  }
+  .act-add {
+    margin-top: 3px;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--text);
+    background: #2a2f39;
+    border: 1px solid #3a404c;
+    cursor: pointer;
+  }
+  .act-add:hover,
+  .act-add.open {
+    background: var(--accent);
+    color: #111318;
+  }
+  .act-add.has {
+    border-color: var(--accent);
+  }
+  /* Znaczniki akcji po lewej stronie szyny suwaka. */
+  .mark {
+    position: absolute;
+    left: -9px;
+    top: calc(14px + (1 - var(--at)) * (100% - 28px));
+    translate: 0 -50%;
+    width: 12px;
+    height: 6px;
+    padding: 0;
+    border-radius: 3px;
+    background: var(--c);
+    border: 1px solid #111318;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    z-index: 3;
+  }
+  .mark:hover {
+    transform: scale(1.3);
+  }
+  .act-menu {
+    position: absolute;
+    right: 64px;
+    top: 12px;
+    width: 250px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    z-index: 5;
+  }
+  .act-menu header {
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .act-menu > button,
+  .act-row button {
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .act-menu small {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .act-menu label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--muted);
+  }
+  .act-menu textarea {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    resize: vertical;
+  }
+  .act-menu .act-color {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .act-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .act-menu .danger {
+    color: #ff8a80;
+  }
+  .act-cur {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .act-cur i {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex: none;
+  }
+  .act-stale {
+    position: absolute;
+    right: 64px;
+    bottom: 60px;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: #ffcc80;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  tr.sub td {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  tr.sub td:nth-child(2) {
+    padding-left: 14px;
   }
   .nozzle {
     position: absolute;

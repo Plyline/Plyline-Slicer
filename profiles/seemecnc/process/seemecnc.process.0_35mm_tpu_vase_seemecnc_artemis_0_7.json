@@ -7,11 +7,13 @@
   "origin": "system",
   "compatible": "(has_tag('model:seemecnc.artemis300') || has_tag('model:seemecnc.bossdelta300') || has_tag('model:seemecnc.bossdelta500_0505') || has_tag('model:seemecnc.bossdelta500_0510') || has_tag('model:seemecnc.bossdelta500_0521') || has_tag('model:seemecnc.rostockmaxv3_2') || has_tag('model:seemecnc.rostockmaxv4')) && has_tag('nozzle:0.7')",
   "settings": {
+    "alternate_extra_wall": false,
     "infill_combination_max_layer_height": 0.7,
     "infill_line_width": 0.875,
     "initial_layer_height": 0.3,
     "initial_layer_line_width": 0.875,
     "inner_wall_line_width": 0.7,
+    "internal_solid_infill_line_width": 0.735,
     "layer_height": 0.35,
     "line_width": 0.7,
     "min_width_top_surface": 2.1,

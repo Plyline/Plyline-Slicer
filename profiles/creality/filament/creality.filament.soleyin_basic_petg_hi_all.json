@@ -10,7 +10,11 @@
     "bed_temperature": 80,
     "bed_temperature_initial_layer": 80,
     "complete_print_exhaust_fan_speed": 0,
+    "cool_plate_temp": 80,
+    "cool_plate_temp_initial_layer": 80,
     "during_print_exhaust_fan_speed": 0,
+    "eng_plate_temp": 80,
+    "eng_plate_temp_initial_layer": 80,
     "fan_max_speed": 80,
     "fan_min_speed": 60,
     "filament_cost": 15.9,
@@ -21,7 +25,9 @@
     "nozzle_temperature": 250,
     "nozzle_temperature_initial_layer": 250,
     "pressure_advance": 0,
-    "slow_down_layer_time": 12
+    "slow_down_layer_time": 12,
+    "textured_plate_temp": 80,
+    "textured_plate_temp_initial_layer": 80
   },
   "overrides": {
     "deretraction_speed": 30,

@@ -11,10 +11,13 @@
     "bed_temperature_initial_layer": 65,
     "filament_flow_ratio": 1.01,
     "filament_max_volumetric_speed": 2,
-    "pressure_advance": 0
+    "pressure_advance": 0,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
     "deretraction_speed": 30,
+    "retract_length_toolchange": 5,
     "retraction_speed": 30,
     "z_hop_types": "slope"
   },

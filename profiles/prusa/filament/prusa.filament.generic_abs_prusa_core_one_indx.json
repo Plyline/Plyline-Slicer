@@ -22,7 +22,9 @@
     "filament_start_gcode": "M572 S{pressure_advance[filament_extruder_id]} ; Pressure advance\nM573 R",
     "overhang_fan_speed": 25,
     "slow_down_layer_time": 20,
-    "slow_down_min_speed": 15
+    "slow_down_min_speed": 15,
+    "textured_plate_temp": 110,
+    "textured_plate_temp_initial_layer": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: Generic ABS @Prusa CORE One INDX"
 }

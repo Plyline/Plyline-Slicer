@@ -25,11 +25,15 @@
     "filament_minimal_purge_on_wipe_tower": 30,
     "filament_unloading_speed": 90,
     "filament_unloading_speed_start": 100,
+    "overhang_fan_threshold": "50%",
     "pressure_advance": 0.02,
     "slow_down_layer_time": 4,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "retract_length_toolchange": 5,
     "retraction_length": 0.4,
     "z_hop": 0.2,
     "z_hop_types": "slope"

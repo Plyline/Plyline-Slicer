@@ -821,6 +821,9 @@ filament (the loaded filament first), and every change goes through the prime to
   the per-object skirt width ignores loops added for `min_skirt_length`, supports reaching outside
   the model outline (e.g. tree support bases without a raft) are not part of the footprint, and
   `print_order` other than `default` is not applied when printing layer by layer.
+  Layer-slider actions (pause, colour change, custom G-code) are placed by height on the whole
+  print, which is not meaningful when Z starts again for every object; filament switches apply at
+  that height within each object.
 - **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
   (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
 - **Colour painting** uses a simplified segmentation: the band of a painted face is bounded by angle

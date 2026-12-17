@@ -8,7 +8,15 @@
   "compatible": "has_tag('model:bambu.a1') || has_tag('model:bambu.a1mini')",
   "settings": {
     "bed_temperature": 65,
-    "bed_temperature_initial_layer": 65
+    "bed_temperature_initial_layer": 65,
+    "eng_plate_temp": 65,
+    "eng_plate_temp_initial_layer": 65,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
+  },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu Support For PLA/PETG @BBL A1"
 }

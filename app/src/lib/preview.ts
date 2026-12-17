@@ -147,6 +147,8 @@ export function buildPreview(
   mode: ColorMode,
   roles: Record<Role, boolean>,
   filamentColors: string[] = [],
+  /** Kolory filamentów każdej warstwy po zmianach koloru z suwaka warstw (`layerColors`). */
+  colorsByLayer: string[][] | null = null,
 ): PreviewGeometry {
   // Zakres wartości (tylko widoczne typy linii).
   let lo = Infinity, hi = -Infinity;
@@ -206,7 +208,8 @@ export function buildPreview(
   const travelEnd: number[] = [];
   const metas: PathMeta[][] = [];
 
-  for (const l of layers) {
+  for (const [li, l] of layers.entries()) {
+    const colors = colorsByLayer?.[li] ?? filamentColors;
     layerStart.push(v);
     travelStart.push(tv);
     const ends: number[] = [];
@@ -219,7 +222,7 @@ export function buildPreview(
       if (!shownPath(p, roles)) continue;
       const pts = p.points;
       if (mode === "role") c.set(ROLE_INFO[p.purge ? "purge" : p.role].color);
-      else if (mode === "filament") c.set(filamentColors[p.extruder] ?? filamentColors[0] ?? "#f2efe9");
+      else if (mode === "filament") c.set(colors[p.extruder] ?? colors[0] ?? "#f2efe9");
       else gradientColor((metric(mode, p, l) - lo) / span, c);
       if (last && pts.length >= 2) {
         // Przejazd (z objazdem przez punkty pośrednie) jako ciąg odcinków.

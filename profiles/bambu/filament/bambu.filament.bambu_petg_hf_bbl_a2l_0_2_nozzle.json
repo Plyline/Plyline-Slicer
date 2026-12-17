@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l') && has_tag('nozzle:0.2')",
   "settings": {
+    "fan_cooling_layer_time": 80,
     "fan_max_speed": 60,
     "fan_min_speed": 40,
     "filament_flow_ratio": 0.94,
@@ -15,9 +16,13 @@
     "nozzle_temperature": 240,
     "overhang_fan_speed": 100,
     "slow_down_layer_time": 25,
-    "slow_down_min_speed": 40
+    "slow_down_min_speed": 40,
+    "supertack_plate_temp": 65,
+    "supertack_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18,
     "wipe": true,
     "wipe_distance": 1,
     "z_hop_types": "spiral"

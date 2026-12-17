@@ -13,6 +13,7 @@
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature": 225,
     "nozzle_temperature_initial_layer": 225,
+    "nozzle_temperature_range_high": 240,
     "slow_down_layer_time": 20
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu TPU 85A @base"

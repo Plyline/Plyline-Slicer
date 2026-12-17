@@ -7,11 +7,19 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.x2d')",
   "settings": {
+    "eng_plate_temp": 35,
+    "eng_plate_temp_initial_layer": 35,
     "filament_flow_ratio": 1,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 40,
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.8,
     "wipe": true,

@@ -9,12 +9,18 @@
   "settings": {
     "bed_temperature": 60,
     "bed_temperature_initial_layer": 60,
+    "cool_plate_temp": 60,
+    "cool_plate_temp_initial_layer": 60,
+    "eng_plate_temp": 60,
+    "eng_plate_temp_initial_layer": 60,
     "filament_loading_speed": 25,
     "filament_loading_speed_start": 25,
     "filament_unloading_speed": 25,
     "filament_vendor": "Yumi",
     "pressure_advance": 0.4,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "textured_plate_temp": 60,
+    "textured_plate_temp_initial_layer": 60
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Wanhao France 2.4.0.7: YUMI PLA Bowden"
 }

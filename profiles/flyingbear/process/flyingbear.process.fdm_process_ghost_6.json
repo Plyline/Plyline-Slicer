@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "elefant_foot_compensation_layers": 1,
     "elephant_foot_compensation": 0.15,
     "infill_wall_overlap": 15,
     "top_shell_thickness": 0.6,

@@ -10,6 +10,7 @@
     "additional_cooling_fan_speed": 0,
     "bed_temperature": 60,
     "bed_temperature_initial_layer": 60,
+    "fan_cooling_layer_time": 80,
     "fan_min_speed": 50,
     "filament_density": 1.25,
     "filament_end_gcode": "; filament end gcode \n",
@@ -17,7 +18,9 @@
     "filament_start_gcode": "; filament start gcode\n",
     "filament_vendor": "Elegoo",
     "slow_down_layer_time": 8,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "textured_plate_temp": 60,
+    "textured_plate_temp_initial_layer": 60
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Elegoo 2.4.0.13: Elegoo PLA @base"
 }

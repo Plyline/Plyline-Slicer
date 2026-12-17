@@ -10,6 +10,7 @@
     "default_acceleration": 6000,
     "elephant_foot_compensation": 0.075,
     "outer_wall_speed": 60,
+    "small_perimeter_speed": 30,
     "sparse_infill_acceleration": 6000,
     "sparse_infill_density": 25,
     "travel_speed": 700,

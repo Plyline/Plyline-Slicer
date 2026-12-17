@@ -9,6 +9,11 @@
   "settings": {
     "bed_temperature": 100,
     "bed_temperature_initial_layer": 100,
+    "cool_plate_temp": 0,
+    "cool_plate_temp_initial_layer": 0,
+    "eng_plate_temp": 80,
+    "eng_plate_temp_initial_layer": 80,
+    "fan_cooling_layer_time": 5,
     "fan_max_speed": 30,
     "fan_min_speed": 10,
     "filament_abrasive": true,
@@ -20,9 +25,17 @@
     "filament_vendor": "Tiertime",
     "nozzle_temperature": 270,
     "nozzle_temperature_initial_layer": 270,
+    "nozzle_temperature_range_high": 290,
+    "nozzle_temperature_range_low": 260,
     "overhang_fan_speed": 40,
+    "overhang_fan_threshold": "0%",
+    "reduce_fan_stop_start_freq": false,
+    "required_nozzle_HRC": 40,
     "slow_down_layer_time": 2,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "temperature_vitrification": 185,
+    "textured_plate_temp": 100,
+    "textured_plate_temp_initial_layer": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Tiertime 2.4.0.5: Tiertime PET-CF"
 }

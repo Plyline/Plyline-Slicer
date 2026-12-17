@@ -22,9 +22,12 @@
     "nozzle_temperature": 215,
     "nozzle_temperature_initial_layer": 215,
     "overhang_fan_speed": 100,
+    "overhang_fan_threshold": "95%",
     "slow_down_layer_time": 8
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retract_length_toolchange": 8,
     "retract_on_layer_change": true,
     "retraction_length": 0.8,
     "z_hop_types": "slope"

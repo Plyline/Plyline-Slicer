@@ -10,6 +10,7 @@
     "infill_line_width": 0.66,
     "initial_layer_line_width": 0.72,
     "inner_wall_line_width": 0.66,
+    "internal_solid_infill_line_width": 0.69,
     "layer_height": 0.3,
     "line_width": 0.72,
     "outer_wall_line_width": 0.69,

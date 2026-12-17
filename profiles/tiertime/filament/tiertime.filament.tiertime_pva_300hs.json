@@ -13,6 +13,8 @@
     "filament_vendor": "Tiertime",
     "nozzle_temperature": 240,
     "nozzle_temperature_initial_layer": 240,
+    "nozzle_temperature_range_high": 250,
+    "nozzle_temperature_range_low": 210,
     "slow_down_layer_time": 7,
     "slow_down_min_speed": 20
   },

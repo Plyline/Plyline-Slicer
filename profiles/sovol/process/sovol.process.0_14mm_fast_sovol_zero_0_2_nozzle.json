@@ -17,6 +17,7 @@
     "initial_layer_line_width": 0.3,
     "inner_wall_acceleration": 28000,
     "inner_wall_line_width": 0.24,
+    "internal_solid_infill_line_width": 0.24,
     "layer_height": 0.14,
     "line_width": 0.24,
     "outer_wall_acceleration": 22000,

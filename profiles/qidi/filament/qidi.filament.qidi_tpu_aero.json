@@ -13,6 +13,8 @@
     "filament_type": "OTHER",
     "nozzle_temperature": 250,
     "nozzle_temperature_initial_layer": 250,
+    "nozzle_temperature_range_high": 270,
+    "nozzle_temperature_range_low": 230,
     "pressure_advance": 0.03,
     "slow_down_layer_time": 14
   },

@@ -7,8 +7,11 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l')",
   "settings": {
+    "eng_plate_temp": 35,
+    "eng_plate_temp_initial_layer": 35,
     "filament_density": 1.22,
     "filament_start_gcode": "",
+    "nozzle_temperature_range_high": 250,
     "slow_down_min_speed": 35
   },
   "overrides": {

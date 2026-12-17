@@ -826,6 +826,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     )]
                 },
                 mesh: Some(std::sync::Arc::new(mesh)),
+                layer_actions: Vec::new(),
             };
             let t_gen = std::time::Instant::now();
             let out = gcode::generate(&result, &cfg, &job);

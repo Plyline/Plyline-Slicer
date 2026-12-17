@@ -13,7 +13,7 @@ use mesh::primitives::cuboid;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
-use support::{BedVolume, validate};
+use support::{BedVolume, validate_with_slack};
 
 fn library() -> PresetLibrary {
     let mut lib = PresetLibrary::new();
@@ -77,6 +77,7 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         process: "test".into(),
         objects: vec![],
         mesh: None,
+        layer_actions: Vec::new(),
     };
     let layers_n = result.layers.len();
     let out = gcode::generate(&result, &cfg, &job);
@@ -89,7 +90,12 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         if let Ok(d) = std::env::var("PLYLINE_DUMP_DIR") {
             std::fs::write(Path::new(&d).join(format!("{printer}.gcode")), &out.text).unwrap();
         }
-        let errors = validate(&out.text, &bed, layers_n, retract);
+        // Ujemny powrót po retrakcji (np. Geeetech −0.2 mm) zostawia filament celowo cofnięty.
+        let slack = (0..cfg.extruders.max(1))
+            .flat_map(|i| ["retract_restart_extra", "retract_restart_extra_toolchange"].map(|k| (k, i)))
+            .filter_map(|(k, i)| cfg.get_for(k, i).and_then(|e| e.value.as_f64()))
+            .fold(0.0, |a: f64, v| a.max(-v));
+        let errors = validate_with_slack(&out.text, &bed, layers_n, retract, slack);
         assert!(errors.is_empty(), "{printer}: invalid G-code:\n  {}", errors.join("\n  "));
     }
     out.warnings.into_iter().filter(|w| w.starts_with("G-code template")).collect()

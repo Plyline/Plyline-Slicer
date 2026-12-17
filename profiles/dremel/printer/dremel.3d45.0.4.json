@@ -12,6 +12,7 @@
   ],
   "printer_model": "dremel.model.3d45",
   "settings": {
+    "bed_exclude_area": "15x0",
     "bed_origin": "center",
     "bed_shape": "rectangle",
     "bed_size_x": 225,
@@ -23,6 +24,7 @@
     "extruder_count": 1,
     "machine_max_acceleration_e": 10000,
     "machine_max_acceleration_extruding": 1500,
+    "machine_max_acceleration_retracting": 1500,
     "machine_max_acceleration_x": 9000,
     "machine_max_acceleration_y": 9000,
     "machine_max_jerk_e": 2.5,

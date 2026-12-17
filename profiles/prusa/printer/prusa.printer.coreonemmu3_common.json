@@ -25,6 +25,7 @@
     "machine_load_filament_time": 10.9,
     "machine_max_acceleration_e": 5000,
     "machine_max_acceleration_extruding": 7000,
+    "machine_max_acceleration_retracting": 2500,
     "machine_max_acceleration_travel": 7000,
     "machine_max_acceleration_x": 10000,
     "machine_max_acceleration_y": 10000,
@@ -45,6 +46,7 @@
     "printer_notes": "Don't remove the following keywords! These keywords are used in the \"compatible printer\" condition of the print and filament profiles to link the particular print and filament profiles to this printer profile.\nPRINTER_MODEL_COREONEMMU3\nPRINTER_MODEL_MK4\nCOREMMU\nRAMMING_EXTRA\nPG\nNO_TEMPLATES\nThe MK4 marker enables WipeTower2 cold ramming and filament monitoring control for the CORE One MMU3.",
     "retract_before_travel": 1.5,
     "retract_before_wipe": 80,
+    "retract_length_toolchange": 0,
     "retract_lift_above": 0,
     "retract_lift_below": 269,
     "retract_on_layer_change": true,
@@ -55,6 +57,7 @@
     "thumbnails": "16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 640x480/PNG",
     "toolchange_gcode": "",
     "travel_slope": 1,
+    "use_firmware_retraction": false,
     "use_relative_e": true,
     "wipe": false,
     "z_hop_types": "slope"

@@ -7,13 +7,20 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l')",
   "settings": {
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
+    "fan_cooling_layer_time": 80,
     "fan_max_speed": 80,
     "fan_min_speed": 60,
+    "filament_flush_temp": 0,
     "filament_max_volumetric_speed": 23,
     "filament_start_gcode": "",
+    "overhang_fan_threshold": "25%",
     "slow_down_layer_time": 6
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.4,
     "wipe": true,
     "wipe_distance": 1,

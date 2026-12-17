@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:benfab.450') && has_tag('nozzle:0.8')",
   "settings": {
     "default_acceleration": 3000,
+    "filename_format": "BenFab450_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "layer_height": 0.32,
     "min_width_top_surface": 0.4,
     "outer_wall_acceleration": 1500

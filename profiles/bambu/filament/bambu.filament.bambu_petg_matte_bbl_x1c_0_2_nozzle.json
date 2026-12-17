@@ -10,13 +10,20 @@
     "fan_max_speed": 50,
     "fan_min_speed": 20,
     "filament_density": 1.37,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 1,
+    "long_retractions_when_ec": false,
     "nozzle_temperature": 250,
     "nozzle_temperature_initial_layer": 245,
+    "overhang_fan_threshold": "25%",
+    "retraction_distances_when_ec": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.8,
     "wipe": true
   },

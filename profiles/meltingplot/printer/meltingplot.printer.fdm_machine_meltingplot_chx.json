@@ -8,9 +8,11 @@
   "origin": "system",
   "settings": {
     "deretraction_speed": 40,
+    "fan_kickstart": 0.5,
     "fan_speedup_time": 1,
     "machine_max_acceleration_e": 3000,
     "machine_max_acceleration_extruding": 6000,
+    "machine_max_acceleration_retracting": 3000,
     "machine_max_acceleration_travel": 6000,
     "machine_max_acceleration_x": 6000,
     "machine_max_acceleration_y": 6000,
@@ -23,6 +25,9 @@
     "machine_max_speed_y": 1000,
     "machine_max_speed_z": 30,
     "max_print_height": 943,
+    "max_resonance_avoidance_speed": 105,
+    "min_resonance_avoidance_speed": 40,
+    "nozzle_type": "stainless_steel",
     "retract_before_travel": 2,
     "retraction_speed": 60,
     "start_gcode": "M140 P0 S{first_layer_bed_temperature[0]} ; set bed temp\nG10 P0 S{first_layer_temperature[0]}\nM568 P0 R{first_layer_temperature[0] + standby_temperature_delta} S{first_layer_temperature[0]} A2\n\nM83 ; use relative distances for extrusion\nG90 ; use absolute coordinates\n\nM98 P\"0:/sys/meltingplot/print_start\""

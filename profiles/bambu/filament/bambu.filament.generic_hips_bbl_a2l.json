@@ -9,7 +9,11 @@
   "settings": {
     "bed_temperature": 70,
     "bed_temperature_initial_layer": 70,
-    "filament_start_gcode": ""
+    "eng_plate_temp": 70,
+    "eng_plate_temp_initial_layer": 70,
+    "filament_start_gcode": "",
+    "textured_plate_temp": 70,
+    "textured_plate_temp_initial_layer": 70
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic HIPS @BBL A2L"
 }

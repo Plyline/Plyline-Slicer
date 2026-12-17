@@ -15,7 +15,10 @@
     "filament_start_gcode": "; filament start gcode\n",
     "filament_type": "PA-CF",
     "filament_vendor": "Flashforge",
-    "overhang_fan_speed": 40
+    "overhang_fan_speed": 40,
+    "overhang_fan_threshold": "0%",
+    "textured_cool_plate_temp": 0,
+    "textured_cool_plate_temp_initial_layer": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge PA-CF @FF C5P"
 }

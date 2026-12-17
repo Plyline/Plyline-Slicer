@@ -12,6 +12,7 @@
     "line_width": 0.32,
     "outer_wall_line_width": 0.32,
     "support_line_width": 0.4,
+    "thick_bridges": true,
     "top_surface_line_width": 0.32,
     "wall_sequence": "inner_outer_inner"
   },

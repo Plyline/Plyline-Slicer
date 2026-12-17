@@ -12,6 +12,7 @@
     "line_width": 0.32,
     "outer_wall_line_width": 0.32,
     "support_line_width": 0.4,
+    "thick_bridges": true,
     "top_surface_line_width": 0.32
   },
   "source": "OrcaSlicer 2.5.0 vendor profile WEMAKE3D 2.4.0.3: 0.06mm Extra Fine @WEMAKE3D PhoenixProV1 0.3mm nozzle"

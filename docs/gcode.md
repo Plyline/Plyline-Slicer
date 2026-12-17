@@ -426,7 +426,9 @@ before the start G-code – but only for the heaters the start G-code does not a
 
 Printer preset: **Start G-code** (`start_gcode`), **End G-code** (`end_gcode`), **Before layer change
 G-code** (`before_layer_change_gcode`), **After layer change G-code** (`layer_change_gcode`), **Tool
-change G-code** (`toolchange_gcode`), **Pause G-code** (`pause_gcode`), **File start G-code**
+change G-code** (`toolchange_gcode`), **Pause G-code** (`pause_gcode`), **Colour change G-code**
+(`color_change_gcode`), **Custom G-code template** (`template_custom_gcode`) – the last three for the
+[layer slider actions](preview.md#pauses-colour-changes-and-custom-g-code-at-a-layer) –, **File start G-code**
 (`file_start_gcode`), **Time-lapse G-code** (`time_lapse_gcode`), **Extrusion role change G-code**
 (`change_extrusion_role_gcode`). Filament preset: **Filament start / end G-code**
 (`filament_start_gcode`, `filament_end_gcode`).
@@ -490,7 +492,7 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
 
 - **File start G-code** (`file_start_gcode`) is written at the very top of the file, before the
   header and thumbnails. Print statistics are available as in OrcaSlicer: `print_time` (e.g.
-  `1h23m`), `used_filament` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
+  `1h23m`), `print_time_day`/`_hour`/`_minute`/`_sec`, `print_time_total_sec`, `used_filament` and `used_filament_length` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
   `total_toolchanges`, `total_layer_count`.
 - **Time-lapse G-code** (`time_lapse_gcode`) is inserted on every layer. On printers with a moving
   bed (`kinematics` = cartesian, imported from Orca's `printer_structure` = `i3`) it comes at the

@@ -8,10 +8,15 @@
   "compatible": "has_tag('model:bambu.p1s') || has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon') || has_tag('model:bambu.x1e')",
   "settings": {
     "filament_flow_ratio": 1.029,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.8,
     "wipe": true,

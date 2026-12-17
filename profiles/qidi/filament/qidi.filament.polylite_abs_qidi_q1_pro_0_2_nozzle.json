@@ -10,6 +10,7 @@
     "activate_chamber_temp_control": false,
     "chamber_temperature": 0,
     "during_print_exhaust_fan_speed": 0,
+    "fan_cooling_layer_time": 60,
     "fan_min_speed": 20,
     "filament_density": 1.05,
     "filament_flow_ratio": 0.95,

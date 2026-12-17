@@ -78,6 +78,8 @@
   import type { ObjectPaint } from "$lib/scene";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
+  import type { LayerAction } from "$lib/layerActions";
+  import { layerColors as actionColors, mergeActions } from "$lib/layerActions";
 
   const MODEL_EXT = ["stl", "obj", "3mf", "step", "stp"];
   const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = $derived([
@@ -414,9 +416,17 @@
   function plateKeyOf(p: number) {
     const list = objects.filter((o) => plateOf(o) === p);
     const objs = list.map((o) => `${o.id}:${o.x},${o.y},${o.rot},${o.scale},${o.paint?.rev ?? 0},${o.layer_profile?.join(";") ?? ""},${JSON.stringify(o.changes ?? {})},${JSON.stringify(o.ranges ?? [])},${o.name}`);
-    return `${settingsKey}#${p}#${objs.join("|")}`;
+    return `${settingsKey}#${p}#${objs.join("|")}#${JSON.stringify(plates[p]?.actions ?? [])}`;
   }
   const sliceKey = $derived(plateKeyOf(activePlate));
+  /** Akcje z suwaka warstw płyty `p` (pauza, zmiana koloru…). */
+  function actionsOf(p: number): LayerAction[] {
+    return $state.snapshot(plates[p]?.actions ?? []) as LayerAction[];
+  }
+  /** Zmienia akcje aktywnej płyty (płyta jest cięta od nowa). */
+  function setPlateActions(list: LayerAction[]) {
+    plates = plates.map((pl, i) => (i === activePlate ? { ...pl, actions: list.length ? list : undefined } : pl));
+  }
   /** Podsumowania pociętych płyt; G-code każdej płyty trzyma backend pod numerem płyty i tym samym
    *  kluczem (`slice_model`), a eksport i wysyłka podają płytę i klucz – nie ma „bieżącego” G-code. */
   const sliceCache = new Map<number, { key: string; summary: SliceSummary; printer: string }>();
@@ -538,7 +548,8 @@
   // Geometria podglądu.
   $effect(() => {
     const s = sliced, sp = slicedPlate, mode = colorMode, r = $state.snapshot(roles);
-    const g = s ? buildPreview(s.layers, mode, r, filamentColors) : null;
+    const colors = s && mode === "filament" ? actionColors(s.layers, untrack(() => actionsOf(sp)), filamentColors) : null;
+    const g = s ? buildPreview(s.layers, mode, r, filamentColors, colors) : null;
     const old = untrack(() => previewGeom);
     previewGeom = g;
     previewPlate = sp;
@@ -822,6 +833,7 @@
                 return { name: pl.name, locked: pl.locked, origin: [o.x, o.y] as [number, number] };
               })
             : undefined,
+        layer_actions: plates.some((pl) => pl.actions?.length) ? plates.map((pl) => $state.snapshot(pl.actions ?? []) as LayerAction[]) : undefined,
       };
       const objs = objects.map((o) => ({
         id: o.id,
@@ -922,7 +934,12 @@
           objects = [];
           clearPaintHistory();
           clearSliceCache();
-          plates = (res.project.plates?.length ? res.project.plates : [{}]).map((pl) => ({ name: pl.name ?? "", locked: !!pl.locked }));
+          const saved = res.project.layer_actions ?? [];
+          plates = (res.project.plates?.length ? res.project.plates : [{}]).map((pl, i) => ({
+            name: pl.name ?? "",
+            locked: !!pl.locked,
+            actions: saved[i]?.length ? saved[i] : undefined,
+          }));
           activePlate = 0;
           // Nowa płyta: zakres warstw od zera do końca.
           layerCount = 0;
@@ -1015,6 +1032,16 @@
           };
           Object.assign(o, freeSpot([...objects, ...added].filter((x) => plateOf(x) === activePlate), o, bed));
           added.push(o);
+        }
+        // Pauzy, zmiany koloru i własny G-code z suwaka warstw PrusaSlicera / Orca: na płyty pliku
+        // (plik bez płyt – płyta, na którą trafiły obiekty); płyta z własnymi akcjami je zachowuje,
+        // a akcje z pliku są dopisane.
+        const fileActions = res.layer_actions ?? [];
+        if (fileActions.some((a) => a.length)) {
+          plates = plates.map((pl, i) => {
+            const k = fileActions.findIndex((_, fp) => (filePlates.length ? plateOfImported(plateBase, fp, plates.length).plate : activePlate) === i);
+            return k >= 0 && fileActions[k].length ? { ...pl, actions: mergeActions(pl.actions, fileActions[k]) } : pl;
+          });
         }
       } catch (e) {
         warnings.push(`${path.split(/[\\/]/).pop()}: ${e}`);
@@ -1424,7 +1451,7 @@
     const p = activePlate, key = sliceKey, by = printer;
     trackProgress(p, key);
     try {
-      const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
+      const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges, actionsOf(p));
       // Backend zapisał wynik pod płytą `p` i kluczem `key` – zostaje przy tej płycie, nawet gdy
       // w trakcie cięcia zmieniła się płyta aktywna albo jej obiekty (wtedy nie jest pokazywany,
       // a podgląd potnie aktywną płytę jeszcze raz).
@@ -1462,7 +1489,7 @@
     if (hit && hit.key === key && (await api.plateSliced(p, key))) return key;
     const by = printer;
     trackProgress(p, key);
-    const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges);
+    const s = await api.slice(p, key, printer, filaments, process || null, $state.snapshot(changes), placedFor(p), slotChanges, actionsOf(p));
     sliceCache.set(p, { key, summary: s, printer: by });
     if (plateKeyOf(p) !== key) throw new Error(t("plate {n} changed while slicing", { n: p + 1 }));
     return key;
@@ -2230,6 +2257,9 @@
           setting={settingInfo}
           onapply={applySettings}
           onopensetting={openSetting}
+          actions={plates[activePlate]?.actions ?? []}
+          onactions={setPlateActions}
+          templateReady={!!String(value("template_custom_gcode") ?? "").trim()}
         />
       {:else if !busy}
         <div class="empty">

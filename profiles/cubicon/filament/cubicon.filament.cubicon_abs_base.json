@@ -18,7 +18,10 @@
     "filament_vendor": "Cubicon",
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 240,
-    "slow_down_layer_time": 10
+    "nozzle_temperature_range_high": 260,
+    "nozzle_temperature_range_low": 220,
+    "slow_down_layer_time": 10,
+    "temperature_vitrification": 105
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Cubicon 2.4.0.8: Cubicon ABS @base"
 }

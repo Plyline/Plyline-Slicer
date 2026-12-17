@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "fan_cooling_layer_time": 5,
     "fan_max_speed": 30,
     "fan_min_speed": 10,
     "filament_cost": 76.99,
@@ -16,7 +17,9 @@
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature": 275,
     "nozzle_temperature_initial_layer": 275,
-    "overhang_fan_speed": 40
+    "overhang_fan_speed": 40,
+    "overhang_fan_threshold": "0%",
+    "temperature_vitrification": 170
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PA6-CF @base"
 }

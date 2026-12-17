@@ -20,9 +20,12 @@
     "filament_start_gcode": "; filament start gcode\n;right_extruder_material: PLA-Silk\n",
     "nozzle_temperature": 217,
     "nozzle_temperature_initial_layer": 220,
+    "nozzle_temperature_range_high": 230,
+    "nozzle_temperature_range_low": 190,
     "pressure_advance": 0.1,
     "slow_down_layer_time": 8,
-    "slow_down_min_speed": 15
+    "slow_down_min_speed": 15,
+    "support_material_interface_fan_speed": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Chuanying 2.4.0.6: Generic PLA-Silk @Chuanying X1 0.25 Nozzle"
 }

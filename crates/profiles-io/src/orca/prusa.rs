@@ -656,6 +656,9 @@ printer_variant = 0.4
                 .unwrap();
         assert_eq!(presets[0].config["extruder_clearance_height_to_rod"], value("20"));
         assert_eq!(presets[0].config["extruder_clearance_height_to_lid"], value("20"));
+        assert_eq!(translate("pause_print_gcode", value("M601")).unwrap().0, "pause_gcode");
+        assert_eq!(translate("color_change_gcode", value("M600")).unwrap().0, "color_change_gcode");
+        assert_eq!(translate("template_custom_gcode", value("G4")).unwrap().0, "template_custom_gcode");
         assert_eq!(translate("wipe_into_infill", value("1")).unwrap().0, "flush_into_infill");
         assert_eq!(translate("wipe_into_objects", value("1")).unwrap().0, "flush_into_objects");
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");

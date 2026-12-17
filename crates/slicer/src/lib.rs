@@ -12,6 +12,7 @@ pub mod calib;
 pub mod fuzzy;
 pub mod infill;
 pub mod interlock;
+pub mod layer_actions;
 pub mod layer_profile;
 pub mod medial;
 pub mod mmu;
@@ -35,6 +36,7 @@ pub mod tree;
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
+pub use layer_actions::{ActionKind, LayerAction};
 use mesh::TriangleMesh;
 use params::{Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
@@ -902,7 +904,19 @@ pub fn slice_objects_with_progress(
     cfg: &ResolvedConfig,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
-    slice_named_with_progress(objects, &[], cfg, progress)
+    slice_plate_named(objects, &[], cfg, &[], progress)
+}
+
+/// [`slice_objects_with_progress`] z akcjami na warstwach płyty (suwak warstw podglądu):
+/// przejścia na inny filament zmieniają filament linii od swojej warstwy w górę.
+/// Pozostałe akcje (pauza, zmiana koloru, własny G-code) wstawia generator G-code.
+pub fn slice_plate(
+    objects: &[SliceObject],
+    cfg: &ResolvedConfig,
+    actions: &[LayerAction],
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
+    slice_plate_named(objects, &[], cfg, actions, progress)
 }
 
 /// [`slice_objects_with_progress`] z nazwami obiektów (`names[i]` – obiekt `objects[i]`, do
@@ -917,12 +931,24 @@ pub fn slice_named_with_progress(
     cfg: &ResolvedConfig,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
+    slice_plate_named(objects, names, cfg, &[], progress)
+}
+
+/// [`slice_plate`] z nazwami obiektów ([`slice_named_with_progress`]). Przy druku po obiekcie
+/// akcje warstw (przejścia na inny filament) dotyczą wysokości w każdym obiekcie osobno.
+pub fn slice_plate_named(
+    objects: &[SliceObject],
+    names: &[&str],
+    cfg: &ResolvedConfig,
+    actions: &[LayerAction],
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
     if objects.iter().filter(|o| !o.mesh.is_empty()).count() > 1
         && let Some(c) = sequential::Clearance::from_config(cfg)
     {
-        return slice_sequential(objects, names, cfg, &c, progress);
+        return slice_sequential(objects, names, cfg, actions, &c, progress);
     }
-    slice_plate(objects, cfg, progress, None)
+    slice_part(objects, cfg, actions, progress, None)
 }
 
 /// Obiekt cięty osobno przy druku po obiekcie.
@@ -943,6 +969,7 @@ fn slice_sequential(
     objects: &[SliceObject],
     names: &[&str],
     cfg: &ResolvedConfig,
+    actions: &[LayerAction],
     c: &sequential::Clearance,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
@@ -982,7 +1009,7 @@ fn slice_sequential(
         // Postęp całości: kolejne obiekty to kolejne części każdego etapu.
         let part_progress = |stage: Stage, f: f32| progress(stage, (k as f32 + f) / n as f32);
         let mut part = Part { own_skirt: !combined, ..Default::default() };
-        let r = slice_plate(std::slice::from_ref(&objects[oi]), cfg, &part_progress, Some(&mut part))?;
+        let r = slice_part(std::slice::from_ref(&objects[oi]), cfg, actions, &part_progress, Some(&mut part))?;
         bases.extend(part.skirt_base);
         for w in r.warnings {
             if !warnings.contains(&w) {
@@ -1018,9 +1045,10 @@ fn slice_sequential(
 }
 
 /// Tnie płytę (albo jeden obiekt przy druku po obiekcie – `part`).
-fn slice_plate(
+fn slice_part(
     objects: &[SliceObject],
     cfg: &ResolvedConfig,
+    actions: &[LayerAction],
     progress: Progress,
     part: Option<&mut Part>,
 ) -> Result<SliceResult, SliceError> {
@@ -1663,6 +1691,38 @@ fn slice_plate(
     for gp in group_plans {
         for (li, l) in gp.into_iter().enumerate() {
             plans[li].extend(l);
+        }
+    }
+    // Przejścia na inny filament z suwaka warstw (PrusaSlicer / Orca `extruder_override` w trybie
+    // „MultiAsSingle”): wyspy obiektów od warstwy akcji w górę drukowane tym filamentem, zmiana
+    // i płukanie – zwykłą drogą. Jak w PrusaSlicer / Orca (`ToolOrdering`: przełączenia tylko, gdy
+    // wszystkie obiekty drukują jednym filamentem) – płyta z malowaniem kolorów albo filamentami
+    // obiektów / zakresów / linii pomija przełączenia z ostrzeżeniem. Podpory i tratwa (dodawane
+    // niżej) zostają przy swoich filamentach; podpory „dowolnym” drukują bieżącym.
+    let tops: Vec<f64> = specs.iter().map(|s| s.z).collect();
+    let switches: Vec<&LayerAction> =
+        actions.iter().filter(|a| matches!(a.kind, ActionKind::ToolChange { .. }) && a.z > 0.0).collect();
+    if switches.iter().any(|a| matches!(a.kind, ActionKind::ToolChange { extruder } if extruder >= extruders)) {
+        warnings.push(i18n::tr!(
+            "a filament change on the layer slider uses a filament the printer does not have – ignored"
+        ));
+    }
+    if !switches.is_empty() {
+        let mut object_tools: Vec<usize> = plans.iter().flatten().filter_map(|ip| ip.extruder).collect();
+        object_tools.sort_unstable();
+        object_tools.dedup();
+        if object_tools.len() > 1 {
+            warnings.push(i18n::tr!(
+                "filament switches on the layer slider are ignored – the objects already use several filaments (colour painting or filaments set per object, range or feature), as in PrusaSlicer / OrcaSlicer"
+            ));
+        } else {
+            for (l, tool) in plans.iter_mut().zip(layer_actions::tool_overrides(&tops, actions, extruders)) {
+                if let Some(e) = tool {
+                    for ip in l.iter_mut() {
+                        ip.extruder = Some(e);
+                    }
+                }
+            }
         }
     }
     // Prasowanie styku podpór drukowane filamentem styku.

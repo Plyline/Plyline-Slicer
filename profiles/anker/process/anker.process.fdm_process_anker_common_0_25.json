@@ -11,6 +11,7 @@
     "infill_line_width": 0.27,
     "initial_layer_line_width": 0.28,
     "inner_wall_line_width": 0.27,
+    "internal_solid_infill_line_width": 0.27,
     "line_width": 0.27,
     "outer_wall_line_width": 0.27,
     "support_bottom_z_distance": 0.15,

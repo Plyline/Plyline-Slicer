@@ -11,7 +11,9 @@
     "filament_max_volumetric_speed": 18,
     "nozzle_temperature": 270,
     "nozzle_temperature_initial_layer": 270,
-    "pressure_advance": 0.04
+    "pressure_advance": 0.04,
+    "textured_plate_temp": 100,
+    "textured_plate_temp_initial_layer": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Elegoo 2.4.0.13: Elegoo ASA-CF @EC2"
 }

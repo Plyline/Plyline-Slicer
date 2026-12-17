@@ -8,6 +8,7 @@
   "origin": "system",
   "settings": {
     "deretraction_speed": 35,
+    "retract_length_toolchange": 18,
     "retraction_speed": 35
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: fdm_linear2_dual"

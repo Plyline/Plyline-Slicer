@@ -24,9 +24,12 @@
     "nozzle_temperature": 240,
     "nozzle_temperature_initial_layer": 240,
     "pressure_advance": 0.03,
-    "slow_down_layer_time": 10
+    "slow_down_layer_time": 10,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "retract_length_toolchange": 4,
     "retraction_length": 0.4,
     "z_hop_types": "slope"
   },

@@ -5,8 +5,9 @@
   "name": "0.08mm Optimal",
   "inherits": "elegoo.process.fdm_process_elegoo_02010",
   "origin": "system",
-  "compatible": "(has_tag('model:elegoo.centauri') || has_tag('model:elegoo.centauricarbon')) && has_tag('nozzle:0.2')",
+  "compatible": "has_tag('model:elegoo.centauri') && has_tag('nozzle:0.2')",
   "settings": {
+    "filename_format": "EC_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "layer_height": 0.08,
     "min_width_top_surface": 0.1,
     "sparse_infill_pattern": "rectilinear"

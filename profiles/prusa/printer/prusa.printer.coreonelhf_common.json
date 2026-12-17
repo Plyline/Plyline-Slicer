@@ -20,6 +20,7 @@
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_e": 5000,
     "machine_max_acceleration_extruding": 7000,
+    "machine_max_acceleration_retracting": 2500,
     "machine_max_acceleration_travel": 6000,
     "machine_max_acceleration_x": 10000,
     "machine_max_acceleration_y": 10000,
@@ -38,6 +39,7 @@
     "printer_model": "COREONEL",
     "printer_notes": "Don't remove the following keywords! These keywords are used in the \"compatible printer\" condition of the print and filament profiles to link the particular print and filament profiles to this printer profile.\nPRINTER_MODEL_COREONE_L\nHF_NOZZLE\nPG\nNO_TEMPLATES\nSEQ_ARRANGE_MODEL_COREONEL",
     "retract_before_travel": 1.5,
+    "retract_length_toolchange": 0,
     "retract_lift_above": 0,
     "retract_lift_below": 329,
     "retract_on_layer_change": true,
@@ -47,6 +49,7 @@
     "thumbnails": "16x16/QOI, 313x173/QOI, 440x240/QOI, 480x240/QOI, 640x480/PNG",
     "toolchange_gcode": "M600\nG1 E0.3 F1500 ; prime after color change",
     "travel_slope": 1,
+    "use_firmware_retraction": false,
     "use_relative_e": true,
     "z_hop_types": "normal"
   },

@@ -15,6 +15,7 @@
     "end_gcode": ";PRINT_END\nG90 ;Absolute positionning\nM83 ; extruder relative mode\nG92 E0 ; zero the extruder\nG1 E-1.5 F1800\nG2 I1 J0 Z{max_layer_z+0.5} F3000 ; lower z a little\nG90\nG1 X10 Y{print_bed_max[1]*0.8} Z{min(max_layer_z+50, printable_height)} E-5 F{travel_speed*60} ; Move print head up\nM106 S0 ;Turn-off fan\nM104 S0 ;Turn-off hotend\nM140 S0 ;Turn-off bed\nM84 X Y E ;Disable all steppers but Z",
     "kinematics": "cartesian",
     "machine_max_acceleration_extruding": 10000,
+    "machine_max_acceleration_retracting": 10000,
     "machine_max_acceleration_travel": 10000,
     "machine_max_acceleration_x": 10000,
     "machine_max_acceleration_y": 10000,

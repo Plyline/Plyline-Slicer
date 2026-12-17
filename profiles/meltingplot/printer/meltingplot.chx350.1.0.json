@@ -14,7 +14,8 @@
   "settings": {
     "max_layer_height": 0.6,
     "min_layer_height": 0.4,
-    "nozzle_diameter": 1
+    "nozzle_diameter": 1,
+    "nozzle_type": "hardened_steel"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Meltingplot 2.4.0.2: Meltingplot CHX 350 1.0 nozzle"
 }

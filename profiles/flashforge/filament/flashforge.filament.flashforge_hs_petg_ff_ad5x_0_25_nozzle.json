@@ -9,13 +9,21 @@
   "settings": {
     "bed_temperature": 75,
     "bed_temperature_initial_layer": 75,
+    "cool_plate_temp": 0,
+    "cool_plate_temp_initial_layer": 0,
+    "eng_plate_temp": 75,
+    "eng_plate_temp_initial_layer": 75,
     "fan_max_speed": 100,
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 8,
     "nozzle_temperature": 235,
     "nozzle_temperature_initial_layer": 240,
     "pressure_advance": 0.04,
-    "slow_down_min_speed": 30
+    "slow_down_min_speed": 30,
+    "textured_cool_plate_temp": 75,
+    "textured_cool_plate_temp_initial_layer": 75,
+    "textured_plate_temp": 75,
+    "textured_plate_temp_initial_layer": 75
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge HS PETG @FF AD5X 0.25 nozzle"
 }

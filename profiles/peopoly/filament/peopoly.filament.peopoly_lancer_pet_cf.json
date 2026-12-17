@@ -19,6 +19,7 @@
     "nozzle_temperature_initial_layer": 280,
     "overhang_fan_speed": 30,
     "pressure_advance": 0.005,
+    "reduce_fan_stop_start_freq": false,
     "slow_down_layer_time": 8
   },
   "overrides": {

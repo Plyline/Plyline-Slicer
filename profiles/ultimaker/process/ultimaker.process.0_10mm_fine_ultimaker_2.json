@@ -7,9 +7,11 @@
   "origin": "system",
   "compatible": "has_tag('model:ultimaker.2') || has_tag('model:ultimaker.2extended') || has_tag('model:ultimaker.2_1ef4d9')",
   "settings": {
+    "initial_layer_infill_speed": 45,
     "inner_wall_speed": 30,
     "layer_height": 0.1,
     "outer_wall_speed": 20,
+    "small_perimeter_speed": 20,
     "solid_infill_speed": 45,
     "sparse_infill_speed": 45,
     "support_interface_speed": 50,

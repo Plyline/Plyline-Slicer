@@ -9,6 +9,10 @@
   "settings": {
     "bed_temperature": 90,
     "bed_temperature_initial_layer": 90,
+    "cool_plate_temp": 90,
+    "cool_plate_temp_initial_layer": 90,
+    "eng_plate_temp": 90,
+    "eng_plate_temp_initial_layer": 90,
     "fan_min_speed": 50,
     "filament_colour": "#123123",
     "filament_cost": 35,
@@ -17,7 +21,9 @@
     "filament_vendor": "Meltingplot",
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 245,
-    "slow_down_layer_time": 4
+    "slow_down_layer_time": 4,
+    "textured_plate_temp": 90,
+    "textured_plate_temp_initial_layer": 90
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Meltingplot 2.4.0.2: Meltingplot PETG @0.4 nozzle"
 }

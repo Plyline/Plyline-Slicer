@@ -20,7 +20,8 @@
     "filament_max_volumetric_speed": 8,
     "filament_unloading_speed": 35,
     "filament_unloading_speed_start": 35,
-    "overhang_fan_speed": 15
+    "overhang_fan_speed": 15,
+    "temperature_vitrification": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker ASA @U1 base"
 }

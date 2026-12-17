@@ -8,7 +8,11 @@
   "compatible": "has_tag('model:creality.sermoonm300')",
   "settings": {
     "complete_print_exhaust_fan_speed": 0,
+    "cool_plate_temp": 70,
+    "cool_plate_temp_initial_layer": 70,
     "during_print_exhaust_fan_speed": 0,
+    "eng_plate_temp": 70,
+    "eng_plate_temp_initial_layer": 70,
     "fan_max_speed": 80,
     "filament_cost": 15.9,
     "filament_density": 1.25,
@@ -19,7 +23,9 @@
     "nozzle_temperature_initial_layer": 250,
     "overhang_fan_speed": 80,
     "pressure_advance": 0,
-    "slow_down_layer_time": 12
+    "slow_down_layer_time": 12,
+    "textured_plate_temp": 70,
+    "textured_plate_temp_initial_layer": 70
   },
   "overrides": {
     "deretraction_speed": 40,

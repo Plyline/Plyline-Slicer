@@ -5,14 +5,23 @@
   "name": "Bambu PLA Tough+ @BBL H2D",
   "inherits": "bambu.filament.bambu_pla_tough_plus_base",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro') || has_tag('model:bambu.h2s')",
+  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
   "settings": {
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
     "filament_end_gcode": "; filament end gcode \n",
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 21,
     "filament_start_gcode": "; filament start gcode\n",
-    "slow_down_min_speed": 20
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 10,
+    "slow_down_min_speed": 20,
+    "supertack_plate_temp": 40,
+    "supertack_plate_temp_initial_layer": 40
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.4,
     "wipe": true,

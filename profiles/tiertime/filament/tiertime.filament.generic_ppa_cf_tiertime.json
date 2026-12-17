@@ -8,7 +8,8 @@
   "compatible": "has_tag('vendor:tiertime')",
   "settings": {
     "fan_max_speed": 35,
-    "filament_max_volumetric_speed": 6.5
+    "filament_max_volumetric_speed": 6.5,
+    "overhang_fan_threshold": "25%"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Tiertime 2.4.0.5: Generic PPA-CF @Tiertime"
 }

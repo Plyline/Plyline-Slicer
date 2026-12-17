@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Płyty projektu (jak w OrcaSlicer / Bambu Studio): układ płyt w widoku, przypisanie obiektu
 // do płyty po upuszczeniu i rozkładanie obiektów na kilka płyt. Bez zależności (testy: node --test).
+import type { LayerAction } from "./layerActions";
 
 /** Zakres stołu w XY: [x0, y0, x1, y1] (współrzędne drukarki jednej płyty). */
 export type Rect = [number, number, number, number];
@@ -10,6 +11,8 @@ export interface PlateInfo {
   name: string;
   /** Zablokowana: „Rozmieść wszystko” jej nie zmienia. */
   locked: boolean;
+  /** Akcje z suwaka warstw podglądu (pauza, zmiana koloru…), `layerActions.ts`. */
+  actions?: LayerAction[];
 }
 
 /** Odstęp między płytami (`LOGICAL_PART_PLATE_GAP` w Orca): 1/5 wymiaru stołu. */

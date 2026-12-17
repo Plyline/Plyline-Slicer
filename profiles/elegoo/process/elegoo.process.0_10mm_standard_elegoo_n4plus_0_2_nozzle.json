@@ -9,6 +9,7 @@
   "settings": {
     "default_acceleration": 5000,
     "elephant_foot_compensation": 0.15,
+    "filename_format": "EN4Plus_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "min_width_top_surface": 0.1,
     "outer_wall_acceleration": 2500
   },

@@ -15,7 +15,8 @@
     "extruder_count": 2,
     "max_layer_height": 0.28,
     "min_layer_height": 0.08,
-    "retract_before_travel": 2
+    "retract_before_travel": 2,
+    "retract_length_toolchange": 1
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Elegoo 2.4.0.13: Elegoo Neptune 2D 0.4 nozzle"
 }

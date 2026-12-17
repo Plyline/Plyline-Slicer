@@ -9,6 +9,8 @@
   "settings": {
     "bridge_speed": 45,
     "default_acceleration": 3000,
+    "filename_format": "{input_filename_base}_{layer_height}mm_{filament_type[0]}-{filament_type[1]}-{filament_type[2]}-{filament_type[3]}-{filament_type[4]}_COREONE_MMU3_{print_time}.gcode",
+    "initial_layer_infill_speed": 100,
     "initial_layer_speed": 45,
     "inner_wall_acceleration": 6000,
     "internal_solid_infill_acceleration": 6000,
@@ -24,7 +26,9 @@
     "top_shell_layers": 6,
     "top_surface_acceleration": 2000,
     "travel_acceleration": 7000,
-    "travel_speed": 350
+    "travel_speed": 350,
+    "wipe_tower_extra_flow": 250,
+    "wipe_tower_extra_spacing": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: 0.15mm SPEED @COREONE0.4 + MMU3"
 }

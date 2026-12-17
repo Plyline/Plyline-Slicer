@@ -9,6 +9,7 @@
   "settings": {
     "bed_temperature": 70,
     "bed_temperature_initial_layer": 70,
+    "fan_cooling_layer_time": 10,
     "fan_max_speed": 30,
     "fan_min_speed": 0,
     "filament_abrasive": true,
@@ -19,9 +20,15 @@
     "filament_type": "PETG-CF",
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 250,
+    "nozzle_temperature_range_high": 255,
+    "nozzle_temperature_range_low": 220,
     "overhang_fan_speed": 55,
+    "overhang_fan_threshold": "10%",
+    "reduce_fan_stop_start_freq": true,
+    "required_nozzle_HRC": 40,
     "slow_down_layer_time": 6,
-    "slow_down_min_speed": 10
+    "slow_down_min_speed": 10,
+    "temperature_vitrification": 178
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker PETG-CF @base"
 }

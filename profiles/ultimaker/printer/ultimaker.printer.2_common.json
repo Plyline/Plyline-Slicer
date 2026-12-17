@@ -13,6 +13,7 @@
     "bed_size_y": 223,
     "extruder_count": 1,
     "max_print_height": 205,
+    "nozzle_type": "undefine",
     "printer_model": "UltiMaker 2"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile UltiMaker 2.4.0.6: UltiMaker 2 (common)"
