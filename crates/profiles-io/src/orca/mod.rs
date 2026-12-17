@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-pub use map::ImportReport;
+pub use map::{ConnectionHint, ImportReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -693,6 +693,12 @@ pub fn import(
         };
         let app = p.app;
         let mut file = map::printer(schema, app, printer, &vendor, &flat, &mut report);
+        // Połączenie z drukarką – tylko z własnych drukarek użytkownika (nigdy z systemowych).
+        if p.user
+            && let Some(hint) = map::connection_hint(printer, &file.id, &flat, &mut report)
+        {
+            report.connections.push(hint);
+        }
         file.source = Some(source(lib, app, &vendor, printer));
         presets.push(file);
 

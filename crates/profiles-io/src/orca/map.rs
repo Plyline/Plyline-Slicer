@@ -23,6 +23,29 @@ pub struct ImportReport {
     pub unmapped: BTreeMap<String, usize>,
     /// Średnica dyszy importowanych drukarek.
     pub nozzles: IndexMap<String, f64>,
+    /// Połączenia z drukarkami zapisane we własnych drukarkach Orca (`host_type`, `print_host`) –
+    /// propozycje do dodania w „Moje drukarki”; nigdy z presetów systemowych, bez kluczy i haseł.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<ConnectionHint>,
+}
+
+/// Propozycja połączenia z fizyczną drukarką z własnej drukarki Orca / PrusaSlicera.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConnectionHint {
+    /// Nazwa drukarki w Orca (nazwa połączenia).
+    pub name: String,
+    /// Identyfikator zaimportowanego presetu drukarki (preset połączenia).
+    pub preset: String,
+    /// Rodzaj połączenia tej aplikacji (`moonraker`, `octoprint`, `prusalink`, `duet`,
+    /// `repetier`, `creality`).
+    pub kind: String,
+    /// Adres z `print_host`.
+    pub host: String,
+    /// Użytkownik (PrusaLink z hasłem: `printhost_user`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Czy w Orca był zapisany klucz API / hasło (trzeba je wpisać ponownie).
+    pub had_secret: bool,
 }
 
 impl ImportReport {
@@ -175,7 +198,68 @@ const HANDLED: &[&str] = &[
     "imex_viz_theme",
     "ixex_viz_theme",
     "imex_head_filament_map",
+    // Połączenie z drukarką (Orca: drukarka fizyczna w presecie) – nigdy w presetach; z własnych
+    // drukarek tylko propozycja połączenia bez sekretów ([`connection_hint`]).
+    "host_type",
+    "print_host",
+    "print_host_webui",
+    "printhost_apikey",
+    "printhost_cafile",
+    "printhost_password",
+    "printhost_port",
+    "printhost_user",
+    "printhost_authorization_type",
+    "printhost_ssl_ignore_revoke",
+    "bbl_use_printhost",
+    "printer_agent",
+    "flashforge_serial_number",
+    // Orca: obraz / model stołu – nazwy plików z katalogu producenta Orca (paczki Plyline ich
+    // nie zawierają).
+    "bed_custom_texture",
+    "bed_custom_model",
+    // Orca: wieża czyszcząca wymuszana przez tyle warstw przy wykrywaniu oblepienia (Plyline nie
+    // wymusza wieży); kategoria przyczepności – bloki nowej wieży Bambu (`WipeTower::get_block_by_category`).
+    "wrapping_detection_layers",
+    "filament_adhesiveness_category",
+    // Orca/Bambu H2C (magazyn dysz): planowanie grzania i chłodzenia dysz (`PreCoolingInjector`),
+    // czas wymiany dyszy, grupowanie filamentów z czasem – bez odpowiednika (u nas filament N drukuje
+    // ekstruder N, bez magazynu dysz).
+    "enable_pre_heating",
+    "filament_preheat_temperature_delta",
+    "machine_prepare_compensation_time",
+    "machine_hotend_change_time",
+    "group_algo_with_time",
+    "extruder_max_nozzle_count",
+    // Orca: warianty ekstruderów i zestawy danych płukania dysz (import bierze pierwszy wariant),
+    // kolory ekstruderów w podglądzie, wysyłka jako 3MF, zgodność projektów między modelami,
+    // wewnętrzny znacznik kalibracji przepływu.
+    "extruder_type",
+    "extruder_variant_list",
+    "filament_extruder_variant",
+    "print_extruder_id",
+    "print_extruder_variant",
+    "default_nozzle_volume_type",
+    "nozzle_flush_dataset",
+    "extruder_colour",
+    "use_3mf",
+    "upward_compatible_machine",
+    "calib_flowrate_topinfill_special_order",
+    // Orca: geometria drukarek taśmowych i równoległych głowic (nieobsługiwane – ostrzeżenie
+    // przy cięciu z `belt_printer` / `support_parallel_printheads`).
+    "belt_slice_rotation",
+    "belt_slice_rotation_angle",
+    "belt_printer_infinite_y",
+    "build_plate_tilt_x",
+    "build_plate_tilt_y",
+    "gcode_remap_x",
+    "gcode_remap_y",
+    "gcode_remap_z",
+    "parallel_printheads_bed_exclude_areas",
 ];
+
+/// Prefiksy ustawień Orca pomijanych w całości: suszenie filamentu w AMS (`filament_dev_*` –
+/// panel urządzenia, nie cięcie).
+const HANDLED_PREFIXES: &[&str] = &["filament_dev_"];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
 /// filament przypisany obiektowi.
@@ -292,6 +376,13 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("retract_lift_enforce", "Top Only") => "top_only",
         ("retract_lift_enforce", "Bottom Only") => "bottom_only",
         ("retract_lift_enforce", "Top and Bottom") => "top_and_bottom",
+        // Orca `TimelapseType`: "0" tradycyjny, "1" płynny; dawne pliki: "2" = tradycyjny
+        // (`PrintConfigDef::handle_legacy`).
+        ("timelapse_type", "0" | "2") => "traditional",
+        ("timelapse_type", "1") => "smooth",
+        // Orca `handle_legacy`: dawne 1/0.
+        ("enable_power_loss_recovery", "1" | "true") => "enable",
+        ("enable_power_loss_recovery", "0" | "false") => "disable",
         _ => return None,
     })
 }
@@ -406,8 +497,9 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         ("flush_volumes_matrix", Value::Array(a)) => {
             a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(", ")
         }
-        // Wielokąt wykluczonego obszaru stołu: lista punktów „XxY” – cała.
-        ("bed_exclude_area", Value::Array(a)) => {
+        // Wielokąt wykluczonego obszaru stołu (i obszarów wykrywania oblepienia): lista punktów
+        // „XxY” – cała.
+        ("bed_exclude_area" | "wrapping_exclude_area" | "head_wrap_detect_zone", Value::Array(a)) => {
             a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(",")
         }
         // Tabela trybów IDEX/IQEX: jeden tryb na wiersz (w G-code trybu nowa linia jako `\n`).
@@ -510,7 +602,8 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
             known => {
                 // Klucz innego rodzaju presetu (np. w pełnym pliku konfiguracji PrusaSlicera) to nie brak.
                 let overridable = FILAMENT_OVERRIDES.iter().any(|(o, _)| o == okey);
-                if known.is_none() && !HANDLED.contains(&okey.as_str()) && !overridable {
+                let handled = HANDLED.contains(&okey.as_str()) || HANDLED_PREFIXES.iter().any(|p| okey.starts_with(p));
+                if known.is_none() && !handled && !overridable {
                     *report.unmapped.entry(okey.clone()).or_default() += 1;
                 }
                 continue;
@@ -602,11 +695,13 @@ pub(crate) fn printer(
         // (narożnik w (0, 0) albo środek w (0, 0)), żeby leżał w tym samym miejscu stołu.
         let (nx0, ny0) = if centered { (-(x1 - x0) / 2.0, -(y1 - y0) / 2.0) } else { (0.0, 0.0) };
         let (dx, dy) = (nx0 - x0, ny0 - y0);
-        if (dx.abs() > 1e-9 || dy.abs() > 1e-9)
-            && let Some(area) = file.settings.get("bed_exclude_area").and_then(Value::as_str)
-        {
-            let moved = shift_points(area, dx, dy);
-            set(&mut file, "bed_exclude_area", json!(moved));
+        for key in ["bed_exclude_area", "wrapping_exclude_area", "head_wrap_detect_zone"] {
+            if (dx.abs() > 1e-9 || dy.abs() > 1e-9)
+                && let Some(area) = file.settings.get(key).and_then(Value::as_str)
+            {
+                let moved = shift_points(area, dx, dy);
+                set(&mut file, key, json!(moved));
+            }
         }
         // Zasięg ekstruderów (Orca `extruder_printable_area`) też w układzie `printable_area`.
         if dx.abs() > 1e-9 || dy.abs() > 1e-9 {
@@ -679,6 +774,93 @@ pub(crate) fn printer(
     file.tags.push(format!("vendor:{}", slug(vendor)));
     file.tags.push(format!("nozzle:{nozzle}"));
     file
+}
+
+/// Adres drukarki z `print_host` bez danych logowania: `http(s)://` albo samo `host[:port][/ścieżka]`.
+/// Zwraca adres i czy zawierał `użytkownik:hasło@` (usunięte). Inne schematy, białe znaki i znaki
+/// sterujące – None.
+fn clean_host(raw: &str) -> Option<(String, bool)> {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let (scheme, rest) = match raw.split_once("://") {
+        Some((sc, rest)) if sc.eq_ignore_ascii_case("http") || sc.eq_ignore_ascii_case("https") => {
+            (Some(sc.to_ascii_lowercase()), rest)
+        }
+        Some(_) => return None,
+        None => (None, raw),
+    };
+    let (auth, path) = match rest.find('/') {
+        Some(k) => rest.split_at(k),
+        None => (rest, ""),
+    };
+    let (userinfo, hostport) = match auth.rsplit_once('@') {
+        Some((_, h)) => (true, h),
+        None => (false, auth),
+    };
+    if hostport.is_empty() || !hostport.chars().all(|c| c.is_ascii_alphanumeric() || "-.:[]_".contains(c)) {
+        return None;
+    }
+    let host = match scheme {
+        Some(sc) => format!("{sc}://{hostport}{path}"),
+        None => format!("{hostport}{path}"),
+    };
+    Some((host, userinfo))
+}
+
+/// Propozycja połączenia z drukarki Orca / PrusaSlicera (`host_type`, `print_host`,
+/// `printhost_authorization_type`, `printhost_user`; Orca `PhysicalPrinter` / `PrintHost::get_print_host`).
+/// Wywoływana tylko dla własnych drukarek użytkownika – presety systemowe nie dają połączeń.
+/// Klucz API i hasło nie są przenoszone (`had_secret` – trzeba je wpisać ponownie).
+/// Drukarki Bambu Lab łączą się przez agenta sieciowego Orca – adres tylko z `bbl_use_printhost`.
+pub(crate) fn connection_hint(
+    name: &str,
+    preset: &str,
+    flat: &IndexMap<String, Value>,
+    report: &mut ImportReport,
+) -> Option<ConnectionHint> {
+    let raw = first_str(flat.get("print_host"));
+    let (host, userinfo) = clean_host(raw.trim())?;
+    let bambu = first_str(flat.get("printer_model")).starts_with("Bambu Lab");
+    if bambu && first_str(flat.get("bbl_use_printhost")).trim() != "1" {
+        return None;
+    }
+    let host_type = first_str(flat.get("host_type"));
+    let host_type = if host_type.trim().is_empty() { "octoprint".to_string() } else { host_type.trim().to_string() };
+    let klipper = first_str(flat.get("gcode_flavor")).trim() == "klipper";
+    let kind = match host_type.as_str() {
+        // Orca „Octo/Klipper”: drukarki z Klipperem – Moonraker (ma API OctoPrinta).
+        "octoprint" if klipper => "moonraker",
+        "octoprint" => "octoprint",
+        "moonraker" => "moonraker",
+        "prusalink" => "prusalink",
+        "duet" => "duet",
+        "repetier" => "repetier",
+        "crealityprint" => "creality",
+        other => {
+            report.warn(
+                name,
+                i18n::tr!(
+                    "printer connection “{kind}” ({host}) is not supported – add the printer in My printers",
+                    kind = other.chars().filter(|c| !c.is_control()).take(40).collect::<String>(),
+                    host = host
+                ),
+            );
+            return None;
+        }
+    };
+    let digest = first_str(flat.get("printhost_authorization_type")).trim() == "user";
+    let user = Some(first_str(flat.get("printhost_user")).trim().to_string()).filter(|u| digest && !u.is_empty());
+    let had_secret = userinfo
+        || ["printhost_apikey", "printhost_password"].iter().any(|k| !first_str(flat.get(*k)).trim().is_empty());
+    Some(ConnectionHint {
+        name: name.to_string(),
+        preset: preset.to_string(),
+        kind: kind.into(),
+        host,
+        user,
+        had_secret,
+    })
 }
 
 pub(crate) fn filament(
@@ -1600,6 +1782,128 @@ mod tests {
         let f = filament(schema, App::Orca, "PLA", &flat(json!({"nozzle_temperature": ["210"]})), &mut report);
         assert_eq!(f.settings["fan_cooling_layer_time"].as_f64(), Some(60.0));
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn machine_features_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Bambu H2D: wykrywanie oblepienia, zdjęcie w najdalszym punkcie, skan, zanik zasilania,
+        // koszt godziny, położenie i obrót obiektów, masa (A2L), drukarka taśmowa; połączenie i pliki
+        // stołu – pomijane bez raportu.
+        let p = printer(
+            schema,
+            App::Orca,
+            "H2D",
+            "BBL",
+            &flat(json!({
+                "printable_area": ["-175x-160", "175x-160", "175x160", "-175x160"],
+                "wrapping_exclude_area": ["0x0", "20x0", "20x10", "0x10"],
+                "head_wrap_detect_zone": ["10x10", "30x10", "30x30"],
+                "wrapping_detection_gcode": "; wrap {layer_num}", "wrapping_detection_layers": "20",
+                "farthest_point_timelapse": "1", "scan_first_layer": "1", "enable_power_loss_recovery": "1",
+                "time_cost": "2.5", "best_object_pos": "0.7x0.5", "preferred_orientation": "90",
+                "machine_bed_mass_Y": "1500", "machine_max_force_Y": "20", "machine_max_printed_mass": "3000",
+                "belt_printer": "0", "pellet_modded_printer": "1", "hotend_heating_rate": ["3.5", "3.5"],
+                "host_type": "octoprint", "print_host": "192.168.0.60", "printhost_apikey": "",
+                "bbl_use_printhost": "0", "printer_agent": "bbl", "bed_custom_texture": "x.svg",
+                "bed_custom_model": "x.stl", "extruder_variant_list": ["Direct Drive Standard"],
+                "nozzle_flush_dataset": ["0"], "enable_pre_heating": "1", "machine_hotend_change_time": "0",
+                "filament_dev_ams_drying_temperature": ["55"]
+            })),
+            &mut report,
+        );
+        // Obszary przeliczane ze stołem jak `bed_exclude_area` (stół ze środkiem w (0, 0) – bez zmian).
+        assert_eq!(p.settings["wrapping_exclude_area"], json!("0x0,20x0,20x10,0x10"));
+        assert_eq!(p.settings["head_wrap_detect_zone"], json!("10x10,30x10,30x30"));
+        assert_eq!(p.settings["wrapping_detection_gcode"], json!("; wrap {layer_num}"));
+        assert_eq!(p.settings["farthest_point_timelapse"], json!(true));
+        assert_eq!(p.settings["scan_first_layer"], json!(true));
+        assert_eq!(p.settings["enable_power_loss_recovery"], json!("enable"));
+        assert_eq!(p.settings["time_cost"].as_f64(), Some(2.5));
+        assert_eq!(p.settings["best_object_pos"], json!("0.7x0.5"));
+        assert_eq!(p.settings["preferred_orientation"].as_f64(), Some(90.0));
+        assert_eq!(p.settings["machine_max_printed_mass"].as_f64(), Some(3000.0));
+        assert_eq!(p.settings["pellet_modded_printer"], json!(true));
+        for k in ["print_host", "host_type", "printhost_apikey", "bed_custom_texture", "printer_agent"] {
+            assert!(!p.settings.contains_key(k), "{k}");
+        }
+        // Filament i proces.
+        let f = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({
+                "filament_notes": ["dry first"], "filament_printable": ["1"], "filament_extruder_compatibility": ["8"],
+                "pellet_flow_coefficient": ["0.4157"], "filament_adhesiveness_category": ["100"],
+                "filament_extruder_variant": ["Direct Drive Standard"]
+            })),
+            &mut report,
+        );
+        assert_eq!(f.settings["filament_notes"], json!("dry first"));
+        assert_eq!(f.settings["filament_printable"], json!(1));
+        assert_eq!(f.settings["filament_extruder_compatibility"], json!(8));
+        assert_eq!(f.settings["pellet_flow_coefficient"].as_f64(), Some(0.4157));
+        let pr = process(
+            schema,
+            App::Orca,
+            "p",
+            &flat(json!({
+                "timelapse_type": "1", "enable_wrapping_detection": "1", "exclude_object_tolerance": "0.2",
+                "preheat_time": "30", "preheat_steps": "10", "notes": "fine"
+            })),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(pr.settings["timelapse_type"], json!("smooth"));
+        assert_eq!(pr.settings["enable_wrapping_detection"], json!(true));
+        assert_eq!(pr.settings["exclude_object_tolerance"].as_f64(), Some(0.2));
+        assert_eq!(pr.settings["preheat_steps"], json!(10));
+        assert_eq!(pr.settings["notes"], json!("fine"));
+        // Dawne pliki: „2” = tradycyjne.
+        let old = process(schema, App::Orca, "o", &flat(json!({"timelapse_type": "2"})), 0.4, &mut report);
+        assert_eq!(old.settings["timelapse_type"], json!("traditional"));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn connection_hint_without_secrets() {
+        let mut report = ImportReport::default();
+        let hint = |v: Value, report: &mut ImportReport| connection_hint("My K1", "user.k1", &flat(v), report);
+        // Klipper przez „Octo/Klipper” – Moonraker; klucz API nie jest przenoszony.
+        let h = hint(
+            json!({"host_type": "octoprint", "print_host": "http://192.168.1.5:7125", "gcode_flavor": "klipper",
+                   "printhost_apikey": "SECRET"}),
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!((h.kind.as_str(), h.host.as_str(), h.had_secret), ("moonraker", "http://192.168.1.5:7125", true));
+        assert!(!format!("{h:?}").contains("SECRET"));
+        // PrusaLink z logowaniem użytkownikiem – nazwa użytkownika bez hasła.
+        let h = hint(
+            json!({"host_type": "prusalink", "print_host": "10.0.0.2", "printhost_authorization_type": "user",
+                   "printhost_user": "maker", "printhost_password": "pw"}),
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!((h.kind.as_str(), h.user.as_deref(), h.preset.as_str()), ("prusalink", Some("maker"), "user.k1"));
+        // Bez adresu, Bambu Lab bez `bbl_use_printhost` – brak; nieobsługiwany rodzaj – ostrzeżenie.
+        assert!(hint(json!({"host_type": "octoprint"}), &mut report).is_none());
+        assert!(hint(json!({"print_host": "1.2.3.4", "printer_model": "Bambu Lab X1 Carbon"}), &mut report).is_none());
+        assert!(report.warnings.is_empty());
+        assert!(hint(json!({"host_type": "flashair", "print_host": "1.2.3.4"}), &mut report).is_none());
+        assert_eq!(report.warnings.len(), 1);
+        // Dane logowania w adresie – usunięte, nigdzie nie trafiają; inne schematy i białe znaki – brak.
+        let h =
+            hint(json!({"host_type": "octoprint", "print_host": "http://bob:APIKEY@10.0.0.9:5000/op"}), &mut report)
+                .unwrap();
+        assert_eq!((h.host.as_str(), h.had_secret), ("http://10.0.0.9:5000/op", true));
+        let mut r2 = ImportReport::default();
+        assert!(hint(json!({"host_type": "flashair", "print_host": "u:SECRET@1.2.3.4"}), &mut r2).is_none());
+        assert!(!format!("{r2:?}").contains("SECRET"), "{r2:?}");
+        for bad in ["file:///etc/passwd", "10.0.0.1 x", "10.0\t.0.1", "10.0.0.1\u{7}", "ftp://a"] {
+            assert!(hint(json!({"host_type": "octoprint", "print_host": bad}), &mut report).is_none(), "{bad}");
+        }
     }
 
     #[test]

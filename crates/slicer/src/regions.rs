@@ -730,6 +730,7 @@ pub(crate) mod tests {
             bed_center_origin: false,
             bed_circle: false,
             bed_exclude: Vec::new(),
+            wrapping_exclude: Vec::new(),
             max_height: 250.0,
             support: None,
             bridge: BridgeParams::default(),

@@ -86,6 +86,11 @@ Connection details:
    `http://192.168.1.50:8080/?action=stream`) and the **printer preset** used for this machine.
 4. **Test connection**, then **Save**.
 
+Printers you set up in OrcaSlicer or PrusaSlicer with a network connection are also offered after
+[importing their presets](presets.md#importing-from-orcaslicer-and-prusaslicer): **Add to My
+printers** creates the connection with the imported printer preset. API keys and passwords are not
+imported – enter them here.
+
 ### How Duet and Repetier-Server are found
 
 - **Duet (RepRapFirmware 3)** – on port 80 the search asks for `/rr_model?key=boards` (standalone
