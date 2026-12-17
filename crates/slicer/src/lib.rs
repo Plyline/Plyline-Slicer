@@ -1826,6 +1826,30 @@ fn slice_part(
         let hi = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
         obstacles.push([lo(&xs), lo(&ys), hi(&xs), hi(&ys)]);
     }
+    // Orca `Print::validate` (`enable_wrapping_detection`): obrys obiektu na obszarze wykrywania
+    // oblepienia dyszy – możliwa kolizja (tu – prostokąt obrysu obiektu).
+    if p.wrapping_exclude.len() >= 3 {
+        let pts: Vec<Point> = p.wrapping_exclude.iter().map(|&(x, y)| Point::new(scaled(x), scaled(y))).collect();
+        let mut contour = Polygon::new(pts);
+        if !contour.is_ccw() {
+            contour.reverse();
+        }
+        let area = [ExPolygon { contour, holes: Vec::new() }];
+        let hits = meshes.iter().filter_map(|m| m.bounding_box()).any(|b| {
+            let rect = Polygon::new(vec![
+                Point::new(scaled(b.min.x), scaled(b.min.y)),
+                Point::new(scaled(b.max.x), scaled(b.min.y)),
+                Point::new(scaled(b.max.x), scaled(b.max.y)),
+                Point::new(scaled(b.min.x), scaled(b.max.y)),
+            ]);
+            clip::area_mm2(&clip::intersection(&[ExPolygon { contour: rect, holes: Vec::new() }], &area)) > 0.01
+        });
+        if hits {
+            warnings.push(i18n::tr!(
+                "objects are too close to the clumping detection area (wrapping_exclude_area) – there may be collisions when printing"
+            ));
+        }
+    }
     let raft_margin = p.adhesion.raft.map_or(0.0, |r| r.expansion + r.first_layer_expansion);
     let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + raft_margin + 3.0;
     let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();

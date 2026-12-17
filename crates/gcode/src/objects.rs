@@ -99,6 +99,53 @@ pub fn convex_hull(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     hull
 }
 
+/// Upraszcza obrys zamknięty algorytmem Douglasa–Peuckera z tolerancją `tol` [mm] (Orca
+/// `exclude_object_tolerance`, `Print::export_gcode`: `douglas_peucker` na otoczce obiektu do
+/// `EXCLUDE_OBJECT_DEFINE`). Zostają co najmniej 3 wierzchołki.
+pub fn simplify_tolerance(poly: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    if tol <= 0.0 || poly.len() <= 3 {
+        return poly.to_vec();
+    }
+    fn dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+        let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = ex * ex + ey * ey;
+        if l2 < 1e-18 {
+            return (p[0] - a[0]).hypot(p[1] - a[1]);
+        }
+        let t = (((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l2).clamp(0.0, 1.0);
+        (p[0] - a[0] - t * ex).hypot(p[1] - a[1] - t * ey)
+    }
+    fn dp(pts: &[[f64; 2]], tol: f64, keep: &mut [bool], off: usize) {
+        if pts.len() < 3 {
+            return;
+        }
+        let (a, b) = (pts[0], pts[pts.len() - 1]);
+        let (k, d) =
+            (1..pts.len() - 1).map(|k| (k, dist(pts[k], a, b))).max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((0, 0.0));
+        if d > tol {
+            keep[off + k] = true;
+            dp(&pts[..=k], tol, keep, off);
+            dp(&pts[k..], tol, keep, off + k);
+        }
+    }
+    // Podział w wierzchołku najdalszym od pierwszego – dwie łamane.
+    let n = poly.len();
+    let far = (1..n)
+        .max_by(|&x, &y| {
+            let d = |i: usize| (poly[i][0] - poly[0][0]).hypot(poly[i][1] - poly[0][1]);
+            d(x).total_cmp(&d(y))
+        })
+        .unwrap_or(1);
+    let mut keep = vec![false; n + 1];
+    keep[0] = true;
+    keep[far] = true;
+    let closed: Vec<[f64; 2]> = poly.iter().copied().chain(std::iter::once(poly[0])).collect();
+    dp(&closed[..=far], tol, &mut keep, 0);
+    dp(&closed[far..], tol, &mut keep, far);
+    let out: Vec<[f64; 2]> = (0..n).filter(|&i| keep[i]).map(|i| poly[i]).collect();
+    if out.len() >= 3 { out } else { poly.to_vec() }
+}
+
 /// Nazwy bezpieczne dla G-code (bez spacji i znaków specjalnych) i unikalne.
 pub fn unique_names(objects: &[ObjectInfo]) -> Vec<ObjectInfo> {
     let mut used = std::collections::HashSet::new();
@@ -180,6 +227,16 @@ pub fn object_of(objects: &[ObjectInfo], role: Role, x: f64, y: f64) -> Option<u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tolerance_drops_nearly_collinear_points() {
+        // Kwadrat z punktami 0.05 mm od krawędzi – przy 0.1 mm znikają, przy 0.01 mm zostają.
+        let poly = [[0.0, 0.0], [5.0, -0.05], [10.0, 0.0], [10.0, 10.0], [5.0, 10.05], [0.0, 10.0]];
+        let out = super::simplify_tolerance(&poly, 0.1);
+        assert_eq!(out, vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        assert_eq!(super::simplify_tolerance(&poly, 0.01).len(), 6);
+        assert_eq!(super::simplify_tolerance(&poly, 0.0).len(), 6);
+    }
+
     use super::*;
 
     #[test]

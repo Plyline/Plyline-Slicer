@@ -467,9 +467,9 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   middle of the range). `is_extruder_used`, `total_toolchanges` and `toolchange_count` come from the
   sliced job. An index past the end of a per-extruder value (a filament/nozzle setting, `filament_map`,
   `is_extruder_used`, …) gives the first element, as OrcaSlicer does for single-extruder printers;
-  for other lists and your own variables it is an error. Features that depend on the printer's own
-  firmware state (first-layer scan) are off, and the Bambu firmware timelapse is off
-  (`timelapse_type` is −1, so neither Orca's traditional (0) nor smooth (1) timelapse branch runs).
+  for other lists and your own variables it is an error. `scan_first_layer` and `timelapse_type`
+  come from the settings (see [Machine features](#machine-features-orcaslicer)); with recording off
+  `timelapse_type` is −1, so neither Orca's traditional (0) nor smooth (1) timelapse branch runs.
   The cut retractions come from the settings: `long_retraction_when_cut` /
   `retraction_distance_when_cut` (printer extruder settings, overridable by the filament) and
   `long_retraction_when_ec` / `retraction_distance_when_ec` (filament) – as in OrcaSlicer, in the tool
@@ -505,9 +505,12 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   are treated as unknown, so the next move sets them again. Z is taken from the last absolute
   `G0`/`G1 Z` of the snippet; when the snippet moves Z relatively (`G91`) or homes (`G28`), Plyline
   moves back to the layer height right after it, and a snippet left in relative mode is followed by
-  `G90`. Variables: `layer_num`, `layer_z`, `max_layer_z`, `timelapse_pos_x`/`timelapse_pos_y` (0)
-  and `has_timelapse_safe_pos` (false). Not inserted for the Bambu Lab flavor – the firmware
-  records the time-lapse there.
+  `G90`. Variables: `layer_num`, `layer_z`, `max_layer_z`, `timelapse_pos_x`/`timelapse_pos_y` (0),
+  `has_timelapse_safe_pos` (false), `clear_to_x0` (false), `timelapse_inline_photo`,
+  `farthest_point_timelapse_enabled`, `most_used_physical_extruder_id` and
+  `curr_physical_extruder_id`. For the Bambu Lab flavor it is inserted only when **Timelapse**
+  (`timelapse_type`) is traditional or smooth – the firmware takes the photo when the printer
+  records a time-lapse.
 - **Extrusion role change G-code** (`change_extrusion_role_gcode`) follows every `;TYPE:` comment,
   with `extrusion_role` and `last_extrusion_role` in OrcaSlicer's names (`ExternalPerimeter`,
   `Perimeter`, `InternalInfill`, `SolidInfill`, `TopSolidInfill`, `BottomSurface` – solid infill
@@ -528,6 +531,53 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   first tool select); the tool change G-code (e.g. `M600`) handles the swap. On printers with separate
   nozzles the wait for the new nozzle's temperature names it explicitly (`M109 T1 S…`), since
   without `T` the active tool does not change.
+
+### Machine features (OrcaSlicer)
+
+- **Timelapse** (`timelapse_type`: none, traditional, smooth; Orca has no "none" and defaults to
+  traditional – Plyline defaults to none, so imported Bambu Lab G-code records nothing unless you
+  turn it on). Smooth recording without the prime tower gives Orca's warning; Plyline does not force a
+  tower layer on every layer as Orca does for smooth recording.
+- **Timelapse photo at the farthest point** (`farthest_point_timelapse`, Bambu Lab H2D/H2C): with
+  traditional recording on a printer with a fixed bed, the photo is taken during printing, right after
+  the extrusion that ends within 0.5 mm of the layer's point farthest from the camera at (0, 0) (outer
+  walls first, otherwise infill and support), when the most used head prints it
+  (`timelapse_inline_photo` = true). If the point is not reached, the photo is taken at the end of the
+  layer, as in Orca (`GCode::compute_farthest_point`, `check_and_insert_timelapse`).
+- **Power loss recovery** (`enable_power_loss_recovery`) at the start of the second layer: Bambu Lab
+  `M1003 S1/S0`, Marlin 2 and Prusa `M413 S1/S0` (`; set Power-loss Recovery`); "enable" is turned off
+  again before the end G-code. "printer_configuration" writes nothing. When printing object by object
+  Orca also turns it off after every object; Plyline turns it off once at the end.
+- **First layer scan** (`scan_first_layer`, Bambu Lab only): before the second layer a retraction,
+  `M976 S1 P1 ; scan model before printing 2nd layer` and `M400 P100`.
+- **Clumping detection** (`enable_wrapping_detection`, Bambu Lab H2D): the printer's
+  `wrapping_detection_gcode` once per layer after a retraction, before the first line of the layer
+  (variables `layer_num`, `layer_z`, `max_layer_z`, `most_used_physical_extruder_id`,
+  `curr_physical_extruder_id`); objects whose outline box touches `wrapping_exclude_area` give a
+  warning. Orca also keeps the prime tower on the first `wrapping_detection_layers` layers; Plyline
+  does not.
+- `in_head_wrap_detect_zone` is true when the first layer's bounding box reaches into
+  `head_wrap_detect_zone` (Orca also uses the object outlines).
+- **Preheat** (`preheat_time`, `preheat_steps`): with ooze prevention on a printer with separate
+  nozzles, `M104 S<temp> T<n> ; preheat T<n> time: <s>s` is inserted the given time before each
+  `T<n>` (Prusa XL – `PRINTER_MODEL_XL` in the printer notes – `M104.1 T<n> P<s> S<temp>` in each step);
+  it never goes back past the previous `T<n>` or `G28`/`G29`/`PRINT_START`/`START_PRINT`, and the
+  nozzle's standby command inside that window becomes `; removed M104` – as Orca's
+  `GCodeProcessor` does. The time of each line comes from its length and feed rate, scaled to the
+  estimated layer time. The temperature is the first layer one on the first layer.
+- **Printer cost per hour** (`time_cost`) is added to the print cost (`total_cost`); the footer's
+  "total filament cost" stays the filament only.
+- **Moving bed mass** (`machine_max_force_Y`, `machine_bed_mass_Y`): the after layer change G-code
+  gets `curr_y_acceleration_limit` = force × 10⁶ / (bed mass + printed mass) (at most
+  `machine_max_acceleration_y`), `curr_accumulated_mass`, `previous_layer_mass` and `curr_layer_mass`.
+  `machine_max_printed_mass` warns about a heavier print (purged filament excluded).
+- **Pellet printers** (`pellet_modded_printer`): the filament diameter is √(4·k/π) from the filament's
+  `pellet_flow_coefficient`.
+- `filament_printable` (bit mask of extruders) warns when a filament is printed by an extruder it is
+  not printable in (printers with two or more extruders, as Orca). `filament_extruder_compatibility`
+  is only stored, as in Orca.
+- Belt printers (`belt_printer`) and parallel printheads (`support_parallel_printheads`) are not
+  supported: slicing gives a warning and the G-code is generated for a flat bed and one head.
 
 ### Adaptive bed mesh
 
@@ -607,6 +657,9 @@ With **Label objects** (`label_objects`, on by default) every object gets a name
   (`BED_MESH_CALIBRATE ADAPTIVE=1`), Smart Park and adaptive purge. Requires `[exclude_object]` in
   `printer.cfg`. The definitions come *before* the start G-code, so KAMP already knows them.
 - **Marlin / Prusa / RepRapFirmware:** `M486` object cancelling.
+
+The outline is simplified with **Object outline tolerance** (`exclude_object_tolerance`, 0.1 mm by
+default; Orca's Douglas–Peucker simplification of the instance hull).
 
 ## Arc fitting
 

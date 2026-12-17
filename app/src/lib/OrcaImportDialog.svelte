@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
   import { api } from "./api";
   import { t, tn } from "./i18n.svelte";
-  import type { ImportApp, OrcaImported, OrcaScan } from "./api";
+  import type { ConnectionHint, ImportApp, OrcaImported, OrcaScan } from "./api";
 
   interface Props {
     onclose: () => void;
@@ -31,6 +31,22 @@
   let importing = $state(false);
   let result = $state<OrcaImported | null>(null);
   let showWarnings = $state(false);
+  /** Dodane połączenia (indeksy propozycji) i błąd dodawania. */
+  let added = $state<number[]>([]);
+  let addError = $state("");
+
+  async function addConnection(c: ConnectionHint, i: number) {
+    addError = "";
+    try {
+      await api.savePrinter(
+        { id: "", name: c.name, kind: c.kind, host: c.host, user: c.user ?? null, preset: c.preset, camera_url: null },
+        null,
+      );
+      added = [...added, i];
+    } catch (e) {
+      addError = String(e);
+    }
+  }
 
   const LIMIT = 250;
 
@@ -134,6 +150,23 @@
           {t("Settings without an equivalent in this slicer: {n}.", { n: Object.keys(r.unmapped).length })}
         </p>
         {#each r.errors as e, i (i)}<div class="callout err"><Icon name="warning" size={15} /><span>{e}</span></div>{/each}
+        {#if r.connections?.length}
+          <div class="connections">
+            <h4>{t("Printer connections")}</h4>
+            <p class="sub">{t("Your printers in OrcaSlicer / PrusaSlicer have a network connection. API keys and passwords are not imported – enter them in My printers.")}</p>
+            {#each r.connections as c, i (i)}
+              <div class="conn">
+                <span><b>{c.name}</b> · {c.kind} · {c.host}{c.had_secret ? " · " + t("needs the API key or password") : ""}</span>
+                {#if added.includes(i)}
+                  <span class="sub">{t("Added")}</span>
+                {:else}
+                  <button class="small" onclick={() => addConnection(c, i)}>{t("Add to My printers")}</button>
+                {/if}
+              </div>
+            {/each}
+            {#if addError}<div class="callout err"><Icon name="warning" size={15} /><span>{addError}</span></div>{/if}
+          </div>
+        {/if}
         {#if r.warnings.length}
           <button class="small with-icon toggle" class:open={showWarnings} onclick={() => (showWarnings = !showWarnings)}>
             <Icon name="chevron" size={14} />{showWarnings ? t("Hide notes ({n})", { n: r.warnings.length }) : t("Show notes ({n})", { n: r.warnings.length })}
@@ -474,4 +507,7 @@
     line-height: 1.5;
     color: var(--muted);
   }
+  .connections { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .connections h4 { margin: 0; font-size: 13px; }
+  .conn { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 </style>
