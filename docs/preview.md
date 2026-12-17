@@ -47,7 +47,9 @@ the top handle to the layer and click **+** under its height; the menu offers:
 
 Each layer holds one action. If several land on the same layer (an imported project, or after the
 layer heights changed) only the first by height is used – in the G-code, in the filament switches
-and on the slider – and the preview offers to **Remove** the others. A marker on the left of the slider shows each action (orange = pause, the new
+and on the slider – and the preview offers to **Remove** the others. When printing object by object
+an action applies in every object that reaches its height (one marker per object on the slider,
+which follows the print order) – see [Print sequence](slicing.md#print-sequence-object-by-object). A marker on the left of the slider shows each action (orange = pause, the new
 colour, the filament colour, violet = custom G-code). Hover a marker for its description, click it to
 jump to the layer; on that layer the **+** button becomes **✎** with **Delete** in the menu. Adding,
 changing or deleting an action slices the plate again.

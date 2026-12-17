@@ -890,8 +890,9 @@ pub enum PurgeMode {
     /// (`prime_volume`) na wieży.
     MultiNozzle,
     /// Jedna dysza, płukanie poza wieżą (Orca `purge_in_prime_tower` = 0, np. zsyp przy
-    /// obcinaczu filamentu): drukarka płucze dyszę sama w G-code zmiany (`flush_length` – cała
-    /// objętość z macierzy), na wieży tylko `prime_volume`, bez płukania w obiekty.
+    /// obcinaczu filamentu): slicer nie płucze – cała objętość z macierzy trafia do G-code zmiany
+    /// jako `flush_length` (płukać musi drukarka / firmware albo G-code producenta), na wieży
+    /// tylko `prime_volume`, bez płukania w obiekty.
     Printer,
 }
 

@@ -102,7 +102,7 @@
     actMenu = "menu";
   }
   function put(a: LayerAction) {
-    onactions(putAction(actions, sliced.layers, a));
+    onactions(putAction(actions, sliced.layers, a, layerHi));
     actMenu = null;
   }
   const zHere = $derived(sliced.layers[layerHi]?.z ?? 0);
@@ -538,6 +538,9 @@
 {#if actMenu}
   <div class="act-menu glass" role="dialog" aria-label={t("Layer actions")}>
     <header>{t("Layer {n}", { n: layerHi + 1 })} · {zHere.toFixed(2)} mm</header>
+    {#if sliced.layers[layerHi]?.object}
+      <p class="act-note">{t("Printing object by object: the action applies in every object at this height")}</p>
+    {/if}
     {#if curAction}
       <p class="act-cur"><i style:background={markColor(curAction)}></i>{describeAction(curAction, t)}</p>
     {/if}
@@ -1328,6 +1331,12 @@
   }
   .act-menu .danger {
     color: #ff8a80;
+  }
+  .act-note {
+    margin: 0;
+    font-size: 11px;
+    opacity: 0.75;
+    max-width: 240px;
   }
   .act-cur {
     margin: 0;

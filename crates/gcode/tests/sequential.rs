@@ -381,3 +381,37 @@ fn max_layer_z_is_the_running_maximum() {
     let first = g.lines().find(|l| l.starts_with(";MZ ")).unwrap();
     assert_eq!(first, ";MZ 0.2");
 }
+
+#[test]
+fn layer_actions_apply_in_each_object_above_finished_ones() {
+    use slicer::{ActionKind, LayerAction};
+    let meshes = tall_then_low();
+    let names = ["A", "B"];
+    // Pauza parkuje głowicę w rogu stołu (przez A) – w B musi to zrobić nad A.
+    let cfg = by_object(&[("pause_gcode", json!("G1 X5 Y200 F9000\n;PARK {layer_z} {max_layer_z}\nM601"))]);
+    let actions = vec![
+        LayerAction { z: 3.0, kind: ActionKind::Pause { message: String::new() } },
+        LayerAction { z: 8.0, kind: ActionKind::Custom { gcode: ";ONLY_A".into() } },
+        LayerAction { z: 20.0, kind: ActionKind::Template },
+    ];
+    let objs = objects(&meshes);
+    let r = slicer::slice_plate_named(&objs, &names, &cfg, &actions, &|_, _| {}).unwrap();
+    let job = gcode::JobInfo { layer_actions: actions, ..job(&meshes, &names) };
+    let out = gcode::generate(&r, &cfg, &job);
+    let g = &out.text;
+    let next = line_of(g, ";PRINT_NEXT_OBJECT");
+    // Pauza na wysokości 3 mm w każdym obiekcie, własny G-code przy 8 mm – tylko w wyższym A.
+    let parks: Vec<usize> = g.lines().enumerate().filter(|(_, l)| l.starts_with(";PARK ")).map(|(i, _)| i).collect();
+    assert_eq!(parks.len(), 2, "{parks:?}");
+    assert!(parks[0] < next && parks[1] > next);
+    assert!(g.lines().nth(parks[0]).unwrap().starts_with(";PARK 3 3"));
+    // W B: `layer_z` nad A (10 mm + 2 mm), `max_layer_z` – najwyższa dotąd warstwa.
+    assert!(g.lines().nth(parks[1]).unwrap().starts_with(";PARK 12 10"), "{}", g.lines().nth(parks[1]).unwrap());
+    assert_eq!(g.matches(";ONLY_A").count(), 1);
+    assert!(line_of(g, ";ONLY_A") < next);
+    let bad = unsafe_moves(g, next, usize::MAX, 12.0, over_b);
+    assert!(bad.is_empty(), "{bad:?}");
+    // Akcja ponad oboma obiektami – ostrzeżenie; zastosowanie w obu obiektach – informacja.
+    assert!(out.warnings.iter().any(|w| w.contains("above the last layer")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("every object")), "{:?}", out.warnings);
+}

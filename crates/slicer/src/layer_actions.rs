@@ -139,14 +139,43 @@ pub fn layer_of(tops: &[f64], z: f64) -> Option<usize> {
 /// pierwsza w kolejności wysokości (przy równej – pierwsza z listy), reszta jest pomijana.
 /// Wynik: (warstwa, akcja) rosnąco, liczba akcji powyżej ostatniej warstwy, liczba pominiętych.
 pub fn per_layer(tops: &[f64], actions: &[LayerAction]) -> (Vec<(usize, LayerAction)>, usize, usize) {
-    let (mut out, mut beyond, mut shadowed): (Vec<(usize, LayerAction)>, usize, usize) = (Vec::new(), 0, 0);
-    for a in sorted(actions.to_vec()) {
-        match layer_of(tops, a.z) {
-            None => beyond += 1,
-            Some(li) if out.last().is_some_and(|(l, _)| *l == li) => shadowed += 1,
-            Some(li) => out.push((li, a)),
+    per_object(&vec![None; tops.len()], tops, actions)
+}
+
+/// [`per_layer`] przy druku po obiekcie: `objects[i]` – obiekt warstwy `i` (`None` – druk
+/// warstwami). Warstwy kolejnych obiektów to osobne odcinki z Z od nowa, więc akcja na
+/// wysokości `z` trafia do warstwy na tej wysokości w każdym obiekcie, który ją osiąga (jak
+/// przejścia na inny filament, które silnik cięcia stosuje w każdym obiekcie osobno).
+/// PrusaSlicer i OrcaSlicer w trybie po obiekcie pomijają akcje z suwaka w ogóle
+/// (`ToolOrdering::assign_custom_gcodes` tylko przy druku warstwami).
+/// Akcja jest „powyżej ostatniej warstwy”, gdy nie sięga jej żaden obiekt, i „pominięta”, gdy
+/// sięga, ale w każdym obiekcie jej warstwa ma już akcję.
+pub fn per_object(
+    objects: &[Option<usize>],
+    tops: &[f64],
+    actions: &[LayerAction],
+) -> (Vec<(usize, LayerAction)>, usize, usize) {
+    let list = sorted(actions.to_vec());
+    let (mut applied, mut reached) = (vec![false; list.len()], vec![false; list.len()]);
+    let mut out: Vec<(usize, LayerAction)> = Vec::new();
+    let mut start = 0;
+    while start < tops.len() {
+        let end = (start + 1..tops.len()).find(|&i| objects.get(i) != objects.get(start)).unwrap_or(tops.len());
+        let mut last = None;
+        for (k, a) in list.iter().enumerate() {
+            let Some(li) = layer_of(&tops[start..end], a.z) else { continue };
+            reached[k] = true;
+            if last != Some(li) {
+                last = Some(li);
+                applied[k] = true;
+                out.push((start + li, a.clone()));
+            }
         }
+        start = end;
     }
+    out.sort_by_key(|(li, _)| *li);
+    let beyond = reached.iter().filter(|r| !**r).count();
+    let shadowed = reached.iter().zip(&applied).filter(|(r, a)| **r && !**a).count();
     (out, beyond, shadowed)
 }
 
@@ -218,6 +247,29 @@ mod tests {
         assert_eq!((beyond, shadowed), (1, 2));
         // Przełączenie przysłonięte pauzą nie działa.
         assert_eq!(tool_overrides(&tops, &a, 2), vec![None, None, None]);
+    }
+
+    #[test]
+    fn by_object_actions_apply_in_every_object_at_its_height() {
+        // Obiekt 3 (wysoki) i obiekt 1 (niski) drukowane po sobie: Z od nowa.
+        let tops = [0.2, 0.4, 0.6, 0.8, 0.2, 0.4];
+        let objects = [Some(3), Some(3), Some(3), Some(3), Some(1), Some(1)];
+        let a = vec![
+            at(0.4, ActionKind::Pause { message: String::new() }),
+            at(0.35, ActionKind::Template),
+            at(0.8, ActionKind::Custom { gcode: "G4".into() }),
+            at(2.0, ActionKind::Template),
+        ];
+        let (kept, beyond, shadowed) = per_object(&objects, &tops, &a);
+        let layers: Vec<usize> = kept.iter().map(|k| k.0).collect();
+        // Szablon (0.35) na warstwie 0.4 obu obiektów, pauza przysłonięta w obu; G-code przy 0.8
+        // tylko w wysokim obiekcie (niski go nie osiąga – nie liczy się jako „powyżej”).
+        assert_eq!(layers, vec![1, 3, 5]);
+        assert!(matches!(kept[0].1.kind, ActionKind::Template));
+        assert!(matches!(kept[2].1.kind, ActionKind::Template));
+        assert_eq!((beyond, shadowed), (1, 1));
+        // Druk warstwami – jak `per_layer`.
+        assert_eq!(per_object(&[None; 4], &tops[..4], &a), per_layer(&tops[..4], &a));
     }
 
     #[test]

@@ -358,3 +358,55 @@ fn concave_reach_area_is_checked_along_the_paths() {
     let w = gcode::generate(&result, &cfg, &job(&[])).warnings;
     assert!(w.iter().any(|w| w.contains("Filament 1")), "{w:?}");
 }
+
+/// Ruchy XY (`G0/G1 X… Y…`) od pierwszej warstwy do końca wydruku (bez G-code startowego
+/// i końcowego).
+fn print_xy(text: &str) -> Vec<(f64, f64)> {
+    let from = line_index(text, ";LAYER_CHANGE").unwrap();
+    let to = line_index(text, "M73 P100").unwrap_or(usize::MAX);
+    let word = |l: &str, c: char| l.split_whitespace().find_map(|w| w.strip_prefix(c)?.parse::<f64>().ok());
+    text.lines()
+        .enumerate()
+        .filter(|(i, l)| *i > from && *i < to && (l.starts_with("G0 ") || l.starts_with("G1 ")))
+        .filter_map(|(_, l)| Some((word(l, 'X')?, word(l, 'Y')?)))
+        .collect()
+}
+
+#[test]
+fn copy_and_mirror_modes_print_object_by_object_in_the_primary_zone() {
+    // Orca nie blokuje druku po obiekcie w trybach równoległych (`Print::validate`: tylko
+    // strefy i wielokolorowość) – kolejne obiekty w strefie głównej głowicy.
+    for mode in ["copy", "mirror"] {
+        let set = [
+            ("imex_parallel_mode", json!(mode)),
+            ("print_sequence", json!("by_object")),
+            ("end_move_away", json!(true)),
+        ];
+        let cfg = config("test.idex", &["generic.filament.pla"], &set);
+        let (a, b) = (cube((20.0, 100.0), 4.0), cube((110.0, 100.0), 4.0));
+        let objs: Vec<slicer::SliceObject> = [&a, &b]
+            .iter()
+            .map(|m| slicer::SliceObject { mesh: m, config: None, ranges: vec![], paint: None, layer_profile: None })
+            .collect();
+        let r = slicer::slice_named_with_progress(&objs, &["A", "B"], &cfg, &|_, _| {}).unwrap();
+        assert!(r.layers.iter().any(|l| l.object == Some(1)), "printed object by object");
+        let ab = job(&[("A", &a), ("B", &b)]);
+        assert_eq!(gcode::validate(&r, &cfg, &ab), Ok(()), "{mode}");
+        let out = gcode::generate(&r, &cfg, &ab);
+        assert!(out.text.contains(";PRINT_NEXT_OBJECT") && out.text.contains(";END_MOVE_AWAY"), "{mode}");
+        // Przejazdy między obiektami i zjazd na końcu – w strefie głównej, przed pasem kolizji.
+        let limit = if mode == "mirror" { 160.0 } else { 200.0 };
+        let xy = print_xy(&out.text);
+        assert!(!xy.is_empty());
+        assert!(xy.iter().all(|&(x, _)| (0.0..=limit).contains(&x)), "{mode}: {xy:?}");
+        // Obiekt w strefie drugiej głowicy – błąd jak przy druku warstwami.
+        let c = cube((250.0, 100.0), 4.0);
+        let objs: Vec<slicer::SliceObject> = [&a, &c]
+            .iter()
+            .map(|m| slicer::SliceObject { mesh: m, config: None, ranges: vec![], paint: None, layer_profile: None })
+            .collect();
+        let r = slicer::slice_named_with_progress(&objs, &["A", "C"], &cfg, &|_, _| {}).unwrap();
+        let err = gcode::validate(&r, &cfg, &job(&[("A", &a), ("C", &c)])).unwrap_err();
+        assert!(err.contains('C'), "{err}");
+    }
+}
