@@ -1338,8 +1338,10 @@ impl Params {
             fixed: flag(cfg, "ironing_angle_fixed"),
             concentric: text(cfg, "ironing_pattern") == "concentric",
         });
-        if text(cfg, "print_sequence") == "by_object" {
-            unsupported.push(i18n::tr!("sequential printing (object by object)"));
+        // Kolejność obiektów w warstwie (Orca `print_order`, druk warstwami): tylko najbliższy
+        // sąsiad; przy druku po obiekcie kolejność wyznacza lista obiektów (`sequential`).
+        if text(cfg, "print_sequence") != "by_object" && !matches!(text(cfg, "print_order").as_str(), "" | "default") {
+            unsupported.push(i18n::tr!("object order within a layer other than the default (print_order)"));
         }
         // Brak klucza w starszych presetach = wartości domyślne.
         let pct = |key: &str, default: f64| cfg.f64(key).map(|v| (v / 100.0).clamp(0.05, 1.0)).unwrap_or(default);

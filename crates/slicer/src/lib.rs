@@ -24,6 +24,7 @@ pub mod purge;
 pub mod raft;
 pub mod regions;
 pub mod scarf;
+pub mod sequential;
 pub mod slice;
 pub mod support;
 pub mod toolpath;
@@ -50,6 +51,9 @@ pub enum SliceError {
     OutsideBed(String),
     #[error("{}", i18n::tr!("invalid settings: {reason}", reason = .0))]
     BadParams(String),
+    /// Druk po obiekcie: obiekty za blisko siebie albo za wysokie (kolizja z głowicą).
+    #[error("{}", i18n::tr!("printing object by object: {reason}", reason = .0))]
+    Sequential(String),
 }
 
 fn check_params(p: &Params) -> Result<(), SliceError> {
@@ -898,12 +902,134 @@ pub fn slice_objects_with_progress(
     cfg: &ResolvedConfig,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
+    slice_named_with_progress(objects, &[], cfg, progress)
+}
+
+/// [`slice_objects_with_progress`] z nazwami obiektów (`names[i]` – obiekt `objects[i]`, do
+/// komunikatów o kolizjach przy druku po obiekcie; brak nazwy – „object N”).
+///
+/// Druk po obiekcie (`print_sequence = by_object`) przy kilku obiektach: każdy obiekt cięty
+/// osobno i drukowany w całości przed następnym ([`sequential`]); warstwy wyniku to kolejne
+/// obiekty (`LayerToolpaths::object`), numerowane od 0 dla każdego obiektu.
+pub fn slice_named_with_progress(
+    objects: &[SliceObject],
+    names: &[&str],
+    cfg: &ResolvedConfig,
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
+    if objects.iter().filter(|o| !o.mesh.is_empty()).count() > 1
+        && let Some(c) = sequential::Clearance::from_config(cfg)
+    {
+        return slice_sequential(objects, names, cfg, &c, progress);
+    }
+    slice_plate(objects, cfg, progress, None)
+}
+
+/// Obiekt cięty osobno przy druku po obiekcie.
+#[derive(Default)]
+struct Part {
+    /// Skirt tego obiektu; `false` – wspólny skirt płyty (dokładany potem do pierwszego obiektu).
+    own_skirt: bool,
+    /// Obszar, który otacza skirt (obiekt, podpory, tratwa, brim) – zwracany, gdy bez własnego skirtu.
+    skirt_base: Vec<ExPolygon>,
+}
+
+/// Druk po obiekcie: obiekty w kolejności z kontroli kolizji, każdy cięty osobno (własne
+/// warstwy, pierwsza warstwa, brim, tratwa, podpory). Wspólny skirt (`skirt_type = combined`)
+/// otacza wszystkie obiekty i drukowany jest z pierwszym (jak Orca); skirt obiektu i osłona –
+/// wokół każdego obiektu osobno. Wieża czyszcząca nie jest drukowana (Orca wyłącza ją przy
+/// druku po obiekcie).
+fn slice_sequential(
+    objects: &[SliceObject],
+    names: &[&str],
+    cfg: &ResolvedConfig,
+    c: &sequential::Clearance,
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
+    let p = Params::from_config(cfg);
+    check_params(&p)?;
+    let live: Vec<usize> = (0..objects.len()).filter(|&i| !objects[i].mesh.is_empty()).collect();
+    let fallback: Vec<String> = live.iter().map(|&i| i18n::tr!("object {n}", n = i + 1)).collect();
+    let items: Vec<sequential::Item> = live
+        .iter()
+        .zip(&fallback)
+        .map(|(&i, f)| {
+            let name = names.get(i).copied().filter(|n| !n.trim().is_empty()).unwrap_or(f);
+            sequential::Item::new(name, objects[i].mesh, c)
+        })
+        .collect();
+    let plan = sequential::plan(&items, c);
+    if !plan.errors.is_empty() {
+        return Err(SliceError::Sequential(plan.errors.join("; ")));
+    }
+    let mut warnings = plan.warnings;
+    if p.tower.is_some() && p.extruders > 1 && !p.spiral {
+        warnings.push(i18n::tr!("the prime tower is not printed when printing object by object"));
+    }
+    let combined = p.skirt_loops > 0 && !p.adhesion.skirt_per_object && !p.adhesion.draft_shield;
+    let n = plan.order.len();
+    let mut layers: Vec<LayerToolpaths> = Vec::new();
+    let mut bases: Vec<ExPolygon> = Vec::new();
+    let mut timings: Vec<(Stage, std::time::Duration)> = Vec::new();
+    // Liczba warstw pierwszego obiektu (do wspólnego skirtu).
+    let mut first_layers = 0;
+    for (k, &ii) in plan.order.iter().enumerate() {
+        let oi = live[ii];
+        // Postęp całości: kolejne obiekty to kolejne części każdego etapu.
+        let part_progress = |stage: Stage, f: f32| progress(stage, (k as f32 + f) / n as f32);
+        let mut part = Part { own_skirt: !combined, ..Default::default() };
+        let r = slice_plate(std::slice::from_ref(&objects[oi]), cfg, &part_progress, Some(&mut part))?;
+        bases.extend(part.skirt_base);
+        for w in r.warnings {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+        for (stage, d) in r.timings {
+            match timings.iter_mut().find(|t| t.0 == stage) {
+                Some(t) => t.1 += d,
+                None => timings.push((stage, d)),
+            }
+        }
+        if k == 0 {
+            first_layers = r.layers.len();
+        }
+        layers.extend(r.layers.into_iter().map(|l| LayerToolpaths { object: Some(oi), ..l }));
+    }
+    // Wspólny skirt wokół wszystkich obiektów – na pierwszych warstwach pierwszego obiektu.
+    if combined && first_layers > 0 {
+        let loops = adhesion::skirt_loops(&clip::union(&bases), &p, layers[0].height);
+        let skirt_n = p.adhesion.skirt_height.max(1).min(first_layers);
+        for (li, l) in layers.iter_mut().take(skirt_n).enumerate() {
+            let tool = l.paths.iter().find(|q| q.points.len() >= 2).map_or(p.tools.object, |q| q.extruder);
+            let mut skirt = adhesion::skirt_paths(&loops, &p, li, l.height);
+            for q in &mut skirt {
+                q.extruder = tool;
+            }
+            skirt.append(&mut l.paths);
+            l.paths = skirt;
+        }
+    }
+    Ok(SliceResult { layers, warnings, timings })
+}
+
+/// Tnie płytę (albo jeden obiekt przy druku po obiekcie – `part`).
+fn slice_plate(
+    objects: &[SliceObject],
+    cfg: &ResolvedConfig,
+    progress: Progress,
+    part: Option<&mut Part>,
+) -> Result<SliceResult, SliceError> {
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
     let mut timer = Timer::new(progress);
     let mut p = Params::from_config(cfg);
     check_params(&p)?;
+    if part.is_some() {
+        // Druk po obiekcie: bez wieży czyszczącej (Orca `normalize_fdm`).
+        p.tower = None;
+    }
     let mut warnings: Vec<String> =
         p.unsupported.iter().map(|u| i18n::tr!("not supported: {what}", what = u)).collect();
     let extruders = p.extruders;
@@ -1718,7 +1844,14 @@ pub fn slice_objects_with_progress(
                 holes: Vec::new(),
             });
         }
-        adhesion::skirt_loops(&clip::union(&base), &p, specs[0].height)
+        let base = clip::union(&base);
+        match part {
+            Some(part) if !part.own_skirt => {
+                part.skirt_base = base;
+                Vec::new()
+            }
+            _ => adhesion::skirt_loops(&base, &p, specs[0].height),
+        }
     } else {
         Vec::new()
     };
@@ -1830,6 +1963,7 @@ pub fn slice_objects_with_progress(
             paths,
             spiral: li >= spiral_from,
             overrides: ov,
+            object: None,
         });
     }
     // Odwracanie ścian z nawisem, szew szalowy, podział według stopnia nawisu (warstwy niezależne)

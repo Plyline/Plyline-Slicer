@@ -268,8 +268,10 @@ pub fn split_var_widths(paths: Vec<ExtrusionPath>, tolerance: f64) -> Vec<Extrus
     out
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LayerToolpaths {
+    /// Numer warstwy od pierwszej warstwy obiektu (przy druku po obiekcie każdy obiekt zaczyna
+    /// od 0: pierwsza warstwa, chłodzenie i temperatury jak na początku wydruku).
     pub index: usize,
     /// Wysokość górnej krawędzi warstwy, mm.
     pub z: f64,
@@ -279,6 +281,9 @@ pub struct LayerToolpaths {
     pub spiral: bool,
     /// Ustawienia filamentu/drukarki zmienione od tej warstwy (zakresy wysokości, kalibracje).
     pub overrides: LayerOverrides,
+    /// Druk po obiekcie: obiekt (indeks w liście obiektów płyty), którego jest ta warstwa;
+    /// warstwy kolejnych obiektów następują po sobie, a Z wraca w dół. `None` – druk warstwami.
+    pub object: Option<usize>,
 }
 
 /// Wartości z zakresu wysokości lub ustawień obiektu, które różnią się od ustawień płyty

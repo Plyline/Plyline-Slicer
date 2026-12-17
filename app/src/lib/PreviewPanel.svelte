@@ -385,7 +385,7 @@
   <section class="layer-card glass" class:collapsed={!cardOpen} aria-label={t("Layer {n}", { n: layerHi + 1 })}>
     <div class="lc-head">
       <b>{t("Layer {n}", { n: layerHi + 1 })}</b>
-      <span class="zh">Z {cur.z.toFixed(2)} mm · {cur.height.toFixed(2)} mm</span>
+      <span class="zh">Z {cur.z.toFixed(2)} mm · {cur.height.toFixed(2)} mm{#if cur.object} · {cur.object}{/if}</span>
       <button
         class="fold"
         class:open={cardOpen}
@@ -450,7 +450,7 @@
 </div>
 
 <div class="vslider">
-  <div class="vlabel glass top">
+  <div class="vlabel glass top" title={sliced.layers[layerHi]?.object ? t("Printing object by object: {name}", { name: sliced.layers[layerHi].object ?? "" }) : undefined}>
     <b>{sliced.layers[layerHi]?.z.toFixed(2)}</b>
     <span>{layerHi + 1}</span>
   </div>

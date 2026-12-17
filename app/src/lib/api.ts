@@ -328,6 +328,15 @@ export interface PreviewLayer {
   paths: PreviewPath[];
   /** Miejsca retrakcji x,y… [mm]. */
   retracts?: number[];
+  /** Druk po obiekcie: nazwa obiektu, którego jest warstwa. */
+  object?: string;
+}
+
+/** Kontrola druku po obiekcie (widok płyty): kolejność druku, kolizje, ostrzeżenia. */
+export interface SequentialCheck {
+  order: string[];
+  errors: string[];
+  warnings: string[];
 }
 
 export interface RoleStat {
@@ -479,6 +488,15 @@ export const api = {
     slotChanges: Changes[] = [],
   ) =>
     invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }),
+  /** Kontrola kolizji przy druku po obiekcie (null – druk warstwami albo jeden obiekt). */
+  sequentialCheck: (
+    printer: string,
+    filaments: string[],
+    process: string | null,
+    changes: Changes,
+    objects: PlacedObject[],
+    slotChanges: Changes[] = [],
+  ) => invoke<SequentialCheck | null>("sequential_check", { printer, filaments, process, changes, objects, slotChanges }),
   /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
   adaptiveLayerProfile: (
     id: number,

@@ -484,6 +484,9 @@ struct S {
     /// tam nagrywa firmware) i czy na końcu warstwy (drukarki z ruchomym stołem, Orca `psI3`).
     timelapse: String,
     timelapse_at_end: bool,
+    /// G-code między obiektami przy druku po obiekcie (Orca `printing_by_object_gcode`,
+    /// PrusaSlicer `between_objects_gcode`).
+    by_object: String,
     /// G-code przy każdej zmianie typu linii (Orca `change_extrusion_role_gcode`).
     role_gcode: String,
     /// Ręczna zmiana filamentu: bez poleceń `T` (Orca `manual_filament_change`).
@@ -1094,6 +1097,7 @@ impl S {
             file_start: s("file_start_gcode"),
             timelapse: if s("gcode_flavor") == "bambu" { String::new() } else { s("time_lapse_gcode") },
             timelapse_at_end: !b("spiral_mode") && matches!(s("kinematics").as_str(), "cartesian" | ""),
+            by_object: s("printing_by_object_gcode"),
             role_gcode: s("change_extrusion_role_gcode"),
             manual_change: b("manual_filament_change"),
             trimpot: match s("gcode_flavor").as_str() {
@@ -2469,9 +2473,80 @@ impl Emitter<'_> {
 
     /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `layer_time` – czas warstwy
     /// (wentylator wg czasu warstwy).
-    fn layer(&mut self, layer: &LayerToolpaths, factor: f64, layer_time: Clock, render_tpl: &RenderTpl) {
+    /// Druk po obiekcie – przejście do następnego obiektu (jak Orca `GCode::_do_export`):
+    /// retrakcja, podniesienie dyszy nad najwyższą wydrukowaną warstwę (`top_z` + Z-hop, co
+    /// najmniej 1 mm), przejazd nad początek pierwszej ścieżki obiektu, temperatury pierwszej
+    /// warstwy (bez czekania, chyba że ustawia je G-code między obiektami) i G-code między
+    /// obiektami. Zejście na pierwszą warstwę dopiero nad nowym obiektem (zmiana warstwy).
+    fn next_object(&mut self, layer: &LayerToolpaths, layer_no: usize, k: usize, top_z: f64, render_tpl: &RenderTpl) {
+        let s = self.s;
+        self.set_object(None);
+        self.retract();
+        let safe = top_z + self.tool().lift.height.max(1.0);
+        self.line(";PRINT_NEXT_OBJECT");
+        if !self.st.z.is_finite() || self.st.z < safe {
+            self.move_z(safe);
+        }
+        let target = layer.paths.iter().find(|p| p.points.len() >= 2).map(|p| {
+            let q = p.approach.unwrap_or(p.points[0]);
+            (unscaled(q.x), unscaled(q.y))
+        });
+        if let Some((x, y)) = target {
+            self.travel_via(&[], x, y, false, false, false, None);
+        }
+        let vars = [("current_object_idx", Value::Int(k as i64)), ("max_layer_z", Value::Float(top_z))];
+        let g = render_tpl(&s.by_object, layer_no, top_z, self.st.filament_mm, &vars);
+        let sets = |codes: &[&str]| {
+            g.lines().any(|l| {
+                let cmd = l.split(';').next().unwrap_or("").trim().to_uppercase();
+                codes.iter().any(|c| cmd.split_whitespace().next() == Some(c))
+            })
+        };
+        // Temperatury pierwszej warstwy nowego obiektu (wraca do zwykłych od drugiej warstwy).
+        if s.t_bed != s.t_bed0 && !sets(&["M140", "M190"]) {
+            self.line(&format!("M140 S{}", s.t_bed0));
+        }
+        let t0 = self.tool().t_nozzle0;
+        if t0 > 0 && t0 != self.st.nozzle && !sets(&["M104", "M109"]) {
+            self.line(&format!("M104 S{t0}"));
+        }
+        self.st.nozzle = t0;
+        if !g.trim().is_empty() {
+            self.line(g.trim_end());
+            self.forget_motion();
+            // Własny G-code mógł przesunąć dyszę – wraca nad początek obiektu, zanim zejdzie w dół.
+            let moved = g.lines().any(|l| {
+                let cmd = l.split(';').next().unwrap_or("").trim().to_uppercase();
+                matches!(cmd.split_whitespace().next(), Some("G0" | "G1" | "G2" | "G3" | "G28" | "G29"))
+            });
+            if moved {
+                self.st.f = -1.0;
+                self.st.known_xy = false;
+                self.st.z = f64::NAN;
+                self.line("G90");
+                self.move_z(safe);
+                if let Some((x, y)) = target {
+                    self.travel_via(&[], x, y, false, false, false, None);
+                }
+            }
+        }
+    }
+
+    /// Warstwa `layer`; `layer_no` – numer warstwy w całym wydruku (przy druku po obiekcie
+    /// `layer.index` liczy warstwy obiektu, a szablony dostają numer w całym wydruku, jak Orca).
+    fn layer(
+        &mut self,
+        layer: &LayerToolpaths,
+        layer_no: usize,
+        factor: f64,
+        layer_time: Clock,
+        render_tpl: &RenderTpl,
+    ) {
         let s = self.s;
         let li = layer.index;
+        let base = if layer.object.is_some() { layer_no.saturating_sub(li) } else { 0 };
+        let shifted = |tpl: &str, l: usize, z: f64, f: f64, v: &[(&str, Value)]| render_tpl(tpl, l + base, z, f, v);
+        let render_tpl: &RenderTpl = &shifted;
         self.layer_time = layer_time;
         // Jak PrusaSlicer: starsze Moonrakery liczą z tego wysokość obiektu (bez z-hopu).
         self.line(";BEFORE_LAYER_CHANGE");
@@ -2499,7 +2574,7 @@ impl Emitter<'_> {
             self.move_z(layer.z);
         }
         if s.flavor == "klipper" {
-            self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
+            self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + base + 1));
         }
         // Orca: zdjęcie poklatkowe przy zmianie warstwy, przed G-code po zmianie warstwy (drukarki
         // z ruchomym stołem – na końcu warstwy).
@@ -3090,7 +3165,8 @@ fn needs(start: &str, codes: &[&str]) -> bool {
 fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String, Value> {
     let mut v = HashMap::new();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in result.layers.first().iter().flat_map(|l| &l.paths).flat_map(|p| &p.points) {
+    // Pierwsze warstwy wszystkich obiektów (druk po obiekcie: każdy ma swoją).
+    for p in first_layers(result).flat_map(|l| &l.paths).flat_map(|p| &p.points) {
         let (x, y) = (unscaled(p.x), unscaled(p.y));
         x0 = x0.min(x);
         y0 = y0.min(y);
@@ -3105,7 +3181,7 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
         let c = pair((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         v.insert("first_layer_center_no_wipe_tower".into(), c);
     }
-    let top = result.layers.last().map(|l| l.z).unwrap_or(0.0);
+    let top = result.layers.iter().map(|l| l.z).fold(0.0, f64::max);
     v.insert("max_layer_z".into(), Value::Float(top));
     // PrusaSlicer: obszar stołu.
     let size = |k: &str| cfg.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -3551,10 +3627,13 @@ pub fn generate_with_progress(
     // Czas przed pierwszą warstwą (ruchy i postoje G-code startowego wliczone do czasu
     // wydruku) – od niego liczy postęp `M73`.
     let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
+    // Najwyższa wydrukowana dotąd warstwa (druk po obiekcie: przejazd do następnego obiektu nad nią).
+    let mut top_z: f64 = 0.0;
     for (layer_no, layer) in result.layers.iter().enumerate() {
         progress(layer_no as f32 / total_layers.max(1) as f32);
-        let prev_spiral = layer_no > 0 && result.layers[layer_no - 1].spiral;
-        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral);
+        let prev = layer_no.checked_sub(1).map(|i| &result.layers[i]).filter(|l| l.object == layer.object);
+        let prev_spiral = prev.is_some_and(|l| l.spiral);
+        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral && l.object == layer.object);
         em.spiral_edge = (layer.spiral && !prev_spiral, layer.spiral && !next_spiral);
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
@@ -3582,7 +3661,7 @@ pub fn generate_with_progress(
             slowable: Vec::new(),
             spiral_edge: em.spiral_edge,
         };
-        trial.layer(layer, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
+        trial.layer(layer, layer_no, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
         let total: f64 = times.iter().sum::<f64>() + trial.st.extra_s - em.st.extra_s;
         // Spowalniana część warstwy (bez zewnętrznych ścian przy `dont_slow_down_outer_wall`).
@@ -3596,8 +3675,15 @@ pub fn generate_with_progress(
         };
         let start = em.blocks.len();
         let extra0 = em.st.extra_s;
+        // Druk po obiekcie: przejazd nad wydrukowanymi obiektami do następnego (czas doliczony
+        // do jego pierwszej warstwy).
+        if layer_no > 0 && layer.object.is_some() && result.layers[layer_no - 1].object != layer.object {
+            let k = result.layers[..layer_no].windows(2).filter(|w| w[0].object != w[1].object).count() + 1;
+            em.next_object(layer, layer_no, k, top_z, &render_tpl);
+        }
+        top_z = top_z.max(layer.z);
         let clock = Clock { time: total, slow: slow_time };
-        em.layer(layer, factor, clock, &render_tpl);
+        em.layer(layer, layer_no, factor, clock, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
@@ -3752,7 +3838,7 @@ pub fn generate_with_progress(
             .collect::<Vec<_>>()
             .join(";")
     };
-    let max_z = result.layers.last().map(|l| l.z).unwrap_or(0.0);
+    let max_z = result.layers.iter().map(|l| l.z).fold(0.0, f64::max);
     let mut header = String::new();
     // Orca `file_start_gcode`: na samym początku pliku, ze statystykami wydruku.
     let file_start = render_tpl(&s.file_start, 0, 0.0, stats.filament_mm, &print_stat_vars(&stats));
@@ -3973,15 +4059,15 @@ fn number_lines(body: &str) -> String {
 
 /// Największa wartość `f` z używanych filamentów (`None`, gdy żaden jej nie ma).
 /// Filamenty drukowane na pierwszej warstwie (dotykają stołu).
+/// Pierwsza warstwa wydruku, a przy druku po obiekcie – pierwsze warstwy wszystkich obiektów.
+fn first_layers(result: &SliceResult) -> impl Iterator<Item = &LayerToolpaths> {
+    let seq = result.layers.first().is_some_and(|l| l.object.is_some());
+    result.layers.iter().enumerate().filter(move |(i, l)| *i == 0 || (seq && l.index == 0)).map(|(_, l)| l)
+}
+
 fn first_layer_extruders(result: &SliceResult) -> Vec<usize> {
-    let mut v: Vec<usize> = result
-        .layers
-        .first()
-        .iter()
-        .flat_map(|l| &l.paths)
-        .filter(|p| p.points.len() >= 2)
-        .map(|p| p.extruder)
-        .collect();
+    let mut v: Vec<usize> =
+        first_layers(result).flat_map(|l| &l.paths).filter(|p| p.points.len() >= 2).map(|p| p.extruder).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -4216,6 +4302,7 @@ mod tests {
             paths: vec![ExtrusionPath::new(Role::OuterWall, pts, true, 0.45, 0.2)],
             spiral: false,
             overrides: Default::default(),
+            object: None,
         }
     }
 

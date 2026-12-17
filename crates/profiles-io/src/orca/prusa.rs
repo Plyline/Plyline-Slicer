@@ -123,6 +123,9 @@ const KEYS: &[(&str, &str)] = &[
     ("before_layer_gcode", "before_layer_change_gcode"),
     ("layer_gcode", "layer_change_gcode"),
     ("pause_print_gcode", "pause_gcode"),
+    // druk po obiekcie (`complete_objects`): jedna wysokość głowicy = do prowadnicy (Orca)
+    ("extruder_clearance_height", "extruder_clearance_height_to_rod"),
+    ("between_objects_gcode", "printing_by_object_gcode"),
     ("machine_max_feedrate_x", "machine_max_speed_x"),
     ("machine_max_feedrate_y", "machine_max_speed_y"),
     ("machine_max_feedrate_z", "machine_max_speed_z"),
@@ -635,6 +638,11 @@ printer_variant = 0.4
             "support_interface_bottom_layers"
         );
         assert_eq!(translate("raft_layers", value("3")).unwrap().0, "raft_layers");
+        // Druk po obiekcie.
+        assert_eq!(translate("complete_objects", value("1")).unwrap(), ("print_sequence".into(), value("by object")));
+        assert_eq!(translate("extruder_clearance_height", value("20")).unwrap().0, "extruder_clearance_height_to_rod");
+        assert_eq!(translate("extruder_clearance_radius", value("45")).unwrap().0, "extruder_clearance_radius");
+        assert_eq!(translate("between_objects_gcode", value("G92 E0")).unwrap().0, "printing_by_object_gcode");
         assert_eq!(translate("wipe_into_infill", value("1")).unwrap().0, "flush_into_infill");
         assert_eq!(translate("wipe_into_objects", value("1")).unwrap().0, "flush_into_objects");
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");

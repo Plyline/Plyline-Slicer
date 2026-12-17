@@ -511,6 +511,9 @@ struct PreviewLayer {
     paths: Vec<PreviewPath>,
     /// Miejsca retrakcji x,y… [mm].
     retracts: Vec<f32>,
+    /// Druk po obiekcie: nazwa obiektu, którego jest warstwa.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -660,7 +663,8 @@ async fn slice_model(
                         .collect(),
                 })
                 .collect();
-            let result = slicer::slice_objects_with_progress(&objs, &cfg, &|stage, f| progress.stage(stage, f))
+            let names: Vec<&str> = job.objects.iter().map(|o| o.name.as_str()).collect();
+            let result = slicer::slice_named_with_progress(&objs, &names, &cfg, &|stage, f| progress.stage(stage, f))
                 .map_err(|e| e.to_string())?;
             let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
@@ -683,6 +687,7 @@ async fn slice_model(
                     fan: slow.fan,
                     aux_fan: slow.aux_fan,
                     retracts: retracts.iter().flatten().copied().collect(),
+                    object: l.object.and_then(|i| job.objects.get(i)).map(|o| o.name.clone()),
                     paths: l
                         .paths
                         .iter()
@@ -733,6 +738,60 @@ async fn slice_model(
     // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
     plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
     Ok(summary)
+}
+
+/// Wynik kontroli druku po obiekcie (widok płyty).
+#[derive(Serialize)]
+struct SequentialCheck {
+    /// Nazwy obiektów w kolejności druku.
+    order: Vec<String>,
+    /// Kolizje – płyta nie da się pociąć.
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Kontrola kolizji przy druku po obiekcie (`print_sequence = by_object`) dla widoku płyty –
+/// te same reguły co przy cięciu; `None` przy druku warstwami albo jednym obiekcie.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
+async fn sequential_check(
+    state: State<'_, AppState>,
+    printer: String,
+    filaments: Vec<String>,
+    process: Option<String>,
+    changes: IndexMap<String, serde_json::Value>,
+    objects: Vec<PlacedObject>,
+    slot_changes: SlotChanges,
+) -> CmdResult<Option<SequentialCheck>> {
+    if objects.len() < 2 {
+        return Ok(None);
+    }
+    let cfg = {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
+            .map_err(|e| e.to_string())?
+    };
+    let placed: Vec<(String, mesh::TriangleMesh)> = {
+        let store = state.objects.lock().map_err(|e| e.to_string())?;
+        objects
+            .iter()
+            .filter_map(|o| {
+                let m = store.meshes.get(&o.id)?;
+                let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
+                Some((label, placed_mesh(m, &o.matrix)))
+            })
+            .collect()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let list: Vec<(&str, &mesh::TriangleMesh)> = placed.iter().map(|(n, m)| (n.as_str(), m)).collect();
+        slicer::sequential::check(&list, &cfg).map(|plan| SequentialCheck {
+            order: plan.order.iter().filter_map(|&i| list.get(i)).map(|(n, _)| n.to_string()).collect(),
+            errors: plan.errors,
+            warnings: plan.warnings,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Nazwa pliku z szablonu `filename_format` (OrcaSlicer); None przy szablonie domyślnym
@@ -1090,6 +1149,7 @@ pub fn run() {
             snapshots::restore_snapshot,
             remove_objects,
             slice_model,
+            sequential_check,
             adaptive_layer_profile,
             save_gcode,
             plates::plate_sliced,

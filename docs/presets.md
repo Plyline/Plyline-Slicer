@@ -496,6 +496,13 @@ What the importer handles:
   `filament_retract_length_toolchange` and `filament_retract_restart_extra_toolchange` (`NaN` = not
   set) override the printer values. PrusaSlicer's `fan_below_layer_time` and `fan_always_on` become
   `fan_cooling_layer_time` and `reduce_fan_stop_start_freq`.
+- printing object by object ([details](slicing.md#print-sequence-object-by-object)): Orca's
+  `print_sequence`, `extruder_clearance_radius`, `extruder_clearance_height_to_rod`,
+  `extruder_clearance_height_to_lid`, `extruder_clearance_dist_to_rod`, `nozzle_height`,
+  `printing_by_object_gcode` and `print_order` (`best_of` and `snake` become `default`) keep their
+  keys. From PrusaSlicer: `complete_objects` → `print_sequence`, `extruder_clearance_height` →
+  `extruder_clearance_height_to_rod`, `between_objects_gcode` → `printing_by_object_gcode`,
+  `extruder_clearance_radius`.
 
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the

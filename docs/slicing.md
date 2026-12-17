@@ -746,6 +746,56 @@ A raft (`raft_layers` and related keys) is described in [Supports → Raft](supp
   `small_area_infill_flow_compensation_model` – `length,factor` pairs separated by `;` or new lines
   (Orca's default model: 0 at 0 mm … 1 at 10 mm) – using the length of the whole extrusion path.
 
+## Print sequence (object by object)
+
+`print_sequence` = `by_layer` (default) prints all objects of the plate layer by layer;
+`by_object` prints every object completely before the next one starts (OrcaSlicer "By object",
+PrusaSlicer `complete_objects`). The implementation follows OrcaSlicer's `GCode::_do_export` and
+`Print::sequential_print_clearance_valid` (OrcaSlicer source, `src/libslic3r/GCode.cpp`,
+`Print.cpp`, `PrintConfig.cpp`).
+
+- **Slicing.** Each object is sliced on its own, as if it were alone on the plate: its own layer
+  heights, first layer (speed, temperatures, fan, `first_layer_*`), brim, raft and supports. The
+  layers are then concatenated in print order. Per-layer features that count from the first layer
+  (first-layer speeds, fan delay, "full fan at layer", cooling) restart for every object, like in
+  Orca where the layer index of each object starts again.
+- **Between objects** the nozzle retracts, writes `;PRINT_NEXT_OBJECT`, moves up to the top of the
+  tallest object printed so far plus the Z-hop height (at least 1 mm – Orca adds only the Z-hop),
+  travels over the next object's first move and then goes down to its first layer. The first-layer
+  bed and nozzle temperatures of the next object are set (`M140`/`M104`, without waiting) unless
+  `printing_by_object_gcode` sets them itself; then `printing_by_object_gcode` is inserted. When it
+  moves the head (`G0`/`G1`/`G28`…), the head is lifted and brought back over the next object.
+- **Templates.** `layer_num` counts through the whole print (the second object starts at the number
+  after the last layer of the first), `layer_z` restarts at the bottom for each object;
+  `total_layer_count` is the sum of all objects' layers. `printing_by_object_gcode` gets
+  `current_object_idx` (0-based print position of the next object), `layer_num`, `layer_z` and
+  `max_layer_z`.
+- **Skirt.** `skirt_type` = `combined` – one skirt around all objects, printed with the first
+  object (Orca does the same). `perobject` – every object gets its own skirt. A draft shield is
+  always per object.
+- **Prime tower** is not printed (Orca disables it in this mode); a warning says so.
+- **Progress and time.** `M73`, the time estimate and the layer list cover the whole print in its
+  real order. In the preview the layer slider follows the print order: first all layers of the first
+  object, then the next object from its first layer (Z goes back down), and the layer card shows the
+  object's name.
+
+**Order and collisions.** Objects are printed in the order of the object list (plate order). Before
+slicing – and live in the plate view – Plyline runs Orca's checks:
+
+| Setting | Key | Notes |
+|---|---|---|
+| Extruder clearance radius | `extruder_clearance_radius` | Convex outlines of the objects (with brim, raft, and per-object skirt), grown by half of this radius minus 0.1 mm, must not overlap. When all objects are lower than `nozzle_height`, only the nozzle tip (4 mm) counts. |
+| Height to rod | `extruder_clearance_height_to_rod` | A taller object is moved after all objects that the X gantry passes over while it is printed (the Y band of the parts above this height, widened by `extruder_clearance_dist_to_rod`); the list order is kept otherwise and a warning names the moved object. |
+| Height to lid | `extruder_clearance_height_to_lid` | An object taller than this must be printed last. Only the last object may reach `max_print_height`. |
+| Distance to rod | `extruder_clearance_dist_to_rod` | Horizontal reach of the gantry from the nozzle (Y). |
+| Nozzle height | `nozzle_height` | Height of the nozzle tip below the rest of the head. |
+
+Errors ("… is too close to other objects", "… is too tall …") stop slicing and name the objects.
+**Arrange** keeps at least the clearance radius (plus a per-object skirt) between objects when
+printing object by object. `print_order` (Orca's object order within a layer: `default`,
+`as_obj_list`, `best_of`, `snake`) is imported; only `default` is used when printing layer by layer
+(other values give an "unsupported" note), and printing object by object always uses the list order.
+
 ## Multi-material regions
 
 Objects with colours painted on them are split into regions per filament on every layer before
@@ -758,8 +808,9 @@ filament (the loaded filament first), and every change goes through the prime to
 
 ## Limitations
 
-- **Print sequence** `by_object` (`print_sequence`) is not supported yet; objects are always printed
-  layer by layer (the slicer reports it as an unsupported feature).
+- **Print sequence** `by_object`: the horizontal and vertical collision checks follow OrcaSlicer, but
+  the per-object skirt width ignores loops added for `min_skirt_length`, and `print_order` other
+  than `default` is not applied when printing layer by layer.
 - **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
   (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
 - **Colour painting** uses a simplified segmentation: the band of a painted face is bounded by angle

@@ -327,6 +327,7 @@ fn one_layer(paths: Vec<ExtrusionPath>) -> SliceResult {
             paths,
             spiral: false,
             overrides: Default::default(),
+            object: None,
         }],
         warnings: Vec::new(),
         timings: Vec::new(),

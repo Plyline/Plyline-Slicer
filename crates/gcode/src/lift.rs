@@ -173,6 +173,7 @@ mod tests {
             paths: vec![ExtrusionPath::new(Role::TopSolidInfill, pts, false, 0.45, 0.2)],
             spiral: false,
             overrides: Default::default(),
+            object: None,
         }
     }
 

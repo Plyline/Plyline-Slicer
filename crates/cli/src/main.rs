@@ -515,15 +515,20 @@ fn print_timings(
 /// Wczytuje model (STL, OBJ, 3MF, STEP) jako jedną siatkę: kilka obiektów pliku
 /// zostaje razem, w położeniach z pliku. Ostrzeżenia konwersji idą na stderr.
 fn load_model(file: &Path) -> Result<mesh::TriangleMesh, String> {
+    let objects = load_objects(file)?;
+    Ok(mesh::primitives::merge(objects.iter().map(|(_, m)| m)))
+}
+
+/// Obiekty pliku modelu (nazwa, siatka); błąd, gdy plik nie ma trójkątów.
+fn load_objects(file: &Path) -> Result<Vec<(String, mesh::TriangleMesh)>, String> {
     let (objects, warnings) = mesh::load_with_warnings(file)?;
     for w in &warnings {
         eprintln!("{w}");
     }
-    let all = mesh::primitives::merge(objects.iter().map(|(_, m)| m));
-    if all.is_empty() {
+    if objects.iter().all(|(_, m)| m.is_empty()) {
         return Err(tr!("the file contains no triangles"));
     }
-    Ok(all)
+    Ok(objects)
 }
 
 /// Wiersz „etykieta: wartość” z wyrównaniem wartości do kolumny.
@@ -760,16 +765,48 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 return Err(tr!("configuration contains errors"));
             }
             let t_load = std::time::Instant::now();
-            let mut mesh = load_model(file)?;
+            let mut parts = load_objects(file)?;
+            let mut mesh = mesh::primitives::merge(parts.iter().map(|(_, m)| m));
             if !keep_position {
                 let bx = cfg.f64("bed_size_x").unwrap_or(0.0);
                 let by = cfg.f64("bed_size_y").unwrap_or(0.0);
                 let center = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
+                let before = mesh.bounding_box().map(|b| b.min);
                 mesh.place_on_bed(if center { (0.0, 0.0) } else { (bx / 2.0, by / 2.0) });
+                // Obiekty przesunięte razem z całym modelem.
+                if let (Some(a), Some(b)) = (before, mesh.bounding_box().map(|b| b.min)) {
+                    for (_, m) in &mut parts {
+                        m.translate(b - a);
+                    }
+                }
             }
+            // Druk po obiekcie: obiekty pliku (np. 3MF) cięte osobno, każdy na stole.
+            let sequential = cfg.get("print_sequence").and_then(|v| v.as_str().map(|s| s == "by_object")) == Some(true)
+                && parts.iter().filter(|(_, m)| !m.is_empty()).count() > 1;
             let load_time = t_load.elapsed();
             let t0 = std::time::Instant::now();
-            let result = slicer::slice(&mesh, &cfg).map_err(|e| e.to_string())?;
+            let result = if sequential {
+                for (_, m) in &mut parts {
+                    if let Some(bb) = m.bounding_box() {
+                        m.translate(core_geom::Vec3::new(0.0, 0.0, -bb.min.z));
+                    }
+                }
+                let objs: Vec<slicer::SliceObject> = parts
+                    .iter()
+                    .map(|(_, m)| slicer::SliceObject {
+                        mesh: m,
+                        config: None,
+                        ranges: vec![],
+                        paint: None,
+                        layer_profile: None,
+                    })
+                    .collect();
+                let names: Vec<&str> = parts.iter().map(|(n, _)| n.as_str()).collect();
+                slicer::slice_named_with_progress(&objs, &names, &cfg, &|_, _| {})
+            } else {
+                slicer::slice(&mesh, &cfg)
+            }
+            .map_err(|e| e.to_string())?;
             let engine_time = t0.elapsed();
             let name = |id: &Option<String>| {
                 id.as_ref().and_then(|i| lib.get(i)).map(|p| p.file.name.clone()).unwrap_or_default()
@@ -778,10 +815,14 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 printer: name(&Some(printer.clone())),
                 filament: name(&filament.first().cloned()),
                 process: name(process),
-                objects: vec![gcode::objects::ObjectInfo::from_mesh(
-                    &file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                    &mesh,
-                )],
+                objects: if sequential {
+                    parts.iter().map(|(n, m)| gcode::objects::ObjectInfo::from_mesh(n, m)).collect()
+                } else {
+                    vec![gcode::objects::ObjectInfo::from_mesh(
+                        &file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                        &mesh,
+                    )]
+                },
                 mesh: Some(std::sync::Arc::new(mesh)),
             };
             let t_gen = std::time::Instant::now();
