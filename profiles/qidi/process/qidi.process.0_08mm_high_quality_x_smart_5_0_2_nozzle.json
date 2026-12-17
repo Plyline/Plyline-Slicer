@@ -26,6 +26,8 @@
     "outer_wall_line_width": 0.22,
     "outer_wall_speed": 60,
     "seam_slope_start_height": 0.008,
+    "skeleton_infill_line_width": 0.22,
+    "skin_infill_line_width": 0.22,
     "small_perimeter_speed": 30,
     "sparse_infill_pattern": "gyroid",
     "sparse_infill_speed": 100,

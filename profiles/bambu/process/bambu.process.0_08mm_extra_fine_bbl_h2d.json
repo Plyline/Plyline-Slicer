@@ -5,9 +5,10 @@
   "name": "0.08mm Extra Fine @BBL H2D",
   "inherits": "bambu.process.fdm_process_dual_0_08_nozzle_0_4",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "compatible": "has_tag('model:bambu.h2d')",
   "settings": {
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "gap_fill_speed": 50,
     "initial_layer_infill_speed": 70,
     "initial_layer_speed": 40,

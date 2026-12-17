@@ -15,6 +15,7 @@
     "ironing_flow": 15,
     "outer_wall_acceleration": 5000,
     "outer_wall_speed": 200,
+    "prime_tower_flat_ironing": true,
     "prime_tower_width": 60,
     "small_perimeter_speed": 100,
     "solid_infill_speed": 250,

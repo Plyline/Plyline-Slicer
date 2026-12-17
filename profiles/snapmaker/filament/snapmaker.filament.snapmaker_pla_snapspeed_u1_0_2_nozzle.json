@@ -11,6 +11,7 @@
     "bed_temperature_initial_layer": 65,
     "filament_flow_ratio": 1.01,
     "filament_max_volumetric_speed": 2,
+    "filament_multitool_ramming_flow": 30,
     "pressure_advance": 0,
     "textured_plate_temp": 65,
     "textured_plate_temp_initial_layer": 65

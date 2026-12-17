@@ -16,6 +16,7 @@
     "filament_density": 1.05,
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 18,
+    "filament_multitool_ramming": true,
     "filament_vendor": "WonderMaker",
     "nozzle_temperature": 270,
     "nozzle_temperature_initial_layer": 270,

@@ -11,6 +11,7 @@
     "brim_type": "outer",
     "default_acceleration": 6000,
     "enable_support": true,
+    "extrusion_rate_smoothing_external_perimeter_only": true,
     "filename_format": "{input_filename_base}_L{layer_height}mm_N{nozzle_diameter[0]}_{filament_type[initial_tool]}_{printer_model}_{print_time}.gcode",
     "gap_fill_speed": 250,
     "infill_line_width": 0.44000000000000006,

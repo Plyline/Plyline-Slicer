@@ -67,7 +67,8 @@
     "travel_speed": 120,
     "tree_support_branch_angle": 40,
     "tree_support_wall_count": 0,
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Anycubic 2.4.0.10: 0.15mm Optimal @Anycubic KobraMax"
 }

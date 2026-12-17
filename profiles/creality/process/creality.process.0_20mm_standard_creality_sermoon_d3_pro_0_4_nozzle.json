@@ -64,6 +64,8 @@
     "make_overhang_printable": false,
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.4,
@@ -80,6 +82,7 @@
     "overhang_reverse": false,
     "overhang_reverse_threshold": 50,
     "precise_outer_wall": false,
+    "preheat_time": 5,
     "prime_tower_brim_width": 5,
     "prime_tower_width": 20,
     "prime_volume": 45,
@@ -90,6 +93,7 @@
     "raft_first_layer_expansion": 2,
     "role_based_wipe_speed": true,
     "seam_gap": "10%",
+    "single_extruder_multi_material_priming": false,
     "skirt_loops": 0,
     "skirt_speed": 50,
     "slice_closing_radius": 0.049,
@@ -116,6 +120,7 @@
     "support_remove_small_overhang": true,
     "thick_bridges": false,
     "thick_internal_bridges": true,
+    "timelapse_type": "traditional",
     "top_bottom_infill_wall_overlap": 30,
     "top_shell_layers": 4,
     "top_solid_infill_flow_ratio": 1,
@@ -146,7 +151,10 @@
     "wall_transition_length": 100,
     "wipe_on_loops": false,
     "wipe_speed": 80,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 50,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: 0.20mm Standard @Creality Sermoon D3 Pro 0.4 nozzle"
 }

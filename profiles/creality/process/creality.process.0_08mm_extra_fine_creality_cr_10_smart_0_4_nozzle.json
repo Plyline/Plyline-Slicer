@@ -64,6 +64,8 @@
     "make_overhang_printable": false,
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.4,
@@ -88,6 +90,7 @@
     "raft_first_layer_expansion": 2,
     "role_based_wipe_speed": true,
     "seam_gap": "10%",
+    "single_extruder_multi_material_priming": false,
     "skirt_loops": 2,
     "skirt_speed": 20,
     "slice_closing_radius": 0.049,
@@ -113,6 +116,7 @@
     "support_speed": 40,
     "thick_bridges": false,
     "thick_internal_bridges": true,
+    "timelapse_type": "traditional",
     "top_shell_layers": 9,
     "top_solid_infill_flow_ratio": 1,
     "top_surface_jerk": 8,
@@ -141,7 +145,10 @@
     "wall_transition_length": 100,
     "wipe_on_loops": false,
     "wipe_speed": 80,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 0,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: 0.08mm Extra Fine @Creality CR-10 Smart 0.4 nozzle"
 }

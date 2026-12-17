@@ -13,6 +13,7 @@
     "layer_height": 0.15,
     "support_interface_speed": 80,
     "support_top_z_distance": 0.17,
+    "toolchange_ordering": "cyclic",
     "top_shell_layers": 6
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: 0.15mm Detail @Prusa CORE One INDX HF 0.4"

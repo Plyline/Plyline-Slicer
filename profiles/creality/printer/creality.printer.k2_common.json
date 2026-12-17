@@ -48,6 +48,7 @@
     "nozzle_volume": 183,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
+    "preferred_orientation": 0,
     "printer_model": "Creality K2",
     "purge_in_prime_tower": true,
     "retract_length_toolchange": 0,

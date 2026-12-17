@@ -12,6 +12,7 @@
   ],
   "printer_model": "flashforge.model.guider3ultra",
   "settings": {
+    "best_object_pos": "0.5x0.5",
     "change_extrusion_role_gcode": "",
     "deretraction_speed": 35,
     "enable_filament_ramming": false,
@@ -43,6 +44,7 @@
     "support_chamber_temp_control": true,
     "template_custom_gcode": "",
     "thumbnails": "140x110/PNG",
+    "time_cost": 0,
     "time_lapse_gcode": "",
     "use_firmware_retraction": false,
     "use_relative_e": true,

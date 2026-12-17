@@ -18,6 +18,7 @@
     "draft_shield": "disabled",
     "elephant_foot_compensation": 0.15,
     "enable_arc_fitting": false,
+    "enable_tower_interface_features": false,
     "filename_format": "{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode",
     "filter_out_gap_fill": 2,
     "gap_fill_speed": 50,
@@ -89,7 +90,8 @@
     "tree_support_wall_count": 0,
     "wall_generator": "classic",
     "wall_loops": 2,
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: fdm_process_qidi_x3_common"
 }

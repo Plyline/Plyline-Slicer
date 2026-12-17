@@ -25,6 +25,7 @@
     "machine_max_speed_x": 300,
     "machine_max_speed_y": 300,
     "machine_max_speed_z": 12,
+    "pellet_modded_printer": true,
     "printer_model": "Ginger G1",
     "retract_before_travel": 10,
     "retract_before_wipe": 0,

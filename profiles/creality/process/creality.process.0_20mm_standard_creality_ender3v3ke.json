@@ -79,6 +79,7 @@
     "tree_support_wall_count": 0,
     "wall_loops": 2,
     "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false,
     "xy_hole_compensation": 0.025
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: 0.20mm Standard @Creality Ender3V3KE"

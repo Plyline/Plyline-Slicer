@@ -5,9 +5,10 @@
   "name": "0.16mm Standard",
   "inherits": "bambu.process.fdm_process_dual_0_16_nozzle_0_4",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "compatible": "has_tag('model:bambu.h2d')",
   "settings": {
     "default_acceleration": 8000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 50,
     "outer_wall_speed": 200,
     "overhang_1_4_speed": 60,

@@ -22,6 +22,7 @@
     "fan_min_speed": 30,
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 18,
+    "filament_multitool_ramming_flow": 20,
     "filament_start_gcode": "; filament start gcode",
     "filament_vendor": "Flashforge",
     "nozzle_temperature": 235,

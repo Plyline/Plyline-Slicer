@@ -71,7 +71,8 @@
     "tree_support_branch_diameter": 2,
     "tree_support_wall_count": 0,
     "wall_generator": "classic",
-    "wall_sequence": "outer_inner"
+    "wall_sequence": "outer_inner",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Afinia 2.4.0.6: fdm_process_afinia_common"
 }

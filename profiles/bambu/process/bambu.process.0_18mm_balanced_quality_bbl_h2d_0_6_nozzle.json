@@ -5,10 +5,11 @@
   "name": "0.18mm Balanced Quality",
   "inherits": "bambu.process.fdm_process_dual_0_18_nozzle_0_6",
   "origin": "system",
-  "compatible": "(has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')) && has_tag('nozzle:0.6')",
+  "compatible": "has_tag('model:bambu.h2d') && has_tag('nozzle:0.6')",
   "settings": {
     "bridge_speed": 50,
     "default_acceleration": 8000,
+    "enable_tower_interface_features": true,
     "gap_fill_speed": 250,
     "initial_layer_infill_speed": 105,
     "initial_layer_speed": 50,

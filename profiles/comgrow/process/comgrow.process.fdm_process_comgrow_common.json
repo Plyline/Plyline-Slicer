@@ -76,6 +76,8 @@
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
     "max_travel_detour_distance": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.2,
@@ -106,6 +108,7 @@
     "role_based_wipe_speed": true,
     "seam_gap": "5%",
     "seam_position": "aligned",
+    "single_extruder_multi_material_priming": false,
     "skirt_distance": 3,
     "skirt_loops": 0,
     "skirt_speed": 50,
@@ -142,6 +145,7 @@
     "support_top_z_distance": 0.15,
     "support_type": "normal",
     "thick_bridges": false,
+    "timelapse_type": "traditional",
     "top_shell_layers": 2,
     "top_solid_infill_flow_ratio": 1,
     "top_surface_acceleration": 2000,
@@ -174,7 +178,12 @@
     "wall_transition_length": 100,
     "wipe_on_loops": false,
     "wipe_speed": 80,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 0,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_filament": 0,
+    "wipe_tower_no_sparse_layers": false,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Comgrow 2.4.0.6: fdm_process_comgrow_common"
 }

@@ -13,6 +13,7 @@
   "printer_model": "creality.model.ender_3v3",
   "settings": {
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\nG92 E0\n",
+    "best_object_pos": "0.5x0.5",
     "cooling_tube_length": 0,
     "cooling_tube_retraction": 0,
     "disable_m73": false,
@@ -45,6 +46,7 @@
     "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE\n",
+    "preferred_orientation": 0,
     "purge_in_prime_tower": false,
     "retract_lift_above": 0,
     "retract_lift_below": 0,
@@ -53,6 +55,7 @@
     "retraction_length": 1.5,
     "start_gcode": "M140 S0\nM104 S0\nSTART_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer} BED_TEMP={bed_temperature_initial_layer}",
     "support_chamber_temp_control": true,
+    "time_cost": 0,
     "use_firmware_retraction": false,
     "use_relative_e": true,
     "z_offset": 0

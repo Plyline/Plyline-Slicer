@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:bambu.h2c') && has_tag('nozzle:0.6')",
   "settings": {
     "default_acceleration": 8000,
+    "enable_tower_interface_features": true,
     "initial_layer_infill_speed": 105,
     "initial_layer_speed": 50,
     "inner_wall_speed": 300,

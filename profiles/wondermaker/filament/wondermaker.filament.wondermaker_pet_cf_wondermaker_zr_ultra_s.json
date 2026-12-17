@@ -22,6 +22,7 @@
     "filament_cost": 84.99,
     "filament_density": 1.29,
     "filament_max_volumetric_speed": 8,
+    "filament_multitool_ramming": true,
     "filament_type": "OTHER",
     "filament_vendor": "WonderMaker",
     "nozzle_temperature": 270,

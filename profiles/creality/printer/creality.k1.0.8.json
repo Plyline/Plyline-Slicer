@@ -20,6 +20,7 @@
     "min_layer_height": 0.16,
     "nozzle_diameter": 0.8,
     "nozzle_height": 4,
+    "pellet_modded_printer": false,
     "retract_before_wipe": 90,
     "retract_length_toolchange": 1,
     "retraction_distances_when_cut": 18,

@@ -8,6 +8,7 @@
   "compatible": "(has_tag('model:seemecnc.artemis300') || has_tag('model:seemecnc.bossdelta300') || has_tag('model:seemecnc.bossdelta500_0505') || has_tag('model:seemecnc.bossdelta500_0510') || has_tag('model:seemecnc.bossdelta500_0521') || has_tag('model:seemecnc.rostockmaxv3_2') || has_tag('model:seemecnc.rostockmaxv4')) && has_tag('nozzle:0.4')",
   "settings": {
     "alternate_extra_wall": false,
+    "counterbore_hole_bridging": "none",
     "initial_layer_height": 0.2,
     "layer_height": 0.24,
     "skirt_distance": 2,

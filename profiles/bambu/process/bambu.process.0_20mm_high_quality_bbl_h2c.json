@@ -9,6 +9,7 @@
   "settings": {
     "bottom_shell_layers": 4,
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 50,
     "inner_wall_speed": 150,
     "outer_wall_acceleration": 2000,

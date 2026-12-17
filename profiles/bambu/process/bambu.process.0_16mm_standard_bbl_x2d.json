@@ -9,6 +9,7 @@
   "settings": {
     "bridge_flow": 1.5,
     "bridge_speed": 25,
+    "enable_tower_interface_features": true,
     "gap_fill_speed": 50,
     "initial_layer_speed": 50,
     "outer_wall_speed": 200,

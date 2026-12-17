@@ -18,6 +18,7 @@
     "filament_end_gcode": "; Filament-specific end gcode",
     "filament_flow_ratio": 1.08,
     "filament_max_volumetric_speed": 6,
+    "filament_notes": "",
     "filament_start_gcode": "M900 K0 ; Filament gcode\n\nM142 S36 ; set heatbreak target temp",
     "nozzle_temperature": 230,
     "nozzle_temperature_initial_layer": 230,

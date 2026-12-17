@@ -13,6 +13,7 @@
     "bed_shape": "rectangle",
     "bed_size_x": 300,
     "bed_size_y": 300,
+    "best_object_pos": "0.5x0.5",
     "deretraction_speed": 30,
     "extruder_clearance_height_to_lid": 140,
     "extruder_clearance_height_to_rod": 36,

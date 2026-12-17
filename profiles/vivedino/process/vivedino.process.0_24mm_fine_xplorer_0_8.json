@@ -20,6 +20,8 @@
     "min_skirt_length": 10,
     "outer_wall_line_width": 0.8,
     "outer_wall_speed": 130,
+    "skeleton_infill_line_width": 0.8,
+    "skin_infill_line_width": 0.8,
     "skirt_loops": 2,
     "slowdown_for_curled_perimeters": true,
     "small_perimeter_speed": 65,

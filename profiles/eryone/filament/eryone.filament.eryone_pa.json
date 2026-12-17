@@ -16,6 +16,7 @@
     "filament_end_gcode": "; filament end gcode \nSET_FAN_SPEED FAN=filter_fan SPEED=0",
     "filament_flow_ratio": 0.92,
     "filament_max_volumetric_speed": 8,
+    "filament_notes": "brim width >= 20;",
     "filament_start_gcode": "; filament start gcode\nSET_FAN_SPEED FAN=filter_fan SPEED=0",
     "filament_type": "PA",
     "nozzle_temperature": 265,

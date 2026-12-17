@@ -82,7 +82,9 @@
     "wall_sequence": "inner_outer",
     "wipe_before_external_loop": false,
     "wipe_on_loops": false,
-    "wipe_speed": 100
+    "wipe_speed": 100,
+    "wipe_tower_no_sparse_layers": false,
+    "wipe_tower_wall_type": "rib"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Elegoo 2.4.0.13: fdm_process_elegoo_common"
 }

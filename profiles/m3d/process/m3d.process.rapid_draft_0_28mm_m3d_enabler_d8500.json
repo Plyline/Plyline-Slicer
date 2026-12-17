@@ -31,6 +31,7 @@
     "slow_down_layers": 1,
     "solid_infill_speed": 75,
     "sparse_infill_acceleration": 1000,
+    "sparse_infill_pattern": "lightning",
     "sparse_infill_speed": 80,
     "support_interface_speed": 30,
     "support_object_first_layer_gap": 1,
@@ -41,7 +42,8 @@
     "travel_acceleration": 1000,
     "travel_speed": 100,
     "wall_loops": 2,
-    "wipe_tower_extra_spacing": 200
+    "wipe_tower_extra_spacing": 200,
+    "wipe_tower_filament": 2
   },
   "source": "OrcaSlicer 2.5.0 vendor profile M3D 2.4.0.6: Rapid Draft (0.28mm) @M3D Enabler D8500"
 }

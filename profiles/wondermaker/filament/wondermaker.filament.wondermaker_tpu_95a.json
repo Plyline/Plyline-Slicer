@@ -9,6 +9,7 @@
   "settings": {
     "filament_cost": 41.99,
     "filament_density": 1.22,
+    "filament_multitool_ramming": true,
     "filament_vendor": "WonderMaker",
     "nozzle_temperature": 230,
     "nozzle_temperature_initial_layer": 230

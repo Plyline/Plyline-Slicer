@@ -8,6 +8,7 @@
   "compatible": "(has_tag('model:flashforge.ad5x') || has_tag('model:flashforge.adventurer5mpro') || has_tag('model:flashforge.adventurera5')) && has_tag('nozzle:0.6')",
   "settings": {
     "bridge_flow": 0.96,
+    "exclude_object_tolerance": 0.2,
     "infill_wall_overlap": 40,
     "initial_layer_height": 0.45,
     "initial_layer_line_width": 0.7,

@@ -40,6 +40,7 @@
     "is_infill_first": true,
     "label_objects": true,
     "line_width": 0.61,
+    "max_bridge_length": 20,
     "max_travel_detour_distance": 200,
     "min_bead_width": 80,
     "min_feature_size": 20,

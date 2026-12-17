@@ -65,7 +65,8 @@
     "tree_support_branch_angle": 45,
     "tree_support_wall_count": 0,
     "wall_generator": "classic",
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: fdm_process_flashforge_common"
 }

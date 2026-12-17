@@ -20,6 +20,7 @@
     "filament_end_gcode": "; filament end gcode \n",
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 8,
+    "filament_multitool_ramming_flow": 8,
     "filament_start_gcode": "; Filament start gcode\n",
     "filament_vendor": "Elegoo",
     "nozzle_temperature": 240,

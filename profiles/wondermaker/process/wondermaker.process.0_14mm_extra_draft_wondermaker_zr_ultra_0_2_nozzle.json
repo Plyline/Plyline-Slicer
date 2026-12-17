@@ -9,6 +9,7 @@
   "settings": {
     "elephant_foot_compensation": 0.15,
     "ooze_prevention": true,
+    "preheat_time": 30,
     "prime_tower_width": 24,
     "prime_volume": 15,
     "standby_temperature_delta": -80

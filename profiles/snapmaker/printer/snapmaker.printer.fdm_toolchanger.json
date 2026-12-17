@@ -29,6 +29,7 @@
     "retract_length_toolchange": 2,
     "retraction_length": 0.8,
     "retraction_speed": 30,
+    "scan_first_layer": false,
     "start_gcode": "M190 S{bed_temperature_initial_layer_single}\nM109 S{nozzle_temperature_initial_layer}\nPRINT_START EXTRUDER={nozzle_temperature_initial_layer} BED={bed_temperature_initial_layer_single}\n",
     "z_hop": 0.4,
     "z_hop_types": "normal"

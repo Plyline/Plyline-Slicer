@@ -27,6 +27,7 @@
     "max_travel_detour_distance": 0,
     "ooze_prevention": true,
     "precise_outer_wall": false,
+    "preheat_time": 30,
     "prime_volume": 200,
     "reduce_crossing_wall": true,
     "skirt_distance": 8,
@@ -46,7 +47,8 @@
     "tree_support_branch_angle": 45,
     "tree_support_wall_count": 0,
     "wall_generator": "arachne",
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile re3D 3.0.0.13: fdm_process_re3D_common"
 }

@@ -6,5 +6,8 @@
   "inherits": "bambu.filament.fdm_filament_hips",
   "instantiable": false,
   "origin": "system",
+  "settings": {
+    "filament_is_support": true
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic HIPS @base"
 }

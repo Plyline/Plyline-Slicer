@@ -36,6 +36,7 @@
     "layer_height": 0.3,
     "line_width": 0.44,
     "max_travel_detour_distance": 70,
+    "max_volumetric_extrusion_rate_slope": 20,
     "outer_wall_acceleration": 500,
     "outer_wall_line_width": 0.44,
     "outer_wall_speed": 50,
@@ -73,7 +74,8 @@
     "tree_support_tip_diameter": 1,
     "tree_support_top_rate": 50,
     "wall_transition_angle": 59,
-    "wipe_before_external_loop": true
+    "wipe_before_external_loop": true,
+    "wipe_tower_bridging": 2
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Kingroon 2.4.0.4: 0.30mm Standard @Kingroon KP3S 3.0"
 }

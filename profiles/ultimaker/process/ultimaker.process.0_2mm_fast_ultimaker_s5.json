@@ -57,6 +57,7 @@
     "overhang_2_4_speed": 20,
     "overhang_3_4_speed": 15,
     "overhang_4_4_speed": 10,
+    "preheat_time": 20,
     "reduce_infill_retraction": true,
     "resolution": 0.012,
     "seam_position": "aligned",
@@ -88,7 +89,8 @@
     "tree_support_branch_angle": 40,
     "tree_support_wall_count": 0,
     "wall_loops": 2,
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile UltiMaker 2.4.0.6: 0.2mm Fast @UltiMaker S5"
 }

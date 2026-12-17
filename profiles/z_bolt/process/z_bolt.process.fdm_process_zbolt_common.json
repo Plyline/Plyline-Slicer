@@ -31,6 +31,7 @@
     "label_objects": true,
     "layer_height": 0.2,
     "line_width": 0.42,
+    "max_bridge_length": 0,
     "max_travel_detour_distance": 0,
     "only_one_wall_top": true,
     "ooze_prevention": false,
@@ -39,6 +40,8 @@
     "overhang_2_4_speed": 50,
     "overhang_3_4_speed": 30,
     "overhang_4_4_speed": 10,
+    "preheat_steps": 1,
+    "preheat_time": 30,
     "prime_tower_width": 20,
     "reduce_infill_retraction": true,
     "resolution": 0.012,
@@ -70,7 +73,8 @@
     "tree_support_tip_diameter": 1,
     "tree_support_wall_count": 0,
     "wall_generator": "classic",
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Z-Bolt 2.4.0.4: fdm_process_zbolt_common"
 }

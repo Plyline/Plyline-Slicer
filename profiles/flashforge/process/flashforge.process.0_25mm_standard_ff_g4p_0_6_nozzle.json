@@ -59,6 +59,7 @@
     "travel_acceleration": 20000,
     "travel_speed": 550,
     "wipe_speed": 50,
+    "wipe_tower_bridging": 10,
     "wipe_tower_max_purge_speed": 120
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.25mm Standard @FF G4P 0.6 nozzle"

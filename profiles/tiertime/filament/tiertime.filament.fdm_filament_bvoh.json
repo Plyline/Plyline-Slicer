@@ -19,6 +19,7 @@
     "fan_min_speed": 100,
     "filament_cost": 69.99,
     "filament_density": 1.13,
+    "filament_is_support": true,
     "filament_max_volumetric_speed": 8,
     "filament_type": "OTHER",
     "nozzle_temperature": 220,

@@ -18,7 +18,10 @@
     "sparse_infill_density": 25,
     "standby_temperature_delta": -150,
     "wall_loops": 6,
-    "wipe_tower_extra_spacing": 120
+    "wipe_tower_cone_angle": 15,
+    "wipe_tower_extra_spacing": 120,
+    "wipe_tower_filament": 0,
+    "wipe_tower_wall_type": "rib"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: 0.20 Strength @Snapmaker U1 (0.4 nozzle)"
 }

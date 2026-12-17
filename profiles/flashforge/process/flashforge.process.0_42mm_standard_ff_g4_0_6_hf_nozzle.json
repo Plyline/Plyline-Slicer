@@ -57,6 +57,8 @@
     "top_surface_acceleration": 3000,
     "travel_acceleration": 30000,
     "travel_speed": 550,
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 10,
     "wipe_tower_extra_spacing": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.42mm Standard @FF G4 0.6 HF nozzle"

@@ -22,6 +22,7 @@
     "ironing_flow": 10,
     "ironing_spacing": 0.15,
     "ironing_speed": 30,
+    "max_bridge_length": 0,
     "outer_wall_acceleration": 2500,
     "outer_wall_speed": 200,
     "seam_gap": "0%",

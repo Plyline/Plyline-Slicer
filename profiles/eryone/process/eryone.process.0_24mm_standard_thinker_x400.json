@@ -76,9 +76,12 @@
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
     "max_travel_detour_distance": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.4,
+    "notes": "",
     "only_one_wall_first_layer": false,
     "only_one_wall_top": true,
     "ooze_prevention": false,
@@ -107,6 +110,7 @@
     "role_based_wipe_speed": true,
     "seam_gap": "10%",
     "seam_position": "aligned",
+    "single_extruder_multi_material_priming": true,
     "skirt_height": 1,
     "skirt_loops": 0,
     "skirt_speed": 0,
@@ -141,6 +145,7 @@
     "support_style": "default",
     "support_type": "normal",
     "thick_bridges": false,
+    "timelapse_type": "traditional",
     "top_shell_layers": 5,
     "top_shell_thickness": 1,
     "top_solid_infill_flow_ratio": 1,
@@ -176,7 +181,12 @@
     "wall_transition_length": 100,
     "wipe_on_loops": false,
     "wipe_speed": 80,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 0,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_filament": 0,
+    "wipe_tower_no_sparse_layers": false,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Eryone 2.4.0.7: 0.24mm Standard @Thinker X400"
 }

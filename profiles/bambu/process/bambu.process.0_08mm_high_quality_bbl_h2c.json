@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:bambu.h2c')",
   "settings": {
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "gap_fill_speed": 50,
     "initial_layer_infill_speed": 70,
     "initial_layer_speed": 40,

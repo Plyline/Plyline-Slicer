@@ -43,6 +43,7 @@
     "overhang_3_4_speed": 40,
     "overhang_4_4_speed": 40,
     "overhang_reverse": false,
+    "overhang_reverse_internal_only": true,
     "overhang_reverse_threshold": 0,
     "role_based_wipe_speed": true,
     "seam_position": "aligned",

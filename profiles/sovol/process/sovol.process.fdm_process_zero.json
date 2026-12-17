@@ -59,7 +59,8 @@
     "travel_speed": 1000,
     "tree_support_wall_count": 0,
     "wall_generator": "classic",
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Sovol 2.4.0.10: fdm_process_zero"
 }

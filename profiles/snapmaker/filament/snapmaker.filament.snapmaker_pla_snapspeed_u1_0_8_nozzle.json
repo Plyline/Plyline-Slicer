@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('printer:snapmaker.u1.0.8')",
   "settings": {
+    "filament_multitool_ramming_flow": 30,
     "nozzle_temperature": 215,
     "pressure_advance": 0,
     "textured_plate_temp": 65,

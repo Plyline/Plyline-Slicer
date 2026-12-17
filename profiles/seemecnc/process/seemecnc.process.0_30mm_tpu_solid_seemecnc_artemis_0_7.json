@@ -8,6 +8,7 @@
   "compatible": "(has_tag('model:seemecnc.artemis300') || has_tag('model:seemecnc.bossdelta300') || has_tag('model:seemecnc.bossdelta500_0505') || has_tag('model:seemecnc.bossdelta500_0510') || has_tag('model:seemecnc.bossdelta500_0521') || has_tag('model:seemecnc.rostockmaxv3_2') || has_tag('model:seemecnc.rostockmaxv4')) && has_tag('nozzle:0.7')",
   "settings": {
     "alternate_extra_wall": false,
+    "counterbore_hole_bridging": "none",
     "infill_combination_max_layer_height": 0.7,
     "infill_line_width": 0.875,
     "initial_layer_height": 0.3,
@@ -18,6 +19,8 @@
     "line_width": 0.7,
     "min_width_top_surface": 2.1,
     "outer_wall_line_width": 0.7,
+    "skeleton_infill_line_width": 0.7,
+    "skin_infill_line_width": 0.7,
     "skirt_distance": 1,
     "skirt_loops": 2,
     "spiral_mode": false,

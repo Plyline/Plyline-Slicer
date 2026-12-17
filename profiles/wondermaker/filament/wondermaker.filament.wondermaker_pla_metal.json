@@ -10,6 +10,7 @@
     "filament_cost": 29.99,
     "filament_density": 1.25,
     "filament_flow_ratio": 0.98,
+    "filament_multitool_ramming": true,
     "filament_vendor": "WonderMaker"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile WonderMaker 2.4.0.5: WonderMaker PLA Metal"

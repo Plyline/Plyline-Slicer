@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:bambu.h2c')",
   "settings": {
     "default_acceleration": 8000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 50,
     "outer_wall_speed": 200,
     "overhang_1_4_speed": 60,

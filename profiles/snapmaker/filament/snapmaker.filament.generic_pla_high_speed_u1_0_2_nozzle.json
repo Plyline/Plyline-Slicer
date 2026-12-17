@@ -12,6 +12,7 @@
     "fan_min_speed": 100,
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 18,
+    "filament_multitool_ramming_flow": 25,
     "slow_down_layer_time": 4
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Generic PLA High Speed @U1 0.2 nozzle"

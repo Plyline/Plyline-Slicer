@@ -12,6 +12,7 @@
     "filament_cost": 100,
     "filament_density": 1.32,
     "filament_flow_ratio": 0.98,
+    "filament_is_support": true,
     "filament_max_volumetric_speed": 12,
     "filament_type": "OTHER",
     "nozzle_temperature": 220,

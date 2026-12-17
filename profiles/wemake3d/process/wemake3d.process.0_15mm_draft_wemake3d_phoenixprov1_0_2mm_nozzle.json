@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:wemake3d.phoenixprov1') && has_tag('nozzle:0.2')",
   "settings": {
     "bottom_shell_layers": 4,
+    "counterbore_hole_bridging": "partiallybridge",
     "default_acceleration": 3000,
     "gap_fill_speed": 200,
     "initial_layer_acceleration": 1000,

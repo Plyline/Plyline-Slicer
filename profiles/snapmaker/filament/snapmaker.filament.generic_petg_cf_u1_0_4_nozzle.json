@@ -11,6 +11,7 @@
     "fan_max_speed": 40,
     "fan_min_speed": 5,
     "filament_max_volumetric_speed": 11.5,
+    "filament_multitool_ramming_flow": 13,
     "overhang_fan_speed": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Generic PETG-CF @U1 0.4 nozzle"

@@ -16,6 +16,7 @@
     "support_chamber_temp_control": true,
     "thumbnails": "380x380/COLPIC, 210x210/COLPIC, 110x110/PNG",
     "toolchange_gcode": "",
+    "wipe_tower_type": "type1",
     "z_hop": 0.4
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: fdm_qidi_x3_common"

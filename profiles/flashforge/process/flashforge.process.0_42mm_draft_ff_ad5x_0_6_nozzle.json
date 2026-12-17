@@ -9,6 +9,7 @@
   "settings": {
     "bridge_flow": 0.96,
     "brim_type": "outer",
+    "exclude_object_tolerance": 0.2,
     "filter_out_gap_fill": 0.1,
     "gap_fill": true,
     "infill_wall_overlap": 20,

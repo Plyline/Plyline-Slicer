@@ -8,6 +8,7 @@
   "compatible": "(has_tag('model:wondermaker.zrultra') || has_tag('model:wondermaker.zrultras')) && has_tag('nozzle:0.4')",
   "settings": {
     "ooze_prevention": true,
+    "preheat_time": 30,
     "prime_tower_width": 24,
     "prime_volume": 15,
     "standby_temperature_delta": -80

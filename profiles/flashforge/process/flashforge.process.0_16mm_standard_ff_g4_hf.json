@@ -56,9 +56,12 @@
     "make_overhang_printable": false,
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.4,
+    "notes": "",
     "only_one_wall_first_layer": true,
     "ooze_prevention": false,
     "outer_wall_filament": 0,
@@ -79,6 +82,7 @@
     "resolution": 0.005,
     "role_based_wipe_speed": true,
     "seam_gap": "5%",
+    "single_extruder_multi_material_priming": true,
     "skirt_loops": 0,
     "skirt_speed": 50,
     "slice_closing_radius": 0.049,
@@ -107,6 +111,7 @@
     "support_type": "tree",
     "thick_bridges": false,
     "thick_internal_bridges": true,
+    "timelapse_type": "traditional",
     "top_solid_infill_flow_ratio": 1,
     "top_surface_filament": 0,
     "top_surface_jerk": 9,
@@ -132,7 +137,11 @@
     "wall_transition_filter_deviation": 25,
     "wall_transition_length": 100,
     "wipe_on_loops": false,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 0,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_filament": 0,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.16mm Standard @FF G4 HF"
 }

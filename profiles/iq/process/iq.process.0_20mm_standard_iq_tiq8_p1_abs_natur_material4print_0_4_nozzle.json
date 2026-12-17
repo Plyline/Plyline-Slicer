@@ -21,6 +21,7 @@
     "inner_wall_speed": 140,
     "ironing_pattern": "concentric",
     "label_objects": false,
+    "notes": "Process file version 1.0 20250620",
     "outer_wall_acceleration": 600,
     "outer_wall_speed": 90,
     "prime_tower_width": 80,

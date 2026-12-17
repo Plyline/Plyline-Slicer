@@ -16,6 +16,7 @@
     "inner_wall_acceleration": 15000,
     "inner_wall_speed": 350,
     "internal_solid_infill_acceleration": 20000,
+    "notes": "normal",
     "outer_wall_acceleration": 15000,
     "outer_wall_speed": 260,
     "overhang_1_4_speed": 70,

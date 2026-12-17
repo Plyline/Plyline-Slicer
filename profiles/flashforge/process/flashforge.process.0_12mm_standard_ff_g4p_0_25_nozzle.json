@@ -13,6 +13,7 @@
     "brim_type": "outer",
     "brim_width": 3,
     "elephant_foot_compensation": 0.1,
+    "exclude_object_tolerance": 0.2,
     "filter_out_gap_fill": 0.1,
     "gap_fill": true,
     "gap_fill_speed": 150,
@@ -52,6 +53,7 @@
     "travel_acceleration": 30000,
     "tree_support_tip_diameter": 1.2,
     "wipe_speed": 80,
+    "wipe_tower_cone_angle": 10,
     "wipe_tower_extra_spacing": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.12mm Standard @FF G4P 0.25 nozzle"

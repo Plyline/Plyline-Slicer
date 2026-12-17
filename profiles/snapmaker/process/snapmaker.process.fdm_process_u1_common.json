@@ -69,7 +69,9 @@
     "tree_support_branch_diameter": 2,
     "tree_support_wall_count": 0,
     "wall_generator": "arachne",
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_extra_rib_length": 8,
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: fdm_process_U1_common"
 }

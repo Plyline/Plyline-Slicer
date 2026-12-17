@@ -60,6 +60,7 @@
     "tree_support_branch_angle": 45,
     "tree_support_wall_count": 0,
     "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false,
     "xy_hole_compensation": 0.075
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Vzbot 2.4.0.4: fdm_process_Vzbot_common_0.6_nozzle"

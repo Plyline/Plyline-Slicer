@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:bambu.x2d')",
   "settings": {
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "gap_fill_speed": 50,
     "initial_layer_speed": 50,
     "inner_wall_speed": 150,

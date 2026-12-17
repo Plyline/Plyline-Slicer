@@ -52,6 +52,7 @@
     "travel_speed_z": 0,
     "tree_support_branch_angle": 30,
     "tree_support_branch_diameter": 5,
+    "wipe_tower_cone_angle": 25,
     "wipe_tower_extra_flow": 250,
     "wipe_tower_extra_spacing": 110
   },

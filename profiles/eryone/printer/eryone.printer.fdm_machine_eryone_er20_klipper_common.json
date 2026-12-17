@@ -43,6 +43,7 @@
     "single_extruder_multi_material": true,
     "start_gcode": "START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer} BED_TEMP={bed_temperature_initial_layer_single}\n",
     "support_multi_bed_types": true,
+    "time_cost": 0,
     "time_lapse_gcode": "",
     "toolchange_gcode": "M600",
     "wipe_distance": 0.3,

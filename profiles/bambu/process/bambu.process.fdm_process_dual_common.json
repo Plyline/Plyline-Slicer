@@ -23,6 +23,7 @@
     "overhang_2_4_speed": 50,
     "overhang_3_4_speed": 30,
     "overhang_4_4_speed": 10,
+    "prime_tower_flat_ironing": true,
     "small_perimeter_speed": 60,
     "small_perimeter_threshold": 0,
     "solid_infill_speed": 150,

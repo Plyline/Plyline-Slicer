@@ -32,6 +32,7 @@
     "raft_first_layer_density": 90,
     "raft_first_layer_expansion": 3,
     "resolution": 0.0125,
+    "single_extruder_multi_material_priming": false,
     "skirt_distance": 6,
     "skirt_height": 1,
     "solid_infill_speed": 250,
@@ -56,6 +57,7 @@
     "wall_transition_angle": 10,
     "wall_transition_filter_deviation": 25,
     "wall_transition_length": 100,
+    "wipe_tower_cone_angle": 25,
     "wipe_tower_extra_flow": 200,
     "wipe_tower_extra_spacing": 125
   },

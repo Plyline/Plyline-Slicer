@@ -8,6 +8,7 @@
   "compatible": "has_tag('printer:snapmaker.u1.0.6')",
   "settings": {
     "filament_flow_ratio": 0.97,
+    "filament_multitool_ramming_flow": 30,
     "pressure_advance": 0,
     "textured_plate_temp": 65,
     "textured_plate_temp_initial_layer": 65

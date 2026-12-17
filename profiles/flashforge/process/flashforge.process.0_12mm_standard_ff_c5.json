@@ -9,6 +9,8 @@
   "settings": {
     "bridge_speed": 35,
     "elephant_foot_compensation": 0.1,
+    "enable_extra_bridge_layer": "external_bridge_only",
+    "exclude_object_tolerance": 0.2,
     "filter_out_gap_fill": 0.1,
     "gap_fill": true,
     "infill_wall_overlap": 15,
@@ -20,6 +22,7 @@
     "ooze_prevention": true,
     "overhang_1_4_speed": 50,
     "post_process": "",
+    "preheat_time": 20,
     "prime_tower_brim_width": 5,
     "prime_tower_width": 25,
     "prime_volume": 30,
@@ -34,8 +37,11 @@
     "support_interface_spacing": 0.2,
     "support_top_z_distance": 0.2,
     "support_type": "tree",
+    "wipe_tower_cone_angle": 12,
     "wipe_tower_extra_flow": 105,
-    "wipe_tower_extra_spacing": 110
+    "wipe_tower_extra_rib_length": 10,
+    "wipe_tower_extra_spacing": 110,
+    "wipe_tower_wall_type": "cone"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.12mm Standard @FF C5"
 }

@@ -64,6 +64,7 @@
     "use_firmware_retraction": false,
     "use_relative_e": true,
     "wipe": false,
+    "wipe_tower_type": "type2",
     "z_hop_types": "slope"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: Prusa CORE One MMU3 (common)"

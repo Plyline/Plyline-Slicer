@@ -5,9 +5,10 @@
   "name": "0.24mm Standard",
   "inherits": "bambu.process.fdm_process_dual_0_24_nozzle_0_4",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "compatible": "has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d')",
   "settings": {
     "default_acceleration": 8000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 50,
     "outer_wall_speed": 200,
     "small_perimeter_speed": 100,

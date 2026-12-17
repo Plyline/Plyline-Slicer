@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('model:flashforge.adventurera5') && has_tag('nozzle:0.4')",
   "settings": {
+    "exclude_object_tolerance": 0.2,
     "infill_wall_overlap": 15,
     "layer_height": 0.12,
     "post_process": "",

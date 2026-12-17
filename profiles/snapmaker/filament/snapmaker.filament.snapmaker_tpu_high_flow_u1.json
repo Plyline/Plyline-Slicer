@@ -10,7 +10,8 @@
     "fan_max_speed": 70,
     "fan_min_speed": 70,
     "filament_flow_ratio": 0.983,
-    "filament_max_volumetric_speed": 7.6
+    "filament_max_volumetric_speed": 7.6,
+    "filament_notes": "!! It needs to be dried before use.\nSnapmaker TPU 95A High-Flow\n"
   },
   "overrides": {
     "retraction_length": 0.8

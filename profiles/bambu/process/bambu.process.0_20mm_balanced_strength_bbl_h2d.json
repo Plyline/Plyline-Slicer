@@ -5,10 +5,11 @@
   "name": "0.20mm Balanced Strength",
   "inherits": "bambu.process.fdm_process_dual_0_20_nozzle_0_4",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "compatible": "has_tag('model:bambu.h2d')",
   "settings": {
     "bottom_shell_layers": 4,
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 50,
     "inner_wall_speed": 150,
     "outer_wall_acceleration": 2000,

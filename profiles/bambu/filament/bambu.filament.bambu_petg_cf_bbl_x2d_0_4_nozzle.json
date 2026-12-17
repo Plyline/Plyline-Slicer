@@ -10,10 +10,17 @@
     "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 5,
+    "filament_adaptive_volumetric_speed": false,
+    "filament_cooling_before_tower": 10,
+    "filament_extruder_compatibility": 16,
     "filament_flush_temp": 0,
     "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 11.5,
+    "filament_pre_cooling_temperature": 0,
+    "filament_ramming_travel_time": 0,
+    "filament_ramming_volumetric_speed": -1,
     "filament_start_gcode": "; filament start gcode\n",
+    "filament_tower_interface_print_temp": 255,
     "first_x_layer_fan_speed": 40,
     "long_retractions_when_ec": true,
     "nozzle_temperature": 255,
@@ -22,7 +29,8 @@
     "retraction_distances_when_ec": 3,
     "slow_down_min_speed": 10,
     "supertack_plate_temp": 60,
-    "supertack_plate_temp_initial_layer": 60
+    "supertack_plate_temp_initial_layer": 60,
+    "volumetric_speed_coefficients": "0 0 0 0 0 0"
   },
   "overrides": {
     "long_retractions_when_cut": true,

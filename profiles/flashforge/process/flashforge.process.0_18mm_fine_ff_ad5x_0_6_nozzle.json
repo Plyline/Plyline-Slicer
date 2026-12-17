@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:flashforge.ad5x') && has_tag('nozzle:0.6')",
   "settings": {
     "brim_type": "outer",
+    "exclude_object_tolerance": 0.2,
     "filter_out_gap_fill": 0.1,
     "gap_fill": true,
     "infill_wall_overlap": 20,

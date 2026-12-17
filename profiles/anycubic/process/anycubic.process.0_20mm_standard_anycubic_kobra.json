@@ -75,7 +75,8 @@
     "wall_loops": 2,
     "wall_sequence": "inner_outer",
     "wipe_before_external_loop": true,
-    "wipe_on_loops": true
+    "wipe_on_loops": true,
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Anycubic 2.4.0.10: 0.20mm Standard @Anycubic Kobra"
 }

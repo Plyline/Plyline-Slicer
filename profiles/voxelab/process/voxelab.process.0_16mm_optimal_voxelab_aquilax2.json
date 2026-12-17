@@ -71,7 +71,8 @@
     "tree_support_branch_angle": 40,
     "tree_support_wall_count": 0,
     "wall_loops": 2,
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Voxelab 2.4.0.2: 0.16mm Optimal @Voxelab AquilaX2"
 }

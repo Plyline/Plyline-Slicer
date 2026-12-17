@@ -20,6 +20,7 @@
     "fan_min_speed": 10,
     "filament_flow_ratio": 0.96,
     "filament_max_volumetric_speed": 7,
+    "filament_multitool_ramming_flow": 8,
     "filament_start_gcode": "; filament start gcode",
     "filament_type": "OTHER",
     "filament_vendor": "FusRock",

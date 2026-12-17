@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:wemake3d.tinybotv1') && has_tag('nozzle:0.3')",
   "settings": {
     "bottom_shell_layers": 4,
+    "counterbore_hole_bridging": "partiallybridge",
     "gap_fill_speed": 200,
     "initial_layer_acceleration": 1000,
     "initial_layer_infill_speed": 80,

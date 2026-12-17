@@ -20,6 +20,7 @@
     "filament_cost": 81.99,
     "filament_density": 1.29,
     "filament_max_volumetric_speed": 8,
+    "filament_multitool_ramming_flow": 8,
     "filament_type": "OTHER",
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature": 270,

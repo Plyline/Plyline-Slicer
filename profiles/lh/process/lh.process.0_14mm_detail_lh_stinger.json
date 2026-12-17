@@ -22,6 +22,7 @@
     "internal_bridge_flow": 1.2,
     "layer_height": 0.14,
     "max_travel_detour_distance": 50,
+    "min_length_factor": 0.5,
     "outer_wall_jerk": 10,
     "reduce_crossing_wall": true,
     "skirt_loops": 2,

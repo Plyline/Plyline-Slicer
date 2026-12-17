@@ -12,6 +12,7 @@
     "filament_density": 1.21,
     "filament_flow_ratio": 0.6,
     "filament_max_volumetric_speed": 6,
+    "filament_multitool_ramming_flow": 6,
     "filament_type": "OTHER",
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature_range_high": 260,

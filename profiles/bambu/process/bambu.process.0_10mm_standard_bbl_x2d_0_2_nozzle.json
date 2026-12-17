@@ -10,6 +10,7 @@
     "bridge_flow": 1.5,
     "bridge_speed": 25,
     "default_acceleration": 4000,
+    "enable_tower_interface_features": true,
     "initial_layer_speed": 40,
     "outer_wall_acceleration": 2000,
     "outer_wall_speed": 100,

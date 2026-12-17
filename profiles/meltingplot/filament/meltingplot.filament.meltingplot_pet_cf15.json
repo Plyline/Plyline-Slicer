@@ -21,6 +21,7 @@
     "filament_density": 1.4,
     "filament_diameter": 2.85,
     "filament_max_volumetric_speed": 31,
+    "filament_multitool_ramming_flow": 13,
     "filament_shrink": 99.9,
     "filament_shrinkage_compensation_z": 99.9,
     "filament_type": "OTHER",

@@ -9,6 +9,9 @@
   "settings": {
     "additional_cooling_fan_speed": 0,
     "filament_minimal_purge_on_wipe_tower": 0,
+    "filament_multitool_ramming": false,
+    "filament_multitool_ramming_flow": 10,
+    "filament_multitool_ramming_volume": 0,
     "nozzle_temperature": 255,
     "nozzle_temperature_initial_layer": 255,
     "pressure_advance": 0.04

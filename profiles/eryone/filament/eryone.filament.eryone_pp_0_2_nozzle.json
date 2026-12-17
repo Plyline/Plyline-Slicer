@@ -16,6 +16,7 @@
     "filament_end_gcode": "; filament end gcode \nSET_FAN_SPEED FAN=filter_fan SPEED=0",
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 2,
+    "filament_notes": "Printing platform glue spraying",
     "filament_start_gcode": "; filament start gcode\nSET_FAN_SPEED FAN=filter_fan SPEED=0",
     "filament_type": "PP",
     "nozzle_temperature": 230,

@@ -11,6 +11,7 @@
     "bed_shape": "rectangle",
     "bed_size_x": 235,
     "bed_size_y": 235,
+    "best_object_pos": "0.5x0.5",
     "deretraction_speed": 60,
     "end_gcode": "G90 ;Absolute positionning\nM83 ; extruder relative mode\nG1 X10 Y{print_bed_max[1]*0.8} Z{min(max_layer_z+100, printable_height)} E-8 F{travel_speed*60} ; Move print head up\nG1 Z{min(max_layer_z+100, printable_height-2)} F600\nM104 S0 ;Turn-off hotend\nM140 S0 ;Turn-off bed\nM106 S0 ; turn off fan\nM84 ;Disable all steppers",
     "extruder_clearance_height_to_lid": 34,

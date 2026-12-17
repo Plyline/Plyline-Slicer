@@ -80,7 +80,8 @@
     "tree_support_wall_count": 0,
     "wall_generator": "arachne",
     "wall_loops": 2,
-    "wall_sequence": "inner_outer"
+    "wall_sequence": "inner_outer",
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile re3D 3.0.0.13: fgf_process_re3D_common"
 }

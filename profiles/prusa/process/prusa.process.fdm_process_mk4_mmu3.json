@@ -37,6 +37,7 @@
     "raft_expansion": 1.5,
     "raft_first_layer_density": 90,
     "raft_first_layer_expansion": 3,
+    "single_extruder_multi_material_priming": false,
     "slice_closing_radius": 0.049,
     "solid_infill_speed": 150,
     "sparse_infill_acceleration": 4000,
@@ -54,6 +55,7 @@
     "wall_generator": "arachne",
     "wall_loops": 2,
     "wall_sequence": "inner_outer",
+    "wipe_tower_cone_angle": 25,
     "wipe_tower_extra_spacing": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: fdm_process_mk4_mmu3"

@@ -78,7 +78,8 @@
     "tree_support_branch_angle": 40,
     "tree_support_wall_count": 0,
     "wall_sequence": "inner_outer",
-    "wipe_on_loops": true
+    "wipe_on_loops": true,
+    "wipe_tower_no_sparse_layers": false
   },
   "source": "OrcaSlicer 2.5.0 vendor profile MagicMaker 2.4.0.6: 0.30mm Draft @MM hqs hj"
 }

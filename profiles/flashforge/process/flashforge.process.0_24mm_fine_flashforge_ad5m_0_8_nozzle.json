@@ -10,6 +10,7 @@
     "bottom_shell_layers": 2,
     "bridge_flow": 0.96,
     "elephant_foot_compensation": 0,
+    "exclude_object_tolerance": 0.2,
     "gap_fill_speed": 100,
     "infill_line_width": 0.85,
     "infill_wall_overlap": 40,

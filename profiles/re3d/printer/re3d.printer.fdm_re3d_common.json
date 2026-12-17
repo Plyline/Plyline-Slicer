@@ -9,6 +9,7 @@
   "settings": {
     "bed_temperature_formula": "by_first_filament",
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\nG92 E0\n",
+    "best_object_pos": "0.5x0.5",
     "cooling_tube_length": 0,
     "cooling_tube_retraction": 0,
     "deretraction_speed": 30,
@@ -28,6 +29,7 @@
     "manual_filament_change": false,
     "pause_gcode": "PAUSE",
     "physical_extruder_map": 0,
+    "preferred_orientation": 0,
     "retract_before_travel": 1,
     "retract_before_wipe": 70,
     "retract_length_toolchange": 12,
@@ -46,6 +48,7 @@
     "use_relative_e": true,
     "wipe": true,
     "wipe_distance": 1,
+    "wipe_tower_type": "type2",
     "z_hop": 0,
     "z_hop_types": "normal",
     "z_offset": 0

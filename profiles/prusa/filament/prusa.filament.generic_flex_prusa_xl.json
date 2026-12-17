@@ -12,6 +12,9 @@
     "filament_cooling_moves": 4,
     "filament_loading_speed": 28,
     "filament_loading_speed_start": 3,
+    "filament_multitool_ramming": false,
+    "filament_multitool_ramming_flow": 2.5,
+    "filament_multitool_ramming_volume": 40,
     "filament_unloading_speed": 90,
     "filament_unloading_speed_start": 100
   },

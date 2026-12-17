@@ -9,6 +9,7 @@
   "settings": {
     "fan_max_speed": 50,
     "fan_min_speed": 30,
+    "filament_cooling_before_tower": 10,
     "filament_density": 1.37,
     "filament_flow_ratio": 0.92,
     "filament_max_volumetric_speed": 13,

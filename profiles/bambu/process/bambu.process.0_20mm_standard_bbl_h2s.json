@@ -10,6 +10,7 @@
     "default_acceleration": 10000,
     "initial_layer_travel_acceleration": 6000,
     "ironing_flow": 15,
+    "prime_tower_flat_ironing": true,
     "sparse_infill_acceleration": 10000,
     "sparse_infill_speed": 350,
     "support_interface_speed": 80,

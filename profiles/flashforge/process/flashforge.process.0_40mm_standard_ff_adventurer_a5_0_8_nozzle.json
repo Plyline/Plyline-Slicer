@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:flashforge.adventurera5') && has_tag('nozzle:0.8')",
   "settings": {
     "elephant_foot_compensation": 0,
+    "exclude_object_tolerance": 0.2,
     "infill_line_width": 0.85,
     "infill_wall_overlap": 15,
     "initial_layer_infill_speed": 55,

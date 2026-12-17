@@ -70,6 +70,8 @@
     "make_overhang_printable": false,
     "make_overhang_printable_angle": 55,
     "make_overhang_printable_hole_size": 0,
+    "max_volumetric_extrusion_rate_slope": 0,
+    "max_volumetric_extrusion_rate_slope_segment_length": 3,
     "min_bead_width": 85,
     "min_feature_size": 25,
     "min_width_top_surface": 1.4,
@@ -86,6 +88,7 @@
     "overhang_2_4_speed": 50,
     "overhang_3_4_speed": 30,
     "overhang_reverse": false,
+    "overhang_reverse_internal_only": false,
     "overhang_reverse_threshold": 50,
     "precise_outer_wall": false,
     "prime_tower_brim_width": 3,
@@ -98,6 +101,7 @@
     "raft_first_layer_expansion": 2,
     "role_based_wipe_speed": true,
     "seam_gap": "10%",
+    "single_extruder_multi_material_priming": false,
     "skirt_loops": 0,
     "skirt_speed": 50,
     "slice_closing_radius": 0.049,
@@ -111,6 +115,8 @@
     "sparse_infill_acceleration": 12000,
     "sparse_infill_filament": 0,
     "sparse_infill_speed": 200,
+    "spiral_mode_max_xy_smoothing": "200%",
+    "spiral_mode_smooth": false,
     "staggered_inner_seams": false,
     "support_angle": 0,
     "support_bottom_interface_spacing": 0.5,
@@ -122,6 +128,7 @@
     "support_remove_small_overhang": true,
     "thick_bridges": false,
     "thick_internal_bridges": true,
+    "timelapse_type": "traditional",
     "top_shell_layers": 5,
     "top_solid_infill_flow_ratio": 1,
     "top_surface_acceleration": 5000,
@@ -152,7 +159,10 @@
     "wipe_before_external_loop": false,
     "wipe_on_loops": false,
     "wipe_speed": 80,
-    "wipe_tower_extra_spacing": 100
+    "wipe_tower_bridging": 10,
+    "wipe_tower_cone_angle": 0,
+    "wipe_tower_extra_spacing": 100,
+    "wipe_tower_rotation_angle": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: 0.28mm SuperDraft @Creality K2 Plus 0.4 nozzle"
 }

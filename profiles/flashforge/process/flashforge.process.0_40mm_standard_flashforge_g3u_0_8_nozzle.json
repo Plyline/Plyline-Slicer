@@ -51,7 +51,8 @@
     "top_shell_thickness": 0,
     "top_surface_acceleration": 1000,
     "top_surface_line_width": 0.78,
-    "top_surface_speed": 100
+    "top_surface_speed": 100,
+    "wipe_tower_bridging": 5
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.40mm Standard @Flashforge G3U 0.8 Nozzle"
 }

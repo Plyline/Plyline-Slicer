@@ -8,9 +8,11 @@
   "origin": "system",
   "settings": {
     "additional_cooling_fan_speed": 80,
+    "filament_change_length": 5,
     "filament_cost": 20.99,
     "filament_density": 1.21,
     "filament_flow_ratio": 0.98,
+    "filament_prime_volume": 30,
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 245,

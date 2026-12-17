@@ -62,6 +62,7 @@
     "travel_slope": 1,
     "use_firmware_retraction": false,
     "use_relative_e": true,
+    "wipe_tower_type": "type2",
     "z_hop": 0.2,
     "z_hop_types": "normal",
     "z_offset": 0

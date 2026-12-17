@@ -11,6 +11,7 @@
     "enable_arc_fitting": false,
     "gap_fill_speed": 250,
     "initial_layer_travel_acceleration": 6000,
+    "prime_tower_flat_ironing": true,
     "solid_infill_speed": 250,
     "sparse_infill_acceleration": 10000,
     "sparse_infill_speed": 270,

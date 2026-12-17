@@ -14,6 +14,7 @@
     "filament_density": 1.22,
     "filament_flow_ratio": 1.1,
     "filament_max_volumetric_speed": 7.2,
+    "filament_notes": "eSUN eLastic TPE-83A\n",
     "overhang_fan_speed": 65
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker TPE @U1"
