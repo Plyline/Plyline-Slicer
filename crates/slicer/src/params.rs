@@ -435,6 +435,9 @@ pub struct PurgeParams {
     pub minimal: Vec<f64>,
     /// Filamenty rozpuszczalne (nie są płukane w obiekty i nic nie jest w nie płukane).
     pub soluble: Vec<bool>,
+    /// Mnożnik przepływu każdego filamentu (`filament_flow_ratio`) – objętość wypłukana
+    /// w obiekty liczona tak, jak ją wytłoczy generator G-code.
+    pub flow_ratio: Vec<f64>,
     /// Macierz z ustawień nie pasuje do liczby filamentów (ostrzeżenie, użyta `prime_volume`).
     pub matrix_bad: bool,
 }
@@ -451,7 +454,9 @@ impl PurgeParams {
         };
         let raw = text(cfg, "flush_volumes_matrix");
         let (matrix, side) = parse_matrix(&raw);
-        let matrix_bad = !raw.trim().is_empty() && side < n;
+        // Macierz innego rozmiaru niż lista filamentów (np. po usunięciu filamentu) nie pasuje
+        // do numerów filamentów – zamiast niej `prime_volume`. Osobne dysze jej nie używają.
+        let matrix_bad = mode != PurgeMode::MultiNozzle && !raw.trim().is_empty() && side != n;
         let f = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
         PurgeParams {
             mode,
@@ -461,6 +466,7 @@ impl PurgeParams {
             prime_volume: num(cfg, "prime_volume").max(0.0),
             minimal: (0..n).map(|e| f("filament_minimal_purge_on_wipe_tower", e).max(0.0)).collect(),
             soluble: (0..n).map(|e| soluble(cfg, e)).collect(),
+            flow_ratio: (0..n).map(|e| Some(f("filament_flow_ratio", e)).filter(|&v| v > 0.0).unwrap_or(1.0)).collect(),
             matrix_bad,
         }
     }
@@ -483,6 +489,10 @@ impl PurgeParams {
 
     pub fn is_soluble(&self, e: usize) -> bool {
         self.soluble.get(e).copied().unwrap_or(false)
+    }
+
+    pub fn flow_ratio_for(&self, e: usize) -> f64 {
+        self.flow_ratio.get(e).copied().unwrap_or(1.0)
     }
 }
 

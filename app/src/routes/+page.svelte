@@ -21,6 +21,7 @@
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
   import FlushDialog from "$lib/FlushDialog.svelte";
+  import { formatMatrix, parseMatrix, removeFromMatrix, resizeMatrix } from "$lib/flush";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
   import { AUTO, systemLanguageName, i18n, label, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import type { SettingInfo } from "$lib/slowdown";
@@ -1016,7 +1017,15 @@
   function addExtra() {
     const used = new Set(filamentColors.map((c) => c.toUpperCase()));
     const colour = PALETTE.find((c) => !used.has(c)) ?? PALETTE[extra.length % PALETTE.length];
+    // Macierz płukania o nowy wiersz i kolumnę (objętość jak bez macierzy).
+    resizeFlushMatrix((m) => resizeMatrix(m.values, m.side, m.side + 1, Number(value("prime_volume") ?? 45)));
     extra = [...extra, { preset: filament, colour }];
+  }
+  /** Zmienia macierz płukania pasującą do bieżącej liczby filamentów (inną zostawia – backend
+   *  ostrzega i używa `prime_volume`). */
+  function resizeFlushMatrix(f: (m: { values: number[]; side: number }) => number[]) {
+    const m = parseMatrix(String(value("flush_volumes_matrix") ?? ""));
+    if (m && m.side === filaments.length) setValue("flush_volumes_matrix", formatMatrix(f(m)));
   }
   function setExtra(i: number, ch: Partial<ExtraFilament>) {
     extra = extra.map((e, k) => (k === i ? { ...e, ...ch } : e));
@@ -1024,6 +1033,8 @@
   /** Usuwa filament i+2; obiekty z nim wracają do filamentu 1, dalsze numery się przesuwają. */
   function removeExtra(i: number) {
     const gone = i + 2;
+    // Wiersz i kolumna usuwanego filamentu znikają z macierzy płukania.
+    resizeFlushMatrix((m) => removeFromMatrix(m.values, m.side, i + 1));
     extra = extra.filter((_, k) => k !== i);
     objects = objects.map((o) => {
       const n = Math.round(Number(o.changes?.extruder ?? 1));
@@ -2235,6 +2246,7 @@
     matrix={String(value("flush_volumes_matrix") ?? "")}
     multiplier={Number(value("flush_multiplier") ?? 1)}
     primeVolume={Number(value("prime_volume") ?? 45)}
+    nozzleVolume={Number(value("nozzle_volume") ?? 0)}
     onclose={() => (flushOpen = false)}
     onapply={(vals) => {
       for (const [k, v] of vals) setValue(k, v);

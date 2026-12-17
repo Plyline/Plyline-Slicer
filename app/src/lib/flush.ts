@@ -29,6 +29,33 @@ export function resizeMatrix(values: number[], side: number, n: number, fill: nu
   return out;
 }
 
+/** Macierz bez wiersza i kolumny filamentu `idx` (od 0) – po usunięciu filamentu. */
+export function removeFromMatrix(values: number[], side: number, idx: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < side; i++) {
+    for (let j = 0; j < side; j++) {
+      if (i !== idx && j !== idx) out.push(values[i * side + j]);
+    }
+  }
+  return out;
+}
+
+/** Liczba z pola tekstowego: przecinek dziesiętny (gdy nie ma kropki – wszystkie przecinki),
+ *  `null` dla pustego albo niepoprawnego tekstu. */
+export function parseNumber(raw: string): number | null {
+  let s = String(raw ?? "").trim();
+  if (s === "") return null;
+  if (!s.includes(".")) s = s.replace(/,/g, ".");
+  const v = Number(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** Mnożnik macierzy w zakresie ustawienia [0, 5] (niepoprawny – 1). */
+export function clampMultiplier(v: unknown): number {
+  const x = typeof v === "number" ? v : parseNumber(String(v ?? ""));
+  return x === null || !Number.isFinite(x) ? 1 : Math.min(5, Math.max(0, x));
+}
+
 /** Pole przekroju filamentu [mm²]. */
 export function filamentArea(diameter: number): number {
   const d = diameter > 0 ? diameter : 1.75;
@@ -40,8 +67,11 @@ export const toMm = (volume: number, diameter: number) => volume / filamentArea(
 /** Długość filamentu [mm] → objętość [mm³]. */
 export const toMm3 = (length: number, diameter: number) => length * filamentArea(diameter);
 
+/** Kolor `#RRGGBB` albo `#RRGGBBAA`; przezroczysty (alfa 0) jak biały – Orca
+ *  `FlushVolCalculator::calc_flush_vol`. */
 function rgb(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-fA-F]{6})/.exec(String(hex ?? "").trim());
+  const m = /^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/.exec(String(hex ?? "").trim());
+  if (m?.[2] !== undefined && parseInt(m[2], 16) === 0) return [255, 255, 255];
   const v = m ? parseInt(m[1], 16) : 0xf2efe9;
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
@@ -95,7 +125,9 @@ export function flushVolume(from: string, to: string, min = 0): number {
 export const FLUSH_TO_SUPPORT = 230;
 export const MIN_FLUSH_FROM_SUPPORT = 700;
 
-/** Cała macierz z kolorów (i filamentów rozpuszczalnych) jak „Auto” w Orce. */
+/** Cała macierz z kolorów (i filamentów rozpuszczalnych) jak „Auto” w Orce
+ *  (`Sidebar::auto_calc_flushing_volumes`): do objętości z kolorów dodawane jest minimum
+ *  (Orca: `nozzle_volume` drukarki, `get_min_flush_volumes`), nie do stałych dla podpór. */
 export function autoMatrix(colours: string[], soluble: boolean[] = [], min = 0): number[] {
   const n = colours.length;
   const out: number[] = [];

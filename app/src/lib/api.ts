@@ -290,8 +290,8 @@ export type Role =
   | "internal_bridge_infill"
   | "support"
   | "support_interface" | "ironing" | "wipe_tower"
-  /** Płukanie przy zmianie filamentu w wypełnienie / podpory / obiekt ofiarny (tylko podgląd:
-   *  backend zwraca rodzaj ścieżki z `purge: true`, `markPurge` zamienia go na tę rolę). */
+  /** Płukanie przy zmianie filamentu w wypełnienie / podpory / obiekt ofiarny – tylko legenda
+   *  i filtr podglądu: ścieżki zachowują swój typ linii, płukanie oznacza `PreviewPath.purge`. */
   | "purge";
 
 export interface PreviewPath {
@@ -388,12 +388,6 @@ export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   purge: { get label() { return t("Purge into objects"); }, color: "#e0e070" },
 };
 
-/** Ścieżki płukania (`purge: true`) jako osobny rodzaj linii w podglądzie. */
-export function markPurge(s: SliceSummary): SliceSummary {
-  for (const l of s.layers) for (const p of l.paths) if (p.purge) p.role = "purge";
-  return s;
-}
-
 export function formatTime(s: number): string {
   const r = Math.round(s);
   const h = Math.floor(r / 3600);
@@ -482,9 +476,7 @@ export const api = {
     objects: PlacedObject[],
     slotChanges: Changes[] = [],
   ) =>
-    invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }).then(
-      markPurge,
-    ),
+    invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }),
   /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
   adaptiveLayerProfile: (
     id: number,

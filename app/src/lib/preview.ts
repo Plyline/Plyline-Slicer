@@ -136,6 +136,12 @@ const BOTTOM_N = [0.5, -0.87];
 const EDGE_SHADE = 0.78;
 const BOTTOM_SHADE = 0.5;
 
+/** Ścieżka widoczna: jej typ linii włączony, a ścieżka płukania (`purge`, wypełnienie / podpory /
+ *  obiekt ofiarny z zachowanym typem linii) – także gdy włączone jest „Płukanie w obiekty”. */
+export function shownPath(p: { role: Role; purge?: boolean }, roles: Record<Role, boolean>): boolean {
+  return roles[p.role] && (!p.purge || roles.purge !== false);
+}
+
 export function buildPreview(
   layers: PreviewLayer[],
   mode: ColorMode,
@@ -147,7 +153,7 @@ export function buildPreview(
   if (mode !== "role" && mode !== "filament") {
     for (const l of layers)
       for (const p of l.paths) {
-        if (!roles[p.role] || p.points.length < 4) continue;
+        if (!shownPath(p, roles) || p.points.length < 4) continue;
         const v = metric(mode, p, l);
         if (v < lo) lo = v;
         if (v > hi) hi = v;
@@ -164,7 +170,7 @@ export function buildPreview(
   for (const l of layers) {
     let prev = false;
     for (const p of l.paths) {
-      if (!roles[p.role]) continue;
+      if (!shownPath(p, roles)) continue;
       const n = p.points.length / 2;
       verts += Math.max(0, n - 1) * SEG + n * CAP * 3;
       if (prev) travels += 1 + (p.via?.length ?? 0) / 2;
@@ -210,9 +216,9 @@ export function buildPreview(
     const zm = l.z - l.height * 0.45;
     let last: [number, number] | null = null;
     for (const p of l.paths) {
-      if (!roles[p.role]) continue;
+      if (!shownPath(p, roles)) continue;
       const pts = p.points;
-      if (mode === "role") c.set(ROLE_INFO[p.role].color);
+      if (mode === "role") c.set(ROLE_INFO[p.purge ? "purge" : p.role].color);
       else if (mode === "filament") c.set(filamentColors[p.extruder] ?? filamentColors[0] ?? "#f2efe9");
       else gradientColor((metric(mode, p, l) - lo) / span, c);
       if (last && pts.length >= 2) {

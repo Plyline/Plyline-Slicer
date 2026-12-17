@@ -117,12 +117,17 @@ Filament card (shown with two or more filaments):
 
 - the table shows the volumes in **mm³** or in **mm of filament** (using each filament's diameter);
 - **Calculate from colours** fills it with OrcaSlicer's formula (`calc_flush_vol_rgb`: hue/saturation
-  distance and luminance difference of the two colours, at least 60 mm³). As in OrcaSlicer, a change
-  *to* a soluble filament gets 230 mm³ and a change *from* it at least 700 mm³;
+  distance and luminance difference of the two colours, at least 60 mm³, plus the printer's
+  **Nozzle volume** `nozzle_volume`; transparent colours count as white). As in OrcaSlicer, a change
+  *to* a soluble filament gets 230 mm³ and a change *from* it at least 700 mm³. OrcaSlicer's
+  measured colour datasets and the long retraction on cut of Bambu printers are not used;
 - **Multiplier** (`flush_multiplier`) scales the whole matrix;
-- **No matrix** clears it – every change then purges `prime_volume`.
+- **No matrix** clears it – every change then purges `prime_volume` (in mm mode shown as mm of
+  filament 1).
 
-A matrix that does not match the number of filaments is ignored (with a warning).
+Adding or removing a filament adds or removes its row and column. A matrix of another size than the
+filament list is ignored (with a warning) and `prime_volume` is used. A matrix entry smaller than the
+minimal purge is not raised to it.
 
 | Setting | Key | Notes |
 |---|---|---|
@@ -144,20 +149,27 @@ areas / objects are taken, so the purge may be slightly larger than the matrix v
 extrusions are printed right after the change, before the rest of the layer.
 
 Only infill that cannot be seen from the outside is used: the object needs at least two walls and
-the walls of the layer must be printed earlier (in another filament), so the mixed colour cannot
-show through a thin wall. Solid infill and top/bottom surfaces are never used. Soluble filaments are
-never purged into objects, and nothing is purged into objects without the prime tower.
+all walls of that island in the layer – including walls painted in another filament – must already
+be printed before the change, so the mixed colour cannot show through a thin wall. The purged volume
+is counted with the filament's flow ratio and a 10 % safety margin; whatever is missing goes to the
+tower, so the purge is never short. Solid infill and top/bottom surfaces are never used. Soluble filaments are
+never purged into objects, and nothing is purged into objects without the prime tower – also when the
+tower does not fit on the bed.
 
 The per-object options are in the object's settings (**+ setting → Multi-material**). In the preview
-the purge extrusions are a separate line type, **Purge into objects**, and the summary shows how much
-filament was purged on the tower, into objects and by the printer.
+the purge extrusions keep their line type and are coloured as **Purge into objects** in the line type
+view; that legend entry hides or shows them. The summary shows how much filament was purged on the
+tower, into objects and by the printer.
 
 ### Bambu Lab printers
 
 Bambu printers flush the nozzle themselves in the change G-code. The `flush_length` variable of the
 tool change G-code is the matrix volume (in mm of filament) minus what was purged into infill,
 supports and objects, and `flush_length_1` … `flush_length_4`, `old_filament_e_feedrate` and
-`new_filament_e_feedrate` are filled as in OrcaSlicer. The tower then gets `prime_volume`.
+`new_filament_e_feedrate` are filled as in OrcaSlicer. The tower then gets `prime_volume`. The
+filament statistics count what the change G-code actually extrudes: the sum of `flush_length_1` …
+`flush_length_4` when the G-code uses them (0 below half a 135 mm³ segment, as in OrcaSlicer),
+otherwise `flush_length`.
 
 ### Printers with separate nozzles
 
@@ -165,7 +177,8 @@ On printers with several toolheads (IDEX, tool changer – **Single extruder mul
 filaments do not mix: the matrix is not used and the tower (if on) only primes the nozzle with
 `prime_volume` after each change. **Ooze prevention** (`ooze_prevention`) sets the idle nozzle to its
 temperature plus `standby_temperature_delta` (−5 °C by default, as in PrusaSlicer); the nozzle is
-heated back and waited for after the change.
+heated back and waited for (`M109`) after the change. Without ooze prevention the program waits only
+when the temperature changes.
 
 ## Ramming (MMU)
 

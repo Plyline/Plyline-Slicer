@@ -232,6 +232,9 @@ struct S {
     toolchange: String,
     /// G-code zmiany sam płucze dyszę (używa `flush_length`) – płukanie liczone do zużycia.
     toolchange_flushes: bool,
+    /// G-code zmiany płucze odcinkami `flush_length_1` … `flush_length_4` (Bambu) – zużycie to
+    /// suma odcinków (0, gdy objętość jest mniejsza niż pół odcinka).
+    toolchange_segments: bool,
     /// Zapobieganie wyciekom przy osobnych dyszach: zmiana temperatury nieużywanej dyszy [°C]
     /// (PrusaSlicer / Orca `ooze_prevention`, `standby_temperature_delta`).
     ooze: Option<i64>,
@@ -499,6 +502,7 @@ impl S {
             extra_loading_move: f("extra_loading_move"),
             toolchange: s("toolchange_gcode"),
             toolchange_flushes: s("toolchange_gcode").contains("flush_length"),
+            toolchange_segments: s("toolchange_gcode").contains("flush_length_"),
             ooze: (!b("single_extruder_multi_material") && b("ooze_prevention") && cfg.extruders > 1)
                 .then(|| i("standby_temperature_delta")),
             toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
@@ -692,12 +696,20 @@ impl Emitter<'_> {
             ("max_layer_z", Value::Float(z)),
         ];
         let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
-        if self.s.toolchange_flushes && flush_len > 0.0 {
-            // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu.
+        // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu: tyle, ile
+        // G-code naprawdę wytłacza (odcinki albo cała długość).
+        let flushed = if !self.s.toolchange_flushes {
+            0.0
+        } else if self.s.toolchange_segments {
+            segments.iter().sum()
+        } else {
+            flush_len
+        };
+        if flushed > 0.0 {
             let slot = next.min(self.s.tools.len() - 1);
-            self.st.filament_mm += flush_len;
-            self.st.tool_mm[slot] += flush_len;
-            self.st.purge_nozzle[slot] += flush_len;
+            self.st.filament_mm += flushed;
+            self.st.tool_mm[slot] += flushed;
+            self.st.purge_nozzle[slot] += flushed;
         }
         let has_t = tc.lines().any(|l| {
             let w = l.split(';').next().unwrap_or("").trim();
@@ -721,8 +733,8 @@ impl Emitter<'_> {
             self.line("G92 E0");
             self.st.e = 0.0;
         }
-        if new_temp != self.st.nozzle || !self.s.single_nozzle {
-            // Osobne dysze: nowa mogła stygnąć (albo czekać w niższej temperaturze) – zawsze M109.
+        if new_temp != self.st.nozzle || self.s.ooze.is_some() {
+            // Zapobieganie wyciekom: nowa dysza czekała w niższej temperaturze – zawsze M109.
             if self.s.single_nozzle && new_temp < self.st.nozzle {
                 self.line(&format!("M104 S{new_temp}"));
             } else {

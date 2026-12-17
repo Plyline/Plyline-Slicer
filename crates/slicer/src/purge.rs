@@ -45,11 +45,13 @@ pub struct Block {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GroupInfo {
     pub into: FlushInto,
-    /// Filament ścian (płukanie w wypełnienie tylko po wydrukowaniu ścian wyspy).
-    pub wall_tool: usize,
     /// Liczba ścian: przy jednej ściana barwione wypełnienie może prześwitywać – bez płukania.
     pub wall_loops: usize,
 }
+
+/// Zapas przy szacowaniu objętości wypłukanej w obiekty: liczona jest mniejsza, żeby płukanie
+/// nigdy nie było za krótkie (brakująca część trafia na wieżę).
+const WIPE_MARGIN: f64 = 0.9;
 
 pub struct LayerCtx<'a> {
     pub purge: &'a PurgeParams,
@@ -148,13 +150,14 @@ pub fn plan_layer(blocks: &mut [Block], cur: Option<usize>, ctx: &LayerCtx) -> O
         match p.mode {
             PurgeMode::SingleNozzle => {
                 // Orca: `volume_to_wipe -= filament_minimal_purge_on_wipe_tower`, płukanie
-                // w obiekty, potem `+=` – wieża dostaje co najmniej minimum.
-                let minimal = p.minimal_for(to);
+                // w obiekty, potem `+=` – wieża dostaje co najmniej minimum, ale nie więcej niż
+                // całe płukanie z macierzy (wpis 0 albo 5 mm³ nie wymusza 15 mm³).
+                let minimal = p.minimal_for(to).min(total);
                 let target = total - minimal;
                 let wiped = if can_wipe && target > 0.0 { wipe_into(blocks, k, target, ctx) } else { 0.0 };
                 let b = &mut blocks[k];
                 b.wiped = wiped;
-                b.tower = (target - wiped).max(0.0) + minimal;
+                b.tower = (total - wiped).max(minimal);
             }
             PurgeMode::Bambu => {
                 // Orca (BBL): cała objętość z macierzy może iść w obiekty, resztę płucze drukarka.
@@ -177,8 +180,10 @@ pub fn plan_layer(blocks: &mut [Block], cur: Option<usize>, ctx: &LayerCtx) -> O
 fn wipe_into(blocks: &mut [Block], k: usize, target: f64, ctx: &LayerCtx) -> f64 {
     let p = ctx.purge;
     let mut done = 0.0;
-    let order: Vec<usize> = blocks.iter().map(|b| b.tool).collect();
-    let printed_before = |tool: usize| order[..k].contains(&tool);
+    // Objętość, jaką części wytłoczy nowy filament: z przepływem wyspy i filamentu, z zapasem.
+    let to = blocks[k].tool;
+    let printed =
+        |pl: &IslandPlan| volume(pl, ctx.height) * pl.flow.unwrap_or(1.0) * p.flow_ratio_for(to) * WIPE_MARGIN;
     // Część wolno zabarwić, gdy jej filament nie jest rozpuszczalny.
     let free = |pl: &IslandPlan, tool: usize| !p.is_soluble(pl.extruder.unwrap_or(tool));
 
@@ -208,7 +213,7 @@ fn wipe_into(blocks: &mut [Block], k: usize, target: f64, ctx: &LayerCtx) -> f64
                         continue;
                     }
                     let pl = blocks[j].plans.remove(i);
-                    done += volume(&pl, ctx.height);
+                    done += printed(&pl);
                     blocks[k].wipe.push(pl);
                     continue;
                 }
@@ -217,9 +222,9 @@ fn wipe_into(blocks: &mut [Block], k: usize, target: f64, ctx: &LayerCtx) -> f64
                     && !info.into.objects
                     && !is_support(pl)
                     && info.wall_loops >= 2
-                    && printed_before(info.wall_tool)
                     && free(pl, tool)
-                    && roles(pl).any(|r| r == Role::SparseInfill);
+                    && roles(pl).any(|r| r == Role::SparseInfill)
+                    && walls_done(blocks, k, j, i);
                 if !sparse_ok {
                     i += 1;
                     continue;
@@ -241,7 +246,7 @@ fn wipe_into(blocks: &mut [Block], k: usize, target: f64, ctx: &LayerCtx) -> f64
                     i += 1;
                     continue;
                 }
-                done += volume(&sparse, ctx.height);
+                done += printed(&sparse);
                 blocks[k].wipe.push(sparse);
                 let n = rest.len();
                 blocks[j].plans.splice(i..i, rest);
@@ -250,6 +255,30 @@ fn wipe_into(blocks: &mut [Block], k: usize, target: f64, ctx: &LayerCtx) -> f64
         }
     }
     done
+}
+
+fn is_wall(r: Role) -> bool {
+    matches!(r, Role::OuterWall | Role::InnerWall)
+}
+
+/// Ta sama wyspa: części powstałe z jednej wyspy (`split_by` – filament na typ linii, kolory
+/// malowania) mają wspólną grupę i punkt zaczepienia.
+fn same_island(a: &IslandPlan, b: &IslandPlan) -> bool {
+    a.group == b.group && a.anchor == b.anchor
+}
+
+/// Ściany wyspy `blocks[j].plans[i]` są już wydrukowane przed zmianą na blok `k`: żadna część
+/// tej wyspy ze ścianami (w dowolnym filamencie, także malowanym) nie jest drukowana w bloku
+/// `k` ani później. Sama część w bloku `j < k` drukuje ściany przed zmianą.
+fn walls_done(blocks: &[Block], k: usize, j: usize, i: usize) -> bool {
+    let pl = &blocks[j].plans[i];
+    if j >= k && roles(pl).any(is_wall) {
+        return false;
+    }
+    !blocks[k..]
+        .iter()
+        .flat_map(|b| b.plans.iter().chain(&b.wipe))
+        .any(|q| !std::ptr::eq(q, pl) && same_island(q, pl) && roles(q).any(is_wall))
 }
 
 #[cfg(test)]
@@ -292,12 +321,13 @@ mod tests {
             prime_volume: 45.0,
             minimal: vec![minimal; 2],
             soluble: vec![false; 2],
+            flow_ratio: vec![1.0; 2],
             matrix_bad: false,
         }
     }
 
     fn info(into: FlushInto) -> impl Fn(usize) -> GroupInfo {
-        move |g| GroupInfo { into, wall_tool: g, wall_loops: 2 }
+        move |_| GroupInfo { into, wall_loops: 2 }
     }
 
     fn ctx<'a>(p: &'a PurgeParams, group: &'a dyn Fn(usize) -> GroupInfo) -> LayerCtx<'a> {
@@ -343,6 +373,81 @@ mod tests {
     }
 
     #[test]
+    fn small_matrix_entry_is_not_raised_to_minimum() {
+        let g = info(FlushInto::default());
+        for (m, want) in [("0, 5, 5, 0", 5.0), ("0, 0, 0, 0", 0.0), ("0, 40, 40, 0", 40.0)] {
+            let p = purge(m, 15.0);
+            let mut blocks = two_blocks(5.0);
+            plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+            assert!(blocks[1].change);
+            assert_eq!(blocks[1].tower, want, "{m}");
+        }
+        // Z płukaniem w wypełnienie: wieża nie mniej niż min(minimum, całość).
+        let p = purge("0, 10, 10, 0", 15.0);
+        let on = info(FlushInto { infill: true, ..Default::default() });
+        let mut blocks = two_blocks(300.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &on));
+        assert_eq!(blocks[1].tower, 10.0);
+        assert!(blocks[1].wipe.is_empty());
+    }
+
+    #[test]
+    fn wiped_volume_counts_flow_with_margin() {
+        let g = info(FlushInto { infill: true, ..Default::default() });
+        let p = purge("0, 2000, 2000, 0", 15.0);
+        let mut full = two_blocks(5.0);
+        plan_layer(&mut full, Some(0), &ctx(&p, &g));
+        let thin = PurgeParams { flow_ratio: vec![1.0, 0.8], ..p.clone() };
+        let mut blocks = two_blocks(5.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&thin, &g));
+        assert!((blocks[1].wiped - full[1].wiped * 0.8).abs() < 1e-6);
+        // Liczone mniej niż geometria (zapas) – płukanie nie wychodzi za krótkie.
+        let geometric = volume(&full[1].wipe[0], 0.2);
+        assert!(full[1].wiped < geometric && full[1].wiped >= geometric * 0.85);
+        assert!((blocks[1].tower + blocks[1].wiped - 2000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn infill_waits_for_walls_painted_in_another_filament() {
+        // Wyspa obiektu 0: wypełnienie i ściana wewnętrzna filamentem 1 (blok 0), ściana
+        // zewnętrzna pomalowana filamentem 2 – drukowana dopiero po zmianie (blok 1).
+        let p = purge("0, 200, 200, 0", 15.0);
+        let g = info(FlushInto { infill: true, ..Default::default() });
+        let inner = IslandPlan {
+            ordered_lines: vec![lines(Role::InnerWall, 1, 10.0), lines(Role::SparseInfill, 10, 300.0)],
+            extruder: Some(0),
+            group: 0,
+            ..Default::default()
+        };
+        let outer = IslandPlan {
+            ordered_lines: vec![lines(Role::OuterWall, 1, 10.0)],
+            extruder: Some(1),
+            group: 0,
+            ..Default::default()
+        };
+        let mut blocks = vec![
+            Block { tool: 0, plans: vec![inner], ..Default::default() },
+            Block { tool: 1, plans: vec![outer, island(1, 1, 5.0)], ..Default::default() },
+        ];
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        assert!(blocks[1].wipe.is_empty());
+        assert_eq!(blocks[1].tower, 200.0);
+        // Ściana zewnętrzna wcześniej (filament 1 przed zmianą na 2) – wypełnienie można wziąć.
+        let inner = IslandPlan {
+            ordered_lines: vec![lines(Role::OuterWall, 1, 10.0), lines(Role::SparseInfill, 10, 300.0)],
+            extruder: Some(0),
+            group: 0,
+            ..Default::default()
+        };
+        let mut blocks = vec![
+            Block { tool: 0, plans: vec![inner], ..Default::default() },
+            Block { tool: 1, plans: vec![island(1, 1, 5.0)], ..Default::default() },
+        ];
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        assert_eq!(blocks[1].wipe.len(), 1);
+    }
+
+    #[test]
     fn falls_back_to_tower_when_infill_is_too_small() {
         let p = purge("0, 200, 200, 0", 15.0);
         let g = info(FlushInto { infill: true, ..Default::default() });
@@ -377,11 +482,7 @@ mod tests {
     #[test]
     fn sacrificial_object_is_taken_whole() {
         let p = purge("0, 200, 200, 0", 15.0);
-        let g = |gi: usize| GroupInfo {
-            into: FlushInto { objects: gi == 2, ..Default::default() },
-            wall_tool: gi.min(1),
-            wall_loops: 2,
-        };
+        let g = |gi: usize| GroupInfo { into: FlushInto { objects: gi == 2, ..Default::default() }, wall_loops: 2 };
         let mut blocks = two_blocks(5.0);
         blocks[0].plans.push(island(2, 0, 40.0));
         plan_layer(&mut blocks, Some(0), &ctx(&p, &g));

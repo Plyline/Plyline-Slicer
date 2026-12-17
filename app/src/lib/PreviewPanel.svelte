@@ -7,7 +7,7 @@
   import type { Role, SliceSummary } from "./api";
   import { ROLE_INFO, formatTime } from "./api";
   import type { ColorMode, PathMeta } from "./preview";
-  import { COLOR_MODES, GRADIENT } from "./preview";
+  import { COLOR_MODES, GRADIENT, shownPath } from "./preview";
   import Icon from "./Icon.svelte";
   import SlowdownPopover from "./SlowdownPopover.svelte";
   import type { SettingInfo } from "./slowdown";
@@ -59,7 +59,7 @@
   }: Props = $props();
 
   const n = $derived(sliced.layers.length);
-  const pathsInTop = $derived(sliced.layers[layerHi]?.paths.filter((p) => roles[p.role]).length ?? 0);
+  const pathsInTop = $derived(sliced.layers[layerHi]?.paths.filter((p) => shownPath(p, roles)).length ?? 0);
   const total = $derived(sliced.stats.time_s || 1);
   const statFor = $derived(new Map(sliced.stats.roles.map((r) => [r.role, r])));
   const purge = $derived(sliced.stats.purge);

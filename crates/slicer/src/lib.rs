@@ -1302,10 +1302,11 @@ pub fn slice_objects_with_progress(
     timer.lap(Stage::Supports);
 
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
-    // Płukanie każdej zmiany: na wieży, w obiektach (przeniesione części) albo w drukarce.
     let mut by_tool: Vec<Vec<purge::Block>> = Vec::with_capacity(n);
+    // Filament załadowany przed każdą warstwą (ostatni blok poprzedniej warstwy).
+    let mut loaded_before: Vec<Option<usize>> = Vec::with_capacity(n);
     let mut cur: Option<usize> = None;
-    for (li, layer) in plans.into_iter().enumerate() {
+    for layer in plans {
         let mut any = Vec::new();
         let mut tools: Vec<(usize, Vec<IslandPlan>)> = Vec::new();
         for ip in layer {
@@ -1322,66 +1323,83 @@ pub fn slice_objects_with_progress(
             tools.push((cur.unwrap_or(p.tools.object), Vec::new()));
         }
         tools[0].1.extend(any);
-        let mut blocks: Vec<purge::Block> =
+        let blocks: Vec<purge::Block> =
             tools.into_iter().map(|(tool, plans)| purge::Block { tool, plans, ..Default::default() }).collect();
-        let group = |gi: usize| {
-            let pp = params_at(gi.min(groups.len().saturating_sub(1)), li);
-            purge::GroupInfo { into: pp.flush_into, wall_tool: pp.tools.wall, wall_loops: pp.wall_loops }
-        };
-        let ctx = purge::LayerCtx {
-            purge: &p.purge,
-            tower: p.tower.is_some() && !p.spiral,
-            support: p.flush_into.support,
-            group: &group,
-            height: specs[li].height,
-        };
-        cur = purge::plan_layer(&mut blocks, cur, &ctx);
+        loaded_before.push(cur);
+        cur = blocks.last().map(|b| b.tool);
         by_tool.push(blocks);
     }
-    // Płukanie na wieży kolejnych zmian każdej warstwy [mm³].
-    let tower_volumes: Vec<Vec<f64>> =
-        by_tool.iter().map(|bs| bs.iter().filter(|b| b.change).map(|b| b.tower).collect()).collect();
-
-    // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu.
-    let tower = match (p.tower, tower_volumes.iter().rposition(|c| !c.is_empty())) {
-        (Some(tp), Some(last)) if !p.spiral => {
-            let lw = p.infill_width;
-            let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
-            let depth = tower::Tower::depth_for(&tp, lw, &tower_volumes[..=last], &heights[..=last]);
-            let (bx0, by0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
-            let bed = if p.bed_circle {
-                // Kwadrat wpisany w okrągły stół.
-                let r = p.bed_x / 2.0 / std::f64::consts::SQRT_2;
-                let (cx, cy) = if p.bed_center_origin { (0.0, 0.0) } else { (p.bed_x / 2.0, p.bed_x / 2.0) };
-                [cx - r, cy - r, cx + r, cy + r]
-            } else {
-                [bx0, by0, bx0 + p.bed_x, by0 + p.bed_y]
+    // Płukanie każdej zmiany: na wieży, w obiektach (przeniesione części) albo w drukarce.
+    // `wipe` = false – bez płukania w obiekty (wieży nie ma).
+    let plan_purge = |by_tool: &mut [Vec<purge::Block>], wipe: bool| -> Vec<Vec<f64>> {
+        for (li, blocks) in by_tool.iter_mut().enumerate() {
+            let group = |gi: usize| {
+                let pp = params_at(gi.min(groups.len().saturating_sub(1)), li);
+                purge::GroupInfo { into: pp.flush_into, wall_loops: pp.wall_loops }
             };
-            let obstacles: Vec<tower::Rect> =
-                meshes.iter().filter_map(|m| m.bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).collect();
-            let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + 3.0;
-            match tower::Tower::place(&tp, lw, depth, bed, &obstacles, margin, last) {
-                (Some(t), moved) => {
-                    if moved {
-                        warnings.push(i18n::tr!(
-                            "the prime tower overlapped objects or extended beyond the bed – moved to X {x}, Y {y}",
-                            x = format!("{:.1}", t.x0),
-                            y = format!("{:.1}", t.y0)
-                        ));
-                    }
-                    Some(t)
-                }
-                (None, _) => {
-                    warnings.push(i18n::tr!(
-                        "no room on the bed for the {w} × {d} mm prime tower – filament changes without a tower",
-                        w = format!("{:.0}", tp.width),
-                        d = format!("{:.0}", depth)
-                    ));
-                    None
-                }
-            }
+            let ctx = purge::LayerCtx {
+                purge: &p.purge,
+                tower: wipe,
+                support: p.flush_into.support,
+                group: &group,
+                height: specs[li].height,
+            };
+            purge::plan_layer(blocks, loaded_before[li], &ctx);
         }
-        _ => None,
+        // Płukanie na wieży kolejnych zmian każdej warstwy [mm³].
+        by_tool.iter().map(|bs| bs.iter().filter(|b| b.change).map(|b| b.tower).collect()).collect()
+    };
+    let (bx0, by0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
+    let bed = if p.bed_circle {
+        // Kwadrat wpisany w okrągły stół.
+        let r = p.bed_x / 2.0 / std::f64::consts::SQRT_2;
+        let (cx, cy) = if p.bed_center_origin { (0.0, 0.0) } else { (p.bed_x / 2.0, p.bed_x / 2.0) };
+        [cx - r, cy - r, cx + r, cy + r]
+    } else {
+        [bx0, by0, bx0 + p.bed_x, by0 + p.bed_y]
+    };
+    let obstacles: Vec<tower::Rect> =
+        meshes.iter().filter_map(|m| m.bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).collect();
+    let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + 3.0;
+    let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
+    // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu: (wieża, przesunięta) albo
+    // `Err(głębokość)`, gdy nie mieści się na stole.
+    let place_tower = |volumes: &[Vec<f64>]| -> Option<Result<(tower::Tower, bool), f64>> {
+        let tp = p.tower.filter(|_| !p.spiral)?;
+        let last = volumes.iter().rposition(|c| !c.is_empty())?;
+        let lw = p.infill_width;
+        let depth = tower::Tower::depth_for(&tp, lw, &volumes[..=last], &heights[..=last]);
+        Some(match tower::Tower::place(&tp, lw, depth, bed, &obstacles, margin, last) {
+            (Some(t), moved) => Ok((t, moved)),
+            (None, _) => Err(depth),
+        })
+    };
+    // Płukanie w obiekty tylko, gdy wieża naprawdę powstanie: najpierw bez płukania w obiekty
+    // (największa wieża); gdy ta się mieści, mniejsza po płukaniu w obiekty też się zmieści.
+    let mut tower_volumes = plan_purge(&mut by_tool, false);
+    if matches!(place_tower(&tower_volumes), Some(Ok(_))) {
+        tower_volumes = plan_purge(&mut by_tool, true);
+    }
+    let tower = match place_tower(&tower_volumes) {
+        Some(Ok((t, moved))) => {
+            if moved {
+                warnings.push(i18n::tr!(
+                    "the prime tower overlapped objects or extended beyond the bed – moved to X {x}, Y {y}",
+                    x = format!("{:.1}", t.x0),
+                    y = format!("{:.1}", t.y0)
+                ));
+            }
+            Some(t)
+        }
+        Some(Err(depth)) => {
+            warnings.push(i18n::tr!(
+                "no room on the bed for the {w} × {d} mm prime tower – filament changes without a tower",
+                w = format!("{:.0}", p.tower.map(|t| t.width).unwrap_or(0.0)),
+                d = format!("{:.0}", depth)
+            ));
+            None
+        }
+        None => None,
     };
 
     let mut pos = Point::new(0, 0);
@@ -1427,11 +1445,14 @@ pub fn slice_objects_with_progress(
         let volumes = &tower_volumes[li];
         let mut paths: Vec<ExtrusionPath> = Vec::new();
         let mut visit = 0;
-        let mut prev = layers.last().and_then(|l: &LayerToolpaths| l.paths.last()).map(|p| p.extruder);
+        // Filament załadowany według planu płukania (także po warstwie bez ścieżek) – odwiedziny
+        // wieży zgodne z objętościami zmian.
+        let mut prev = loaded_before[li];
         for (k, block) in tools.into_iter().enumerate() {
             let tool = block.tool;
             let mut lead = std::mem::take(&mut pre);
-            let changed = prev.is_some_and(|e| e != tool);
+            let changed = block.change;
+            debug_assert_eq!(changed, prev.is_some_and(|e| e != tool));
             if let Some(t) = in_tower
                 && (changed || (k == 0 && volumes.is_empty()))
             {
@@ -1464,7 +1485,9 @@ pub fn slice_objects_with_progress(
             for path in &mut part {
                 path.extruder = tool;
             }
-            if changed && let Some(first) = part.first_mut() {
+            // Płukanie w drukarce przy pierwszej ścieżce, przy której G-code zmienia filament
+            // (ścieżki krótsze niż 2 punkty są pomijane).
+            if changed && let Some(first) = part.iter_mut().find(|q| q.points.len() >= 2) {
                 first.flush = block.flush;
             }
             paths.extend(part);

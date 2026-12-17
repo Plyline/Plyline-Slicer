@@ -104,6 +104,12 @@ fn matrix_sets_purge_volume_per_change() {
     let tower_mm = tower_volume(&high) / fil_area;
     assert!((out.stats.purge.tower_mm - tower_mm).abs() / tower_mm < 0.1, "{} {tower_mm}", out.stats.purge.tower_mm);
     assert_eq!(out.stats.purge.objects_mm, 0.0);
+    // Statystyka płukania trafia do interfejsu (`SliceSummary.stats.purge`).
+    let json = serde_json::to_value(&out.stats).unwrap();
+    for k in ["tower_mm", "tower_g", "objects_mm", "objects_g", "nozzle_mm", "nozzle_g"] {
+        assert!(json["purge"][k].is_number(), "{k}: {json}");
+    }
+    assert!(json["purge"]["tower_mm"].as_f64().unwrap() > 0.0);
 }
 
 #[test]
@@ -305,4 +311,64 @@ fn purge_into_supports_and_sacrificial_object() {
     assert!(purged.iter().any(|p| p.extruder == 1) && purged.iter().any(|p| p.extruder == 0));
     // Wszystkie ścieżki płukania leżą w obiekcie ofiarnym.
     assert!(purged.iter().flat_map(|p| &p.points).all(|q| core_geom::unscaled(q.y) > 115.0));
+}
+
+#[test]
+fn separate_nozzles_without_ooze_prevention_wait_only_when_temperature_changes() {
+    let base = config("test.idex", &[], &[]);
+    let t = |k: &str| json!(base.get_for(k, 0).unwrap().value.as_f64().unwrap());
+    let (t0, t0i) = (t("nozzle_temperature"), t("nozzle_temperature_initial_layer"));
+    let same: Vec<(&str, Value)> = vec![("nozzle_temperature", t0), ("nozzle_temperature_initial_layer", t0i)];
+    let (r, cfg) = two_cubes("test.idex", &[], &same);
+    let out = gcode::generate(&r, &cfg, &job());
+    let lines: Vec<&str> = out.text.lines().collect();
+    let changes: Vec<usize> =
+        lines.iter().enumerate().filter(|(_, l)| matches!(**l, "T0" | "T1")).map(|(i, _)| i).collect();
+    assert!(changes.len() > 2);
+    for &i in &changes[1..] {
+        assert!(
+            lines[i + 1..(i + 6).min(lines.len())].iter().all(|l| !l.starts_with("M109")),
+            "M109 po zmianie bez zmiany temperatury: {:?}",
+            &lines[i..i + 6]
+        );
+    }
+}
+
+#[test]
+fn bambu_stats_count_emitted_flush_segments() {
+    let fil_area = std::f64::consts::PI * 1.75f64.powi(2) / 4.0;
+    let run = |tpl: &str, matrix: &str| {
+        let set = [("toolchange_gcode", json!(tpl)), ("flush_volumes_matrix", json!(matrix))];
+        let (r, cfg) = two_cubes("bambu.a1.0.4", &set, &[]);
+        let changes = r.layers.len() as f64;
+        (gcode::generate(&r, &cfg, &job()).stats.purge.nozzle_mm, changes)
+    };
+    // 50 mm³ < pół odcinka 135 mm³: odcinki zerowe – drukarka nic nie płucze.
+    let (mm, _) = run("; F {flush_length_1} {flush_length_2}\nT{next_extruder}", "0, 50, 50, 0");
+    assert_eq!(mm, 0.0);
+    // Szablon z samą `flush_length`: cała długość.
+    let (mm, changes) = run("; F {flush_length}\nT{next_extruder}", "0, 50, 50, 0");
+    assert!((mm - changes * 50.0 / fil_area).abs() < 1.0, "{mm} {changes}");
+}
+
+#[test]
+fn no_purge_into_objects_when_the_tower_does_not_fit() {
+    let set = [
+        ("flush_volumes_matrix", json!("0, 300, 300, 0")),
+        ("flush_into_infill", json!(true)),
+        ("prime_tower_width", json!(400)),
+    ];
+    let (r, _) = two_cubes("creality.k1.0.4", &set, &[]);
+    assert!(r.warnings.iter().any(|w| w.contains("no room on the bed")), "{:?}", r.warnings);
+    assert!(r.layers.iter().all(|l| l.paths.iter().all(|p| !p.purge && p.role != Role::WipeTower)));
+}
+
+#[test]
+fn matrix_of_other_size_falls_back_with_warning() {
+    // Macierz 3 × 3 przy 2 filamentach (np. po usunięciu filamentu) – numery nie pasują.
+    let set = [("flush_volumes_matrix", json!("0, 400, 400, 400, 0, 400, 400, 400, 0"))];
+    let (r, _) = two_cubes("creality.k1.0.4", &set, &[]);
+    assert!(r.warnings.iter().any(|w| w.contains("purge volume matrix")), "{:?}", r.warnings);
+    let (plain, _) = two_cubes("creality.k1.0.4", &[], &[]);
+    assert!((tower_volume(&r) - tower_volume(&plain)).abs() / tower_volume(&plain) < 0.02);
 }

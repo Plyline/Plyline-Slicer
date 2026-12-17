@@ -162,7 +162,8 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
         // 0 = jak retrakcja; zostaje nasza wartość.
         "deretract_speed" | "filament_deretract_speed" if s(&v).trim() == "0" => return None,
         // PrusaSlicer < 2.7.3: objętości (wyładowanie, ładowanie) każdego ekstrudera; macierz
-        // z → na = wyładowanie „z” + ładowanie „na” (jak `WipingDialog` PrusaSlicera).
+        // z → na = wyładowanie „z” + ładowanie „na” (jak `WipingDialog` PrusaSlicera). Tylko
+        // zapasowo, gdy pliku brak `wiping_volumes_matrix` (patrz `parse_ini`).
         "wiping_volumes_extruders" => {
             let nums: Vec<f64> = match &v {
                 Value::Array(a) => a.iter().filter_map(|x| x.as_str()?.trim().parse().ok()).collect(),
@@ -179,7 +180,7 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
                     Value::String(format!("{vol}"))
                 })
                 .collect();
-            ("flush_volumes_matrix".into(), Value::Array(m))
+            ("wiping_volumes_extruders".into(), Value::Array(m))
         }
         _ => {
             let k = KEYS.iter().find(|(p, _)| *p == key).map(|(_, o)| *o).unwrap_or(key);
@@ -340,10 +341,16 @@ pub fn parse_ini(
     }
     // PrusaSlicer 2.7.3+: bez własnej macierzy (`wiping_volumes_use_custom_matrix` = 0) zapisana
     // macierz to tylko wartości domyślne – nie przenosimy jej (u nas zostaje `prime_volume`).
+    // Macierz z objętości ekstruderów (< 2.7.3) tylko, gdy nie ma zapisanej macierzy.
     for m in sections.iter_mut().map(|(_, m)| m).chain(std::iter::once(&mut flat)) {
         if m.shift_remove("wiping_volumes_use_custom_matrix").is_some_and(|v| super::first_str(Some(&v)).trim() == "0")
         {
             m.shift_remove("flush_volumes_matrix");
+        }
+        if let Some(legacy) = m.shift_remove("wiping_volumes_extruders")
+            && !m.contains_key("flush_volumes_matrix")
+        {
+            m.insert("flush_volumes_matrix".into(), legacy);
         }
     }
 
@@ -610,8 +617,36 @@ printer_variant = 0.4
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");
         assert_eq!(
             translate("wiping_volumes_extruders", value("70,70,40,30")).unwrap(),
-            ("flush_volumes_matrix".into(), serde_json::json!(["0", "100", "110", "0"]))
+            ("wiping_volumes_extruders".into(), serde_json::json!(["0", "100", "110", "0"]))
         );
+        // Zapisana macierz ma pierwszeństwo przed objętościami ekstruderów (w każdej kolejności).
+        for ini in [
+            "wiping_volumes_extruders = 70,70,40,30\nwiping_volumes_matrix = 0,140,150,0\nlayer_height = 0.2\nwall_loops = 2\n",
+            "wiping_volumes_matrix = 0,140,150,0\nwiping_volumes_extruders = 70,70,40,30\nlayer_height = 0.2\nwall_loops = 2\n",
+        ] {
+            let (_, presets) = parse_ini(ini, "v", true, Some(Kind::Process), "p").unwrap();
+            assert_eq!(presets[0].config["flush_volumes_matrix"], serde_json::json!(["0", "140", "150", "0"]));
+            assert!(!presets[0].config.contains_key("wiping_volumes_extruders"));
+        }
+        let (_, presets) = parse_ini(
+            "wiping_volumes_extruders = 70,70,40,30\nlayer_height = 0.2\n",
+            "v",
+            true,
+            Some(Kind::Process),
+            "p",
+        )
+        .unwrap();
+        assert_eq!(presets[0].config["flush_volumes_matrix"], serde_json::json!(["0", "100", "110", "0"]));
+        // PrusaSlicer 2.7.3+ bez własnej macierzy: macierz pominięta (zostaje `prime_volume`).
+        let (_, presets) = parse_ini(
+            "wiping_volumes_use_custom_matrix = 0\nwiping_volumes_matrix = 0,140,140,0\nlayer_height = 0.2\n",
+            "v",
+            true,
+            Some(Kind::Process),
+            "p",
+        )
+        .unwrap();
+        assert!(!presets[0].config.contains_key("flush_volumes_matrix"));
         assert!(translate("deretract_speed", value("0")).is_none());
         assert_eq!(translate("arc_fitting", value("emit_center")).unwrap(), ("enable_arc_fitting".into(), value("1")));
         assert_eq!(translate("retract_lift_top", value("Only on top")).unwrap().1, value("Top Only"));

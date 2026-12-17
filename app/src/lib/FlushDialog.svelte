@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import { t } from "./i18n.svelte";
   import PresetDialog from "./PresetDialog.svelte";
-  import { autoMatrix, formatMatrix, parseMatrix, resizeMatrix, toMm, toMm3 } from "./flush";
+  import { autoMatrix, clampMultiplier, formatMatrix, parseMatrix, parseNumber, resizeMatrix, toMm, toMm3 } from "./flush";
 
   interface Props {
     /** Kolor, średnica filamentu [mm] i czy jest rozpuszczalny – każdego filamentu płyty. */
@@ -16,10 +16,12 @@
     matrix: string;
     multiplier: number;
     primeVolume: number;
+    /** Objętość dyszy drukarki (`nozzle_volume`) – minimum dodawane przy wyliczaniu z kolorów. */
+    nozzleVolume: number;
     onapply: (values: [string, unknown][]) => void;
     onclose: () => void;
   }
-  let { colours, diameters, soluble, matrix, multiplier, primeVolume, onapply, onclose }: Props = $props();
+  let { colours, diameters, soluble, matrix, multiplier, primeVolume, nozzleVolume, onapply, onclose }: Props = $props();
 
   const n = $derived(colours.length);
   // Okno edytuje kopię ustawień z chwili otwarcia (zapis dopiero przyciskiem „Zastosuj”).
@@ -31,8 +33,8 @@
       /** Wartości [mm³]; bez macierzy w ustawieniach – wyliczone z kolorów (jak w Orce). */
       values: parsed && fromSettings
         ? resizeMatrix(parsed.values, parsed.side, colours.length, primeVolume)
-        : autoMatrix(colours, soluble),
-      mult: multiplier > 0 ? multiplier : 1,
+        : autoMatrix(colours, soluble, nozzleVolume),
+      mult: clampMultiplier(multiplier),
       prime: primeVolume,
     };
   });
@@ -46,20 +48,27 @@
     const x = unit === "mm" ? toMm(v, diameters[to]) : v;
     return String(Math.round(x * 10) / 10);
   };
-  function setCell(i: number, j: number, raw: string) {
-    const x = Number(raw.replace(",", "."));
-    if (!Number.isFinite(x) || x < 0) return;
-    const v = unit === "mm" ? toMm3(x, diameters[j]) : x;
-    values = values.map((old, k) => (k === i * n + j ? v : old));
+  /** Wpisana wartość komórki; pusta albo niepoprawna – bez zmiany, pole wraca do wartości. */
+  function setCell(input: HTMLInputElement, i: number, j: number) {
+    const x = parseNumber(input.value);
+    if (x !== null && x >= 0) {
+      const v = unit === "mm" ? toMm3(x, diameters[j]) : x;
+      values = values.map((old, k) => (k === i * n + j ? v : old));
+    }
+    input.value = shown(values[i * n + j] ?? 0, j);
   }
-  function setPrime(raw: string) {
-    const x = Number(raw.replace(",", "."));
-    if (Number.isFinite(x) && x >= 0) prime = unit === "mm" ? toMm3(x, diameters[0]) : x;
+  // `prime_volume` w mm – długość filamentu 1 (objętość jest wspólna dla wszystkich).
+  const primeShown = () =>
+    String(Math.round((unit === "mm" ? toMm(prime, diameters[0]) : prime) * 10) / 10);
+  function setPrime(input: HTMLInputElement) {
+    const x = parseNumber(input.value);
+    if (x !== null && x >= 0) prime = unit === "mm" ? toMm3(x, diameters[0]) : x;
+    input.value = primeShown();
   }
   function auto() {
-    values = autoMatrix(colours, soluble);
+    values = autoMatrix(colours, soluble, nozzleVolume);
   }
-  const unitLabel = $derived(unit === "mm" ? t("mm of filament") : "mm³");
+  const unitLabel = $derived(unit === "mm" ? t("mm of filament {n}", { n: 1 }) : "mm³");
 </script>
 
 <PresetDialog title={t("Purge volumes")} size="small" {onclose}>
@@ -103,7 +112,7 @@
                         length: String(Math.round(toMm(values[i * n + j] ?? 0, diameters[j]) * 10) / 10),
                         n: j + 1,
                       })}
-                      onchange={(e) => setCell(i, j, e.currentTarget.value)}
+                      onchange={(e) => setCell(e.currentTarget, i, j)}
                     />
                   {/if}
                 </td>
@@ -114,7 +123,7 @@
       </table>
     </div>
     <div class="row">
-      <button class="ghost" onclick={auto} title={t("Calculate the volumes from the filament colours (OrcaSlicer formula); soluble filaments are treated like support filaments.")}>{t("Calculate from colours")}</button>
+      <button class="ghost" onclick={auto} title={t("Calculate the volumes from the filament colours (OrcaSlicer formula) plus the printer's nozzle volume; soluble filaments are treated like support filaments.")}>{t("Calculate from colours")}</button>
       <label class="field">
         <span>{t("Multiplier")}</span>
         <input type="number" min="0" max="5" step="0.1" bind:value={mult} />
@@ -122,7 +131,7 @@
     </div>
     <label class="field wide">
       <span>{t("Purge volume per filament change without a matrix")} ({unitLabel})</span>
-      <input type="text" inputmode="decimal" value={unit === "mm" ? String(Math.round(toMm(prime, diameters[0]) * 10) / 10) : String(Math.round(prime * 10) / 10)} onchange={(e) => setPrime(e.currentTarget.value)} />
+      <input type="text" inputmode="decimal" value={primeShown()} onchange={(e) => setPrime(e.currentTarget)} />
     </label>
     <p class="hint">
       {t("Printers with separate nozzles (IDEX, tool changer) do not use the matrix – each change only primes the nozzle with this volume. Bambu Lab printers flush the matrix volume themselves in the change G-code; the tower gets this volume.")}
@@ -137,7 +146,7 @@
       onclick={() =>
         onapply([
           ["flush_volumes_matrix", formatMatrix(values)],
-          ["flush_multiplier", mult],
+          ["flush_multiplier", clampMultiplier(mult)],
           ["prime_volume", Math.round(prime * 10) / 10],
         ])}>{t("Apply")}</button
     >
