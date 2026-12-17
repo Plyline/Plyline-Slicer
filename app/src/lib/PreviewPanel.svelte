@@ -519,7 +519,7 @@
     <span class="reason-strip" aria-hidden="true" style:background={strip}></span>
     <span class="fill" aria-hidden="true"></span>
     {#each marks as m, i (i)}
-      <button class="mark" style:--at={n > 1 ? m.li / (n - 1) : 1} style:--c={markColor(m.a)}
+      <button class="act-mark" style:--at={n > 1 ? m.li / (n - 1) : 1} style:--c={markColor(m.a)}
         title={`${t("Layer {n}", { n: m.li + 1 })} (${sliced.layers[m.li].z.toFixed(2)} mm): ${describeAction(m.a, t)}`}
         aria-label={describeAction(m.a, t)}
         onclick={() => { layerHi = m.li; if (layerLo > layerHi) layerLo = layerHi; actMenu = null; }}></button>
@@ -1260,7 +1260,7 @@
     border-color: var(--accent);
   }
   /* Znaczniki akcji po lewej stronie szyny suwaka. */
-  .mark {
+  .act-mark {
     position: absolute;
     left: -9px;
     top: calc(14px + (1 - var(--at)) * (100% - 28px));
@@ -1275,7 +1275,7 @@
     cursor: pointer;
     z-index: 3;
   }
-  .mark:hover {
+  .act-mark:hover {
     transform: scale(1.3);
   }
   .act-menu {
