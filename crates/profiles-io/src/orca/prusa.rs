@@ -172,6 +172,9 @@ fn translate(key: &str, v: Value) -> Option<(String, Value)> {
         // PrusaSlicer „all” = wszystkie obwody (Orca: `allwalls`).
         "fuzzy_skin" if s(&v) == "all" => ("fuzzy_skin".into(), text("allwalls")),
         "fuzzy_skin_point_dist" => ("fuzzy_skin_point_distance".into(), v),
+        // Wyrównywanie ciśnienia (PrusaSlicer `PressureEqualizer`): Orca ma jedno nachylenie dla
+        // wzrostu i spadku – bierzemy wzrost; sam spadek – ostrzeżenie przy imporcie (`map.rs`).
+        "max_volumetric_extrusion_rate_slope_positive" => ("max_volumetric_extrusion_rate_slope".into(), v),
         // Arachne: u nas procent średnicy dyszy; wartość w mm (bez średnicy dyszy) – pominięta.
         "min_bead_width" | "min_feature_size" | "wall_transition_length" | "wall_transition_filter_deviation"
             if !s(&v).trim().ends_with('%') =>
@@ -702,6 +705,14 @@ printer_variant = 0.4
         assert_eq!(translate("travel_ramping_lift", value("1")).unwrap().0, "z_hop_types");
         assert_eq!(translate("fuzzy_skin", value("all")).unwrap().1, serde_json::json!("allwalls"));
         assert_eq!(translate("fuzzy_skin_point_dist", value("0.8")).unwrap().0, "fuzzy_skin_point_distance");
+        assert_eq!(
+            translate("max_volumetric_extrusion_rate_slope_positive", value("200")).unwrap().0,
+            "max_volumetric_extrusion_rate_slope"
+        );
+        assert_eq!(
+            translate("max_volumetric_extrusion_rate_slope_negative", value("200")).unwrap().0,
+            "max_volumetric_extrusion_rate_slope_negative"
+        );
         assert_eq!(
             translate("perimeter_generator", value("arachne")).unwrap(),
             ("wall_generator".into(), value("arachne"))

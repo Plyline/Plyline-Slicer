@@ -22,10 +22,18 @@ pub(crate) struct FanMove {
 /// Dzieli wiersz ruchu `G0/G1 X Y [E] [F]` w ułamku `f` drogi od `from`; `de` – ruch E wiersza.
 /// Zwraca dwa wiersze (bez `\n`); `None` dla innych ruchów (Z, łuki, sam E).
 pub(crate) fn split_move(line: &str, f: f64, from: (f64, f64), de: f64, relative_e: bool) -> Option<(String, String)> {
-    let mut words = line.split_whitespace();
+    // Komentarz (np. znacznik wygładzania przepływu) – przepisany na obie części ruchu.
+    let (code, comment) = match line.find(';') {
+        Some(i) => (&line[..i], Some(&line[i..])),
+        None => (line, None),
+    };
+    let mut words = code.split_whitespace();
     let g = words.next().filter(|g| *g == "G0" || *g == "G1")?;
     let (mut x, mut y, mut e, mut feed) = (None, None, None, None);
     for w in words {
+        if !w.is_char_boundary(1) {
+            return None;
+        }
         let (k, v) = w.split_at(1);
         match k {
             "X" => x = Some((v, v.parse::<f64>().ok()?)),
@@ -52,6 +60,10 @@ pub(crate) fn split_move(line: &str, f: f64, from: (f64, f64), de: f64, relative
     }
     if let Some(fs) = feed {
         let _ = write!(a, " F{fs}");
+    }
+    if let Some(c) = comment {
+        let _ = write!(a, " {c}");
+        let _ = write!(b, " {c}");
     }
     Some((a, b))
 }
@@ -251,6 +263,10 @@ mod tests {
         assert_eq!((a.as_str(), b.as_str()), ("G0 X100 Y110 F12000", "G0 X100 Y120"));
         // Ruchy z Z, łuki i sam E – bez podziału.
         assert!(split_move("G1 X1 Y1 Z0.4 E0.1", 0.5, (0.0, 0.0), 0.1, true).is_none());
+        // Znacznik wygładzania przepływu na obu częściach (ten sam blok).
+        let (a, b) = split_move("G1 X110 Y100 E0.5 ;_PE 7 3 0 2 5", 0.5, (100.0, 100.0), 0.5, true).unwrap();
+        assert!(a.ends_with(" ;_PE 7 3 0 2 5") && b.ends_with(" ;_PE 7 3 0 2 5"), "{a} | {b}");
+        assert!(split_move("G1 Xé Y1", 0.5, (0.0, 0.0), 0.0, true).is_none());
         assert!(split_move("G2 X1 Y1 I1 J0 E0.1", 0.5, (0.0, 0.0), 0.1, true).is_none());
         assert!(split_move("G1 E-0.8 F2400", 0.5, (0.0, 0.0), -0.8, true).is_none());
     }

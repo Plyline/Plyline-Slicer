@@ -10,7 +10,9 @@ the generated G-code in 3D.
 ## What is shown
 
 Every extrusion is drawn as a solid bead with its real line width and layer height (rounded cross
-section and rounded joints), so single lines and layers are visible. Travel moves can be shown with
+section and rounded joints), so single lines and layers are visible. With extrusion rate smoothing
+(`max_volumetric_extrusion_rate_slope`) the **speed** and **flow** colours are per segment, so the
+speed ramps between lines are visible. Travel moves can be shown with
 the **travel moves** checkbox (light blue lines).
 
 Under the legend, **Show** adds markers for the visible layer range:

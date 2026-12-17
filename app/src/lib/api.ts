@@ -316,6 +316,8 @@ export interface PreviewPath {
   reason: number;
   /** Płukanie przy zmianie filamentu poza wieżą (wypełnienie, podpory, obiekt ofiarny). */
   purge?: boolean;
+  /** Prędkość każdego odcinka [mm/s] po wygładzaniu przepływu (brak = `speed` na całej ścieżce). */
+  seg_speeds?: number[];
 }
 
 export interface PreviewLayer {

@@ -310,6 +310,7 @@ joint flow ratio** (`scarf_joint_flow_ratio`) apply to the ramp and to the overl
 | Slow down for overhangs | `enable_overhang_speed` | On by default (as in Orca). Every wall is split by how much of its line hangs beyond the layer below. |
 | Overhang speed 10–25% … 75–100% | `overhang_1_4_speed` … `overhang_4_4_speed` | Speed of each degree; 0 = no change. A wall completely in the air uses `bridge_speed`. |
 | Reverse on even layers | `overhang_reverse`, `overhang_reverse_threshold` | Wall loops sticking out beyond the layer below by more than the threshold (% of the line width; 0 = all walls) are printed in the opposite direction on even layers. |
+| Reverse only internal walls | `overhang_reverse_internal_only` | Only inner wall loops are reversed; the outer wall keeps its direction (OrcaSlicer). |
 | Extra perimeters on overhangs | `extra_perimeters_on_overhangs` | The part of the infill area that hangs in the air is printed with wall lines parallel to the edge of the supported part, from that edge outwards, instead of bridge infill. |
 | Make overhangs printable | `make_overhang_printable`, `make_overhang_printable_angle`, `make_overhang_printable_hole_size` | Changes the model: under every overhang flatter than the angle (from vertical) a cone of material is added, narrowing downwards by `layer height × tan(angle)` per layer. Holes smaller than the hole area stay open; larger holes in the layer above get filled. |
 | Print short overhangs as bridges | `short_overhang_bridge`, `short_overhang_bridge_max_length` | On by default (5 mm). Short wall and single-line (thin wall, gap fill) stretches hanging in the air are printed like a bridge, single lines from their supported end – see below. |
@@ -408,6 +409,19 @@ infill; the inner walls only go around the covered part. Exposed areas narrower 
 The first layer is left smooth unless **Fuzzy skin on the first layer** (`fuzzy_skin_first_layer`)
 is on. The random numbers come from a fixed seed (layer, loop, island), so the same model always
 gives the same G-code.
+
+**Fuzzy skin noise type** (`fuzzy_skin_noise_type`, OrcaSlicer `FuzzySkin.cpp`): `classic` – the
+random offsets above; `perlin`, `billow`, `ridgedmulti` and `voronoi` – coherent noise (a port of
+libnoise) sampled at the point's X, Y and layer Z, so neighbouring points and layers form bumps,
+ridges or cells instead of grain. **Fuzzy skin feature size** (`fuzzy_skin_scale`, mm; frequency =
+1 / size), **noise octaves** (`fuzzy_skin_octaves`) and **noise persistence**
+(`fuzzy_skin_persistence`) shape the coherent noise. Unlike libnoise, the octaves are normalised by the sum of their
+amplitudes and the noise is clamped to [-1, 1], so a point never moves further than the thickness
+(and in the width modes the line is at most thickness + the OrcaSlicer minimum wider). OrcaSlicer's
+`ripple` type is not available.
+With the Arachne wall generator, **Fuzzy skin generator mode** (`fuzzy_skin_mode`) can also vary the
+line width instead of the position (`extrusion`) or do both (`combined`), as in OrcaSlicer; the
+classic generator always moves the points (`displacement`).
 
 ### Wall direction, count and order options
 
@@ -619,6 +633,24 @@ out small internal bridges** (`dont_filter_internal_bridges`): `disabled` (defau
 above; `limited` – areas wider than 1.5 lines and larger than four square lines; `nofilter` – every
 area wider than a line.
 
+**Extra bridge layers** (`enable_extra_bridge_layer`, OrcaSlicer `PrintObject::detect_surfaces_type`
+and `bridge_over_infill`): `external_bridge_only` – the interior of the layer above an external
+bridge is printed as a bridge too, where it is wider than the wall band (outer + inner walls) and
+not next to a top surface; `internal_bridge_only` – the solid or sparse infill above an internal
+bridge becomes a second internal bridge, printed across the first one (its direction + 90°, as in
+OrcaSlicer); `apply_to_all` – both. Only one extra layer is added. The second external bridge gets
+its direction like any bridge (OrcaSlicer also re-classifies it as a plain bottom bridge without a
+fixed rotation).
+
+**Bridge counterbore holes** (`counterbore_hole_bridging`, OrcaSlicer `process_no_bridge`, from
+SuperSlicer): on the first layer above a counterbore (a wide recess below a smaller hole) the walls
+are generated only around the supported part, and the area over the recess is filled (and printed
+as a bridge). `partiallybridge` leaves the hole open (no wall around it on that layer);
+`sacrificiallayer` closes the hole for one layer (only convex recesses) – drill it out after
+printing. Unlike OrcaSlicer, Plyline applies this only when a hole wall of the island actually hangs
+in the air, and only to the unsupported area connected to such a hole, so flanges and other
+overhangs of the same part keep their walls.
+
 ### Ironing
 
 After a top surface is printed, the nozzle passes over it again with dense lines and very little
@@ -634,6 +666,7 @@ flow to smooth it (feature *Ironing*).
 | Ironing angle | `ironing_angle` | Offset from the direction of the top surface lines of the layer (OrcaSlicer `Layer::make_ironing`; OrcaSlicer imports write its default 0 – along the lines). A preset that does not set it irons at 45° to the lines, as Plyline did before and as PrusaSlicer does. |
 | Fixed ironing angle | `ironing_angle_fixed` | `ironing_angle` is absolute (to the X axis), the same on every layer. |
 | Ironing inset | `ironing_inset` | Extra distance of the ironed area from the edges, on top of half a line. |
+| Per-filament overrides | `filament_ironing_flow`, `filament_ironing_spacing`, `filament_ironing_inset`, `filament_ironing_speed` | Filament values (OrcaSlicer; `nil` in an imported profile = -1) replacing the process values for the filament of the top surface. -1 = use the process value. |
 
 ### Spiral vase
 
@@ -648,6 +681,13 @@ layer one flat loop at the top height is added with the flow falling from 100 % 
 finishing flow ratio** (`spiral_finishing_flow_ratio`) – a smooth start and an even top edge
 (OrcaSlicer `SpiralVase` transition layers; OrcaSlicer applies them only with relative E, Plyline
 always).
+
+**Smooth spiral** (`spiral_mode_smooth`, OrcaSlicer `SpiralVase::process_layer`): every point of a
+spiral layer is moved toward the nearest point of the previous spiral layer – almost onto it at the
+start of the revolution, onto its own position at the end – so sloped walls show no step where the
+revolution starts. Only points closer than **Max XY smoothing** (`spiral_mode_max_xy_smoothing`, mm
+or % of the nozzle diameter, default 200 %) move; moves shorter than twice the resolution are
+dropped. The extrusion follows the shifted length.
 
 ## Dimensional accuracy
 
@@ -725,7 +765,23 @@ A raft (`raft_layers` and related keys) is described in [Supports → Raft](supp
   `skirt_speed`, `small_perimeter_speed`, `travel_speed` – see [G-code → Speeds on the first layer,
   skirt and small perimeters](gcode.md#speeds-on-the-first-layer-skirt-and-small-perimeters).
 - **Max volumetric speed** (`filament_max_volumetric_speed`) caps the speed of every line so the
-  hotend is never asked for more mm³/s than it can melt.
+  hotend is never asked for more mm³/s than it can melt. With **Adaptive volumetric speed**
+  (`filament_adaptive_volumetric_speed`, Bambu/OrcaSlicer) the cap is also limited by
+  `volumetric_speed_coefficients` – six numbers `a b c d e f`, limit = a·h² + b·w² + c·h·w + d·h +
+  e·w + f for layer height h and line width w (OrcaSlicer `calc_max_volumetric_speed`; all zeros = no
+  limit; a value ≤ 0 keeps the filament limit). OrcaSlicer applies the formula only to features whose
+  speed is 0 (automatic); Plyline has no automatic speeds, so it caps every line.
+- **Extrusion rate smoothing** (`max_volumetric_extrusion_rate_slope`, mm³/s², 0 = off; a port of
+  OrcaSlicer's / PrusaSlicer's `PressureEqualizer`): the volumetric flow may change at most this
+  fast. The G-code of each layer is scanned forward and backward and moves at a flow change are split
+  into segments of **Smoothing segment length** (`max_volumetric_extrusion_rate_slope_segment_length`,
+  0.5–5 mm, default 3) with stepped speeds – a ramp instead of a jump. **Smooth outer walls only**
+  (`extrusion_rate_smoothing_external_perimeter_only`) limits it to outer and overhanging walls.
+  Bridges, ironing, the wipe tower, scarf seams, spiral layers and custom G-code are never changed,
+  and arc fitting is off (with a warning). Differences from OrcaSlicer: smoothing works within a layer (OrcaSlicer
+  also ramps across the layer change); PrusaSlicer's separate positive / negative slopes are imported
+  as one slope (the positive one) with 5 mm segments. The time estimate and the preview (speed and
+  flow colours per segment) follow the smoothed speeds.
 - Accelerations: `default_acceleration` (0 = do not emit acceleration commands),
   `outer_wall_acceleration`, `inner_wall_acceleration`, `top_surface_acceleration`,
   `bridge_acceleration`, `sparse_infill_acceleration`, `internal_solid_infill_acceleration`,

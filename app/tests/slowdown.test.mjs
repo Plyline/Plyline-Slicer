@@ -2,7 +2,7 @@
 // Testy przyczyn spowolnień w podglądzie (node --test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REASON, REASONS, REASON_COLOR, REASON_KEYS, layerReason, lineArea, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
+import { REASON, REASONS, REASON_COLOR, REASON_KEYS, layerReason, lineArea, segSpeed, speedSpan, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
 
 const line = (len) => [0, 0, len, 0];
 
@@ -116,4 +116,16 @@ test("gradual speed-up of the first layers is its own reason (gcode::SlowReason:
   assert.ok(REASONS.includes(REASON.slowDownLayers));
   assert.ok(REASON_COLOR[REASON.slowDownLayers]);
   assert.ok(REASON_KEYS[REASON.slowDownLayers].includes("slow_down_layers"));
+});
+
+test("smoothed paths report per-segment speeds and their span", () => {
+  const plain = { speed: 120 };
+  assert.equal(segSpeed(plain, 3), 120);
+  assert.deepEqual(speedSpan(plain), [120, 120]);
+  // Wygładzanie przepływu: rampa na początku ścieżki, dalej prędkość ścieżki.
+  const ramp = { speed: 120, seg_speeds: [40, 80, 120] };
+  assert.equal(segSpeed(ramp, 0), 40);
+  assert.equal(segSpeed(ramp, 1), 80);
+  assert.equal(segSpeed(ramp, 5), 120);
+  assert.deepEqual(speedSpan(ramp), [40, 120]);
 });

@@ -13,6 +13,7 @@ pub mod lift;
 pub mod objects;
 pub mod package;
 pub mod post_process;
+mod pressure_eq;
 pub mod prusa;
 pub mod small_area;
 pub mod template;
@@ -128,6 +129,10 @@ pub struct GcodeOutput {
     pub warnings: Vec<String>,
     /// Rzeczywista prędkość ekstruzji każdej ścieżki [mm/s] (po spowolnieniach), warstwa po warstwie.
     pub path_speeds: Vec<Vec<f64>>,
+    /// Prędkości [mm/s] odcinków ścieżek zmienionych wygładzaniem przepływu
+    /// (`max_volumetric_extrusion_rate_slope`): na warstwę, na ścieżkę jedna na odcinek (pusta
+    /// lista = cała ścieżka z prędkością `path_speeds`).
+    pub path_seg_speeds: Vec<Vec<Vec<f32>>>,
     /// Zadana temperatura dyszy [°C] w chwili drukowania każdej ścieżki (pierwsza warstwa,
     /// filament, zakresy wysokości / wieża temperatur), warstwa po warstwie.
     pub path_temps: Vec<Vec<u16>>,
@@ -404,6 +409,11 @@ struct S {
     /// (`spiral_starting_flow_ratio`, `spiral_finishing_flow_ratio`).
     spiral_start_flow: f64,
     spiral_finish_flow: f64,
+    /// Wygładzanie spirali wazy także w XY (`spiral_mode_smooth`): największe przesunięcie
+    /// punktu [mm] (`spiral_mode_max_xy_smoothing`; None = wyłączone).
+    spiral_smooth: Option<(f64, f64)>,
+    /// Wygładzanie zmian przepływu (`max_volumetric_extrusion_rate_slope` > 0).
+    pe: Option<pressure_eq::PeConfig>,
     t_bed: i64,
     t_bed0: i64,
     /// Wentylator na nawisy i mosty włączany tyle sekund wcześniej (`fan_speedup_time`).
@@ -700,6 +710,13 @@ struct Tool {
     density: f64,
     cost_kg: f64,
     mvs: f64,
+    /// Adaptacyjny limit przepływu (`filament_adaptive_volumetric_speed`): współczynniki
+    /// wielomianu `volumetric_speed_coefficients` (wysokość warstwy x, szerokość linii y).
+    mvs_fit: Option<[f64; 6]>,
+    /// Prasowanie tym filamentem (`filament_ironing_flow` [ułamek], `filament_ironing_speed`
+    /// [mm/s]; None = ustawienie procesu).
+    ironing_flow: Option<f64>,
+    ironing_speed: Option<f64>,
     t_nozzle: i64,
     t_nozzle0: i64,
     pa: f64,
@@ -760,6 +777,31 @@ struct Tool {
     pre_len: f64,
     interface_purge: f64,
     cooling_before_tower: f64,
+}
+
+impl Tool {
+    /// Największy przepływ [mm³/s] linii o wysokości `h` i szerokości `w` (0 = bez limitu): przy
+    /// `filament_adaptive_volumetric_speed` mniejszy z `filament_max_volumetric_speed` i wartości
+    /// wielomianu (Orca `GCode::calc_max_volumetric_speed`).
+    fn max_flow(&self, h: f64, w: f64) -> f64 {
+        let Some(c) = self.mvs_fit else { return self.mvs };
+        let fit = c[0] * h * h + c[1] * w * w + c[2] * h * w + c[3] * h + c[4] * w + c[5];
+        // Wzór poza zakresem dopasowania (≤ 0, NaN): zostaje limit filamentu – Orca brałaby
+        // min(limit, wzór) ≤ 0, czyli linię bez prędkości.
+        match (fit.is_finite() && fit > 0.0, self.mvs > 0.0) {
+            (false, _) => self.mvs,
+            (true, true) => self.mvs.min(fit),
+            (true, false) => fit,
+        }
+    }
+}
+
+/// Współczynniki `volumetric_speed_coefficients` („a b c d e f”, Orca: dokładnie 6 liczb, nie
+/// wszystkie zerowe – inaczej bez ograniczenia).
+fn volumetric_coefficients(text: &str) -> Option<[f64; 6]> {
+    let v: Vec<f64> = text.split_whitespace().map(|w| w.parse::<f64>()).collect::<Result<_, _>>().ok()?;
+    let c: [f64; 6] = v.try_into().ok()?;
+    c.iter().any(|x| *x != 0.0).then_some(c)
 }
 
 /// Chłodzenie filamentu (jak `CoolingBuffer::apply_layer_cooldown` w OrcaSlicerze).
@@ -908,6 +950,15 @@ impl Tool {
             density: f("filament_density"),
             cost_kg: f("filament_cost"),
             mvs: f("filament_max_volumetric_speed"),
+            mvs_fit: b("filament_adaptive_volumetric_speed")
+                .then(|| volumetric_coefficients(&s("volumetric_speed_coefficients")))
+                .flatten(),
+            ironing_flow: cfg
+                .get_for("filament_ironing_flow", e)
+                .and_then(|r| r.value.as_f64())
+                .filter(|v| *v >= 0.0)
+                .map(|v| v / 100.0),
+            ironing_speed: cfg.get_for("filament_ironing_speed", e).and_then(|r| r.value.as_f64()).filter(|v| *v > 0.0),
             t_nozzle: f("nozzle_temperature").round() as i64,
             t_nozzle0: f("nozzle_temperature_initial_layer").round() as i64,
             pa: f("pressure_advance"),
@@ -1101,6 +1152,31 @@ impl S {
             no_m73: b("disable_m73"),
             spiral_start_flow: f("spiral_starting_flow_ratio").clamp(0.0, 1.0),
             spiral_finish_flow: f("spiral_finishing_flow_ratio").clamp(0.0, 1.0),
+            // Orca `SpiralVase`: „mm albo %” średnicy dyszy (domyślnie 200%).
+            spiral_smooth: b("spiral_mode_smooth")
+                .then(|| {
+                    let raw = s("spiral_mode_max_xy_smoothing");
+                    let nozzle = cfg.get_for("nozzle_diameter", 0).and_then(|r| r.value.as_f64()).unwrap_or(0.4);
+                    match raw.trim().strip_suffix('%') {
+                        Some(p) => p.trim().parse::<f64>().unwrap_or(200.0) / 100.0 * nozzle,
+                        None => raw.trim().parse::<f64>().unwrap_or(2.0 * nozzle),
+                    }
+                    .max(0.0)
+                })
+                // Krótsze ruchy pomijane (Orca: 2 × `resolution`).
+                .map(|d| (d, (2.0 * f("resolution")).max(1e-4))),
+            pe: (f("max_volumetric_extrusion_rate_slope") > 0.0).then(|| pressure_eq::PeConfig {
+                slope: f("max_volumetric_extrusion_rate_slope"),
+                segment: f("max_volumetric_extrusion_rate_slope_segment_length").clamp(0.5, 5.0),
+                external_only: b("extrusion_rate_smoothing_external_perimeter_only"),
+                relative_e: b("use_relative_e"),
+                fil_area: (0..cfg.extruders.max(1))
+                    .map(|e| {
+                        let d = cfg.get_for("filament_diameter", e).and_then(|r| r.value.as_f64()).unwrap_or(1.75);
+                        PI * (d / 2.0).powi(2)
+                    })
+                    .collect(),
+            }),
             t_bed: bed::filament_temps(cfg, 0).0,
             t_bed0: bed::filament_temps(cfg, 0).1,
             fan_speedup: f("fan_speedup_time").max(0.0),
@@ -1272,7 +1348,9 @@ impl S {
             } else {
                 f("machine_tool_change_time").max(0.0)
             },
-            arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
+            // Orca: wygładzanie zmian przepływu wyłącza dopasowanie łuków.
+            arc_tol: (b("enable_arc_fitting") && f("max_volumetric_extrusion_rate_slope") <= 0.0)
+                .then(|| f("resolution").max(0.0125)),
             small_area: if b("small_area_infill_flow_compensation") {
                 small_area::FlowModel::parse(&s("small_area_infill_flow_compensation_model"))
             } else {
@@ -1616,6 +1694,95 @@ struct Emitter<'a> {
     actions: Vec<slicer::LayerAction>,
     /// Zmiany koloru: (filament, kolor, warstwa, zużycie filamentu [mm] w chwili zmiany).
     color_marks: Vec<(usize, String, usize, f64)>,
+    /// Znacznik wygładzania przepływu następnego ruchu: (typ linii, ścieżka, odcinek).
+    pe_tag: Option<(u8, usize, usize)>,
+    /// Poprzednia warstwa spiralna (punkty G-code przed wygładzeniem XY, `spiral_mode_smooth`).
+    spiral_prev: Vec<(f64, f64)>,
+}
+
+/// Stan przed warstwą dla wygładzania przepływu: koniec tekstu, liczba bloków, pozycja G-code
+/// (X, Y, Z, E, F [mm/min]) i filament.
+#[derive(Debug, Clone, Copy)]
+struct PeFrom {
+    out: usize,
+    blocks: usize,
+    pos: [f64; 5],
+    tool: usize,
+}
+
+impl Emitter<'_> {
+    fn pe_snapshot(&self) -> PeFrom {
+        let (x, y) =
+            if self.st.x.is_finite() && self.st.y.is_finite() { self.gpos(self.st.x, self.st.y) } else { (0.0, 0.0) };
+        let z = if self.st.z.is_finite() { self.st.z + self.s.z_offset } else { 0.0 };
+        PeFrom {
+            out: self.out.len(),
+            blocks: self.blocks.len(),
+            pos: [x, y, z, self.st.e, self.st.f * 60.0],
+            tool: self.st.tool,
+        }
+    }
+
+    /// Wygładzanie przepływu wydrukowanej właśnie warstwy (Orca `PressureEqualizer`, po chłodzeniu):
+    /// tekst warstwy zastąpiony, podzielone ruchy jako nowe bloki estymacji czasu. Zwraca
+    /// prędkości odcinków zmienionych ścieżek warstwy (podgląd).
+    fn equalize(&mut self, pe: &pressure_eq::PeConfig, from: PeFrom) -> Vec<Vec<f32>> {
+        let res = pressure_eq::process(&self.out[from.out..], pe, from.pos, from.tool);
+        self.out.truncate(from.out);
+        self.out.push_str(&res.text);
+        if !res.pieces.is_empty() {
+            // Blok podzielony na kilka wierszy (wentylator z wyprzedzeniem): odcinki wszystkich wierszy.
+            let mut by_block: HashMap<usize, Vec<pressure_eq::Piece>> = HashMap::new();
+            for (b, p) in res.pieces {
+                by_block.entry(b).or_default().extend(p);
+            }
+            let n = self.blocks.len();
+            let mut blocks = Vec::with_capacity(n);
+            let mut extruding = Vec::with_capacity(n);
+            let mut roles = Vec::with_capacity(n);
+            let mut slowable = Vec::with_capacity(n);
+            for b in from.blocks..n {
+                let base = self.blocks[b];
+                match by_block.remove(&b) {
+                    Some(pieces) => {
+                        for p in pieces {
+                            blocks.push(Block { dx: p.d[0], dy: p.d[1], dz: p.d[2], de: p.d[3], feed: p.feed, ..base });
+                            extruding.push(self.extruding[b]);
+                            roles.push(self.block_roles[b]);
+                            slowable.push(self.slowable[b]);
+                        }
+                    }
+                    None => {
+                        blocks.push(base);
+                        extruding.push(self.extruding[b]);
+                        roles.push(self.block_roles[b]);
+                        slowable.push(self.slowable[b]);
+                    }
+                }
+            }
+            self.blocks.truncate(from.blocks);
+            self.blocks.extend(blocks);
+            self.extruding.truncate(from.blocks);
+            self.extruding.extend(extruding);
+            self.block_roles.truncate(from.blocks);
+            self.block_roles.extend(roles);
+            self.slowable.truncate(from.blocks);
+            self.slowable.extend(slowable);
+        }
+        // Położenia wierszy sprzed zmiany są nieaktualne – wcześniejszy wentylator nie sięga przed nią.
+        self.line_at = self.out.len();
+        self.fan_barrier_here();
+        let mut seg: Vec<Vec<f32>> = vec![Vec::new(); self.path_speeds.len()];
+        for (path, k, v) in res.seg_speeds {
+            let Some(list) = seg.get_mut(path) else { continue };
+            let base = self.path_speeds[path] as f32;
+            if list.len() <= k {
+                list.resize(k + 1, base);
+            }
+            list[k] = v as f32;
+        }
+        seg
+    }
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -3069,6 +3236,9 @@ impl Emitter<'_> {
             let _ = write!(l, " F{}", num(speed * 60.0, 0));
             self.st.f = speed;
         }
+        if let Some((role, path, seg)) = self.pe_tag {
+            let _ = write!(l, "{}{} {role} {} {path} {seg}", pressure_eq::TAG, self.blocks.len(), self.st.tool);
+        }
         self.line(&l);
         self.push_block(x - self.st.x, y - self.st.y, 0.0, de, speed, true);
         self.note_extrusion(x, y);
@@ -3266,6 +3436,9 @@ impl Emitter<'_> {
             self.forget_motion();
         }
         let spiral = layer.spiral && self.st.z.is_finite();
+        if !layer.spiral {
+            self.spiral_prev.clear();
+        }
         if s.retract_layer_change && self.st.known_xy && !spiral {
             self.retract();
         }
@@ -3562,6 +3735,12 @@ impl Emitter<'_> {
 
             let area = S::area(path.width, path.height);
             let mut speed = s.speed.get(&path.role).copied().unwrap_or(s.first_speed);
+            // Orca: prędkość prasowania filamentu (`filament_ironing_speed`) przed ustawieniem procesu.
+            if path.role == Role::Ironing
+                && let Some(v) = self.tool().ironing_speed
+            {
+                speed = v;
+            }
             let nominal = speed;
             // Powód: ograniczenie, które zabrało największą część prędkości (stosunek przed / po,
             // niezależny od kolejności), np. na pierwszej warstwie z chłodzeniem – to, które
@@ -3631,7 +3810,8 @@ impl Emitter<'_> {
                 }
             }
             let tool = self.tool();
-            let (mvs, tflow, fil_area) = (tool.mvs, tool.flow, tool.fil_area);
+            let (mvs, tflow, fil_area) = (tool.max_flow(path.height, path.width), tool.flow, tool.fil_area);
+            let ironing_flow = tool.ironing_flow.unwrap_or(s.ironing_flow);
             // Omijanie rezonansu (Orca `resonance_avoidance`): zewnętrzna ściana wolniejsza niż górna
             // granica pasma – w dolnej połowie pasma zwalnia do dolnej granicy, w górnej
             // przyspiesza do górnej (o ile pozwala limit przepływu).
@@ -3683,7 +3863,7 @@ impl Emitter<'_> {
                     _ if wall && path.bridge => tflow * s.bridge_flow,
                     Role::BridgeInfill => tflow * s.bridge_flow,
                     Role::InternalBridgeInfill => tflow * s.internal_bridge_flow,
-                    Role::Ironing => tflow * s.ironing_flow,
+                    Role::Ironing => tflow * ironing_flow,
                     _ => tflow,
                 };
             // Krótkie ścieżki pełnego wypełnienia (małe powierzchnie) – mniejszy przepływ.
@@ -3715,14 +3895,45 @@ impl Emitter<'_> {
                 // (Orca `SpiralVase`, `transition_in`).
                 let (first_spiral, last_spiral) = self.spiral_edge;
                 let start_flow = s.spiral_start_flow;
-                for &(x, y) in &pts {
+                // Wygładzanie XY (Orca `SpiralVase::process_layer`, `smooth_spiral`): punkt
+                // przesunięty ku najbliższemu punktowi poprzedniej warstwy – na początku pętli
+                // prawie do niego, na końcu do własnego miejsca; bez szwu także na skosach.
+                let prev = if first_spiral { Vec::new() } else { std::mem::take(&mut self.spiral_prev) };
+                let mut cur = Vec::with_capacity(pts.len());
+                let mut last = prev.last().copied().unwrap_or((px, py));
+                // Okno szukania najbliższego punktu na poprzedniej warstwie (obie pętle biegną w tę
+                // samą stronę): koszt liniowy zamiast n·m.
+                let mut hint: Option<usize> = None;
+                let n_pts = pts.len();
+                for (pi, &(x, y)) in pts.iter().enumerate() {
                     done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
                     (px, py) = (x, y);
                     let t = (done / total).min(1.0);
                     let z = spiral_from + (layer.z - spiral_from) * t;
                     let k = if first_spiral { start_flow + t * (1.0 - start_flow) } else { 1.0 };
-                    self.extrude_to_z(x, y, z, mm_per_mm * k, speed);
+                    let (mut tx, mut ty) = (x, y);
+                    if let Some((max_xy, min_seg)) = s.spiral_smooth {
+                        cur.push((x, y));
+                        if prev.len() >= 2 {
+                            let near = nearest_on_polyline((x, y), &prev, hint);
+                            hint = near.map(|(_, _, i)| i);
+                            match near {
+                                Some((n, d, _)) if d < max_xy => {
+                                    let target = (n.0 * (1.0 - t) + x * t, n.1 * (1.0 - t) + y * t);
+                                    // Krótkie ruchy pomijane – poza ostatnim (koniec pętli na wysokości warstwy).
+                                    if pi + 1 < n_pts && (target.0 - last.0).hypot(target.1 - last.1) < min_seg {
+                                        continue;
+                                    }
+                                    (tx, ty) = target;
+                                    last = target;
+                                }
+                                _ => last = (x, y),
+                            }
+                        }
+                    }
+                    self.extrude_to_z(tx, ty, z, mm_per_mm * k, speed);
                 }
+                self.spiral_prev = cur;
                 // Ostatnia warstwa: płaska pętla na górze z przepływem malejącym od 100% do
                 // `spiral_finishing_flow_ratio` (Orca `transition_out`) – równa krawędź.
                 if last_spiral {
@@ -3753,9 +3964,14 @@ impl Emitter<'_> {
                 let pts: Vec<(f64, f64)> = pts.map(|p| (unscaled(p.x), unscaled(p.y))).collect();
                 self.extrude_arcs(&pts, tol, mm_per_mm, speed);
             } else {
-                for p in pts {
+                // Wygładzanie przepływu: ruchy ścieżki ze znacznikiem (odcinek `k`).
+                let path_no = self.path_speeds.len() - 1;
+                let code = pressure_eq::role_code(path.role, hanging);
+                for (k, p) in pts.enumerate() {
+                    self.pe_tag = s.pe.is_some().then_some((code, path_no, k));
                     self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
                 }
+                self.pe_tag = None;
             }
             self.note_purge(path, used_before);
             if let Some(base) = interface_base
@@ -3791,6 +4007,36 @@ impl Emitter<'_> {
         }
     }
 }
+
+/// Najbliższy punkt łamanej `pts` (odcinki między kolejnymi punktami) i odległość od niego
+/// (Orca `SpiralVaseHelpers::nearest_point_on_lines`).
+/// `hint` – odcinek najbliższy poprzedniemu punktowi: szukanie tylko w oknie
+/// [`SPIRAL_WINDOW`] odcinków wokół niego (bez – cała linia). Zwraca punkt, odległość i odcinek.
+fn nearest_on_polyline(p: (f64, f64), pts: &[(f64, f64)], hint: Option<usize>) -> Option<((f64, f64), f64, usize)> {
+    let segs = pts.len().checked_sub(1).filter(|&n| n > 0)?;
+    let range: Box<dyn Iterator<Item = usize>> = match hint {
+        Some(h) if segs > 2 * SPIRAL_WINDOW => {
+            Box::new((0..=2 * SPIRAL_WINDOW).map(move |k| (h + segs + k - SPIRAL_WINDOW) % segs))
+        }
+        _ => Box::new(0..segs),
+    };
+    let mut best: Option<((f64, f64), f64, usize)> = None;
+    for i in range {
+        let (a, b) = (pts[i], pts[i + 1]);
+        let (abx, aby) = (b.0 - a.0, b.1 - a.1);
+        let l2 = abx * abx + aby * aby;
+        let t = if l2 > 0.0 { (((p.0 - a.0) * abx + (p.1 - a.1) * aby) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let c = (a.0 + abx * t, a.1 + aby * t);
+        let d = (p.0 - c.0).hypot(p.1 - c.1);
+        if best.is_none_or(|(_, bd, _)| d < bd) {
+            best = Some((c, d, i));
+        }
+    }
+    best
+}
+
+/// Połowa okna szukania najbliższego punktu przy wygładzaniu spirali [odcinki].
+const SPIRAL_WINDOW: usize = 48;
 
 /// Prostokąt (x0, y0, x1, y1) i wielokąt mają część wspólną (wierzchołek w środku drugiego albo
 /// przecięcie krawędzi).
@@ -4321,6 +4567,10 @@ pub fn generate_with_progress(
 ) -> GcodeOutput {
     let mut s = S::new(cfg);
     let mut warnings = Vec::new();
+    // Orca: wygładzanie przepływu wyłącza dopasowanie łuków.
+    if s.pe.is_some() && cfg.get_for("enable_arc_fitting", 0).and_then(|r| r.value.as_bool()).unwrap_or(false) {
+        warnings.push(i18n::tr!("Arc fitting is off while extrusion rate smoothing is on"));
+    }
     // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
     if let Some(first) = result.layers.first()
         && first.z + s.z_offset <= 1e-6
@@ -4528,6 +4778,8 @@ pub fn generate_with_progress(
         spiral_edge: (false, false),
         actions: Vec::new(),
         color_marks: Vec::new(),
+        pe_tag: None,
+        spiral_prev: Vec::new(),
     };
 
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
@@ -4687,6 +4939,7 @@ pub fn generate_with_progress(
     em.block_roles.clear();
     em.slowable.clear();
     let mut path_speeds = Vec::with_capacity(total_layers);
+    let mut path_seg_speeds: Vec<Vec<Vec<f32>>> = Vec::with_capacity(total_layers);
     let mut path_temps = Vec::with_capacity(total_layers);
     let mut retractions = Vec::with_capacity(total_layers);
     let mut path_nominal = Vec::with_capacity(total_layers);
@@ -4743,6 +4996,8 @@ pub fn generate_with_progress(
             spiral_edge: em.spiral_edge,
             actions: Vec::new(),
             color_marks: Vec::new(),
+            pe_tag: None,
+            spiral_prev: em.spiral_prev.clone(),
         };
         trial.layer(layer, layer_no, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
@@ -4758,7 +5013,12 @@ pub fn generate_with_progress(
         };
         let clock = Clock { time: total, slow: slow_time };
         em.actions = std::mem::take(&mut layer_actions[layer_no]);
+        let pe_from = em.pe_snapshot();
         em.layer(layer, layer_no, factor, clock, &render_tpl);
+        path_seg_speeds.push(match &s.pe {
+            Some(pe) => em.equalize(pe, pe_from),
+            None => Vec::new(),
+        });
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
@@ -5103,6 +5363,7 @@ pub fn generate_with_progress(
         stats,
         warnings,
         path_speeds,
+        path_seg_speeds,
         path_temps,
         retractions,
         path_nominal,
@@ -6041,5 +6302,29 @@ mod tests {
     fn time_format() {
         assert_eq!(format_time(59.4), "59s");
         assert_eq!(format_time(3725.0), "1h 2m 5s");
+    }
+}
+
+#[cfg(test)]
+mod spiral_nearest_tests {
+    use super::nearest_on_polyline;
+
+    #[test]
+    fn window_search_matches_full_search_along_the_loop() {
+        // Okrąg z 400 punktów i drugi, nieco większy, obrócony: kolejne punkty z podpowiedzią.
+        let circle = |r: f64, rot: f64| -> Vec<(f64, f64)> {
+            (0..=400)
+                .map(|k| rot + k as f64 * std::f64::consts::TAU / 400.0)
+                .map(|a| (r * a.cos(), r * a.sin()))
+                .collect()
+        };
+        let prev = circle(20.0, 0.0);
+        let mut hint = None;
+        for p in circle(20.3, 0.004) {
+            let full = nearest_on_polyline(p, &prev, None).unwrap();
+            let near = nearest_on_polyline(p, &prev, hint).unwrap();
+            assert!((full.1 - near.1).abs() < 1e-9, "{p:?}: {} vs {}", full.1, near.1);
+            hint = Some(near.2);
+        }
     }
 }

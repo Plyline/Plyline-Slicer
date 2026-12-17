@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import type { PreviewLayer, PreviewPath, Role } from "./api";
 import { ROLE_INFO } from "./api";
+import { segSpeed, speedSpan } from "./slowdown";
 import { t } from "./i18n.svelte";
 
 export type ColorMode = "role" | "filament" | "speed" | "width" | "height" | "flow" | "layer_time" | "temperature";
@@ -34,16 +35,18 @@ function area(w: number, h: number): number {
   return (w - h) * h + (Math.PI * h * h) / 4;
 }
 
-function metric(mode: ColorMode, p: PreviewPath, l: PreviewLayer): number {
+/** Wartość ścieżki (albo jej odcinka `k` – prędkość i przepływ po wygładzaniu przepływu). */
+function metric(mode: ColorMode, p: PreviewPath, l: PreviewLayer, k = -1): number {
+  const speed = k >= 0 ? segSpeed(p, k) : p.speed;
   switch (mode) {
     case "speed":
-      return p.speed;
+      return speed;
     case "width":
       return p.width;
     case "height":
       return l.height;
     case "flow":
-      return p.speed * area(p.width, l.height);
+      return speed * area(p.width, l.height);
     case "layer_time":
       return l.time_s;
     case "temperature":
@@ -156,6 +159,13 @@ export function buildPreview(
     for (const l of layers)
       for (const p of l.paths) {
         if (!shownPath(p, roles) || p.points.length < 4) continue;
+        if (p.seg_speeds && (mode === "speed" || mode === "flow")) {
+          const [a, b] = speedSpan(p);
+          const k = mode === "flow" ? area(p.width, l.height) : 1;
+          if (a * k < lo) lo = a * k;
+          if (b * k > hi) hi = b * k;
+          continue;
+        }
         const v = metric(mode, p, l);
         if (v < lo) lo = v;
         if (v > hi) hi = v;
@@ -233,7 +243,10 @@ export function buildPreview(
         }
       }
       const hw = p.width / 2;
+      // Wygładzanie przepływu: każdy odcinek w kolorze swojej prędkości.
+      const perSeg = p.seg_speeds !== undefined && (mode === "speed" || mode === "flow");
       for (let i = 0; i + 3 < pts.length; i += 2) {
+        if (perSeg) gradientColor((metric(mode, p, l, i / 2) - lo) / span, c);
         const x0 = pts[i], y0 = pts[i + 1], x1 = pts[i + 2], y1 = pts[i + 3];
         const len = Math.hypot(x1 - x0, y1 - y0);
         if (len < 1e-6) {
@@ -270,6 +283,7 @@ export function buildPreview(
       }
       // Zaokrąglone złącza.
       for (let i = 0; i + 1 < pts.length; i += 2) {
+        if (perSeg) gradientColor((metric(mode, p, l, Math.max(0, i / 2 - 1)) - lo) / span, c);
         const x = pts[i], y = pts[i + 1];
         // Kopułka: ten sam profil co linia, bez płaskich krążków na złączach.
         for (let k = 0; k < CAP; k++) {

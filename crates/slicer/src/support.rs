@@ -12,7 +12,8 @@
 //! Malowanie na modelu: obszar wymuszenia dodaje nawisy niezależnie od kąta (wystarczy,
 //! że warstwa wystaje poza niższą), obszar blokady usuwa nawisy – pod nim podpór nie ma.
 //!
-//! Filtry nawisów jak w Orca (`SupportMaterial.cpp`): mosty bez podpór (`bridge_no_support`),
+//! Filtry nawisów jak w Orca (`SupportMaterial.cpp`): mosty bez podpór (`bridge_no_support`;
+//! krótsze niż `max_bridge_length` – `TreeSupport::detect_overhangs`),
 //! drobne nawisy pomijane (`support_remove_small_overhang`), tylko miejsca krytyczne
 //! (`support_critical_regions_only`).
 
@@ -100,7 +101,10 @@ impl Below {
 /// Bez podpór pod mostami: część nawisu między co najmniej dwoma oparciami na warstwie niżej
 /// (otoczka wypukła oparć) jest drukowana jak most; zostają wysunięte poza oparcia brzegi
 /// (jak Orca `remove_bridges_from_contacts`: most usuwany, podparte tylko wolne krawędzie).
-fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64) -> Vec<ExPolygon> {
+/// `max_len` – usuwane tylko mosty, których obwiednia jest w obu kierunkach krótsza (Orca
+/// `PrintObject::remove_bridges_from_contacts` z `max_bridge_length`, bez dzielenia długich mostów:
+/// dłuższe zostają podparte w całości).
+fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64, max_len: Option<f64>) -> Vec<ExPolygon> {
     let mut out = Vec::new();
     for e in over {
         let grown = clip::offset(std::slice::from_ref(&e), scaled(fw), Join::Miter);
@@ -114,10 +118,48 @@ fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64) -> Vec<ExP
             out.push(e);
             continue;
         }
-        let hull = vec![ExPolygon { contour: hull, holes: Vec::new() }];
+        let mut hull = vec![ExPolygon { contour: hull, holes: Vec::new() }];
+        if let Some(max) = max_len {
+            // Części mostu (nawisu między oparciami) dłuższe niż `max_len` zostają podparte.
+            hull = clip::intersection(std::slice::from_ref(&e), &hull)
+                .into_iter()
+                .filter(|piece| oriented_size(piece).is_some_and(|(w, h)| w < max && h < max))
+                .collect();
+        }
         out.extend(clip::opening(&clip::difference(std::slice::from_ref(&e), &hull), scaled(0.5 * fw)));
     }
     out
+}
+
+/// Wymiary [mm] najmniejszego prostokąta obejmującego (obróconego wzdłuż krawędzi otoczki):
+/// długość mostu niezależnie od jego kierunku. Orca porównuje obwiednię osiową, która dla mostu
+/// ukośnego zaniża rozpiętość.
+fn oriented_size(e: &ExPolygon) -> Option<(f64, f64)> {
+    let hull = convex_hull(e.contour.points.iter().copied());
+    let pts: Vec<(f64, f64)> =
+        hull.points.iter().map(|p| (core_geom::unscaled(p.x), core_geom::unscaled(p.y))).collect();
+    if pts.len() < 3 {
+        return None;
+    }
+    let mut best: Option<(f64, f64)> = None;
+    for k in 0..pts.len() {
+        let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        if len < 1e-9 {
+            continue;
+        }
+        let (ux, uy) = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+        let (mut u0, mut u1, mut v0, mut v1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for p in &pts {
+            let (u, v) = (p.0 * ux + p.1 * uy, -p.0 * uy + p.1 * ux);
+            (u0, u1, v0, v1) = (u0.min(u), u1.max(u), v0.min(v), v1.max(v));
+        }
+        let (w, h) = (u1 - u0, v1 - v0);
+        if best.is_none_or(|(bw, bh)| w * h < bw * bh) {
+            best = Some((w.max(h), w.min(h)));
+        }
+    }
+    best
 }
 
 /// Pomija drobne nawisy (Orca `support_remove_small_overhang`): nawisy kolejnych warstw, które
@@ -264,8 +306,13 @@ pub fn overhangs(
                 if over.is_empty() {
                     return (Vec::new(), Vec::new());
                 }
-                if sp.bridge_no_support {
-                    over = remove_bridges(over, below, fw);
+                // Orca: zwykłe podpory – `bridge_no_support` (`SupportMaterial::detect_overhangs`);
+                // drzewa – `max_bridge_length` (`TreeSupport::detect_overhangs`). Przy drzewach
+                // bez `max_bridge_length` zostaje `bridge_no_support` (dawne zachowanie Plyline).
+                match (sp.tree.is_some(), sp.max_bridge_length) {
+                    (true, Some(max)) => over = remove_bridges(over, below, fw, Some(max)),
+                    _ if sp.bridge_no_support => over = remove_bridges(over, below, fw, None),
+                    _ => {}
                 }
                 let mut flags = if need_flags && !over.is_empty() {
                     let b = Below::new(below, fw);
@@ -942,6 +989,26 @@ mod tests {
         let p = with(|s| s.bridge_no_support = true);
         let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
         assert!(clip::area_mm2(&over[cap]) < 1.0, "most podparty: {}", clip::area_mm2(&over[cap]));
+        // `max_bridge_length`: most ~14 mm między słupkami – bez podpór przy limicie 20 mm,
+        // podparty przy 10 mm (jak Orca: dłuższe mosty w całości).
+        // Tylko podpory drzewiaste (Orca `TreeSupport::detect_overhangs`).
+        let tree = |s: &mut SupportParams| s.tree = Some(Default::default());
+        let p = with(|s| {
+            tree(s);
+            s.max_bridge_length = Some(20.0);
+        });
+        let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
+        assert!(clip::area_mm2(&over[cap]) < 1.0, "krótki most podparty: {}", clip::area_mm2(&over[cap]));
+        let p = with(|s| {
+            tree(s);
+            s.max_bridge_length = Some(10.0);
+        });
+        let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
+        assert!(clip::area_mm2(&over[cap]) > 20.0, "długi most bez podpór: {}", clip::area_mm2(&over[cap]));
+        // Zwykłe podpory: `max_bridge_length` nie działa (Orca – tylko `bridge_no_support`).
+        let p = with(|s| s.max_bridge_length = Some(20.0));
+        let over = overhangs(&slices, &specs, &p, p.support.as_ref().unwrap(), &[]);
+        assert!(clip::area_mm2(&over[cap]) > 20.0, "zwykłe podpory: {}", clip::area_mm2(&over[cap]));
     }
 
     /// Wąska półka (węższa niż dwie linie) jest pomijana przy `support_remove_small_overhang`.
@@ -1081,5 +1148,20 @@ mod tests {
         for (support, object) in [(10.0, 15.0), (10.0, 0.5), (20.0, 100.0)] {
             assert!((m(support, object) * object - support).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn bridge_span_ignores_direction() {
+        // Pas 12 × 2 mm obrócony o 45°: obwiednia osiowa ~9,9 × 9,9 mm, rozpiętość 12 mm.
+        let (c, s) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+        let p = |x: f64, y: f64| Point::new(scaled(50.0 + x * c - y * s), scaled(50.0 + x * s + y * c));
+        let e = ExPolygon {
+            contour: Polygon::new(vec![p(0.0, 0.0), p(12.0, 0.0), p(12.0, 2.0), p(0.0, 2.0)]),
+            holes: Vec::new(),
+        };
+        let (w, h) = oriented_size(&e).unwrap();
+        assert!((w - 12.0).abs() < 0.01 && (h - 2.0).abs() < 0.01, "{w} × {h}");
+        let (a, b) = bbox(std::slice::from_ref(&e)).unwrap();
+        assert!(core_geom::unscaled(b.x - a.x) < 10.0, "obwiednia osiowa zaniża");
     }
 }

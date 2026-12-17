@@ -26,13 +26,13 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   staggered inner seams and inward approach / exit moves, scarf joint seams (also conditional),
   wall direction, one wall on the first layer, alternate extra wall, infill-first order, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, short overhangs printed as bridges, slowdown for curled
-  perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, thirteen sparse
+  perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin (classic or coherent noise, displacement / width modes), counterbore hole bridging, thirteen sparse
   infill patterns including gyroid, cubic, honeycomb, lightning, zigzag/crosszag/lockedzag and lateral lattice/honeycomb, multiline infill, OrcaSlicer-style infill anchors, gradual
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
-  with automatic direction and separate (thick) internal bridges over sparse infill, infill rotation templates,
-  extra solid layers, top / bottom surface density, seam painting, ironing (lines or concentric, angle, inset),
-  spiral vase mode with flow ramps, precise Z height, even-odd slicing, adaptive layer height, XY contour / hole
+  with automatic direction and separate (thick) internal bridges over sparse infill, extra bridge layers, infill rotation templates,
+  extra solid layers, top / bottom surface density, seam painting, ironing (lines or concentric, angle, inset, per-filament overrides),
+  spiral vase mode with flow ramps and XY smoothing, precise Z height, even-odd slicing, adaptive layer height, XY contour / hole
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage;
   skirt (combined or per object, several layers, minimum length, draft shield) and brim (outer, inner, ears, object gap);
   printing object by object (OrcaSlicer/PrusaSlicer sequential printing) with print-head clearance checks,
@@ -40,7 +40,7 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   → [Slicing](docs/slicing.md)
 - **Supports** – normal supports (grid or snug style) and tree supports (organic, slim, strong,
   hybrid), base / interface patterns, top and bottom interface layers, interface ironing, Z/XY gaps,
-  bridge / small-overhang / critical-region filters, a **raft**, a "from build plate only" option
+  bridge (also by max bridge length) / small-overhang / critical-region filters, a **raft**, a "from build plate only" option
   and support enforcers / blockers painted on the model
   (precise brush that splits triangles under its edge, undo / redo, PrusaSlicer / Orca compatible 3MF).
   → [Supports](docs/supports.md)
@@ -82,7 +82,7 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   fitting (`G2`/`G3`); accelerations and jerk per feature (OrcaSlicer rules, Klipper
   `SQUARE_CORNER_VELOCITY` / `ACCEL_TO_DECEL`, Marlin junction deviation) and machine limits;
   OrcaSlicer-style **adaptive pressure advance** (PA from flow and acceleration measurements), flow
-  ratios per feature, small-perimeter, first-layer infill, skirt and Z travel speeds, resonance
+  ratios per feature, extrusion rate smoothing (pressure equalizer), adaptive volumetric speed, small-perimeter, first-layer infill, skirt and Z travel speeds, resonance
   avoidance for outer walls; wipe while retracting; normal, slope and spiral z-hop with height and top/bottom-surface conditions;
   OrcaSlicer-style cooling (fan by layer time, ramp-up, overhang threshold, interface/ironing/internal
   bridge fans, kick-start), build plate types with per-filament plate temperatures, firmware and

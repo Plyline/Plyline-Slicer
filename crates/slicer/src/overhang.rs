@@ -271,10 +271,14 @@ fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<Extrusio
 }
 
 /// Odwraca kierunek zamkniętych pętli ścian z nawisem większym niż `threshold` szerokości linii
-/// (0 = wszystkie ściany). Początek (szew) zostaje na miejscu.
-pub fn reverse_overhanging(paths: &mut [ExtrusionPath], map: &OverhangMap, threshold: f64) {
+/// (0 = wszystkie ściany). Początek (szew) zostaje na miejscu. `internal_only` – bez ściany
+/// zewnętrznej (Orca `overhang_reverse_internal_only`, `reorient_perimeters`).
+pub fn reverse_overhanging(paths: &mut [ExtrusionPath], map: &OverhangMap, threshold: f64, internal_only: bool) {
     for path in paths.iter_mut() {
         if !path.closed || !matches!(path.role, Role::OuterWall | Role::InnerWall) || path.points.len() < 3 {
+            continue;
+        }
+        if internal_only && path.role == Role::OuterWall {
             continue;
         }
         let reverse = threshold <= 0.0 || {
@@ -348,7 +352,7 @@ pub fn post_process_walls(
         if let Some(t) = f.overhang_reverse
             && layer % 2 == 1
         {
-            reverse_overhanging(std::slice::from_mut(&mut path), &maps[g], t);
+            reverse_overhanging(std::slice::from_mut(&mut path), &maps[g], t, f.overhang_reverse_internal_only);
         }
         let mut scarfed = false;
         if let Some(sc) = f.scarf {
@@ -1067,14 +1071,21 @@ mod tests {
         let mut out = line(&[(1.0, 1.0), (12.0, 1.0), (12.0, 9.0), (1.0, 9.0)]);
         out.closed = true;
         let mut paths = vec![inside.clone(), out.clone()];
-        reverse_overhanging(&mut paths, &map, 0.5);
+        reverse_overhanging(&mut paths, &map, 0.5, false);
         assert_eq!(paths[0], inside);
         assert_eq!(paths[1].points[0], out.points[0]);
         assert_eq!(paths[1].points[1], out.points[3]);
         // Próg 0: każda pętla.
         let mut paths = vec![inside.clone()];
-        reverse_overhanging(&mut paths, &map, 0.0);
+        reverse_overhanging(&mut paths, &map, 0.0, false);
         assert_eq!(paths[0].points[1], inside.points[3]);
+        // Tylko wewnętrzne (`overhang_reverse_internal_only`): ściana zewnętrzna bez zmian.
+        let mut outer = inside.clone();
+        outer.role = Role::OuterWall;
+        let mut paths = vec![outer.clone(), inside.clone()];
+        reverse_overhanging(&mut paths, &map, 0.0, true);
+        assert_eq!(paths[0], outer);
+        assert_eq!(paths[1].points[1], inside.points[3]);
     }
 
     #[test]
@@ -1087,7 +1098,7 @@ mod tests {
         p.closed = true;
         p.widths = vec![0.6, 0.5, 0.4, 0.3];
         let mut rev = vec![p.clone()];
-        reverse_overhanging(&mut rev, &map, 0.0);
+        reverse_overhanging(&mut rev, &map, 0.0, false);
         // p0, p3, p2, p1: p1→p0 (0.5) zamyka, p0→p3 (0.6), p3→p2 (0.3), p2→p1 (0.4).
         assert_eq!(rev[0].widths, vec![0.5, 0.6, 0.3, 0.4]);
         // Podział według nawisu: każdy punkt ma szerokość swojego odcinka.
