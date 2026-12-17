@@ -1549,6 +1549,38 @@ pub fn slice_plate(
             plans[li].extend(l);
         }
     }
+    // Przejścia na inny filament z suwaka warstw (PrusaSlicer / Orca `extruder_override` w trybie
+    // „MultiAsSingle”): wyspy obiektów od warstwy akcji w górę drukowane tym filamentem, zmiana
+    // i płukanie – zwykłą drogą. Jak w PrusaSlicer / Orca (`ToolOrdering`: przełączenia tylko, gdy
+    // wszystkie obiekty drukują jednym filamentem) – płyta z malowaniem kolorów albo filamentami
+    // obiektów / zakresów / linii pomija przełączenia z ostrzeżeniem. Podpory i tratwa (dodawane
+    // niżej) zostają przy swoich filamentach; podpory „dowolnym” drukują bieżącym.
+    let tops: Vec<f64> = specs.iter().map(|s| s.z).collect();
+    let switches: Vec<&LayerAction> =
+        actions.iter().filter(|a| matches!(a.kind, ActionKind::ToolChange { .. }) && a.z > 0.0).collect();
+    if switches.iter().any(|a| matches!(a.kind, ActionKind::ToolChange { extruder } if extruder >= extruders)) {
+        warnings.push(i18n::tr!(
+            "a filament change on the layer slider uses a filament the printer does not have – ignored"
+        ));
+    }
+    if !switches.is_empty() {
+        let mut object_tools: Vec<usize> = plans.iter().flatten().filter_map(|ip| ip.extruder).collect();
+        object_tools.sort_unstable();
+        object_tools.dedup();
+        if object_tools.len() > 1 {
+            warnings.push(i18n::tr!(
+                "filament switches on the layer slider are ignored – the objects already use several filaments (colour painting or filaments set per object, range or feature), as in PrusaSlicer / OrcaSlicer"
+            ));
+        } else {
+            for (l, tool) in plans.iter_mut().zip(layer_actions::tool_overrides(&tops, actions, extruders)) {
+                if let Some(e) = tool {
+                    for ip in l.iter_mut() {
+                        ip.extruder = Some(e);
+                    }
+                }
+            }
+        }
+    }
     // Prasowanie styku podpór drukowane filamentem styku.
     let support_tool = |r: Role| p.tools.for_role(if r == Role::Ironing { Role::SupportInterface } else { r });
     for (li, l) in plans.iter_mut().enumerate() {
@@ -1564,21 +1596,6 @@ pub fn slice_plate(
     }
     timer.lap(Stage::Supports);
 
-    // Przejścia na inny filament z suwaka warstw: wszystkie linie od warstwy akcji w górę
-    // tym filamentem (PrusaSlicer `extruder_override`), zmiana i płukanie – zwykłą drogą.
-    let tops: Vec<f64> = specs.iter().map(|s| s.z).collect();
-    if actions.iter().any(|a| matches!(a.kind, ActionKind::ToolChange { extruder } if extruder >= extruders)) {
-        warnings.push(i18n::tr!(
-            "a filament change on the layer slider uses a filament the printer does not have – ignored"
-        ));
-    }
-    for (l, tool) in plans.iter_mut().zip(layer_actions::tool_overrides(&tops, actions, extruders)) {
-        if let Some(e) = tool {
-            for ip in l.iter_mut() {
-                ip.extruder = Some(e);
-            }
-        }
-    }
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
     let mut by_tool: Vec<Vec<purge::Block>> = Vec::with_capacity(n);
     let avoid_for_body = if p.tools.support.is_none()

@@ -78,7 +78,7 @@
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
   import type { LayerAction } from "$lib/layerActions";
-  import { layerColors as actionColors } from "$lib/layerActions";
+  import { layerColors as actionColors, mergeActions } from "$lib/layerActions";
 
   const MODEL_EXT = ["stl", "obj", "3mf", "step", "stp"];
   const PROCESS_TABS: { id: string; label: string; categories: string[] }[] = $derived([
@@ -1005,12 +1005,13 @@
           added.push(o);
         }
         // Pauzy, zmiany koloru i własny G-code z suwaka warstw PrusaSlicera / Orca: na płyty pliku
-        // (plik bez płyt – płyta, na którą trafiły obiekty).
+        // (plik bez płyt – płyta, na którą trafiły obiekty); płyta z własnymi akcjami je zachowuje,
+        // a akcje z pliku są dopisane.
         const fileActions = res.layer_actions ?? [];
         if (fileActions.some((a) => a.length)) {
           plates = plates.map((pl, i) => {
             const k = fileActions.findIndex((_, fp) => (filePlates.length ? plateOfImported(plateBase, fp, plates.length).plate : activePlate) === i);
-            return k >= 0 && fileActions[k].length ? { ...pl, actions: fileActions[k] } : pl;
+            return k >= 0 && fileActions[k].length ? { ...pl, actions: mergeActions(pl.actions, fileActions[k]) } : pl;
           });
         }
       } catch (e) {

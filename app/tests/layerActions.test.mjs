@@ -7,7 +7,9 @@ import {
   describeAction,
   layerColors,
   layerOfZ,
+  mergeActions,
   putAction,
+  resolveActions,
   removeActionAt,
   sortActions,
   staleActions,
@@ -66,4 +68,35 @@ test("descriptions use the translation function", () => {
   assert.equal(describeAction({ z: 1, kind: "tool_change", extruder: 1 }, t), "Switch to filament 2");
   assert.equal(describeAction({ z: 1, kind: "pause", message: "Magnets" }, t), "Pause: Magnets");
   assert.equal(describeAction({ z: 1, kind: "custom", gcode: "M117 a\nG4" }, t), "Custom G-code: M117 a");
+});
+
+test("several actions on one layer: the first by height wins, like the backend", () => {
+  const a = [
+    { z: 0.6, kind: "custom", gcode: "G4" },
+    { z: 0.45, kind: "pause" },
+    { z: 0.5, kind: "tool_change", extruder: 1 },
+    { z: 0, kind: "template" },
+    { z: 3, kind: "template" },
+  ];
+  const r = resolveActions(a, layers);
+  assert.deepEqual(r.kept.map((k) => [k.li, k.a.kind]), [[2, "pause"]]);
+  assert.deepEqual(r.shadowed.map((x) => x.kind), ["tool_change", "custom"]);
+  assert.equal(r.stale.length, 1);
+  assert.equal(actionAt(a, layers, 2)?.kind, "pause");
+  // Zmiana koloru przysłonięta inną akcją nie zmienia koloru w podglądzie.
+  assert.equal(layerColors(layers, [{ z: 0.6, kind: "pause" }, { z: 0.6, kind: "color_change", extruder: 0, color: "#FF0000" }], ["#FFFFFF"]), null);
+});
+
+test("filament beyond the list changes the last one (backend clamps the same way)", () => {
+  const c = layerColors(layers, [{ z: 0.4, kind: "color_change", extruder: 5, color: "#FF0000" }], ["#FFFFFF", "#0000FF"]);
+  assert.deepEqual(c[1], ["#FFFFFF", "#FF0000"]);
+});
+
+test("imported actions are merged into a plate that already has some", () => {
+  const mine = [{ z: 0.6, kind: "pause" }];
+  assert.deepEqual(mergeActions(undefined, [{ z: 0.4, kind: "template" }]).map((x) => x.z), [0.4]);
+  const m = mergeActions(mine, [{ z: 0.6, kind: "template" }, { z: 0.2, kind: "template" }]);
+  assert.deepEqual(m.map((x) => [x.z, x.kind]), [[0.2, "template"], [0.6, "pause"], [0.6, "template"]]);
+  // Własna akcja wygrywa na zajętej warstwie.
+  assert.equal(actionAt(m, layers, 2)?.kind, "pause");
 });

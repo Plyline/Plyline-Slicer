@@ -214,3 +214,47 @@ fn tool_change_at_layer_switches_filament_with_prime_tower() {
     assert_eq!(r.used_extruders(), vec![0]);
     assert!(r.warnings.iter().any(|w| w.contains("filament the printer does not have")));
 }
+
+#[test]
+fn one_action_per_layer_and_sanitised_values() {
+    let cfg = config("prusa.mk4s.0.4", PLA, &[]);
+    let out = run(
+        &cfg,
+        vec![
+            act(2.0, ActionKind::Pause { message: "a\r\nb".into() }),
+            act(1.95, ActionKind::Custom { gcode: "M117 second".into() }),
+            act(4.0, ActionKind::ColorChange { extruder: 0, color: "#FF0000\nM104 S0".into() }),
+        ],
+    );
+    let g = &out.text;
+    // 1.95 i 2.0 to ta sama warstwa – zostaje pierwsza wg wysokości (własny G-code).
+    assert!(g.contains("M117 second"));
+    assert!(!g.contains(";PAUSE_PRINT"));
+    assert!(out.warnings.iter().any(|w| w.contains("already has one")), "{:?}", out.warnings);
+    // Nieprawidłowy kolor nie trafia do G-code.
+    assert!(g.contains(";COLOR_CHANGE,T0,\nM600\n"), "zmiana koloru");
+    assert!(!g.contains("M104 S0\n;"));
+    let out = run(&cfg, vec![act(2.0, ActionKind::Pause { message: "a\r\nb".into() })]);
+    assert!(out.text.contains("M117 a  b\n"));
+}
+
+#[test]
+fn filament_switch_keeps_explicit_filaments() {
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config("creality.k1.0.4", &fils, &[]);
+    let second = config("creality.k1.0.4", &fils, &[("extruder", json!(2))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
+    ];
+    let switch = [act(4.0, ActionKind::ToolChange { extruder: 1 })];
+    let plain = slicer::slice_objects(&objs, &cfg).unwrap();
+    let r = slicer::slice_plate(&objs, &cfg, &switch, &|_, _| {}).unwrap();
+    // Obiekty już kilkoma filamentami: przełączenie pominięte z ostrzeżeniem (jak PrusaSlicer / Orca).
+    let tools = |r: &slicer::SliceResult| -> Vec<Vec<usize>> {
+        r.layers.iter().map(|l| l.paths.iter().map(|p| p.extruder).collect()).collect()
+    };
+    assert_eq!(tools(&r), tools(&plain));
+    assert!(r.warnings.iter().any(|w| w.contains("already use several filaments")), "{:?}", r.warnings);
+}

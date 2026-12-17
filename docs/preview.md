@@ -45,7 +45,9 @@ the top handle to the layer and click **+** under its height; the menu offers:
 - **Custom G-code…** – your own G-code for this layer; **Custom G-code template** inserts the
   printer's `template_custom_gcode` (shown when the printer has one).
 
-Each layer holds one action; a marker on the left of the slider shows it (orange = pause, the new
+Each layer holds one action. If several land on the same layer (an imported project, or after the
+layer heights changed) only the first by height is used – in the G-code, in the filament switches
+and on the slider – and the preview offers to **Remove** the others. A marker on the left of the slider shows each action (orange = pause, the new
 colour, the filament colour, violet = custom G-code). Hover a marker for its description, click it to
 jump to the layer; on that layer the **+** button becomes **✎** with **Delete** in the menu. Adding,
 changing or deleting an action slices the plate again.
@@ -61,14 +63,18 @@ When **Pause G-code** / **Colour change G-code** are left at the default (or emp
 OrcaSlicer profiles), the command follows the G-code flavor: Klipper `PAUSE` / `M600` (needs an
 `M600` macro), Bambu Lab `M400 U1` for both (for an AMS colour change use *Switch to filament*),
 RepRapFirmware `M226` / `M600`, others `M601` / `M600` (PrusaSlicer defaults). The templates know
-`layer_num`, `layer_z`, `max_layer_z` and `color_change_extruder` (filament from 0).
+`layer_num`, `layer_z`, `max_layer_z` and `color_change_extruder` (filament from 0). On Klipper,
+`PAUSE` / `RESUME` and `M600` must exist as macros in `printer.cfg` (the Mainsail / Fluidd configs
+include `PAUSE` and `RESUME`; `M600` usually has to be added).
 
 In the **Filament** colour mode the preview shows the colours after each colour change, and the
 legend splits the filament usage of that filament by colour (from which layer, metres and grams).
 Actions are saved per plate in the 3MF project and also in the files PrusaSlicer
 (`Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml`, first plate) and OrcaSlicer / Bambu Studio
 (`Metadata/custom_gcode_per_layer.xml`, all plates) read; opening their projects imports the
-actions. An action above the last layer (e.g. after scaling the model down) is skipped – the preview
+actions – a plate that already has actions keeps them and the imported ones are added. Custom
+G-code from an imported file is listed in a warning (first line of each) so it does not end up in
+the print unnoticed; colours other than `#RRGGBB` are dropped. An action above the last layer (e.g. after scaling the model down) is skipped – the preview
 shows a warning with a **Remove** button.
 
 ## Why is a layer slower?

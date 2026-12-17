@@ -28,14 +28,35 @@ export function layerOfZ(layers: { z: number }[], z: number): number {
   return lo < layers.length ? lo : -1;
 }
 
-/** Akcje posortowane wg wysokości. */
+/** Akcje posortowane wg wysokości (stabilnie), bez wysokości ≤ 0 (jak backend i PrusaSlicer). */
 export function sortActions(actions: LayerAction[]): LayerAction[] {
-  return actions.filter((a) => Number.isFinite(a.z)).toSorted((a, b) => a.z - b.z);
+  return actions.filter((a) => Number.isFinite(a.z) && a.z > 0).toSorted((a, b) => a.z - b.z);
 }
 
-/** Akcja na warstwie `li` (jedna akcja na warstwę, jak znacznik na suwaku Orca / PrusaSlicera). */
+/**
+ * Akcje obowiązujące, jedna na warstwę – jak backend (`slicer::layer_actions::per_layer`):
+ * przy kilku akcjach na tej samej warstwie pierwsza wg wysokości (przy równej – pierwsza z listy).
+ * `shadowed` – pozostałe (pomijane), `stale` – powyżej ostatniej warstwy.
+ */
+export function resolveActions(
+  actions: LayerAction[],
+  layers: { z: number }[],
+): { kept: { li: number; a: LayerAction }[]; shadowed: LayerAction[]; stale: LayerAction[] } {
+  const kept: { li: number; a: LayerAction }[] = [];
+  const shadowed: LayerAction[] = [];
+  const stale: LayerAction[] = [];
+  for (const a of sortActions(actions)) {
+    const li = layerOfZ(layers, a.z);
+    if (li < 0) stale.push(a);
+    else if (kept.length && kept[kept.length - 1].li === li) shadowed.push(a);
+    else kept.push({ li, a });
+  }
+  return { kept, shadowed, stale };
+}
+
+/** Akcja obowiązująca na warstwie `li` (jedna akcja na warstwę, jak znacznik na suwaku Orca / PrusaSlicera). */
 export function actionAt(actions: LayerAction[], layers: { z: number }[], li: number): LayerAction | undefined {
-  return actions.find((a) => layerOfZ(layers, a.z) === li);
+  return resolveActions(actions, layers).kept.find((k) => k.li === li)?.a;
 }
 
 /** Lista z akcją `a` na warstwie o górze `a.z` (zastępuje inną akcję tej warstwy). */
@@ -51,7 +72,13 @@ export function removeActionAt(actions: LayerAction[], layers: { z: number }[], 
 
 /** Akcje powyżej ostatniej warstwy (np. po zmianie modelu) – pomijane przy cięciu. */
 export function staleActions(actions: LayerAction[], layers: { z: number }[]): LayerAction[] {
-  return actions.filter((a) => layerOfZ(layers, a.z) < 0);
+  return resolveActions(actions, layers).stale;
+}
+
+/** Akcje płyty po imporcie pliku z akcjami: płyta bez akcji przejmuje je, inaczej są dopisane
+ *  (akcja z pliku na zajętej warstwie jest pomijana jak każda druga akcja warstwy). */
+export function mergeActions(current: LayerAction[] | undefined, incoming: LayerAction[]): LayerAction[] {
+  return current?.length ? sortActions([...current, ...incoming]) : sortActions(incoming);
 }
 
 /**
@@ -60,10 +87,11 @@ export function staleActions(actions: LayerAction[], layers: { z: number }[]): L
  * filamentów). Zmiana koloru filamentu `e` zmienia jego kolor od swojej warstwy w górę.
  */
 export function layerColors(layers: { z: number }[], actions: LayerAction[], base: string[]): string[][] | null {
-  const changes = sortActions(actions)
-    .filter((a): a is Extract<LayerAction, { kind: "color_change" }> => a.kind === "color_change")
-    .map((a) => ({ li: layerOfZ(layers, a.z), e: a.extruder, color: a.color }))
-    .filter((c) => c.li >= 0 && /^#[0-9a-f]{6}$/i.test(c.color));
+  // Filament spoza listy – ostatni (jak backend przy zmianie koloru).
+  const last = Math.max(0, base.length - 1);
+  const changes = resolveActions(actions, layers)
+    .kept.flatMap(({ li, a }) => (a.kind === "color_change" ? [{ li, e: Math.min(a.extruder, last), color: a.color }] : []))
+    .filter((c) => /^#[0-9a-f]{6}$/i.test(c.color));
   if (!changes.length) return null;
   const out: string[][] = [];
   let cur = [...base];
@@ -72,7 +100,6 @@ export function layerColors(layers: { z: number }[], actions: LayerAction[], bas
     while (k < changes.length && changes[k].li === li) {
       const c = changes[k++];
       cur = [...cur];
-      while (cur.length <= c.e) cur.push(cur[0] ?? "#F2EFE9");
       cur[c.e] = c.color;
     }
     out.push(cur);

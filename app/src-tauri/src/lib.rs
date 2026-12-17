@@ -292,7 +292,7 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
     // Orca / Bambu Studio z płytami – płyta i miejsce na niej w `state`); kolejność trójkątów
     // zostaje, więc malowanie z PrusaSlicera / Orca pasuje do siatki.
     let states = project::plated_states(&archive);
-    let actions = project::layer_actions_3mf(&archive);
+    let (actions, action_warnings) = project::layer_actions_3mf(&archive);
     let plates = archive
         .plates
         .iter()
@@ -309,7 +309,7 @@ fn read_model_file(p: &std::path::Path) -> Result<Loaded, String> {
             })
             .collect(),
         None,
-        Vec::new(),
+        action_warnings,
         plates,
         actions,
     ))

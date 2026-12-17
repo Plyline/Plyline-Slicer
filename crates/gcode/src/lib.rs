@@ -1570,7 +1570,7 @@ impl Emitter<'_> {
                     let vars = [("color_change_extruder", Value::Int(cur as i64))];
                     let mut g = tag(if bambu { "PAUSE_PRINTING" } else { "PAUSE_PRINT" }) + "\n";
                     if !message.trim().is_empty() && !bambu {
-                        g += &format!("M117 {}\n", message.trim().replace('\n', " "));
+                        g += &format!("M117 {}\n", slicer::layer_actions::one_line(message));
                     }
                     g += &render_tpl(&self.s.pause, li, z, self.st.filament_mm, &vars);
                     (g, None)
@@ -1578,6 +1578,8 @@ impl Emitter<'_> {
                 slicer::ActionKind::ColorChange { extruder, color } => {
                     let e = (*extruder).min(self.s.tools.len() - 1);
                     let vars = [("color_change_extruder", Value::Int(e as i64))];
+                    // Tylko `#RRGGBB` – kolor z obcego pliku nie może wstawić G-code do komentarza.
+                    let color = slicer::layer_actions::valid_color(color);
                     let mut g = tag("COLOR_CHANGE") + &format!(",T{e},{color}\n");
                     if multi && e != cur {
                         // PrusaSlicer: zmiana koloru filamentu, który teraz nie drukuje – pauza
@@ -1587,7 +1589,7 @@ impl Emitter<'_> {
                     } else {
                         g += &render_tpl(&self.s.color_change, li, z, self.st.filament_mm, &vars);
                     }
-                    (g, Some((e, color.clone(), e == cur)))
+                    (g, Some((e, color, e == cur)))
                 }
                 slicer::ActionKind::Custom { gcode } => (tag("CUSTOM_GCODE") + "\n" + gcode, None),
                 slicer::ActionKind::Template => {
@@ -3481,13 +3483,18 @@ pub fn generate_with_progress(
     // Akcje z suwaka warstw przypisane do warstw (pierwsza warstwa z górą na wysokości akcji).
     let mut layer_actions: Vec<Vec<slicer::LayerAction>> = vec![Vec::new(); total_layers];
     {
+        // Jedna akcja na warstwę (`slicer::layer_actions::per_layer`: pierwsza wg wysokości),
+        // tak samo jak przełączenia filamentu w silniku cięcia i znaczniki na suwaku.
         let tops: Vec<f64> = result.layers.iter().map(|l| l.z).collect();
-        let mut beyond = 0;
-        for a in slicer::layer_actions::sorted(job.layer_actions.clone()) {
-            match slicer::layer_actions::layer_of(&tops, a.z) {
-                Some(li) => layer_actions[li].push(a),
-                None => beyond += 1,
-            }
+        let (kept, beyond, shadowed) = slicer::layer_actions::per_layer(&tops, &job.layer_actions);
+        for (li, a) in kept {
+            layer_actions[li].push(a);
+        }
+        if shadowed > 0 {
+            warnings.push(i18n::trn!(
+                shadowed,
+                "{n} action on the layer slider falls on a layer that already has one and was skipped|{n} actions on the layer slider fall on layers that already have one and were skipped"
+            ));
         }
         if beyond > 0 {
             warnings.push(i18n::trn!(

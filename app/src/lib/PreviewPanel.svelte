@@ -13,7 +13,7 @@
   import type { SettingInfo } from "./slowdown";
   import { REASON, REASON_COLOR, REASONS, layerReason, lineArea, stripGradient } from "./slowdown";
   import type { LayerAction } from "./layerActions";
-  import { actionAt, describeAction, layerOfZ, putAction, removeActionAt, staleActions } from "./layerActions";
+  import { describeAction, putAction, removeActionAt, resolveActions } from "./layerActions";
 
   interface Props {
     sliced: SliceSummary;
@@ -75,14 +75,13 @@
   let draftColor = $state("#FF0000");
   let draftExtruder = $state(0);
   let draftText = $state("");
-  const curAction = $derived(actionAt(actions, sliced.layers, layerHi));
-  const stale = $derived(staleActions(actions, sliced.layers));
-  const marks = $derived(
-    actions.flatMap((a) => {
-      const li = layerOfZ(sliced.layers, a.z);
-      return li < 0 ? [] : [{ a, li }];
-    }),
-  );
+  // Jedna akcja na warstwę jak w backendzie: pozostałe na tej samej warstwie i powyżej ostatniej
+  // warstwy są pomijane (ostrzeżenie z przyciskiem „Usuń”).
+  const resolved = $derived(resolveActions(actions, sliced.layers));
+  const marks = $derived(resolved.kept);
+  const curAction = $derived(marks.find((m) => m.li === layerHi)?.a);
+  const stale = $derived(resolved.stale);
+  const shadowed = $derived(resolved.shadowed);
   function markColor(a: LayerAction): string {
     switch (a.kind) {
       case "pause": return "#f0a030";
@@ -587,10 +586,15 @@
     {/if}
   </div>
 {/if}
-{#if stale.length}
+{#if stale.length || shadowed.length}
   <div class="act-stale glass" role="status">
-    {tn(stale.length, "{n} layer action is above the last layer and will be skipped|{n} layer actions are above the last layer and will be skipped")}
-    <button onclick={() => onactions(actions.filter((a) => !stale.includes(a)))}>{t("Remove")}</button>
+    {#if stale.length}
+      <span>{tn(stale.length, "{n} layer action is above the last layer and will be skipped|{n} layer actions are above the last layer and will be skipped")}</span>
+    {/if}
+    {#if shadowed.length}
+      <span>{tn(shadowed.length, "{n} layer action shares a layer with another one and will be skipped|{n} layer actions share a layer with another one and will be skipped")}</span>
+    {/if}
+    <button onclick={() => onactions(actions.filter((a) => !stale.includes(a) && !shadowed.includes(a)))}>{t("Remove")}</button>
   </div>
 {/if}
 

@@ -112,7 +112,8 @@ fn item_from(a: &std::collections::HashMap<String, String>, z_key: &str) -> Opti
             }
         }
     };
-    print_z.is_finite().then_some(Item { print_z, kind, extruder, color, extra })
+    // Wysokość ≤ 0 – pomijana (jak w PrusaSlicerze: akcja pod pierwszą warstwą nie ma miejsca).
+    (print_z.is_finite() && print_z > 0.0).then_some(Item { print_z, kind, extruder, color, extra })
 }
 
 /// Zdarzenia elementów XML: (głębokość elementu, nazwa, atrybuty) w kolejności pliku.
@@ -217,15 +218,22 @@ fn fmt_z(z: f64) -> String {
     format!("{z}")
 }
 
+/// Wartość atrybutu XML: jak `xml_escape`, a znaki końca linii i tabulacji jako odwołania
+/// znakowe – inaczej normalizacja atrybutów (XML 1.0 §3.3.3) zamienia je przy odczycie
+/// na spacje i wieloliniowy G-code staje się jedną linią (u nas, w PrusaSlicerze i Orca).
+fn attr_escape(s: &str) -> String {
+    xml_escape(s).replace('\r', "&#13;").replace('\n', "&#10;").replace('\t', "&#9;")
+}
+
 fn item_attrs(it: &Item, z_key: &str) -> String {
     format!(
         "{z_key}=\"{}\" type=\"{}\" extruder=\"{}\" color=\"{}\" extra=\"{}\" gcode=\"{}\"",
         fmt_z(it.print_z),
         it.kind as i32,
         it.extruder,
-        xml_escape(&it.color),
-        xml_escape(&it.extra),
-        xml_escape(legacy_gcode(it))
+        attr_escape(&it.color),
+        attr_escape(&it.extra),
+        attr_escape(legacy_gcode(it))
     )
 }
 
@@ -372,10 +380,20 @@ mod tests {
                     color: String::new(),
                     extra: "M117 <a & \"b\">".into(),
                 },
+                Item {
+                    print_z: 2.4,
+                    kind: Kind::Custom,
+                    extruder: 1,
+                    color: String::new(),
+                    extra: "G91\r\nG1 Z5\n\tG90\nM117 done".into(),
+                },
             ],
             mode: Mode::SingleExtruder,
         };
-        assert_eq!(parse_prusa(&format_prusa(&g)).unwrap(), g);
+        let prusa = format_prusa(&g);
+        // Wieloliniowy G-code w jednym atrybucie, końce linii jako odwołania znakowe.
+        assert!(prusa.contains("extra=\"G91&#13;&#10;G1 Z5&#10;&#9;G90&#10;M117 done\""), "{prusa}");
+        assert_eq!(parse_prusa(&prusa).unwrap(), g);
         let plates = vec![(0, PlateGcodes::default()), (1, g.clone())];
         assert_eq!(parse_orca(&format_orca(&plates)).unwrap(), vec![(1, g)]);
         assert!(format_prusa(&PlateGcodes::default()).is_empty());
