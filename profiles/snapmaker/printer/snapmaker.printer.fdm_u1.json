@@ -16,6 +16,12 @@
     "bed_size_y": 270,
     "curr_bed_type": "textured_plate",
     "extruder_count": 4,
+    "extruder_offset": [
+      "0x0",
+      "0x0",
+      "0x0",
+      "0x0"
+    ],
     "kinematics": "corexy",
     "long_retractions_when_cut": false,
     "max_print_height": 270.05,

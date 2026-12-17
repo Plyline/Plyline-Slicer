@@ -9,6 +9,9 @@
   "settings": {
     "deretraction_speed": 40,
     "end_gcode": "M140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM107 ; turn off fan\nG28 X Y ; Home X and Y axis\nM84 X Y E ; disable motors",
+    "extruder_clearance_height_to_lid": 34,
+    "extruder_clearance_height_to_rod": 34,
+    "extruder_clearance_radius": 47,
     "gcode_flavor": "marlin2",
     "layer_change_gcode": "",
     "machine_max_acceleration_e": 5000,

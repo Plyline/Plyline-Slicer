@@ -15,6 +15,7 @@
     "deretraction_speed": 45,
     "max_layer_height": 0.28,
     "nozzle_diameter": 0.4,
+    "nozzle_height": 4,
     "nozzle_type": "hardened_steel",
     "retract_length_toolchange": 5,
     "retract_restart_extra_toolchange": -3,

@@ -11,6 +11,7 @@
     "bed_size_y": 426,
     "cooling_tube_length": 5,
     "enable_filament_ramming": true,
+    "extruder_offset": "-1.5x2",
     "machine_max_acceleration_extruding": 5000,
     "machine_max_acceleration_travel": 5000,
     "machine_max_acceleration_x": 5000,

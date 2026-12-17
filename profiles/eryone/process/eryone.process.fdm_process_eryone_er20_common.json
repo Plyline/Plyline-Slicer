@@ -98,6 +98,7 @@
     "prime_tower_width": 35,
     "prime_volume": 45,
     "print_flow_ratio": 1,
+    "print_order": "default",
     "print_sequence": "by_layer",
     "raft_layers": 0,
     "reduce_crossing_wall": true,

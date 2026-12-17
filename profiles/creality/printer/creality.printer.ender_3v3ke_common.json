@@ -13,6 +13,8 @@
     "bed_size_y": 220,
     "deretraction_speed": 0,
     "end_gcode": "G92 E0 ;Reset Extruder\nG1 E-1.2 Z{max_layer_z + 0.5} F1800 ;Retract and raise Z\n{if max_layer_z < 50}\nG1 Z{max_layer_z + 25} F900 ;Raise Z more\n{endif}\n\nG1 X2 Y218 F3000 ;Present print\nM106 S0 ;Turn-off fan\nM104 S0 ;Turn-off hotend\nM140 S0 ;Turn-off bed\n\nM84 X Y E ;Disable all steppers but Z",
+    "extruder_clearance_height_to_rod": 47,
+    "extruder_clearance_radius": 90,
     "extruder_count": 1,
     "gcode_flavor": "klipper",
     "kinematics": "cartesian",

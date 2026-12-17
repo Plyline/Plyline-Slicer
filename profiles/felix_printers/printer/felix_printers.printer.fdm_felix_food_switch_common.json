@@ -12,6 +12,10 @@
     "bed_size_x": 250,
     "bed_size_y": 195,
     "end_gcode": "; FELIX Food Switch - OrcaSlicer End G-code - V1.00\nG92 E0\nG1 E-{retraction_length[0]} F{retraction_speed[0]*60} S0\nG92 E0\nG91\nG1 Z10 F1200\nG90\nG28 X\nG28 Y\nM107\nM84\n",
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "layer_change_gcode": "G92 E0",
     "max_print_height": 150,
     "single_extruder_multi_material": false,

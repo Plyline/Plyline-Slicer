@@ -130,6 +130,7 @@
     "prime_tower_width": 60,
     "prime_volume": 45,
     "print_flow_ratio": 1,
+    "print_order": "default",
     "print_sequence": "by_layer",
     "raft_contact_distance": 0.1,
     "raft_expansion": 1.5,

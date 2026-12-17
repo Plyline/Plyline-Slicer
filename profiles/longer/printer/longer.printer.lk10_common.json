@@ -11,6 +11,7 @@
     "bed_shape": "rectangle",
     "bed_size_x": 225,
     "bed_size_y": 225,
+    "extruder_clearance_height_to_lid": 245,
     "extruder_count": 1,
     "machine_max_acceleration_e": 5000,
     "machine_max_acceleration_extruding": 10000,

@@ -15,6 +15,10 @@
     "disable_m73": false,
     "enable_filament_ramming": true,
     "end_gcode": "G92 E0\nTURN_OFF_HEATERS\nG28 X Y\nM18\nM107",
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "fan_kickstart": 0,
     "fan_speedup_overhangs": true,
     "fan_speedup_time": 0,
@@ -23,6 +27,7 @@
     "machine_unload_filament_time": 0,
     "manual_filament_change": false,
     "pause_gcode": "PAUSE",
+    "physical_extruder_map": 0,
     "retract_before_travel": 1,
     "retract_before_wipe": 70,
     "retract_length_toolchange": 12,

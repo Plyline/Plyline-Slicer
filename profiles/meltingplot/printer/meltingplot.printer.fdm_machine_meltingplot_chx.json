@@ -8,6 +8,9 @@
   "origin": "system",
   "settings": {
     "deretraction_speed": 40,
+    "extruder_clearance_height_to_lid": 150,
+    "extruder_clearance_height_to_rod": 20,
+    "extruder_clearance_radius": 65,
     "fan_kickstart": 0.5,
     "fan_speedup_time": 1,
     "machine_max_acceleration_e": 3000,

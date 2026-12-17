@@ -7,6 +7,9 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "extruder_clearance_height_to_lid": 325,
+    "extruder_clearance_height_to_rod": 35,
+    "extruder_clearance_radius": 75,
     "machine_max_acceleration_e": 3000,
     "machine_max_acceleration_extruding": 1100,
     "machine_max_acceleration_retracting": 1100,

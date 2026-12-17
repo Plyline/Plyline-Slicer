@@ -8,6 +8,12 @@
   "origin": "system",
   "settings": {
     "deretraction_speed": 35,
+    "extruder_clearance_height_to_lid": 285,
+    "extruder_clearance_height_to_rod": 60,
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "retract_length_toolchange": 18,
     "retraction_speed": 35
   },

@@ -18,6 +18,8 @@
     "deretraction_speed": 25,
     "end_gcode": "{if layer_z < printable_height}G1 Z{z_offset+min(max_layer_z+1, printable_height)} F720 ; Move print head up{endif}\nM104 S0 ; turn off temperature\nM140 S0 ; turn off heatbed\nM107 ; turn off fan\nG1 X241 Y170 F3600 ; park\n{if layer_z < printable_height}G1 Z{z_offset+min(max_layer_z+23, printable_height)} F300 ; Move print head up{endif}\nM702 ; unload the current filament\nG4 ; wait\nM572 S0 ; reset PA\nM593 X T2 F0 ; disable IS\nM593 Y T2 F0 ; disable IS\nM84 X Y E ; disable motors\n; max_layer_z = {max_layer_z}",
     "extra_loading_move": -52,
+    "extruder_clearance_height_to_rod": 13,
+    "extruder_clearance_radius": 45,
     "extruder_count": 1,
     "gcode_flavor": "prusa",
     "high_current_on_filament_swap": false,

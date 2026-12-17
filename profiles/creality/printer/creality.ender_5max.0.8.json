@@ -30,6 +30,7 @@
     "max_layer_height": 0.56,
     "min_layer_height": 0.24,
     "nozzle_diameter": 0.8,
+    "nozzle_height": 4,
     "retraction_distances_when_cut": 18,
     "retraction_length": 1.2,
     "retraction_speed": 30,

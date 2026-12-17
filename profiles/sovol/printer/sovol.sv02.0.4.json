@@ -19,6 +19,10 @@
     "deretraction_speed": 60,
     "end_gcode": "{if max_layer_z < printable_height}G1 Z{z_offset+min(max_layer_z+2, printable_height)} F600 ; Move print head up{endif}\nG1 X5 Y{print_bed_max[1]*0.8} F{travel_speed*60} ; present print\n{if max_layer_z < printable_height-10}G1 Z{z_offset+min(max_layer_z+70, printable_height-10)} F600 ; Move print head further up{endif}\n{if max_layer_z < max_print_height*0.6}G1 Z{printable_height*0.6} F600 ; Move print head further up{endif}\nM140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM107 ; turn off fan\nM84 X Y E ; disable motors",
     "extruder_count": 2,
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "machine_max_acceleration_extruding": 500,
     "machine_max_acceleration_retracting": 1000,
     "machine_max_acceleration_travel": 1500,

@@ -18,7 +18,14 @@
     "bed_size_y": 250,
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}",
     "end_gcode": "M104 S0 T0; cool down extruder\nM140 S0 T0; cool down bed\nG162 Z F1800\nG28 X Y; home axes\nM132 X Y A B; recall home offsets from EPROM\nM652; turn off rear fan\nG91; set to relative positioning\nM18; disable stepper motors",
+    "extruder_clearance_height_to_lid": 70,
+    "extruder_clearance_height_to_rod": 23,
+    "extruder_clearance_radius": 40,
     "extruder_count": 1,
+    "extruder_offset": [
+      "-20x0",
+      "10x0"
+    ],
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_e": 200,
     "machine_max_acceleration_extruding": 200,

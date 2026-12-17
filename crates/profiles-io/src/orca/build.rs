@@ -410,6 +410,18 @@ fn fix_printer(vid: &str, flat: &IndexMap<String, Value>, f: &mut PresetFile) {
                 f.settings.insert("auxiliary_fan".into(), json!(true));
             }
         }
+        // Creality K1 / K1 Max (też z CFS): wentylator komory `[temperature_fan chamber_fan]`
+        // w fabrycznym printer.cfg – cel temperatury natywnym poleceniem Klippera (makro `M191`
+        // tych drukarek grzeje stół do 100 °C, więc nie `M141`/`M191`). Komora nie jest
+        // grzana: cel tylko otwiera wyciąg powyżej temperatury z filamentu, bez czekania.
+        "creality" => {
+            const CHAMBER: &[&str] = &["K1", "K1 Max", "K1_CFS-C", "K1 Max_CFS-C"];
+            if CHAMBER.contains(&model.trim_start_matches("Creality ").trim()) {
+                f.settings.insert("support_chamber_temp_control".into(), json!(true));
+                f.settings.insert("chamber_temp_command".into(), json!("set_temperature_fan_target"));
+                f.settings.insert("chamber_fan_name".into(), json!("chamber_fan"));
+            }
+        }
         // Prusa: kod modelu dla `M862.3` / .bgcode z G-code startowego; firmware Buddy – odmiana
         // `prusa` (M572, M486, M73), starsze (MK3S, 8-bit) – Marlin (Orca podaje tu `klipper`).
         "prusa" => {

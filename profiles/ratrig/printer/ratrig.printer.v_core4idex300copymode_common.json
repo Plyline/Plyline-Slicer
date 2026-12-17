@@ -11,7 +11,13 @@
     "bed_size_x": 150,
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\nG92 E0\n_ON_LAYER_CHANGE LAYER={layer_num + 1}",
     "deretraction_speed": 120,
+    "extruder_clearance_height_to_rod": 25,
+    "extruder_clearance_radius": 45,
     "extruder_count": 2,
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_retracting": 20000,
     "machine_max_acceleration_travel": 20000,
@@ -29,6 +35,7 @@
     "max_print_height": 300,
     "min_layer_height": 0.06,
     "printer_model": "RatRig V-Core 4 IDEX 300 COPY MODE",
+    "printing_by_object_gcode": ";BETWEEN_OBJECTS\nG92 E0",
     "retract_before_wipe": 70,
     "retract_lift_below": 0.2,
     "retraction_speed": 120,

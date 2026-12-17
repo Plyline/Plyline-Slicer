@@ -157,7 +157,16 @@ fn legacy_ids_and_accessories() {
     let k1max = cfg("creality.k1max.0.4");
     assert_eq!(k1max.get("auxiliary_fan").and_then(|v| v.as_bool()), Some(true));
     assert_eq!(k1max.get("support_air_filtration").and_then(|v| v.as_bool()), Some(true));
-    assert_eq!(k1max.get("support_chamber_temp_control").and_then(|v| v.as_bool()), Some(false));
+    // Wentylator komory K1 / K1 Max (`temperature_fan chamber_fan`) – natywne polecenie Klippera.
+    let s = |c: &ResolvedConfig, k: &str| c.get(k).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    for id in ["creality.k1max.0.4", "creality.k1.0.4"] {
+        let c = cfg(id);
+        assert_eq!(c.get("support_chamber_temp_control").and_then(|v| v.as_bool()), Some(true), "{id}");
+        assert_eq!(s(&c, "chamber_temp_command"), "set_temperature_fan_target", "{id}");
+        assert_eq!(s(&c, "chamber_fan_name"), "chamber_fan", "{id}");
+    }
+    let k1se = cfg("creality.k1se.0.4");
+    assert_eq!(k1se.get("support_chamber_temp_control").and_then(|v| v.as_bool()), Some(false));
     assert_eq!(k1max.f64("bed_size_x"), Some(300.0));
     let flavor = |id: &str| cfg(id).get("gcode_flavor").and_then(|v| v.as_str().map(str::to_string)).unwrap();
     assert_eq!(flavor("bambu.a1.0.4"), "bambu");

@@ -9,6 +9,7 @@
   "settings": {
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\n{if layer_num != 0}\nG92 E0\n{endif}",
     "deretraction_speed": 120,
+    "extruder_offset": "0x0",
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}\nLOG_RESUME\nLOG_EXTR",
     "long_retractions_when_cut": false,
     "machine_max_acceleration_e": 6000,

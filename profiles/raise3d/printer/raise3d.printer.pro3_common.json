@@ -12,6 +12,10 @@
     "bed_size_y": 300,
     "deretraction_speed": 0,
     "extruder_count": 2,
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_e": 3000,
     "machine_max_acceleration_extruding": 1000,

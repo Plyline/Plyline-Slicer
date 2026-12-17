@@ -19,6 +19,7 @@
     "max_layer_height": 0.42,
     "min_layer_height": 0.12,
     "nozzle_diameter": 0.6,
+    "nozzle_height": 4,
     "retract_before_wipe": 90,
     "retract_length_toolchange": 1,
     "retraction_distances_when_cut": 18,

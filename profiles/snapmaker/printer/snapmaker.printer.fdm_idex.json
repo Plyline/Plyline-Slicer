@@ -15,6 +15,13 @@
     "before_layer_change_gcode": "; layer_num: {layer_num}\nG92 E0",
     "deretraction_speed": 25,
     "end_gcode": "G92 E0\n\nG0 Z{max_layer_z + 2.0} F600\n; retract the filament to make it easier to replace\nG0 E-10 F200\nG28\n\n{if is_extruder_used[(initial_extruder % 2 == 0 ? min(initial_extruder + 0, 63) : max(initial_extruder - (1-0), 0))]}\nM104 T{(initial_extruder % 2 == 0 ? min(initial_extruder + 0, 63) : max(initial_extruder - (1-0), 0))} S0\n  {endif}\n{if is_extruder_used[(initial_extruder % 2 == 0 ? min(initial_extruder + 1, 63) : max(initial_extruder - (1-1), 0))]}\nM104 T{(initial_extruder % 2 == 0 ? min(initial_extruder + 1, 63) : max(initial_extruder - (1-1), 0))} S0\n  {endif}\nM140 S0\nM107\nM220 S100\nM84\n\n;\n; DON'T REMOVE these lines if you're using the smfix (https://github.com/macdylan/SMFix)\n; min_x = {first_layer_print_min_0}\n; min_y = {first_layer_print_min_1}\n; max_x = {first_layer_print_max_0}\n; max_y = {first_layer_print_max_1}\n; max_z = {max_layer_z}\n; total_layer_number = {layer_num}\n;",
+    "extruder_clearance_height_to_lid": 150,
+    "extruder_clearance_height_to_rod": 35,
+    "extruder_clearance_radius": 35,
+    "extruder_offset": [
+      "0x0",
+      "0x0"
+    ],
     "fan_speedup_time": 0.3,
     "machine_max_acceleration_e": 6000,
     "machine_max_acceleration_extruding": 10000,
