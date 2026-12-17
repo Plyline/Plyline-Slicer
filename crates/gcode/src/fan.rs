@@ -105,8 +105,10 @@ impl Emitter<'_> {
             return;
         }
         let mut cmd = String::new();
+        // Rozruch (`fan_kickstart`): wcześniej 100%, docelowa prędkość po czasie rozruchu.
+        let kick = part_up && self.s.fan_kickstart > 0.0 && v < 255;
         if part_up {
-            let _ = writeln!(cmd, "M106 S{v}");
+            let _ = writeln!(cmd, "M106 S{}", if kick { 255 } else { v });
         }
         let mut aux_level = None;
         if let Some((l, c)) = aux_cmd.filter(|_| aux_up) {
@@ -139,11 +141,17 @@ impl Emitter<'_> {
         }
         if part_up {
             self.st.fan = v;
+            self.st.kick = None;
         }
         if let Some(l) = aux_level {
             self.st.aux = l;
         }
         self.fan_barrier_here();
+        if kick {
+            // Część rozruchu minęła w wyprzedzeniu; reszta – w kolejnych ruchach.
+            self.st.kick = Some((v, (self.s.fan_kickstart - lead).max(0.0)));
+            self.kick_progress(0.0);
+        }
         // Drugi wentylator bez podniesienia (np. niższy) – zmiana w bieżącym miejscu.
         if !part_up {
             self.set_fan(percent);

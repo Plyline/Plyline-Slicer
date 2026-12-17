@@ -108,6 +108,9 @@ pub struct PlateMeta {
     pub nozzle_temperatures_initial: Vec<f64>,
     pub bed_temperature: f64,
     pub bed_temperature_initial: f64,
+    /// Rodzaj płyty w nazewnictwie Orca (`curr_bed_type`, np. „Textured PEI Plate”); pusty, gdy
+    /// drukarka nie ma wyboru płyty.
+    pub bed_type: String,
     pub objects: Vec<String>,
     pub support_used: bool,
     pub label_objects: bool,
@@ -187,8 +190,10 @@ impl PlateMeta {
             filament_diameters: per("filament_diameter"),
             nozzle_temperatures: per("nozzle_temperature"),
             nozzle_temperatures_initial: per("nozzle_temperature_initial_layer"),
-            bed_temperature: f_of("bed_temperature", 0),
-            bed_temperature_initial: f_of("bed_temperature_initial_layer", 0),
+            // Temperatura stołu wybranej płyty (`curr_bed_type`) dla pierwszego filamentu.
+            bed_temperature: crate::bed::filament_temps(cfg, 0).0 as f64,
+            bed_temperature_initial: crate::bed::filament_temps(cfg, 0).1 as f64,
+            bed_type: if crate::bed::multi_plate(cfg) { crate::bed::orca_name(cfg).to_string() } else { String::new() },
             objects: job.objects.iter().map(|o| o.name.clone()).collect(),
             support_used,
             label_objects,

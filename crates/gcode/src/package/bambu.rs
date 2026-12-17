@@ -264,6 +264,9 @@ pub fn project_settings(meta: &PlateMeta) -> String {
     m.insert("filament_diameter".into(), fl(&meta.filament_diameters, 2));
     m.insert("nozzle_temperature".into(), fl(&meta.nozzle_temperatures, 0));
     m.insert("nozzle_temperature_initial_layer".into(), fl(&meta.nozzle_temperatures_initial, 0));
+    if !meta.bed_type.is_empty() {
+        m.insert("curr_bed_type".into(), json!(meta.bed_type));
+    }
     m.insert(
         "filament_ids".into(),
         Value::Array((0..n).map(|i| json!(filament_id(meta.filament_types.get(i).map_or("", |s| s)))).collect()),
