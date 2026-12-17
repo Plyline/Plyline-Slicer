@@ -416,6 +416,9 @@ pub struct Params {
     /// Obszar stołu, na którym nie wolno drukować (Orca `bed_exclude_area`, np. zsyp Bambu) –
     /// wierzchołki wielokąta [mm]; pusty = brak.
     pub bed_exclude: Vec<(f64, f64)>,
+    /// Obszar wykrywania oblepienia dyszy (Orca `wrapping_exclude_area` przy
+    /// `enable_wrapping_detection`); pusty = brak.
+    pub wrapping_exclude: Vec<(f64, f64)>,
     pub max_height: f64,
     pub support: Option<SupportParams>,
     /// Mosty zewnętrzne (nad pustką) i wewnętrzne (pełne wypełnienie nad rzadkim).
@@ -1427,6 +1430,9 @@ impl Params {
             bed_exclude: Some(parse_points(&text(cfg, "bed_exclude_area")))
                 .filter(|p| p.len() >= 3)
                 .unwrap_or_default(),
+            wrapping_exclude: Some(parse_points(&text(cfg, "wrapping_exclude_area")))
+                .filter(|p| p.len() >= 3 && flag(cfg, "enable_wrapping_detection"))
+                .unwrap_or_default(),
             max_height: num(cfg, "max_print_height"),
             support,
             bridge,
@@ -1514,7 +1520,14 @@ fn adhesion(cfg: &ResolvedConfig) -> Adhesion {
     let d = Adhesion::default();
     let f = |key: &str, default: f64| cfg.f64(key).unwrap_or(default);
     let on = |key: &str, default: bool| cfg.get_for(key, 0).and_then(|r| r.value.as_bool()).unwrap_or(default);
-    let filament = f("filament_diameter", 1.75).max(0.1);
+    // Drukarka na granulat (Orca `pellet_modded_printer`): średnica z `pellet_flow_coefficient`.
+    let pellet = on("pellet_modded_printer", false) && f("pellet_flow_coefficient", 0.0) > 0.0;
+    let filament = if pellet {
+        (4.0 * f("pellet_flow_coefficient", 0.0) / std::f64::consts::PI).sqrt()
+    } else {
+        f("filament_diameter", 1.75)
+    }
+    .max(0.1);
     let layers = f("raft_layers", 0.0).max(0.0) as usize;
     let raft = (layers > 0).then(|| {
         let sp = support_params(cfg);

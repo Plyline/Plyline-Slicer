@@ -454,7 +454,21 @@ export interface OrcaImported {
     errors: string[];
     warnings: string[];
     unmapped: Record<string, number>;
+    /** Połączenia z własnych drukarek Orca / PrusaSlicera (bez kluczy i haseł). */
+    connections?: ConnectionHint[];
   };
+}
+
+/** Propozycja połączenia z drukarką z importu (`host_type`, `print_host`). */
+export interface ConnectionHint {
+  name: string;
+  /** Zaimportowany preset drukarki. */
+  preset: string;
+  kind: PrinterKind;
+  host: string;
+  user?: string;
+  /** W Orca był zapisany klucz API / hasło – trzeba go wpisać ponownie. */
+  had_secret: boolean;
 }
 
 /** Limity ruchu odczytane z drukarki: pary klucz ustawienia → wartość. */

@@ -117,6 +117,8 @@ pub struct PlateMeta {
     /// Miniatura płyty PNG 512×512 i 128×128 (Bambu; puste, gdy nie ma siatki).
     pub thumbnail_png: Vec<u8>,
     pub thumbnail_small_png: Vec<u8>,
+    /// Orca `timelapse_type` w `slice_info.config`: 0 tradycyjne (także bez nagrywania), 1 płynne.
+    pub timelapse_type: i64,
 }
 
 impl PlateMeta {
@@ -200,6 +202,7 @@ impl PlateMeta {
             label_objects,
             thumbnail_png,
             thumbnail_small_png,
+            timelapse_type: i64::from(str_of("timelapse_type", 0) == "smooth"),
         }
     }
 

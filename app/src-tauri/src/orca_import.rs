@@ -184,6 +184,7 @@ fn merge(into: &mut ImportReport, r: ImportReport) {
         *into.unmapped.entry(k).or_default() += n;
     }
     into.nozzles.extend(r.nozzles);
+    into.connections.extend(r.connections);
 }
 
 #[cfg(test)]

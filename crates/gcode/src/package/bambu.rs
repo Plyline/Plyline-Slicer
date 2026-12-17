@@ -198,7 +198,7 @@ pub fn slice_info(meta: &PlateMeta) -> String {
         ("index", "1".into()),
         ("printer_model_id", id.into()),
         ("nozzle_diameters", nozzles.join(",")),
-        ("timelapse_type", "0".into()),
+        ("timelapse_type", meta.timelapse_type.to_string()),
         ("prediction", format!("{}", meta.time_s.round().max(0.0) as u64)),
         ("weight", format!("{:.2}", meta.weight_g)),
         ("first_layer_time", format!("{:.2}", meta.first_layer_time_s)),

@@ -58,7 +58,10 @@ pub struct PrintStats {
     pub filament_mm: f64,
     pub filament_cm3: f64,
     pub filament_g: f64,
+    /// Koszt całkowity: filament i czas pracy drukarki (`time_cost`).
     pub cost: f64,
+    /// W tym koszt czasu pracy drukarki (Orca `time_cost` × godziny).
+    pub time_cost: f64,
     pub layers: usize,
     pub layer_times: Vec<f64>,
     /// Czas i filament w podziale na typ linii (kolejność: od największego czasu).
@@ -562,6 +565,38 @@ struct S {
     heads: Vec<usize>,
     /// Ostrzeżenia z odczytu ustawień (np. nieczytelne `extruder_offset`).
     notes: Vec<String>,
+    /// Nagrywanie poklatkowe (Orca `timelapse_type`): −1 brak, 0 tradycyjne, 1 płynne.
+    timelapse_type: i64,
+    /// Orca `farthest_point_timelapse` (tylko tradycyjne, drukarki bez ruchomego stołu): zdjęcie
+    /// w najdalszym od kamery (0, 0) punkcie warstwy, w trakcie druku.
+    farthest_photo: bool,
+    /// Bambu Lab: skanowanie pierwszej warstwy przed drugą (`scan_first_layer`, `M976 S1 P1`).
+    scan_first_layer: bool,
+    /// Wznawianie po zaniku zasilania (Orca `enable_power_loss_recovery`): polecenie (`M1003` –
+    /// Bambu Lab, `M413` – Marlin) i włączenie; None – zostaje ustawienie drukarki.
+    power_loss: Option<(&'static str, bool)>,
+    /// G-code wykrywania oblepienia dyszy (Orca `wrapping_detection_gcode` przy
+    /// `enable_wrapping_detection`); pusty – wyłączone.
+    wrapping: String,
+    /// Wcześniejsze grzanie następnej dyszy (Orca `preheat_time`, `preheat_steps`).
+    preheat: Option<Preheat>,
+    /// Koszt godziny pracy drukarki (`time_cost`).
+    time_cost: f64,
+    /// Ograniczenie przyspieszenia Y od masy wydruku (Orca `machine_max_force_Y` [N],
+    /// `machine_bed_mass_Y` [g]) i najmniejsze `machine_max_acceleration_y`.
+    mass_accel: Option<(f64, f64)>,
+    accel_y_limit: f64,
+}
+
+/// Wcześniejsze grzanie dyszy przed zmianą narzędzia (Orca `GCodeProcessor`, `process_line_T`):
+/// czas [s], liczba kroków i Prusa XL (`M104.1` z czasem do użycia).
+#[derive(Debug, Clone, Copy)]
+struct Preheat {
+    time: f64,
+    steps: usize,
+    xl: bool,
+    /// RepRapFirmware: `G10 S<temp> P<głowica>` zamiast `M104` (Orca `GCodeWriter::set_temperature`).
+    rrf: bool,
 }
 
 /// Tryb IDEX/IQEX wydruku.
@@ -842,7 +877,13 @@ impl Tool {
         let b = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_bool()).unwrap_or(false);
         let wipe = b("wipe");
         let filter = b("activate_air_filtration");
-        let d = f("filament_diameter");
+        // Orca: drukarka na granulat – „średnica filamentu” z współczynnika przepływu granulatu
+        // (`pellet_flow_coefficient`, `PrintConfig::handle_legacy`: d = √(4·k/π)).
+        let d = if b("pellet_modded_printer") && f("pellet_flow_coefficient") > 0.0 {
+            (4.0 * f("pellet_flow_coefficient") / PI).sqrt()
+        } else {
+            f("filament_diameter")
+        };
         let retract_speed = f("retraction_speed");
         Tool {
             fil_area: PI * (d / 2.0).powi(2),
@@ -1205,7 +1246,13 @@ impl S {
                 None
             },
             file_start: s("file_start_gcode"),
-            timelapse: if s("gcode_flavor") == "bambu" { String::new() } else { s("time_lapse_gcode") },
+            // Bambu Lab: tylko przy włączonym nagrywaniu (`timelapse_type`) – zdjęcie robi firmware,
+            // gdy drukarka ma włączone nagrywanie (`M1002 judge_flag timelapse_record_flag`).
+            timelapse: if s("gcode_flavor") == "bambu" && s("timelapse_type") == "none" {
+                String::new()
+            } else {
+                s("time_lapse_gcode")
+            },
             timelapse_at_end: !b("spiral_mode") && matches!(s("kinematics").as_str(), "cartesian" | ""),
             by_object: s("printing_by_object_gcode"),
             role_gcode: s("change_extrusion_role_gcode"),
@@ -1225,6 +1272,51 @@ impl S {
             zone_shift: (0.0, 0.0),
             heads: (0..cfg.extruders.max(1)).collect(),
             notes: Vec::new(),
+            timelapse_type: match s("timelapse_type").as_str() {
+                "traditional" => 0,
+                "smooth" => 1,
+                _ => -1,
+            },
+            // Orca `GCode::process_layer`: tylko tradycyjne i nie drukarki z ruchomym stołem (`psI3`).
+            // Zdjęcie w trakcie ściany bez odjazdu – tylko firmware Bambu Lab (`M971` w miejscu).
+            farthest_photo: b("farthest_point_timelapse")
+                && s("gcode_flavor") == "bambu"
+                && s("timelapse_type") == "traditional"
+                && !matches!(s("kinematics").as_str(), "cartesian" | ""),
+            scan_first_layer: s("gcode_flavor") == "bambu" && b("scan_first_layer"),
+            // Orca `GCodeWriter::enable_power_loss_recovery`: drukarki Bambu Lab `M1003`, Marlin 2
+            // `M413`, pozostałe (także Prusa – własny power panic) – nic.
+            power_loss: {
+                let cmd = match s("gcode_flavor").as_str() {
+                    "bambu" => Some("M1003"),
+                    "marlin2" => Some("M413"),
+                    _ => None,
+                };
+                match s("enable_power_loss_recovery").as_str() {
+                    "enable" => cmd.map(|c| (c, true)),
+                    "disable" => cmd.map(|c| (c, false)),
+                    _ => None,
+                }
+            },
+            wrapping: if b("enable_wrapping_detection") { s("wrapping_detection_gcode") } else { String::new() },
+            // Orca: `ooze_prevention && preheat_time > 0 && (Prusa XL || osobne dysze, kilka filamentów)`.
+            preheat: (!b("single_extruder_multi_material")
+                && b("ooze_prevention")
+                && cfg.extruders > 1
+                && f("preheat_time") > 0.0)
+                .then(|| Preheat {
+                    time: f("preheat_time").min(120.0),
+                    steps: (f("preheat_steps").round() as usize).clamp(1, 10),
+                    xl: {
+                        let notes = s("printer_notes");
+                        notes.contains("PRINTER_VENDOR_PRUSA3D") && notes.contains("PRINTER_MODEL_XL")
+                    },
+                    rrf: s("gcode_flavor") == "reprapfirmware",
+                }),
+            time_cost: f("time_cost").max(0.0),
+            mass_accel: (f("machine_max_force_Y") > 0.0 && f("machine_bed_mass_Y") > 0.0)
+                .then(|| (f("machine_max_force_Y"), f("machine_bed_mass_Y"))),
+            accel_y_limit: f("machine_max_acceleration_y"),
         }
     }
 
@@ -1356,6 +1448,14 @@ struct State {
     /// Druk po obiekcie: wierzch obiektów już wydrukowanych [mm] (`None` – druk warstwami albo
     /// pierwszy obiekt). Głowica poza obiektem przejeżdża nad nimi.
     seq_top: Option<f64>,
+    /// Polecenia drugiej warstwy już wysłane (Orca `m_second_layer_things_done`: wznawianie po
+    /// zaniku zasilania, skan pierwszej warstwy).
+    second_layer_done: bool,
+    /// Zdjęcie poklatkowe w najdalszym punkcie bieżącej warstwy (Orca `farthest_point_timelapse`):
+    /// punkt [mm] i gotowy G-code; None – brak albo już zrobione.
+    photo: Option<(f64, f64, String)>,
+    /// Masa wydruku przy poprzedniej zmianie warstwy [g] (Orca `m_last_layer_accumulated_mass`).
+    last_mass: f64,
     /// Druk po obiekcie: głowica mogła opuścić bieżący obiekt (G-code własny, zmiana narzędzia,
     /// zdjęcie) i czeka na bezpiecznej wysokości; zejście na tę wysokość warstwy [mm] dopiero
     /// po przejeździe nad następną ścieżkę.
@@ -1430,6 +1530,9 @@ struct Emitter<'a> {
     s: &'a S,
     /// Obiekty do etykiet (puste = bez etykiet).
     objects: &'a [ObjectInfo],
+    /// Głowica drukująca w największej liczbie warstw (Orca `ToolOrdering::cal_most_used_extruder`,
+    /// przy remisie wyższy numer) – robi zdjęcia poklatkowe.
+    most_used: usize,
     st: State,
     out: String,
     blocks: Vec<Block>,
@@ -1571,7 +1674,7 @@ impl Emitter<'_> {
         if let Some(delta) = self.s.ooze {
             let idle = self.tool().idle_temp;
             let standby = if idle > 0 { idle } else { (self.st.nozzle + delta).max(0) };
-            self.line(&format!("M104 T{} S{standby} ; standby (ooze prevention)", self.s.head(prev)));
+            self.line(&format!("M104 T{} S{standby} ; {STANDBY_TAG}", self.s.head(prev)));
         }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
@@ -1836,14 +1939,7 @@ impl Emitter<'_> {
         if self.s.timelapse.trim().is_empty() {
             return;
         }
-        let vars = [
-            ("timelapse_pos_x", Value::Int(0)),
-            ("timelapse_pos_y", Value::Int(0)),
-            ("has_timelapse_safe_pos", Value::Bool(false)),
-        ];
-        // Druk po obiekcie: `layer_z` co najmniej nad wydrukowanymi obiektami (OrcaSlicer podaje
-        // wysokość warstwy – parkowanie na `layer_z + …` przecięłoby wcześniejsze obiekty).
-        let g = render_tpl(&self.s.timelapse, li, self.safe_template_z(z), self.st.filament_mm, &vars);
+        let g = self.render_timelapse(li, z, false, render_tpl);
         if g.trim().is_empty() {
             return;
         }
@@ -1852,12 +1948,78 @@ impl Emitter<'_> {
         }
         self.set_object(None);
         self.seq_lift(z);
+        self.run_snippet(&g, z);
+    }
+
+    /// Zmienne wspólne zdjęcia poklatkowego i wykrywania oblepienia (Orca
+    /// `generate_timelapse_gcode`, `insert_wrapping_detection_gcode`).
+    fn head_vars(&self) -> [(&'static str, Value); 2] {
+        [
+            ("most_used_physical_extruder_id", Value::Int(self.most_used as i64)),
+            ("curr_physical_extruder_id", Value::Int(self.s.head(self.st.tool) as i64)),
+        ]
+    }
+
+    /// Masa wydrukowanego dotąd filamentu [g] (Orca `PrintStatistics::total_weight` przy zmianie
+    /// warstwy).
+    fn printed_mass(&self) -> f64 {
+        self.st.tool_mm.iter().zip(&self.s.tools).map(|(mm, t)| mm * t.fil_area / 1000.0 * t.density).sum()
+    }
+
+    /// G-code zdjęcia: `inline` – w trakcie ekstruzji w najdalszym punkcie (Orca `skip_pos_pick`,
+    /// `timelapse_inline_photo`).
+    fn render_timelapse(&self, li: usize, z: f64, inline: bool, render_tpl: &RenderTpl) -> String {
+        let [a, b] = self.head_vars();
+        let vars = [
+            ("timelapse_pos_x", Value::Int(0)),
+            ("timelapse_pos_y", Value::Int(0)),
+            ("has_timelapse_safe_pos", Value::Bool(false)),
+            ("timelapse_inline_photo", Value::Bool(inline)),
+            ("farthest_point_timelapse_enabled", Value::Bool(self.s.farthest_photo)),
+            ("clear_to_x0", Value::Bool(false)),
+            a,
+            b,
+        ];
+        // Druk po obiekcie: `layer_z` co najmniej nad wydrukowanymi obiektami (OrcaSlicer podaje
+        // wysokość warstwy – parkowanie na `layer_z + …` przecięłoby wcześniejsze obiekty).
+        render_tpl(&self.s.timelapse, li, self.safe_template_z(z), self.st.filament_mm, &vars)
+    }
+
+    /// Zdjęcie w najdalszym punkcie warstwy, gdy głowica zdjęć właśnie do niego dojechała (Orca
+    /// `check_and_insert_timelapse` w `_extrude`: koniec odcinka bliżej niż 0.5 mm).
+    fn photo_check(&mut self) {
+        let Some((px, py, _)) = &self.st.photo else { return };
+        if self.s.head(self.st.tool) != self.most_used || (self.st.x - px).hypot(self.st.y - py) >= 0.5 {
+            return;
+        }
+        let Some((_, _, g)) = self.st.photo.take() else { return };
+        let z = self.st.z;
+        self.line(g.trim_end());
+        self.forget_motion();
+        self.st.f = -1.0;
+        let effect = snippet_z(&g);
+        if effect.relative_at_end {
+            self.line("G90");
+        }
+        match effect.z {
+            SnippetZ::Untouched => {}
+            SnippetZ::Absolute(at) => self.st.z = at,
+            SnippetZ::Unknown => self.st.z = f64::NAN,
+        }
+        if !self.st.z.is_finite() && z.is_finite() {
+            self.move_z(z);
+        }
+    }
+
+    /// Własny G-code poza obiektem (zdjęcie, wykrywanie oblepienia): potem położenie XY, prędkość
+    /// i przyspieszenie są nieznane, Z jak w [`Emitter::timelapse`].
+    fn run_snippet(&mut self, g: &str, z: f64) {
         self.line(g.trim_end());
         self.forget_motion();
         // Następny ruch zawsze z prędkością F (−1 nie jest żadną prędkością).
         self.st.f = -1.0;
         self.st.known_xy = false;
-        let effect = snippet_z(&g);
+        let effect = snippet_z(g);
         if effect.relative_at_end {
             self.line("G90");
         }
@@ -2750,6 +2912,9 @@ impl Emitter<'_> {
         self.note_extrusion(x, y);
         self.st.x = x;
         self.st.y = y;
+        if self.st.photo.is_some() {
+            self.photo_check();
+        }
     }
 
     /// Ekstruzja przez punkty `pts` [mm] z dopasowaniem łuków G2/G3 (`enable_arc_fitting`).
@@ -2957,12 +3122,43 @@ impl Emitter<'_> {
         if s.flavor == "klipper" {
             self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + base + 1));
         }
+        // Orca `farthest_point_timelapse`: zdjęcie w najdalszym od kamery punkcie warstwy, gdy
+        // drukuje go głowica zdjęć (w trakcie ekstruzji, z `timelapse_inline_photo`); gdy nie
+        // dojedzie – na końcu warstwy.
+        self.st.photo = None;
+        if s.farthest_photo
+            && !spiral
+            && !s.timelapse.trim().is_empty()
+            && let Some((at, e)) = farthest_point(layer, |e| s.shift_of(e))
+            && (s.tools.len() <= 1 || s.head(e) == self.most_used)
+        {
+            let g = self.render_timelapse(li, layer.z, true, render_tpl);
+            if !g.trim().is_empty() {
+                self.st.photo = Some((at.0, at.1, g));
+            }
+        }
         // Orca: zdjęcie poklatkowe przy zmianie warstwy, przed G-code po zmianie warstwy (drukarki
         // z ruchomym stołem – na końcu warstwy).
-        if !s.timelapse_at_end || spiral {
+        if (!s.timelapse_at_end || spiral) && self.st.photo.is_none() {
             self.timelapse(li, layer.z, spiral, render_tpl);
         }
-        let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &[]);
+        // Orca `process_layer_change_gcode`: masa wydruku i ograniczenie przyspieszenia Y od niej
+        // (`machine_max_force_Y`, `machine_bed_mass_Y` – drukarki z ruchomym stołem, np. Anycubic A2L).
+        let mass = self.printed_mass();
+        let layer_mass = (mass - self.st.last_mass).max(0.0);
+        self.st.last_mass = mass;
+        let y_limit = match s.mass_accel {
+            Some((force, bed)) if mass > 1e-9 => (force * 1e6 / (bed + mass)).min(s.accel_y_limit),
+            _ => s.accel_y_limit,
+        };
+        let mass_vars = [
+            ("curr_y_acceleration_limit", Value::Float(y_limit)),
+            ("curr_accumulated_mass", Value::Float(mass)),
+            ("previous_layer_mass", Value::Float(layer_mass)),
+            ("curr_layer_mass", Value::Float(layer_mass)),
+            self.head_vars()[0].clone(),
+        ];
+        let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &mass_vars);
         if !after.trim().is_empty() {
             self.line(after.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
@@ -2983,10 +3179,39 @@ impl Emitter<'_> {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
         }
+        // Orca: raz, na początku drugiej warstwy – wznawianie po zaniku zasilania i (Bambu Lab)
+        // skan pierwszej warstwy po retrakcji.
+        if li >= 1 && !self.st.second_layer_done {
+            self.st.second_layer_done = true;
+            if let Some((cmd, on)) = s.power_loss {
+                self.line(&format!("{cmd} S{} ; set Power-loss Recovery", u8::from(on)));
+            }
+            if s.scan_first_layer {
+                if self.st.known_xy {
+                    self.retract();
+                }
+                self.line("M976 S1 P1 ; scan model before printing 2nd layer");
+                self.line("M400 P100");
+            }
+        }
         // Akcje z suwaka warstw (jak `emit_custom_gcode_per_print_z` w Orca / PrusaSlicer: po zmianie
         // warstwy i temperaturach, przed pierwszą ścieżką).
         if !self.actions.is_empty() {
             self.layer_actions(li, layer.z, spiral, render_tpl);
+        }
+        // Orca `insert_wrapping_detection_gcode`: wykrywanie oblepienia dyszy raz na warstwę, po
+        // retrakcji, przed pierwszą ścieżką (zmianą narzędzia) warstwy.
+        if !s.wrapping.trim().is_empty() && !spiral {
+            let [a, b] = self.head_vars();
+            let g = render_tpl(&s.wrapping, li, self.safe_template_z(layer.z), self.st.filament_mm, &[a, b]);
+            if !g.trim().is_empty() {
+                if self.st.known_xy {
+                    self.retract();
+                }
+                self.set_object(None);
+                self.seq_lift(layer.z);
+                self.run_snippet(&g, layer.z);
+            }
         }
         // Adaptacyjny PA zastępuje stałą wartość (chyba że zakres wysokości / kalibracja ustawia
         // PA warstwy); po stałej wartości adaptacyjny jest wyliczany od nowa.
@@ -3365,7 +3590,9 @@ impl Emitter<'_> {
             self.set_aux(self.aux_base(li));
         }
         self.restore_current();
-        if s.timelapse_at_end && !layer.spiral {
+        // Najdalszy punkt nie został osiągnięty głowicą zdjęć – zdjęcie na końcu warstwy (Orca:
+        // `process_layer`, gdy `inserted_this_layer` wciąż fałsz).
+        if self.st.photo.take().is_some() || (s.timelapse_at_end && !layer.spiral) {
             self.timelapse(li, layer.z, false, render_tpl);
         }
         self.set_object(None);
@@ -3376,6 +3603,73 @@ impl Emitter<'_> {
             self.move_z(layer.z);
         }
     }
+}
+
+/// Prostokąt (x0, y0, x1, y1) i wielokąt mają część wspólną (wierzchołek w środku drugiego albo
+/// przecięcie krawędzi).
+fn rect_meets_polygon(r: (f64, f64, f64, f64), poly: &[(f64, f64)]) -> bool {
+    let inside_rect = |&(x, y): &(f64, f64)| x >= r.0 && x <= r.2 && y >= r.1 && y <= r.3;
+    let corners = [(r.0, r.1), (r.2, r.1), (r.2, r.3), (r.0, r.3)];
+    let inside_poly = |&(x, y): &(f64, f64)| {
+        let mut c = false;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0) {
+                c = !c;
+            }
+        }
+        c
+    };
+    let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0);
+    let meet =
+        |p1, p2, q1, q2| cross(p1, p2, q1) * cross(p1, p2, q2) <= 0.0 && cross(q1, q2, p1) * cross(q1, q2, p2) <= 0.0;
+    poly.iter().any(inside_rect)
+        || corners.iter().any(inside_poly)
+        || (0..4).any(|i| {
+            (0..poly.len()).any(|j| meet(corners[i], corners[(i + 1) % 4], poly[j], poly[(j + 1) % poly.len()]))
+        })
+}
+
+/// Głowica drukująca w największej liczbie warstw (Orca `ToolOrdering::cal_most_used_extruder`:
+/// każda warstwa liczona raz na głowicę, przy remisie wyższy numer).
+fn most_used_head(result: &SliceResult, s: &S) -> usize {
+    let heads = s.heads.iter().copied().max().unwrap_or(0) + 1;
+    let mut count = vec![0usize; heads];
+    for layer in &result.layers {
+        let mut seen = vec![false; heads];
+        for p in layer.paths.iter().filter(|p| p.points.len() >= 2) {
+            seen[s.head(p.extruder).min(heads - 1)] = true;
+        }
+        for (c, on) in count.iter_mut().zip(seen) {
+            *c += usize::from(on);
+        }
+    }
+    (1..heads).fold(0, |best, h| if count[h] >= count[best] { h } else { best })
+}
+
+/// Najdalszy od (0, 0) – kamery – punkt ekstruzji warstwy (Orca `GCode::compute_farthest_point`):
+/// najpierw ściany zewnętrzne, gdy ich brak – wypełnienie i podpory; z filamentem tego punktu.
+/// Odległość liczona w układzie G-code (`shift` – przesunięcie filamentu), punkt – w układzie ścieżek.
+fn farthest_point(layer: &LayerToolpaths, shift: impl Fn(usize) -> (f64, f64)) -> Option<((f64, f64), usize)> {
+    /// Kwadrat odległości, punkt i filament.
+    type Far = Option<(f64, (f64, f64), usize)>;
+    let mut best: [Far; 2] = [None, None];
+    for p in layer.paths.iter().filter(|p| p.points.len() >= 2) {
+        let slot = match p.role {
+            Role::OuterWall => 0,
+            Role::SparseInfill | Role::SolidInfill | Role::Support | Role::SupportInterface => 1,
+            _ => continue,
+        };
+        let (dx, dy) = shift(p.extruder);
+        for q in &p.points {
+            let (x, y) = (unscaled(q.x), unscaled(q.y));
+            let d = (x + dx).powi(2) + (y + dy).powi(2);
+            if best[slot].is_none_or(|(b, _, _)| d > b) {
+                best[slot] = Some((d, (x, y), p.extruder));
+            }
+        }
+    }
+    best[0].or(best[1]).filter(|(d, _, _)| *d > 0.0).map(|(_, at, e)| (at, e))
 }
 
 /// Nazwa typu linii w zmiennych `extrusion_role` / `last_extrusion_role` OrcaSlicera
@@ -3632,6 +3926,15 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig, shift: (f64, f64))
         let c = pair((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         v.insert("first_layer_center_no_wipe_tower".into(), c);
     }
+    // Orca `in_head_wrap_detect_zone`: obszar pierwszej warstwy zachodzi na strefę wykrywania
+    // oblepienia głowicy (`head_wrap_detect_zone`; Orca – prostokąty obiektów i otoczka pierwszej
+    // warstwy, tu – prostokąt pierwszej warstwy).
+    let zone: Vec<(f64, f64)> =
+        cfg.get("head_wrap_detect_zone").and_then(|v| v.as_str().map(slicer::params::parse_points)).unwrap_or_default();
+    v.insert(
+        "in_head_wrap_detect_zone".into(),
+        Value::Bool(x0 <= x1 && zone.len() >= 3 && rect_meets_polygon((x0, y0, x1, y1), &zone)),
+    );
     let top = result.layers.iter().map(|l| l.z).fold(0.0, f64::max);
     v.insert("max_layer_z".into(), Value::Float(top));
     // PrusaSlicer: obszar stołu.
@@ -3869,6 +4172,12 @@ pub fn generate_with_progress(
     }
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
+    // Orca `exclude_object_tolerance`: obrys w `EXCLUDE_OBJECT_DEFINE` uproszczony z tą tolerancją.
+    let tolerance = cfg.f64("exclude_object_tolerance").unwrap_or(0.1);
+    let labels: Vec<ObjectInfo> = labels
+        .into_iter()
+        .map(|o| ObjectInfo { polygon: objects::simplify_tolerance(&o.polygon, tolerance), ..o })
+        .collect();
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     // Zmienne `global` z makr PrusaSlicera, wspólne dla wszystkich szablonów tego G-code.
     let tpl_globals = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -3943,8 +4252,10 @@ pub fn generate_with_progress(
         text
     };
 
+    let most_used = most_used_head(result, &s);
     let mut em = Emitter {
         s: &s,
+        most_used,
         st: State {
             x: 0.0,
             y: 0.0,
@@ -3988,6 +4299,9 @@ pub fn generate_with_progress(
             tool_retract: vec![(0.0, 0.0); s.tools.len()],
             high_current: false,
             max_z: 0.0,
+            second_layer_done: false,
+            photo: None,
+            last_mass: 0.0,
             seq_top: None,
             seq_hold: None,
         },
@@ -4204,6 +4518,7 @@ pub fn generate_with_progress(
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
+            most_used,
             objects: &labels,
             st: em.st.clone(),
             out: String::new(),
@@ -4295,8 +4610,14 @@ pub fn generate_with_progress(
     if force_pa && last_tool.pa > 0.0 {
         em.set_pa(last_tool.pa);
     }
+    // Orca: wznawianie po zaniku zasilania włączone na drugiej warstwie – wyłączane po wydruku.
+    if em.st.second_layer_done
+        && let Some((cmd, true)) = s.power_loss
+    {
+        em.line(&format!("{cmd} S0 ; set Power-loss Recovery"));
+    }
     // Tu trafia `M73 P100 R0` (koniec wydruku) – przed G-code końcowym.
-    let end_at = em.out.len();
+    let mut end_at = em.out.len();
     let fend = render_tpl(&last_tool.filament_end, total_layers, em.st.z, em.st.filament_mm, &[]);
     if !fend.trim().is_empty() {
         em.line(fend.trim_end());
@@ -4357,7 +4678,9 @@ pub fn generate_with_progress(
         filament_mm,
         filament_cm3,
         filament_g,
-        cost: per.iter().map(|p| p.cost).sum(),
+        // Orca `time_cost` (`GCode::_do_export`): koszt filamentu + koszt godziny pracy drukarki.
+        cost: per.iter().map(|p| p.cost).sum::<f64>() + s.time_cost * time_s / 3600.0,
+        time_cost: s.time_cost * time_s / 3600.0,
         layers: total_layers,
         layer_times,
         roles,
@@ -4396,6 +4719,7 @@ pub fn generate_with_progress(
             ));
         }
     }
+    warnings.extend(machine_warnings(cfg, &used, &s, &stats, result.layers.iter().any(|l| l.object.is_some())));
     if em.st.ram_cut > 0 {
         warnings.push(i18n::trn!(
             em.st.ram_cut,
@@ -4488,7 +4812,7 @@ pub fn generate_with_progress(
     } else {
         used_cm3
     };
-    let used_cost = list(&|p| p.cost, stats.cost);
+    let used_cost = list(&|p| p.cost, stats.cost - stats.time_cost);
     let _ = writeln!(header, "; filament used [mm] = {used_mm}");
     let _ = writeln!(header, "; filament used [g] = {used_g}");
     let _ = writeln!(header, "; total layers count = {total_layers}");
@@ -4509,7 +4833,7 @@ pub fn generate_with_progress(
     if stats.tool_changes > 0 {
         let _ = writeln!(footer, "; total toolchanges = {}", stats.tool_changes);
     }
-    let _ = writeln!(footer, "; total filament cost = {}", num(stats.cost, 2));
+    let _ = writeln!(footer, "; total filament cost = {}", num(stats.cost - stats.time_cost, 2));
     let _ = writeln!(footer, "; total layers count = {total_layers}");
     let _ = writeln!(footer, "; estimated printing time (normal mode) = {}", format_time(stats.time_s));
     let _ = writeln!(footer, "\n; prusaslicer_config = begin");
@@ -4555,6 +4879,18 @@ pub fn generate_with_progress(
 
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
+    // Orca: wcześniejsze grzanie dyszy przed zmianą narzędzia (`preheat_time`).
+    if let Some(p) = s.preheat {
+        let temps: Vec<PreheatTool> = s
+            .tools
+            .iter()
+            .enumerate()
+            .map(|(e, t)| PreheatTool { head: s.head(e), first: t.t_nozzle0, other: t.t_nozzle })
+            .collect();
+        let (out, at) = insert_preheat(&em.out, end_at, &stats.layer_times, start_s, p, &temps);
+        em.out = out;
+        end_at = at;
+    }
     let body = match s.flavor.as_str() {
         "prusa" | "bambu" if !(s.no_m73 && s.flavor == "prusa") => {
             insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu", !s.no_m73)
@@ -4620,6 +4956,287 @@ fn insert_progress(
     }
     out.push_str(&body[end_at..]);
     out
+}
+
+/// Ostrzeżenia drukarki i nagrywania (Orca): płynne nagrywanie bez wieży czyszczącej
+/// (`timelapse_warning_code`, `Print::validate` przy druku po obiekcie), filament nie do druku
+/// w swoim ekstruderze (`filament_printable`, `PartPlate::check_filament_printable`), masa wydruku
+/// ponad `machine_max_printed_mass` (bez płukania, `gcode_check_result` 1 << 11) i nieobsługiwane
+/// rodzaje drukarek (taśmowe, równoległe głowice).
+fn machine_warnings(cfg: &ResolvedConfig, used: &[usize], s: &S, stats: &PrintStats, by_object: bool) -> Vec<String> {
+    let mut w = Vec::new();
+    let b = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_bool()).unwrap_or(false);
+    let val = |k: &str, e: usize| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+    if s.timelapse_type == 1 {
+        if by_object {
+            w.push(i18n::tr!(
+                "Smooth timelapse is not supported when printing by object – the printer may not record it."
+            ));
+        } else if !b("enable_prime_tower") {
+            w.push(i18n::tr!(
+                "Smooth timelapse is enabled, but the prime tower is off, which may cause print defects. Enable the prime tower and slice again."
+            ));
+        }
+    }
+    let heads = s.heads.iter().copied().max().unwrap_or(0) + 1;
+    if heads >= 2 {
+        for &e in used {
+            let mask = val("filament_printable", e).round() as i64;
+            let head = s.head(e);
+            if head < 31 && mask & (1 << head) == 0 {
+                w.push(i18n::tr!(
+                    "Filament {n} cannot be printed by extruder {e} – it is marked as not printable there (filament_printable).",
+                    n = e + 1,
+                    e = head + 1
+                ));
+            }
+        }
+    }
+    let limit = val("machine_max_printed_mass", 0);
+    let on_bed = stats.filament_g - stats.purge.nozzle_g - stats.purge.tower_g;
+    if limit > 0.0 && on_bed > limit {
+        w.push(i18n::tr!(
+            "The print weighs {mass} g – more than the printer allows on the bed ({limit} g).",
+            mass = num(on_bed, 0),
+            limit = num(limit, 0)
+        ));
+    }
+    if b("belt_printer") {
+        w.push(i18n::tr!(
+            "Belt printers are not supported – the G-code is generated as for a flat bed and will not print correctly."
+        ));
+    }
+    if b("support_parallel_printheads") && val("parallel_printheads_count", 0) > 1.0 {
+        w.push(i18n::tr!(
+            "Parallel printheads are not supported – only one copy is generated, as for a single printhead."
+        ));
+    }
+    w
+}
+
+/// Komentarz polecenia czuwania dyszy (zapobieganie wyciekom) – po nim wcześniejsze grzanie
+/// rozpoznaje własne polecenia (nie makra użytkownika).
+const STANDBY_TAG: &str = "standby (ooze prevention)";
+
+/// Filament dla wcześniejszego grzania: głowica i temperatury pierwszej / pozostałych warstw.
+#[derive(Debug, Clone, Copy)]
+struct PreheatTool {
+    head: usize,
+    first: i64,
+    other: i64,
+}
+
+/// Przybliżony czas wiersza G-code [s]: ruch – droga / F (bez przyspieszeń; skalowane potem do
+/// czasu warstwy z estymacji), `G4` – postój.
+struct LineClock {
+    pos: [f64; 4],
+    relative: bool,
+    relative_e: bool,
+    feed: f64,
+}
+
+impl LineClock {
+    fn time(&mut self, line: &str) -> f64 {
+        let code = line.split(';').next().unwrap_or("").trim();
+        let mut words = code.split_whitespace();
+        let Some(cmd) = words.next() else { return 0.0 };
+        let arg = |c: char| {
+            code.split_whitespace().skip(1).find_map(|w| {
+                let mut ch = w.chars();
+                (ch.next()?.eq_ignore_ascii_case(&c)).then(|| ch.as_str().parse::<f64>().ok()).flatten()
+            })
+        };
+        match cmd {
+            "G90" => self.relative = false,
+            "G91" => self.relative = true,
+            "M82" => self.relative_e = false,
+            "M83" => self.relative_e = true,
+            "G92" => {
+                for (k, c) in ['X', 'Y', 'Z', 'E'].into_iter().enumerate() {
+                    if let Some(v) = arg(c) {
+                        self.pos[k] = v;
+                    }
+                }
+            }
+            "G4" => return arg('P').map_or(0.0, |ms| ms / 1000.0) + arg('S').unwrap_or(0.0),
+            "G0" | "G1" | "G2" | "G3" => {
+                if let Some(f) = arg('F').filter(|f| *f > 0.0) {
+                    self.feed = f / 60.0;
+                }
+                let mut d = [0.0; 4];
+                for (k, c) in ['X', 'Y', 'Z', 'E'].into_iter().enumerate() {
+                    if let Some(v) = arg(c) {
+                        let rel = if k == 3 { self.relative || self.relative_e } else { self.relative };
+                        let to = if rel { self.pos[k] + v } else { v };
+                        d[k] = to - self.pos[k];
+                        self.pos[k] = to;
+                    }
+                }
+                let xyz = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let dist = if xyz > 1e-9 { xyz } else { d[3].abs() };
+                return if self.feed > 0.0 { dist / self.feed } else { 0.0 };
+            }
+            _ => {}
+        }
+        0.0
+    }
+}
+
+/// Wcześniejsze grzanie następnej dyszy (Orca `GCodeProcessor::post_process`, `process_line_T` i
+/// `ExportLines::insert_lines`): przed każdym `T<n>` – `preheat_steps` poleceń `M104 T<głowica>
+/// S<temp>` co `preheat_time / preheat_steps` s wstecz (Prusa XL: `M104.1 T<n> P<s> S<temp>`).
+/// Cofanie kończy się na poprzednim tym samym `T<n>` albo na bazowaniu / starcie (`G28`, `G29`,
+/// `PRINT_START`, `START_PRINT`); po drodze polecenie czuwania tej dyszy (zapobieganie wyciekom)
+/// jest usuwane. Czas wierszy – z drogi i prędkości, przeskalowany do czasu warstw z estymacji.
+/// Zwraca tekst i nowe położenie końca wydruku (`end_at`).
+fn insert_preheat(
+    body: &str,
+    end_at: usize,
+    layer_times: &[f64],
+    start_s: f64,
+    p: Preheat,
+    tools: &[PreheatTool],
+) -> (String, usize) {
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    // Czas na końcu każdego wiersza, odcinkami między zmianami warstw skalowany do estymacji.
+    let mut clock = LineClock { pos: [0.0; 4], relative: false, relative_e: false, feed: 0.0 };
+    let raw: Vec<f64> = lines.iter().map(|l| clock.time(l)).collect();
+    let marks: Vec<usize> =
+        lines.iter().enumerate().filter(|(_, l)| l.starts_with(";LAYER_CHANGE")).map(|(i, _)| i).collect();
+    let mut scale = vec![1.0; lines.len()];
+    let mut layer_of = vec![0usize; lines.len()];
+    for seg in 0..=marks.len() {
+        let a = if seg == 0 { 0 } else { marks[seg - 1] };
+        let b = marks.get(seg).copied().unwrap_or(lines.len());
+        let target = if seg == 0 { start_s } else { layer_times.get(seg - 1).copied().unwrap_or(0.0) };
+        let naive: f64 = raw[a..b].iter().sum();
+        let k = if naive > 1e-9 && target > 0.0 && seg < layer_times.len() + 1 { target / naive } else { 1.0 };
+        for i in a..b {
+            scale[i] = k;
+            layer_of[i] = seg;
+        }
+    }
+    let mut t_end = Vec::with_capacity(lines.len());
+    let mut t = 0.0;
+    for i in 0..lines.len() {
+        t += raw[i] * scale[i];
+        t_end.push(t);
+    }
+    fn cmd_of(l: &str) -> &str {
+        l.split(';').next().unwrap_or("").split_whitespace().next().unwrap_or("")
+    }
+    let is_start = |c: &str| ["G28", "G29", "PRINT_START", "START_PRINT"].iter().any(|s| s.eq_ignore_ascii_case(c));
+    // Filament polecenia `T<n>` (None – inne polecenie albo nieznany filament).
+    let t_of = |c: &str| c.strip_prefix('T').and_then(|r| r.parse::<usize>().ok()).filter(|n| *n < tools.len());
+    // Polecenie czuwania dyszy wstawiane przez Plyline (zapobieganie wyciekom) – tylko te.
+    let standby_of = |l: &str| -> Option<usize> {
+        let (code, comment) = l.split_once(';')?;
+        if comment.trim() != STANDBY_TAG {
+            return None;
+        }
+        let mut w = code.split_whitespace();
+        (w.next()? == "M104").then_some(())?;
+        w.find_map(|x| x.strip_prefix('T')?.parse::<usize>().ok())
+    };
+    // Temperatura, którą zmiana narzędzia naprawdę ustawia (`M109 [T] S…` zaraz po `T<n>`, z
+    // nadpisaniami warstwy i akcjami); bez niej – temperatura filamentu dla warstwy.
+    let real_temp = |j: usize, tool: &PreheatTool| -> i64 {
+        for l in lines.iter().skip(j + 1) {
+            let c = cmd_of(l);
+            if matches!(c, "G0" | "G1" | "G2" | "G3") || t_of(c).is_some() {
+                break;
+            }
+            if c == "M109" || c == "M104" {
+                let code = l.split(';').next().unwrap_or("");
+                if code.split_whitespace().any(|w| w.starts_with('T') && w != format!("T{}", tool.head)) {
+                    continue;
+                }
+                if let Some(t) = code.split_whitespace().find_map(|w| w.strip_prefix('S')?.parse::<f64>().ok()) {
+                    return t.round() as i64;
+                }
+            }
+        }
+        if layer_of[j] > 1 { tool.other } else { tool.first }
+    };
+    let step = p.time / p.steps as f64;
+    // Wstawki po wierszu (indeks) i wiersze usunięte.
+    let mut inserts: Vec<(usize, String)> = Vec::new();
+    let mut removed = vec![false; lines.len()];
+    let mut current: Option<usize> = None;
+    for j in 0..lines.len() {
+        let Some(n) = t_of(cmd_of(lines[j])) else { continue };
+        let tool = tools[n];
+        let prev = current.replace(n);
+        // Ten sam fizyczny ekstruder (kilka filamentów w jednej dyszy) – dysza już grzeje.
+        if prev.is_none_or(|p| tools[p].head == tool.head) {
+            continue;
+        }
+        let now = if j == 0 { 0.0 } else { t_end[j - 1] };
+        let temp = real_temp(j, &tool);
+        let mut r = j as isize - 1;
+        let mut last_insertion = f64::NAN;
+        for i in 0..p.steps {
+            let threshold = now - (i + 1) as f64 * step;
+            let start_r = r;
+            let mut drop: Vec<usize> = Vec::new();
+            let stop = |c: &str| is_start(c) || t_of(c).is_some_and(|m| tools[m].head == tool.head);
+            while r >= 0 {
+                let ri = r as usize;
+                let c = cmd_of(lines[ri]);
+                if t_end[ri] <= threshold || stop(c) {
+                    break;
+                }
+                // Orca: czuwanie tej dyszy (`;cooldown`) w oknie grzania – zbędne.
+                if standby_of(lines[ri]) == Some(tool.head) {
+                    drop.push(ri);
+                }
+                r -= 1;
+            }
+            if r < 0 || stop(cmd_of(lines[r as usize])) {
+                break;
+            }
+            let ri = r as usize;
+            if r != start_r && t_end[ri] != last_insertion {
+                last_insertion = t_end[ri];
+                let secs = (now - t_end[ri]).round() as i64;
+                let h = tool.head;
+                let line = if p.xl {
+                    format!("M104.1 T{h} P{secs} S{temp}\n")
+                } else if p.rrf {
+                    // RepRapFirmware: niewybrane narzędzie grzeje do temperatury czuwania (R).
+                    format!("G10 P{h} S{temp} R{temp} ; preheat T{h} time: {secs}s\n")
+                } else {
+                    format!("M104 S{temp} T{h} ; preheat T{h} time: {secs}s\n")
+                };
+                inserts.push((ri, line));
+                // Czuwanie usuwane tylko wtedy, gdy ten krok coś wstawił.
+                for d in drop {
+                    removed[d] = true;
+                }
+            }
+        }
+    }
+    if inserts.is_empty() && !removed.contains(&true) {
+        return (body.to_string(), end_at);
+    }
+    inserts.sort_by_key(|(i, _)| *i);
+    let mut out = String::with_capacity(body.len() + inserts.len() * 48);
+    let mut new_end = None;
+    let mut at = 0usize;
+    let mut k = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if new_end.is_none() && at >= end_at {
+            new_end = Some(out.len());
+        }
+        at += l.len();
+        out.push_str(if removed[i] { "; removed M104\n" } else { l });
+        while k < inserts.len() && inserts[k].0 == i {
+            out.push_str(&inserts[k].1);
+            k += 1;
+        }
+    }
+    let end = new_end.unwrap_or(out.len());
+    (out, end)
 }
 
 /// Numery linii `N1 …` przed każdym poleceniem (bez komentarzy i pustych linii), jak Orca
@@ -5139,6 +5756,59 @@ mod tests {
         assert_eq!(num(12.0, 3), "12");
         assert_eq!(num(-0.0001, 3), "0");
         assert_eq!(num(0.12345678, 5), "0.12346");
+    }
+
+    /// Ruchy po 10 s (100 mm przy F600 = 10 mm/s) po `T0`; `T1` po 60 s i `M109` zmiany narzędzia.
+    fn preheat_body(extra_at_5: &str) -> String {
+        let mut body = String::from("G28\nT0\nG1 X0 Y0 F600\n;LAYER_CHANGE\n");
+        for k in 1..=6 {
+            body.push_str(&format!("G1 X{} Y0\n", k * 100));
+            if k == 5 {
+                body.push_str(extra_at_5);
+            }
+        }
+        body.push_str("T1\nM109 T1 S225\nG1 X0 E1\nEND\n");
+        body
+    }
+
+    #[test]
+    fn preheat_goes_back_in_time_and_drops_standby_in_the_window() {
+        let body = preheat_body("M104 T1 S170 ; standby (ooze prevention)\nM104 T1 S100 ; cooldown macro\n");
+        let end_at = body.find("END").unwrap();
+        let tools = [PreheatTool { head: 0, first: 200, other: 210 }, PreheatTool { head: 1, first: 220, other: 230 }];
+        let p = Preheat { time: 30.0, steps: 2, xl: false, rrf: false };
+        let (out, at) = insert_preheat(&body, end_at, &[], 0.0, p, &tools);
+        let lines: Vec<&str> = out.lines().collect();
+        // Kroki co 15 s: 20 s i 30 s przed zmianą, temperatura z `M109` zmiany narzędzia.
+        assert_eq!(lines.iter().filter(|l| l.contains("; preheat T1")).count(), 2, "{out}");
+        assert!(out.contains("M104 S225 T1 ; preheat T1 time: 20s\n"), "{out}");
+        assert!(out.contains("M104 S225 T1 ; preheat T1 time: 30s\n"), "{out}");
+        // Własne czuwanie dyszy 2 w oknie – usunięte; makro użytkownika („cooldown”) zostaje.
+        assert!(out.contains("; removed M104\n") && !out.contains("standby (ooze"), "{out}");
+        assert!(out.contains("M104 T1 S100 ; cooldown macro"));
+        assert_eq!(&out[at..], "END\n");
+        // Prusa XL: `M104.1` z numerem głowicy i czasem; cofanie kończy się na `G28` – bez wstawki
+        // czuwanie zostaje.
+        let xl = |time: f64| {
+            insert_preheat(&body, end_at, &[], 0.0, Preheat { time, steps: 1, xl: true, rrf: false }, &tools).0
+        };
+        let out = xl(120.0);
+        assert!(!out.contains("M104.1") && out.contains("standby (ooze"), "{out}");
+        assert!(xl(45.0).contains("M104.1 T1 P50 S225\n"));
+        // RepRapFirmware: także temperatura czuwania (R) – niewybrane narzędzie grzeje do niej.
+        let (out, _) = insert_preheat(&body, end_at, &[], 0.0, Preheat { rrf: true, ..p }, &tools);
+        assert!(out.contains("G10 P1 S225 R225 ; preheat T1 time: 20s\n"), "{out}");
+    }
+
+    #[test]
+    fn preheat_skips_filaments_on_the_same_nozzle() {
+        // Dwa filamenty w tej samej dyszy – zmiana filamentu nie grzeje „następnej” dyszy.
+        let body = preheat_body("");
+        let end_at = body.find("END").unwrap();
+        let tools = [PreheatTool { head: 0, first: 200, other: 210 }, PreheatTool { head: 0, first: 240, other: 240 }];
+        let (out, _) =
+            insert_preheat(&body, end_at, &[], 0.0, Preheat { time: 30.0, steps: 1, xl: false, rrf: false }, &tools);
+        assert!(!out.contains("preheat"), "{out}");
     }
 
     #[test]
