@@ -37,6 +37,8 @@ pub struct SupportLayer {
     /// Część `interface` stykająca się z modelem (górna warstwa styku): pętla obwiedni,
     /// prasowanie.
     pub contact: Vec<ExPolygon>,
+    /// Linie drzewek błyskawicy w podstawie (`support_base_pattern = lightning`).
+    pub lightning: Vec<Polyline>,
 }
 
 impl SupportLayer {
@@ -659,7 +661,7 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
                         // Orca: podwójna ściana w gałęziach o polu ponad π·(2,5 mm)².
                         if clip::area_mm2(std::slice::from_ref(&e)) > PI * 2.5 * 2.5 { 2 } else { 1 }
                     }
-                    0 if sp.base_pattern == SupportBasePattern::Hollow => 1,
+                    0 if matches!(sp.base_pattern, SupportBasePattern::Hollow | SupportBasePattern::Lightning) => 1,
                     c => c,
                 };
                 let mut tmp = IslandPlan::default();
@@ -677,6 +679,18 @@ pub fn plan_layer(layer: &SupportLayer, p: &Params, li: usize, height: f64) -> O
             let axis = s + sp.base_spacing;
             match sp.base_pattern {
                 SupportBasePattern::Hollow => {}
+                SupportBasePattern::Lightning => {
+                    // Orca `TreeSupport`: drzewka przycięte do podstawy zwężonej o odstęp linii,
+                    // linie krótsze niż 1 mm pominięte.
+                    let area = clip::offset(&layer.base, -scaled(w / 2.0 + s), Join::Miter);
+                    let lines: Vec<Polyline> = clip::clip_polylines(&layer.lightning, &area)
+                        .into_iter()
+                        .filter(|l| l.length_mm() >= 1.0)
+                        .collect();
+                    if !lines.is_empty() {
+                        plan.free_lines.push((role, w, lines));
+                    }
+                }
                 SupportBasePattern::Rectilinear => {
                     plan.ordered_lines.extend(line_group(&inner, role, w, s, axis, base_angle));
                 }

@@ -604,13 +604,36 @@ async fn slice_model(
             }
             Ok(c)
         };
+        // Kierunki wypełnienia obrócone razem z modelem (`align_infill_direction_to_model`):
+        // ustawienia obiektu (zakresu) z kątami przesuniętymi o obrót modelu wokół osi Z.
+        let aligned = |c: ResolvedConfig, extra: &[&IndexMap<String, serde_json::Value>], rot: f64| {
+            let turn: IndexMap<String, serde_json::Value> =
+                slicer::params::model_aligned_directions(&c, rot).into_iter().collect();
+            if turn.is_empty() {
+                return Ok(c);
+            }
+            let mut all = extra.to_vec();
+            all.push(&turn);
+            resolve_with(&all)
+        };
+        let base_cfg = resolve_with(&[])?;
         let mut obj_cfgs = Vec::new();
         for o in &objects {
-            let config = if o.changes.is_empty() { None } else { Some(resolve_with(&[&o.changes])?) };
+            let rot = o.matrix[1].atan2(o.matrix[0]).to_degrees();
+            let config = if o.changes.is_empty() {
+                // Bez własnych ustawień: osobna konfiguracja tylko dla obróconego kierunku.
+                match slicer::params::model_aligned_directions(&base_cfg, rot).is_empty() {
+                    true => None,
+                    false => Some(aligned(base_cfg.clone(), &[], rot)?),
+                }
+            } else {
+                Some(aligned(resolve_with(&[&o.changes])?, &[&o.changes], rot)?)
+            };
             let mut ranges = Vec::new();
             for r in &o.ranges {
                 if r.to_z > r.from_z {
-                    ranges.push((r.from_z, r.to_z, resolve_with(&[&o.changes, &r.changes])?));
+                    let extra = [&o.changes, &r.changes];
+                    ranges.push((r.from_z, r.to_z, aligned(resolve_with(&extra)?, &extra, rot)?));
                 }
             }
             obj_cfgs.push(ObjCfg { config, ranges });

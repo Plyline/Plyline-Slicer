@@ -14,6 +14,7 @@ pub mod infill;
 pub mod interlock;
 pub mod layer_actions;
 pub mod layer_profile;
+pub mod lightning;
 pub mod medial;
 pub mod mmu;
 pub mod overhang;
@@ -206,12 +207,18 @@ fn internal_bridge_angle(p: &Params, li: usize, region: &[ExPolygon], s: i64) ->
     let base = sparse_angle(p, li);
     match p.sparse_pattern {
         // Szablon kątów: prostopadle do linii warstwy niżej.
-        SparsePattern::Lines if p.details.sparse_template.is_some() => {
+        SparsePattern::Lines | SparsePattern::ZigZag | SparsePattern::CrossZag | SparsePattern::LockedZag
+            if p.details.sparse_template.is_some() =>
+        {
             sparse_angle(p, li.saturating_sub(1)) + FRAC_PI_2
         }
         // Linie zmieniają kierunek co warstwę – kierunek tej warstwy jest prostopadły do niższej.
-        SparsePattern::Lines if li % 2 == 1 => base + FRAC_PI_2,
-        SparsePattern::Lines => base,
+        SparsePattern::Lines | SparsePattern::ZigZag | SparsePattern::CrossZag | SparsePattern::LockedZag
+            if li % 2 == 1 =>
+        {
+            base + FRAC_PI_2
+        }
+        SparsePattern::Lines | SparsePattern::ZigZag | SparsePattern::CrossZag | SparsePattern::LockedZag => base,
         _ => {
             let (a, b) = (base + FRAC_PI_4, base + 3.0 * FRAC_PI_4);
             let count = |angle: f64| infill::lines(region, s, angle, 0).len();
@@ -237,6 +244,10 @@ struct LayerCtx<'a> {
     below: &'a [ExPolygon],
     /// Rzut wszystkich warstw powyżej (prasowanie `topmost`).
     above: &'a [ExPolygon],
+    /// Linie drzew wypełnienia błyskawicą tej warstwy (całej grupy, nieprzycięte do wysp).
+    lightning: &'a [Polyline],
+    /// Oś odbicia wzoru (`symmetric_infill_y_axis`): środek obiektu w X.
+    mirror_x: core_geom::Coord,
 }
 
 fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> IslandPlan {
@@ -618,6 +629,7 @@ fn plan_combined(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &L
 /// Rzadkie wypełnienie obszaru `area` o gęstości `density` (0..1) liniami szerokości `w`;
 /// `angle` – kierunek linii wzoru „linie” w tej warstwie.
 fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, angle: f64, ctx: &LayerCtx, p: &Params) {
+    use std::f64::consts::FRAC_PI_2;
     if area.is_empty() || density <= 0.0 {
         return;
     }
@@ -630,11 +642,15 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
     // wzór jest zakotwiczony w początku stołu, więc nawet ułamek milimetra różnicy odstępu
     // (zmienna wysokość warstwy, modyfikator, pierwsza warstwa) przesuwał linie o milimetry.
     let s = spacing(p.infill_width, p.layer_height);
+    let io = &p.details.infill;
+    // Orca `fill_multiline`: grupy n równoległych linii, grupy n razy rzadziej (ta sama ilość
+    // materiału). Wzory zygzakowe go nie używają (`FillRectilinear::fill_surface`).
+    let n = io.multiline.max(1);
     let anchors = anchor::AnchorOpts::new(p.infill_anchor, p.infill_anchor_max, s, w);
     // Linie wzoru (zestawy kierunków) z obszaru `region`. Kotwice jak w Orce / PrusaSlicerze
     // (`anchor::connect`, wszystkie kierunki razem); `infill_anchor_max` ≥ 1000 mm – dawne łączniki
     // wzdłuż brzegu, każdy kierunek osobnym zygzakiem (do 2 odstępów linii, najwyżej 15 mm).
-    let mut emit = |sets: Vec<Vec<Polyline>>, region: &[ExPolygon], gap: f64, anchored: bool| {
+    let mut emit = |sets: Vec<Vec<Polyline>>, region: &[ExPolygon], gap: f64, anchored: bool, w: f64| {
         if anchored && !anchors.unlimited() {
             let lines = anchor::connect(sets.concat(), &edge_loops(region), anchors);
             plan.ordered_lines.push(LineGroup {
@@ -664,39 +680,116 @@ fn add_sparse(plan: &mut IslandPlan, area: &[ExPolygon], density: f64, w: f64, a
             });
         }
     };
+    // Wzory krzywych z wielolinią: wzór na obszarze powiększonym o szerokość grupy, kopie linii
+    // (Orca `multiline_fill`), przycięte do obszaru.
+    let curves = |lines: Vec<Polyline>, region: &[ExPolygon]| {
+        if n > 1 { clip::clip_polylines(&infill::multiline_fill(lines, n, scaled(s)), region) } else { lines }
+    };
+    let grown = |region: &[ExPolygon]| {
+        if n > 1 { clip::offset(region, scaled(s * n as f64), Join::Miter) } else { region.to_vec() }
+    };
+    // Zygzak (Orca `FillZigZag` i pochodne): linie jak „rectilinear”, łączone zygzakiem wzdłuż
+    // brzegu; przy `symmetric_infill_y_axis` wzór odbity względem osi Y przez środek obiektu.
+    let zigzag = |region: &[ExPolygon], gap: f64, angle: f64, shift: core_geom::Coord| {
+        if io.symmetric_y {
+            let m = infill::mirror_region(region, ctx.mirror_x);
+            let mut l = infill::lines(&m, scaled(gap), angle, shift);
+            infill::mirror_lines(&mut l, ctx.mirror_x);
+            l
+        } else {
+            infill::lines(region, scaled(gap), angle, shift)
+        }
+    };
     match p.sparse_pattern {
         SparsePattern::Lines | SparsePattern::Grid => {
             let (gap_mm, angles) = if p.sparse_pattern == SparsePattern::Lines {
-                (s / density, vec![angle])
+                (s * n as f64 / density, vec![angle])
             } else {
-                (2.0 * s / density, vec![base_angle, base_angle + std::f64::consts::FRAC_PI_2])
+                (2.0 * s * n as f64 / density, vec![base_angle, base_angle + FRAC_PI_2])
             };
             let region = inset(area, w);
-            let sets = angles.into_iter().map(|a| infill::lines(&region, scaled(gap_mm), a, 0)).collect();
+            let sets =
+                angles.into_iter().map(|a| infill::lines_multi(&region, scaled(gap_mm), a, 0, n, scaled(s))).collect();
             // Linie (rectilinear) łączy zygzak bez kotwic – jak `fill_surface_by_lines` w Orce i
-            // PrusaSlicerze; siatka – kotwice (`fill_surface_by_multilines` + `connect_infill`).
-            emit(sets, &region, gap_mm, p.sparse_pattern == SparsePattern::Grid);
+            // PrusaSlicerze; siatka i wielolinia – kotwice (`fill_surface_by_multilines` + `connect_infill`).
+            emit(sets, &region, gap_mm, p.sparse_pattern == SparsePattern::Grid || n > 1, w);
+        }
+        SparsePattern::ZigZag | SparsePattern::CrossZag => {
+            let region = inset(area, w);
+            let gap = s / density;
+            let shift = if p.sparse_pattern == SparsePattern::CrossZag {
+                infill::crosszag_shift(ctx.li, io.shift_step)
+            } else {
+                0
+            };
+            emit(vec![zigzag(&region, gap, angle, shift)], &region, gap, false, w);
+        }
+        SparsePattern::LockedZag => {
+            // Orca `FillLockedZag::fill_surface_locked_zag`: skóra – pas `skin_infill_depth` przy
+            // brzegu obszaru wypełnienia, crosszag; szkielet – środek poszerzony o
+            // `infill_lock_depth` (zachodzi na skórę), zygzak obrócony o 90°, bez przesuwania.
+            // Odstęp linii z linii wypełnienia, szerokości ścieżek skóry / szkieletu własne.
+            let lk = io.locked;
+            let core = clip::offset(area, -scaled(lk.skin_depth), Join::Miter);
+            let skin = clip::difference(area, &core);
+            let skeleton = clip::intersection(&clip::offset(&core, scaled(lk.lock_depth), Join::Miter), area);
+            if lk.skeleton_density > 0.0 && !skeleton.is_empty() {
+                let region = inset(&skeleton, w);
+                let gap = s / lk.skeleton_density;
+                emit(vec![zigzag(&region, gap, angle + FRAC_PI_2, 0)], &region, gap, false, lk.skeleton_width);
+            }
+            if lk.skin_density > 0.0 && !skin.is_empty() {
+                let region = inset(&skin, w);
+                let gap = s / lk.skin_density;
+                let shift = infill::crosszag_shift(ctx.li, io.shift_step);
+                emit(vec![zigzag(&region, gap, angle, shift)], &region, gap, false, lk.skin_width);
+            }
+        }
+        SparsePattern::LateralLattice => {
+            let region = inset(area, w);
+            let gap = 2.0 * s * n as f64 / density;
+            let sets =
+                infill::lateral_lattice(&region, scaled(gap), base_angle, ctx.z, io.lateral_angles, n, scaled(s));
+            emit(sets, &region, gap, true, w);
+        }
+        SparsePattern::LateralHoneycomb => {
+            let region = inset(area, w);
+            let sd = s * n as f64 / density;
+            let sets = infill::lateral_honeycomb(&region, sd, base_angle, ctx.z, io.overhang_angle, n, scaled(s));
+            emit(sets, &region, 4.0 / 3.0 * sd, true, w);
         }
         SparsePattern::Concentric => {
-            plan.loops.push((Role::SparseInfill, w, infill::concentric(area, scaled(s / density))));
+            plan.loops.push((
+                Role::SparseInfill,
+                w,
+                infill::concentric_multi(area, scaled(s * n as f64 / density), n, scaled(s)),
+            ));
         }
         SparsePattern::Cubic => {
             let region = inset(area, w);
-            let gap = 3.0 * s / density;
-            emit(infill::cubic(&region, scaled(gap), base_angle, ctx.z), &region, gap, true);
+            let gap = 3.0 * s * n as f64 / density;
+            emit(infill::cubic_multi(&region, scaled(gap), base_angle, ctx.z, n, scaled(s)), &region, gap, true, w);
         }
         SparsePattern::Gyroid | SparsePattern::Honeycomb => {
             let region = inset(area, w);
+            let base = grown(&region);
             // Długość linii na pole = gęstość / odstęp: gyroid ma 2 krzywe na okres, ~1.2× dłuższe od prostej;
             // plaster miodu o boku a: 4a / (3√3/2·a²) (pionowe ścianki podwójne).
             let (lines, gap) = if p.sparse_pattern == SparsePattern::Gyroid {
-                let period = 2.4 * s / density;
-                (infill::gyroid(&region, period, ctx.z), period / 2.0)
+                let period = 2.4 * s * n as f64 / density;
+                (infill::gyroid(&base, period, ctx.z), period / 2.0)
             } else {
-                let side = 4.0 / (1.5 * 3f64.sqrt()) * s / density;
-                (infill::honeycomb(&region, side, w), side)
+                let side = 4.0 / (1.5 * 3f64.sqrt()) * s * n as f64 / density;
+                (infill::honeycomb(&base, side, w * n as f64), side)
             };
-            emit(vec![lines], &region, gap, true);
+            emit(vec![curves(lines, &region)], &region, gap, true, w);
+        }
+        SparsePattern::Lightning => {
+            // Drzewa całej warstwy (`lightning::generate`) przycięte do obszaru wyspy (Orca
+            // `FillLightning::Filler`); z wielolinią – kopie gałęzi.
+            let region = inset(area, w);
+            let lines = clip::clip_polylines(ctx.lightning, &grown(&region));
+            emit(vec![curves(lines, &region)], &region, s * n as f64 / density, true, w);
         }
     }
 }
@@ -1042,6 +1135,62 @@ fn slice_sequential(
         }
     }
     Ok(SliceResult { layers, warnings, timings })
+}
+
+/// Linie drzew wypełnienia błyskawicą każdej warstwy grupy (puste, gdy grupa go nie używa).
+/// Obszar drzew: rzadkie (i łączone) wypełnienie wszystkich wysp warstwy (Orca
+/// `FillLightning::Generator`: powierzchnie `stInternal`).
+fn group_lightning(g: &Group, surfaces: &[Vec<IslandSurfaces>], plate: &Params) -> Vec<Vec<Polyline>> {
+    let rp = &g.params;
+    let all = || std::iter::once(&rp.base).chain(rp.ranges.iter().map(|r| &r.2));
+    let Some(q) = all().find(|q| q.sparse_pattern == SparsePattern::Lightning && q.sparse_density > 0.0) else {
+        return Vec::new();
+    };
+    let infill: Vec<Vec<ExPolygon>> = surfaces
+        .iter()
+        .map(|l| clip::union(&l.iter().flat_map(|s| s.sparse.iter().chain(&s.combined).cloned()).collect::<Vec<_>>()))
+        .collect();
+    let io = &q.details.infill;
+    let (oa, pa, sa) = io.lightning_angles;
+    let lp = lightning::LightningParams {
+        supporting_radius: q.infill_width * io.multiline.max(1) as f64 / q.sparse_density,
+        layer_height: plate.layer_height,
+        overhang_angle: oa,
+        prune_angle: pa,
+        straightening_angle: sa,
+        overhang_inset: None,
+    };
+    // Końce gałęzi przy rozgałęzieniach skrócone o pół odstępu minus zakładkę (Orca
+    // `convertToLines(…, 0.5·spacing − overlap)`).
+    let s = spacing(q.infill_width, q.layer_height);
+    let overlap = scaled((0.5 - q.infill_overlap) * s).max(0);
+    lightning::generate(&infill, &lp).iter().map(|l| l.lines(overlap)).collect()
+}
+
+/// Drzewka błyskawicy w podstawie podpór drzewiastych (Orca `TreeSupport`, `support_base_pattern
+/// = lightning`): obszar – podstawa warstwy, nawis – podstawa zwężona o dwie szerokości linii
+/// minus podstawa warstwy wyżej; gęstość z odstępu linii podstawy (podwojona), kąty 45°.
+fn support_lightning(supports: &mut [support::SupportLayer], p: &Params) {
+    let Some(sp) = p.support.as_ref().filter(|sp| sp.base_pattern == params::SupportBasePattern::Lightning) else {
+        return;
+    };
+    let base: Vec<Vec<ExPolygon>> = supports.iter().map(|l| l.base.clone()).collect();
+    if base.iter().all(Vec::is_empty) {
+        return;
+    }
+    let s = spacing(sp.width, p.layer_height);
+    let density = (s / (sp.base_spacing + s) * 2.0).clamp(0.15, 1.0);
+    let lp = lightning::LightningParams {
+        supporting_radius: sp.width / density,
+        layer_height: p.layer_height,
+        overhang_angle: 45.0,
+        prune_angle: 45.0,
+        straightening_angle: 45.0,
+        overhang_inset: Some(2.0 * sp.width),
+    };
+    for (l, tree) in supports.iter_mut().zip(lightning::generate(&base, &lp)) {
+        l.lightning = tree.lines(0);
+    }
 }
 
 /// Tnie płytę (albo jeden obiekt przy druku po obiekcie – `part`).
@@ -1506,6 +1655,7 @@ fn slice_part(
             }
         }
     }
+    support_lightning(&mut supports, sup_p);
     // Rozpuszczalne podpory: bez wieży (jedna dysza) filamenty mieszają się po każdej zmianie,
     // bez warstw styku rozpuszczalny styk nie powstaje.
     let (soluble_base, soluble_interface) = params::soluble_support(cfg);
@@ -1644,6 +1794,15 @@ fn slice_part(
             }
         }
         regions::refine_infill(&mut surfaces, &specs, &g.params.base);
+        let lightning_lines = group_lightning(g, &surfaces, &p);
+        // Oś odbicia wzorów zygzakowych (`symmetric_infill_y_axis`): środek grupy w X.
+        let mirror_x = g
+            .meshes
+            .iter()
+            .filter_map(|m| m.bounding_box())
+            .map(|b| (b.min.x, b.max.x))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .map_or(0, |(a, b)| scaled((a + b) / 2.0));
         timer.lap(Stage::Surfaces);
         let plans: Vec<Vec<IslandPlan>> = (0..n)
             .into_par_iter()
@@ -1659,6 +1818,8 @@ fn slice_part(
                             height: specs[li].height,
                             below: if li > 0 { &slices[li - 1] } else { &[] },
                             above: &above[li],
+                            lightning: lightning_lines.get(li).map_or(&[][..], Vec::as_slice),
+                            mirror_x,
                         };
                         let pp = params_at(gi, li);
                         let base = p.gcode.flow_ratio;

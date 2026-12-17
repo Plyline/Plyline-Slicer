@@ -26,8 +26,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   staggered inner seams and inward approach / exit moves, scarf joint seams (also conditional),
   wall direction, one wall on the first layer, alternate extra wall, infill-first order, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, short overhangs printed as bridges, slowdown for curled
-  perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, seven sparse
-  infill patterns including gyroid, cubic and honeycomb, OrcaSlicer-style infill anchors, gradual
+  perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, thirteen sparse
+  infill patterns including gyroid, cubic, honeycomb, lightning, zigzag/crosszag/lockedzag and lateral lattice/honeycomb, multiline infill, OrcaSlicer-style infill anchors, gradual
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction and separate (thick) internal bridges over sparse infill, infill rotation templates,

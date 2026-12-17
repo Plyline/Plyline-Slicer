@@ -211,7 +211,7 @@ pub fn generate(
             let u = |a: Vec<ExPolygon>, b: Vec<ExPolygon>| if b.is_empty() { a } else { clip::union(&[a, b].concat()) };
             let interface = u(t.interface, n.interface);
             let base = clip::difference(&u(t.base, n.base), &interface);
-            SupportLayer { base, interface, contact: u(t.contact, n.contact), bottom: Vec::new() }
+            SupportLayer { base, interface, contact: u(t.contact, n.contact), ..Default::default() }
         })
         .collect()
 }
@@ -435,7 +435,7 @@ fn branches(
                 let area = clip::difference(&clip::union_polygons(&circles), &blocked);
                 clip::opening(&clip::difference(&area, &interface), clean)
             };
-            SupportLayer { base, interface, contact, bottom: Vec::new() }
+            SupportLayer { base, interface, contact, ..Default::default() }
         })
         .collect()
 }

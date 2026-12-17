@@ -92,9 +92,12 @@ so partially painted triangles keep their exact shape in both directions.
 ### Patterns
 
 - **Base pattern** (`support_base_pattern`): `rectilinear` (lines along `support_angle`),
-  `rectilinear-grid` (turned by 90° every layer), `honeycomb`, `hollow` (only walls). `default` =
-  rectilinear for normal supports, hollow for tree supports (rectilinear for tree_hybrid). OrcaSlicer's
-  `lightning` is imported as rectilinear.
+  `rectilinear-grid` (turned by 90° every layer), `honeycomb`, `lightning`, `hollow` (only walls). `default` =
+  rectilinear for normal supports, hollow for tree supports (rectilinear for tree_hybrid). `lightning`
+  (as OrcaSlicer's `TreeSupport`) works only for tree supports in the tree_slim / tree_strong /
+  tree_hybrid styles: the support base gets its wall and lightning trees inside, grown from the
+  parts of each layer not covered by the base one layer up (inset by two support line widths),
+  density from `support_base_pattern_spacing` (doubled), 45° angles; other supports use rectilinear.
 - **Support wall loops** (`tree_support_wall_count`, 0–2): walls around the support body. 0 = auto:
   tree branches get one wall, two in trunks larger than π·2.5² mm² (as OrcaSlicer); normal supports
   none (one with the hollow pattern).

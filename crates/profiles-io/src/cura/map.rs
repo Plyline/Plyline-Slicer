@@ -234,6 +234,11 @@ const DIRECT: &[(&str, &str, f64)] = &[
     ("top_layers", "top_shell_layers", 1.0),
     ("bottom_layers", "bottom_shell_layers", 1.0),
     ("infill_sparse_density", "sparse_infill_density", 1.0),
+    // Cura „Infill Line Multiplier” = Orca `fill_multiline`; kąty wypełnienia błyskawicą.
+    ("infill_multiplier", "fill_multiline", 1.0),
+    ("lightning_infill_overhang_angle", "lightning_overhang_angle", 1.0),
+    ("lightning_infill_prune_angle", "lightning_prune_angle", 1.0),
+    ("lightning_infill_straightening_angle", "lightning_straightening_angle", 1.0),
     ("infill_overlap", "infill_wall_overlap", 1.0),
     ("gradual_infill_steps", "gradual_infill_steps", 1.0),
     ("gradual_infill_step_height", "gradual_infill_step_height", 1.0),
@@ -482,9 +487,10 @@ impl Mapper<'_, '_> {
 
 fn infill_pattern(v: &str) -> Option<&'static str> {
     Some(match v {
-        "grid" | "triangles" | "trihexagon" | "cross" | "cross_3d" | "octagon" | "lightning" => "grid",
+        "grid" | "triangles" | "trihexagon" | "cross" | "cross_3d" | "octagon" => "grid",
+        "lightning" => "lightning",
         "lines" => "lines",
-        "zigzag" => "rectilinear",
+        "zigzag" => "zigzag",
         "cubic" | "cubicsubdiv" | "tetrahedral" | "quarter_cubic" => "cubic",
         "gyroid" => "gyroid",
         "honeycomb" => "honeycomb",
@@ -870,6 +876,25 @@ mod tests {
         // Nieruszone ustawienia nie trafiają do presetu.
         assert!(!v.contains_key("layer_height") && !v.contains_key("travel_speed"));
         assert!(m.unmapped.is_empty() && m.failed.is_empty(), "{m:?}");
+    }
+
+    #[test]
+    fn infill_patterns_and_lightning() {
+        let m = mapped(&[
+            ("infill_pattern", "lightning"),
+            ("infill_multiplier", "2"),
+            ("lightning_infill_overhang_angle", "40"),
+            ("lightning_infill_prune_angle", "35"),
+            ("lightning_infill_straightening_angle", "30"),
+        ]);
+        let v = &m.values;
+        assert_eq!(v["sparse_infill_pattern"], json!("lightning"));
+        assert_eq!(v["fill_multiline"], json!(2.0));
+        assert_eq!(v["lightning_overhang_angle"], json!(40.0));
+        assert_eq!(v["lightning_prune_angle"], json!(35.0));
+        assert_eq!(v["lightning_straightening_angle"], json!(30.0));
+        assert!(m.unmapped.is_empty() && m.failed.is_empty(), "{m:?}");
+        assert_eq!(mapped(&[("infill_pattern", "zigzag")]).values["sparse_infill_pattern"], json!("zigzag"));
     }
 
     #[test]

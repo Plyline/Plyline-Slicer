@@ -57,6 +57,9 @@ pub struct ArachneParams {
     pub min_feature_size: f64,
     /// `initial_layer_min_bead_width` [mm]: `min_bead_width` pierwszej warstwy.
     pub first_layer_min_bead_width: f64,
+    /// `min_length_factor`: otwarte linie krótsze niż ta wielokrotność odstępu linii nie są
+    /// drukowane (na pierwszej warstwie 0,5 – jak w Orce na warstwie dolnej i górnej).
+    pub min_length_factor: f64,
 }
 
 impl Default for ArachneParams {
@@ -71,6 +74,7 @@ impl Default for ArachneParams {
             min_bead_width: 0.34,
             min_feature_size: 0.1,
             first_layer_min_bead_width: 0.34,
+            min_length_factor: 0.5,
         }
     }
 }
@@ -1291,6 +1295,8 @@ pub fn wall_lines(
     if raw.iter().any(|r| !r.pts.iter().all(finite) || !r.widths.iter().all(|w| w.is_finite())) {
         return None;
     }
+    // Najkrótsze otwarte linie: pół odstępu (domyślne `min_length_factor` Orki) albo mniej.
+    let min_open0 = ap.min_length_factor.min(0.5) * s1;
     let mut lines: Vec<WallLine> = raw
         .into_iter()
         .filter_map(|r| {
@@ -1311,10 +1317,26 @@ pub fn wall_lines(
             }
             let len = line.length_mm();
             let ok =
-                if r.closed { line.points.len() >= 3 && len >= s1 } else { line.points.len() >= 2 && len >= 0.5 * s1 };
+                if r.closed { line.points.len() >= 3 && len >= s1 } else { line.points.len() >= 2 && len >= min_open0 };
             ok.then_some(WallLine { inset: r.inset, line, closed: r.closed })
         })
         .collect();
+    // Orca `min_length_factor` (`WallToolPaths::removeSmallLines`): krótkie otwarte linie
+    // (końcówki ścian, kolce) pomijane; ostatnia drukowana linia wyspy zostaje.
+    if ap.min_length_factor > 0.5 {
+        let min_open = ap.min_length_factor * s1;
+        let short = |l: &WallLine| !l.closed && l.line.length_mm() < min_open;
+        if lines.iter().all(short) {
+            if let Some(k) =
+                (0..lines.len()).max_by(|&a, &b| lines[a].line.length_mm().total_cmp(&lines[b].line.length_mm()))
+            {
+                lines.swap(0, k);
+                lines.truncate(1);
+            }
+        } else {
+            lines.retain(|l| !short(l));
+        }
+    }
     stitch(&mut lines, s1);
     // Ostatnia kontrola: linia w powietrzu (poza wyspą) albo z absurdalną szerokością – obwody
     // klasyczne zamiast błędnej ekstruzji.
@@ -1373,6 +1395,7 @@ pub fn make_walls(
     let (outer_w, inner_w) =
         if first_layer { (p.first_layer_width, p.first_layer_width) } else { (p.outer_wall_width, p.inner_wall_width) };
     let min_bead = if first_layer { ap.first_layer_min_bead_width } else { ap.min_bead_width };
+    let ap = &ArachneParams { min_length_factor: if first_layer { 0.5 } else { ap.min_length_factor }, ..*ap };
     let n = p.wall_loops;
     if !needs_arachne(island, outer_w, inner_w, height, n, min_bead, ap) {
         return None;
@@ -1617,6 +1640,23 @@ mod shape_tests {
         }
         // Za cienkie (poniżej `min_feature_size`) – nic.
         assert!(run(&rect(10.0, 0.08), 2).0.is_empty());
+    }
+
+    #[test]
+    fn min_length_factor_drops_short_open_lines() {
+        // 2 × 1,3 mm: pętla i krótka (ok. 0,7 mm) linia środkowa.
+        let lines = |factor: f64| {
+            let ap = ArachneParams { min_length_factor: factor, ..ArachneParams::default() };
+            let (lines, _) = wall_lines(&rect(2.0, 1.3), W, W, H, 2, 0.85 * 0.4, &ap).expect("triangulacja");
+            (lines.iter().filter(|l| l.closed).count(), lines.iter().filter(|l| !l.closed).count())
+        };
+        assert_eq!(lines(0.5), (1, 1));
+        // Próg 3 × odstęp linii (ok. 1,2 mm): linia środkowa znika, pętla zostaje.
+        assert_eq!(lines(3.0), (1, 0));
+        // Sama krótka linia (pas 1,5 × 0,5 mm): ostatnia drukowana linia zostaje.
+        let ap = ArachneParams { min_length_factor: 25.0, ..ArachneParams::default() };
+        let (only, _) = wall_lines(&rect(1.5, 0.5), W, W, H, 2, 0.85 * 0.4, &ap).expect("triangulacja");
+        assert_eq!(only.len(), 1);
     }
 
     #[test]

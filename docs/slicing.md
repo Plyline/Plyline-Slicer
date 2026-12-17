@@ -174,6 +174,7 @@ don't fit are printed with the thin-wall centre line and gap fill described in t
 | Minimum wall width | `min_bead_width` | 85 % | Of the nozzle diameter. |
 | First layer minimum wall width | `initial_layer_min_bead_width` | 85 % | As above, first layer. |
 | Minimum feature size | `min_feature_size` | 25 % | Of the nozzle diameter; thinner parts are not printed. |
+| Minimum wall length | `min_length_factor` | 0.5 | Open (unclosed) wall lines shorter than this many line spacings are dropped, as in OrcaSlicer's `WallToolPaths::removeSmallLines`; the first layer always uses 0.5 and the longest line of an island is kept. |
 
 Comparison (Creality K1, generic PLA, 0.20 mm, 2 walls; *walls* = wall generation time of the
 whole model, release build):
@@ -445,6 +446,21 @@ height, honeycomb stacks into vertical cells.
 | `gyroid` | A wavy minimal surface. Isotropic, good for loads from any side and for flexible filaments. |
 | `honeycomb` | Hexagons. Very stiff, slower. |
 | `concentric` | Loops parallel to the walls. |
+| `zigzag` | Lines joined into a zigzag; the direction alternates every layer, so layers two apart stack exactly. |
+| `crosszag` | Zigzag whose lines move by `infill_shift_step` every two layers (opposite directions on even and odd layers), so the layers interlock. |
+| `lockedzag` | A crosszag "skin" in a band `skin_infill_depth` wide along the walls and a sparser zigzag "skeleton" (turned by 90°) inside, reaching `infill_lock_depth` into the skin. Each part has its own density and line width (`skin_infill_density`, `skeleton_infill_density`, `skin_infill_line_width`, `skeleton_infill_line_width`). |
+| `lateral-lattice` | Two families of lines perpendicular to `infill_direction`, moving sideways with height by tan(`lateral_lattice_angle_1/2`) per mm: seen from the side, a lattice of inclined walls. |
+| `lateral-honeycomb` | A honeycomb seen from the side: one or two families of lines perpendicular to `infill_direction`, cell walls inclined at `infill_overhang_angle` (60° = regular hexagons). |
+| `lightning` | Branching trees that support only the top surfaces (OrcaSlicer / Cura lightning): grown from the overhangs of each layer downwards, shrinking by `lightning_overhang_angle`, pruned by `lightning_prune_angle` and straightened by `lightning_straightening_angle`. The least material; no strength. |
+
+Pattern options (OrcaSlicer):
+
+| Setting | Key | Default | Notes |
+|---|---|---|---|
+| Fill multiline | `fill_multiline` | 1 | 1–10 parallel lines for each infill line, at the same density (groups spaced `n` times wider). Straight patterns repeat each line beside itself; curved ones (gyroid, honeycomb, lightning) get rings around each line, as OrcaSlicer's `multiline_fill`. zigzag, crosszag and lockedzag print single lines, as in OrcaSlicer. |
+| Align directions to model | `align_infill_direction_to_model` | off | Infill, solid infill, fixed bridge and fixed ironing directions (and absolute angles of the rotation templates) rotate with the object's rotation on the plate. Applied by the app to plate objects; the CLI slices meshes without a placement and ignores it. |
+| Symmetric infill Y axis | `symmetric_infill_y_axis` | off | zigzag / crosszag: the pattern is mirrored about the vertical axis through the centre of the objects that share settings. |
+| Infill shift step | `infill_shift_step` | 0.4 mm | crosszag / lockedzag shift per two layers. |
 
 ### Infill anchors
 
