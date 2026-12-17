@@ -152,6 +152,12 @@ const PERCENT_SPEEDS: &[(&str, &str)] = &[
     ("seam_slope_start_height", "layer_height"),
     // Orca: próg jednej ściany na górze jako procent szerokości linii ściany wewnętrznej.
     ("min_width_top_surface", "inner_wall_line_width"),
+    // Orca: małe obwody jako procent prędkości zewnętrznej ściany, ruchy jałowe pierwszej warstwy
+    // jako procent zwykłych; PrusaSlicer: wypełnienie pierwszej warstwy jako procent prędkości.
+    ("small_perimeter_speed", "outer_wall_speed"),
+    ("initial_layer_travel_speed", "travel_speed"),
+    ("initial_layer_travel_acceleration", "travel_acceleration"),
+    ("initial_layer_infill_speed", "sparse_infill_speed"),
 ];
 
 fn enum_value(key: &str, v: &str) -> Option<&'static str> {
@@ -296,6 +302,11 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         }
         ("small_area_infill_flow_compensation_model", Value::String(s)) => {
             s.split('\n').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
+        }
+        // Pomiary adaptacyjnego PA: wiersze „PA,przepływ,przyspieszenie” w jednym tekście
+        // (elementy listy Orca to warianty ekstrudera – pierwszy).
+        ("adaptive_pressure_advance_model", _) => {
+            first_str(Some(raw)).split('\n').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
         }
         // Skrypty: Orca – lista tekstów, PrusaSlicer – tekst z wierszami (albo lista).
         ("post_process", Value::Array(a)) => {
@@ -556,6 +567,10 @@ pub(crate) fn filament(
     // Orca: wyłączony pressure advance – bez wartości (nasze 0 = nie ustawiaj).
     if first_str(flat.get("enable_pressure_advance")) == "0" {
         file.settings.shift_remove("pressure_advance");
+        // Adaptacyjny PA działa w Orca tylko z włączonym pressure advance.
+        if file.settings.contains_key("adaptive_pressure_advance") {
+            set(&mut file, "adaptive_pressure_advance", json!(false));
+        }
     }
     // Orca: bez zwalniania dla chłodzenia warstwy.
     if first_str(flat.get("slow_down_for_layer_cooling")) == "0" {
@@ -625,6 +640,16 @@ pub(crate) fn process(
             let x = b * pct / 100.0;
             let x = if key.ends_with("height") { (x * 1000.0).round() / 1000.0 } else { (x * 10.0).round() / 10.0 };
             set(&mut file, key, json!(x));
+        }
+    }
+    // PrusaSlicer: małe obwody to pętle krótsze niż okrąg o promieniu 6,5 mm (stała
+    // `SMALL_PERIMETER_LENGTH`), a procent jest liczony od prędkości obwodów (`perimeter_speed`).
+    if app == App::Prusa && flat.contains_key("small_perimeter_speed") {
+        set(&mut file, "small_perimeter_threshold", json!(6.5));
+        if let Some((pct, true)) = number(&first_str(flat.get("small_perimeter_speed")))
+            && let Some(b) = file.settings.get("inner_wall_speed").and_then(Value::as_f64)
+        {
+            set(&mut file, "small_perimeter_speed", json!((b * pct / 100.0 * 10.0).round() / 10.0));
         }
     }
     // Pionowe powłoki: Orca (`none` / `ensure_critical_only` / `ensure_moderate` / `ensure_all`),
@@ -732,6 +757,88 @@ mod tests {
 
     fn flat(v: Value) -> IndexMap<String, Value> {
         v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    #[test]
+    fn speeds_jerk_flow_and_adaptive_pressure_advance() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let p = process(
+            schema,
+            App::Orca,
+            "p",
+            &flat(json!({
+                "outer_wall_speed": "200", "small_perimeter_speed": "50%", "small_perimeter_threshold": "4",
+                "travel_speed": "300", "initial_layer_travel_speed": "40%",
+                "travel_acceleration": "10000", "initial_layer_travel_acceleration": "50%",
+                "initial_layer_infill_speed": "105", "skirt_speed": "50", "travel_speed_z": "12",
+                "default_jerk": "9", "outer_wall_jerk": "7", "accel_to_decel_enable": "1", "accel_to_decel_factor": "50%",
+                "internal_solid_infill_line_width": "0.42", "print_flow_ratio": "0.98",
+                "set_other_flow_ratios": "1", "gap_fill_flow_ratio": "0.9", "role_based_wipe_speed": "1"
+            })),
+            0.4,
+            &mut report,
+        );
+        for (k, v) in [
+            ("small_perimeter_speed", json!(100.0)),
+            ("small_perimeter_threshold", json!(4.0)),
+            ("initial_layer_travel_speed", json!(120.0)),
+            ("initial_layer_travel_acceleration", json!(5000.0)),
+            ("initial_layer_infill_speed", json!(105.0)),
+            ("skirt_speed", json!(50.0)),
+            ("travel_speed_z", json!(12.0)),
+            ("default_jerk", json!(9.0)),
+            ("outer_wall_jerk", json!(7.0)),
+            ("accel_to_decel_enable", json!(true)),
+            ("internal_solid_infill_line_width", json!(0.42)),
+            ("print_flow_ratio", json!(0.98)),
+            ("set_other_flow_ratios", json!(true)),
+            ("gap_fill_flow_ratio", json!(0.9)),
+            ("role_based_wipe_speed", json!(true)),
+        ] {
+            assert_eq!(
+                p.settings.get(k).and_then(Value::as_f64).map(|x| json!(x)).unwrap_or_else(|| p.settings[k].clone()),
+                v,
+                "{k}"
+            );
+        }
+        let f = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({
+                "enable_pressure_advance": ["1"], "pressure_advance": ["0.04"],
+                "adaptive_pressure_advance": ["1"], "adaptive_pressure_advance_overhangs": ["0"],
+                "adaptive_pressure_advance_bridges": ["0.01"],
+                "adaptive_pressure_advance_model": ["0.04,3.96,3000\n0.033,3.96,10000\n0.029,7.91,3000\n"]
+            })),
+            &mut report,
+        );
+        assert_eq!(f.settings["adaptive_pressure_advance"], json!(true));
+        assert_eq!(
+            f.settings["adaptive_pressure_advance_model"],
+            json!("0.04,3.96,3000; 0.033,3.96,10000; 0.029,7.91,3000")
+        );
+        assert_eq!(f.settings["adaptive_pressure_advance_bridges"], json!(0.01));
+        let off = filament(
+            schema,
+            App::Orca,
+            "PLA",
+            &flat(json!({"enable_pressure_advance": ["0"], "adaptive_pressure_advance": ["1"]})),
+            &mut report,
+        );
+        assert_eq!(off.settings["adaptive_pressure_advance"], json!(false));
+        // PrusaSlicer: małe obwody – procent prędkości obwodów i stały promień 6,5 mm.
+        let prusa = process(
+            schema,
+            App::Prusa,
+            "p",
+            &flat(json!({"inner_wall_speed": "60", "outer_wall_speed": "40", "small_perimeter_speed": "25%"})),
+            0.4,
+            &mut report,
+        );
+        assert_eq!(prusa.settings["small_perimeter_speed"], json!(15.0));
+        assert_eq!(prusa.settings["small_perimeter_threshold"], json!(6.5));
     }
 
     #[test]

@@ -13,6 +13,9 @@ pub struct Block {
     pub feed: f64,
     /// Przyspieszenie zadane dla tego ruchu [mm/s²].
     pub accel: f64,
+    /// Jerk X/Y (Klipper: square corner velocity) zadany w G-code przed ruchem [mm/s];
+    /// 0 – z limitów maszyny.
+    pub jerk: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,6 +41,7 @@ struct Prepared {
     unit: [f64; 4],
     v: f64,
     a: f64,
+    jerk: f64,
 }
 
 fn prepare(b: &Block, lim: &Limits) -> Option<Prepared> {
@@ -85,20 +89,27 @@ fn prepare(b: &Block, lim: &Limits) -> Option<Prepared> {
     if a == f64::MAX {
         a = 1000.0;
     }
-    Some(Prepared { len, unit, v, a })
+    Some(Prepared { len, unit, v, a, jerk: b.jerk })
 }
 
 /// Największa prędkość na złączu dwóch ruchów: Marlin – skok prędkości na każdej osi
 /// nie przekracza jerku; Klipper – odchylenie złącza z `square_corner_velocity`.
 fn junction(p: &Prepared, n: &Prepared, lim: &Limits) -> f64 {
+    // Jerk z G-code (`M205 X Y` / `SQUARE_CORNER_VELOCITY`) obowiązuje od następnego ruchu.
     if let Some(k) = lim.klipper {
+        let k = if n.jerk > 0.0 { KlipperLimits { scv: n.jerk, ..k } } else { k };
         return klipper_junction(p, n, k);
+    }
+    let mut jerk = lim.jerk;
+    if n.jerk > 0.0 {
+        jerk[0] = n.jerk;
+        jerk[1] = n.jerk;
     }
     let mut vj = p.v.min(n.v);
     for i in 0..4 {
         let jump = (n.unit[i] - p.unit[i]).abs() * vj;
-        if jump > lim.jerk[i] && jump > 0.0 {
-            vj *= lim.jerk[i] / jump;
+        if jump > jerk[i] && jump > 0.0 {
+            vj *= jerk[i] / jump;
         }
     }
     vj
@@ -199,7 +210,7 @@ mod tests {
     }
 
     fn mv(dx: f64, dy: f64, feed: f64) -> Block {
-        Block { dx, dy, dz: 0.0, de: 0.0, feed, accel: 1000.0 }
+        Block { dx, dy, dz: 0.0, de: 0.0, feed, accel: 1000.0, jerk: 0.0 }
     }
 
     #[test]
@@ -228,7 +239,10 @@ mod tests {
     #[test]
     fn axis_speed_limit() {
         // Ruch w Z ograniczony do 12 mm/s.
-        let t = block_times(&[Block { dx: 0.0, dy: 0.0, dz: 12.0, de: 0.0, feed: 100.0, accel: 1000.0 }], &lim());
+        let t = block_times(
+            &[Block { dx: 0.0, dy: 0.0, dz: 12.0, de: 0.0, feed: 100.0, accel: 1000.0, jerk: 0.0 }],
+            &lim(),
+        );
         assert!(t[0] > 1.0);
     }
 
@@ -239,8 +253,8 @@ mod tests {
     #[test]
     fn klipper_square_corner_velocity() {
         // Narożnik 90°: prędkość na złączu = square_corner_velocity (definicja w Klipperze).
-        let a = Prepared { len: 100.0, unit: [1.0, 0.0, 0.0, 0.0], v: 100.0, a: 1000.0 };
-        let b = Prepared { len: 100.0, unit: [0.0, 1.0, 0.0, 0.0], v: 100.0, a: 1000.0 };
+        let a = Prepared { len: 100.0, unit: [1.0, 0.0, 0.0, 0.0], v: 100.0, a: 1000.0, jerk: 0.0 };
+        let b = Prepared { len: 100.0, unit: [0.0, 1.0, 0.0, 0.0], v: 100.0, a: 1000.0, jerk: 0.0 };
         let k = KlipperLimits { scv: 5.0, min_cruise_ratio: 0.5 };
         assert!((klipper_junction(&a, &b, k) - 5.0).abs() < 1e-6);
         // Prosto: bez ograniczenia ze złącza.

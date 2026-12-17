@@ -307,7 +307,7 @@ export interface PreviewPath {
   temp: number;
   /** Prędkość typu linii z ustawień [mm/s] (przed ograniczeniami). */
   nominal: number;
-  /** Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy, 3 przepływ, 4 nawis (`slowdown.ts`). */
+  /** Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy, 3 przepływ, 4 nawis, 5 mały obwód, 6 omijanie rezonansu (`slowdown.ts`). */
   reason: number;
   /** Płukanie przy zmianie filamentu poza wieżą (wypełnienie, podpory, obiekt ofiarny). */
   purge?: boolean;
