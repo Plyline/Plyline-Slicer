@@ -784,6 +784,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 )],
                 mesh: Some(std::sync::Arc::new(mesh)),
             };
+            gcode::validate(&result, &cfg, &job)?;
             let t_gen = std::time::Instant::now();
             let out = gcode::generate(&result, &cfg, &job);
             let gen_time = t_gen.elapsed();
@@ -926,6 +927,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     .collect(),
                 ..Default::default()
             };
+            gcode::validate(&result, &cfg, &job)?;
             let out = gcode::generate(&result, &cfg, &job);
             write_gcode(output, &out.text, &cfg, *allow_post_process)?;
             if let Some(p) = stl {
