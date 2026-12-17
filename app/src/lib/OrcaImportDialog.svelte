@@ -6,6 +6,7 @@
   import PresetDialog from "./PresetDialog.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "./api";
+  import { connectionsToOffer } from "./importConnections";
   import { t, tn } from "./i18n.svelte";
   import type { ConnectionHint, ImportApp, OrcaImported, OrcaScan } from "./api";
 
@@ -124,7 +125,11 @@
         const [app, kind, ...name] = k.split("|");
         return { app: app as ImportApp, kind, name: name.join("|") };
       });
-      result = await api.orcaImport(dir, files, picked, wholeLibrary, userPresets);
+      const imported = await api.orcaImport(dir, files, picked, wholeLibrary, userPresets);
+      // Połączenia już zapisane w „Moich drukarkach” (ten sam rodzaj i adres) nie są proponowane.
+      const known = await api.listPrinters().catch(() => []);
+      imported.report.connections = connectionsToOffer(imported.report.connections ?? [], known);
+      result = imported;
     } catch (e) {
       error = String(e);
     } finally {

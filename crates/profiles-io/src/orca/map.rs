@@ -781,6 +781,38 @@ pub(crate) fn printer(
     file
 }
 
+/// Adres drukarki z `print_host` bez danych logowania: `http(s)://` albo samo `host[:port][/ścieżka]`.
+/// Zwraca adres i czy zawierał `użytkownik:hasło@` (usunięte). Inne schematy, białe znaki i znaki
+/// sterujące – None.
+fn clean_host(raw: &str) -> Option<(String, bool)> {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let (scheme, rest) = match raw.split_once("://") {
+        Some((sc, rest)) if sc.eq_ignore_ascii_case("http") || sc.eq_ignore_ascii_case("https") => {
+            (Some(sc.to_ascii_lowercase()), rest)
+        }
+        Some(_) => return None,
+        None => (None, raw),
+    };
+    let (auth, path) = match rest.find('/') {
+        Some(k) => rest.split_at(k),
+        None => (rest, ""),
+    };
+    let (userinfo, hostport) = match auth.rsplit_once('@') {
+        Some((_, h)) => (true, h),
+        None => (false, auth),
+    };
+    if hostport.is_empty() || !hostport.chars().all(|c| c.is_ascii_alphanumeric() || "-.:[]_".contains(c)) {
+        return None;
+    }
+    let host = match scheme {
+        Some(sc) => format!("{sc}://{hostport}{path}"),
+        None => format!("{hostport}{path}"),
+    };
+    Some((host, userinfo))
+}
+
 /// Propozycja połączenia z drukarki Orca / PrusaSlicera (`host_type`, `print_host`,
 /// `printhost_authorization_type`, `printhost_user`; Orca `PhysicalPrinter` / `PrintHost::get_print_host`).
 /// Wywoływana tylko dla własnych drukarek użytkownika – presety systemowe nie dają połączeń.
@@ -792,10 +824,8 @@ pub(crate) fn connection_hint(
     flat: &IndexMap<String, Value>,
     report: &mut ImportReport,
 ) -> Option<ConnectionHint> {
-    let host = first_str(flat.get("print_host")).trim().to_string();
-    if host.is_empty() {
-        return None;
-    }
+    let raw = first_str(flat.get("print_host"));
+    let (host, userinfo) = clean_host(raw.trim())?;
     let bambu = first_str(flat.get("printer_model")).starts_with("Bambu Lab");
     if bambu && first_str(flat.get("bbl_use_printhost")).trim() != "1" {
         return None;
@@ -817,7 +847,7 @@ pub(crate) fn connection_hint(
                 name,
                 i18n::tr!(
                     "printer connection “{kind}” ({host}) is not supported – add the printer in My printers",
-                    kind = other,
+                    kind = other.chars().filter(|c| !c.is_control()).take(40).collect::<String>(),
                     host = host
                 ),
             );
@@ -826,8 +856,8 @@ pub(crate) fn connection_hint(
     };
     let digest = first_str(flat.get("printhost_authorization_type")).trim() == "user";
     let user = Some(first_str(flat.get("printhost_user")).trim().to_string()).filter(|u| digest && !u.is_empty());
-    let had_secret =
-        ["printhost_apikey", "printhost_password"].iter().any(|k| !first_str(flat.get(*k)).trim().is_empty());
+    let had_secret = userinfo
+        || ["printhost_apikey", "printhost_password"].iter().any(|k| !first_str(flat.get(*k)).trim().is_empty());
     Some(ConnectionHint {
         name: name.to_string(),
         preset: preset.to_string(),
@@ -1868,6 +1898,17 @@ mod tests {
         assert!(report.warnings.is_empty());
         assert!(hint(json!({"host_type": "flashair", "print_host": "1.2.3.4"}), &mut report).is_none());
         assert_eq!(report.warnings.len(), 1);
+        // Dane logowania w adresie – usunięte, nigdzie nie trafiają; inne schematy i białe znaki – brak.
+        let h =
+            hint(json!({"host_type": "octoprint", "print_host": "http://bob:APIKEY@10.0.0.9:5000/op"}), &mut report)
+                .unwrap();
+        assert_eq!((h.host.as_str(), h.had_secret), ("http://10.0.0.9:5000/op", true));
+        let mut r2 = ImportReport::default();
+        assert!(hint(json!({"host_type": "flashair", "print_host": "u:SECRET@1.2.3.4"}), &mut r2).is_none());
+        assert!(!format!("{r2:?}").contains("SECRET"), "{r2:?}");
+        for bad in ["file:///etc/passwd", "10.0.0.1 x", "10.0\t.0.1", "10.0.0.1\u{7}", "ftp://a"] {
+            assert!(hint(json!({"host_type": "octoprint", "print_host": bad}), &mut report).is_none(), "{bad}");
+        }
     }
 
     #[test]

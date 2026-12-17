@@ -100,6 +100,9 @@ fn power_loss_recovery_is_set_on_the_second_layer_and_disabled_at_the_end() {
     let off = out.text.find("M1003 S0 ; set Power-loss Recovery").expect("wyłączenie po wydruku");
     assert!(off > out.text.rfind(";LAYER_CHANGE").unwrap());
 
+    // Prusa ma własny power panic – jak w Orca bez polecenia.
+    let (_, out) = cube(&config(&[("gcode_flavor", json!("prusa")), ("enable_power_loss_recovery", json!("enable"))]));
+    assert!(!out.text.contains("M413"));
     // Marlin 2: M413; „wyłącz” – bez wyłączenia na końcu; ustawienie drukarki – nic.
     let (_, out) =
         cube(&config(&[("gcode_flavor", json!("marlin2")), ("enable_power_loss_recovery", json!("disable"))]));
@@ -148,6 +151,7 @@ fn farthest_point_timelapse_takes_the_photo_while_printing() {
         ("timelapse_type", json!("traditional")),
         ("farthest_point_timelapse", json!(true)),
         ("kinematics", json!("corexy")),
+        ("gcode_flavor", json!("bambu")),
     ];
     let (r, out) = cube(&config(&set));
     assert_eq!(count(&out.text, "; SNAP true true"), r.layers.len(), "zdjęcie w trakcie ekstruzji na każdej warstwie");
@@ -162,6 +166,11 @@ fn farthest_point_timelapse_takes_the_photo_while_printing() {
     let mut set2 = set.to_vec();
     set2[3] = ("kinematics", json!("cartesian"));
     let (_, out) = cube(&config(&set2));
+    assert_eq!(count(&out.text, "; SNAP false false"), r.layers.len());
+    // Inne firmware – zdjęcie w trakcie ściany bez odjazdu byłoby niebezpieczne: zwykłe zdjęcie.
+    let mut set3 = set.to_vec();
+    set3[4] = ("gcode_flavor", json!("klipper"));
+    let (_, out) = cube(&config(&set3));
     assert_eq!(count(&out.text, "; SNAP false false"), r.layers.len());
 }
 

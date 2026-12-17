@@ -539,13 +539,15 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   turn it on). Smooth recording without the prime tower gives Orca's warning; Plyline does not force a
   tower layer on every layer as Orca does for smooth recording.
 - **Timelapse photo at the farthest point** (`farthest_point_timelapse`, Bambu Lab H2D/H2C): with
-  traditional recording on a printer with a fixed bed, the photo is taken during printing, right after
+  Bambu Lab G-code (the firmware takes the photo in place, the head does not move away – other
+  firmware gets the normal layer photo) and traditional recording on a printer with a fixed bed, the photo is taken during printing, right after
   the extrusion that ends within 0.5 mm of the layer's point farthest from the camera at (0, 0) (outer
   walls first, otherwise infill and support), when the most used head prints it
   (`timelapse_inline_photo` = true). If the point is not reached, the photo is taken at the end of the
   layer, as in Orca (`GCode::compute_farthest_point`, `check_and_insert_timelapse`).
 - **Power loss recovery** (`enable_power_loss_recovery`) at the start of the second layer: Bambu Lab
-  `M1003 S1/S0`, Marlin 2 and Prusa `M413 S1/S0` (`; set Power-loss Recovery`); "enable" is turned off
+  `M1003 S1/S0`, Marlin 2 `M413 S1/S0` (`; set Power-loss Recovery`; Prusa has its own power panic and,
+  as in Orca, gets no command); "enable" is turned off
   again before the end G-code. "printer_configuration" writes nothing. When printing object by object
   Orca also turns it off after every object; Plyline turns it off once at the end.
 - **First layer scan** (`scan_first_layer`, Bambu Lab only): before the second layer a retraction,
@@ -560,11 +562,14 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   `head_wrap_detect_zone` (Orca also uses the object outlines).
 - **Preheat** (`preheat_time`, `preheat_steps`): with ooze prevention on a printer with separate
   nozzles, `M104 S<temp> T<n> ; preheat T<n> time: <s>s` is inserted the given time before each
-  `T<n>` (Prusa XL – `PRINTER_MODEL_XL` in the printer notes – `M104.1 T<n> P<s> S<temp>` in each step);
-  it never goes back past the previous `T<n>` or `G28`/`G29`/`PRINT_START`/`START_PRINT`, and the
-  nozzle's standby command inside that window becomes `; removed M104` – as Orca's
-  `GCodeProcessor` does. The time of each line comes from its length and feed rate, scaled to the
-  estimated layer time. The temperature is the first layer one on the first layer.
+  change to another nozzle (Prusa XL – `PRINTER_MODEL_XL` in the printer notes – `M104.1 T<n> P<s> S<temp>`
+  in each step; RepRapFirmware `G10 P<n> S<temp> R<temp>`, since an unselected tool heats to its standby
+  temperature); it never goes back past the previous change to that nozzle or
+  `G28`/`G29`/`PRINT_START`/`START_PRINT`, and Plyline's own standby command of the nozzle inside that
+  window becomes `; removed M104` (only when a preheat line is inserted) – as Orca's `GCodeProcessor`
+  does. Changes between filaments of the same nozzle get nothing. The temperature is the one the tool
+  change sets; the time of each line comes from its length and feed rate, scaled to the estimated
+  layer time.
 - **Printer cost per hour** (`time_cost`) is added to the print cost (`total_cost`); the footer's
   "total filament cost" stays the filament only.
 - **Moving bed mass** (`machine_max_force_Y`, `machine_bed_mass_Y`): the after layer change G-code

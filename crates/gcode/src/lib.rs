@@ -1278,16 +1278,18 @@ impl S {
                 _ => -1,
             },
             // Orca `GCode::process_layer`: tylko tradycyjne i nie drukarki z ruchomym stołem (`psI3`).
+            // Zdjęcie w trakcie ściany bez odjazdu – tylko firmware Bambu Lab (`M971` w miejscu).
             farthest_photo: b("farthest_point_timelapse")
+                && s("gcode_flavor") == "bambu"
                 && s("timelapse_type") == "traditional"
                 && !matches!(s("kinematics").as_str(), "cartesian" | ""),
             scan_first_layer: s("gcode_flavor") == "bambu" && b("scan_first_layer"),
             // Orca `GCodeWriter::enable_power_loss_recovery`: drukarki Bambu Lab `M1003`, Marlin 2
-            // (u nas także odmiana Prusa – w Orca to `marlin2`) `M413`, pozostałe – nic.
+            // `M413`, pozostałe (także Prusa – własny power panic) – nic.
             power_loss: {
                 let cmd = match s("gcode_flavor").as_str() {
                     "bambu" => Some("M1003"),
-                    "marlin2" | "prusa" => Some("M413"),
+                    "marlin2" => Some("M413"),
                     _ => None,
                 };
                 match s("enable_power_loss_recovery").as_str() {
@@ -1672,7 +1674,7 @@ impl Emitter<'_> {
         if let Some(delta) = self.s.ooze {
             let idle = self.tool().idle_temp;
             let standby = if idle > 0 { idle } else { (self.st.nozzle + delta).max(0) };
-            self.line(&format!("M104 T{} S{standby} ; standby (ooze prevention)", self.s.head(prev)));
+            self.line(&format!("M104 T{} S{standby} ; {STANDBY_TAG}", self.s.head(prev)));
         }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
@@ -3127,7 +3129,7 @@ impl Emitter<'_> {
         if s.farthest_photo
             && !spiral
             && !s.timelapse.trim().is_empty()
-            && let Some((at, e)) = farthest_point(layer)
+            && let Some((at, e)) = farthest_point(layer, |e| s.shift_of(e))
             && (s.tools.len() <= 1 || s.head(e) == self.most_used)
         {
             let g = self.render_timelapse(li, layer.z, true, render_tpl);
@@ -3647,7 +3649,8 @@ fn most_used_head(result: &SliceResult, s: &S) -> usize {
 
 /// Najdalszy od (0, 0) – kamery – punkt ekstruzji warstwy (Orca `GCode::compute_farthest_point`):
 /// najpierw ściany zewnętrzne, gdy ich brak – wypełnienie i podpory; z filamentem tego punktu.
-fn farthest_point(layer: &LayerToolpaths) -> Option<((f64, f64), usize)> {
+/// Odległość liczona w układzie G-code (`shift` – przesunięcie filamentu), punkt – w układzie ścieżek.
+fn farthest_point(layer: &LayerToolpaths, shift: impl Fn(usize) -> (f64, f64)) -> Option<((f64, f64), usize)> {
     /// Kwadrat odległości, punkt i filament.
     type Far = Option<(f64, (f64, f64), usize)>;
     let mut best: [Far; 2] = [None, None];
@@ -3657,9 +3660,10 @@ fn farthest_point(layer: &LayerToolpaths) -> Option<((f64, f64), usize)> {
             Role::SparseInfill | Role::SolidInfill | Role::Support | Role::SupportInterface => 1,
             _ => continue,
         };
+        let (dx, dy) = shift(p.extruder);
         for q in &p.points {
             let (x, y) = (unscaled(q.x), unscaled(q.y));
-            let d = x * x + y * y;
+            let d = (x + dx).powi(2) + (y + dy).powi(2);
             if best[slot].is_none_or(|(b, _, _)| d > b) {
                 best[slot] = Some((d, (x, y), p.extruder));
             }
@@ -5010,6 +5014,10 @@ fn machine_warnings(cfg: &ResolvedConfig, used: &[usize], s: &S, stats: &PrintSt
     w
 }
 
+/// Komentarz polecenia czuwania dyszy (zapobieganie wyciekom) – po nim wcześniejsze grzanie
+/// rozpoznaje własne polecenia (nie makra użytkownika).
+const STANDBY_TAG: &str = "standby (ooze prevention)";
+
 /// Filament dla wcześniejszego grzania: głowica i temperatury pierwszej / pozostałych warstw.
 #[derive(Debug, Clone, Copy)]
 struct PreheatTool {
@@ -5114,58 +5122,97 @@ fn insert_preheat(
         t += raw[i] * scale[i];
         t_end.push(t);
     }
-    let cmd_of = |l: &str| l.split(';').next().unwrap_or("").split_whitespace().next().unwrap_or("").to_string();
+    fn cmd_of(l: &str) -> &str {
+        l.split(';').next().unwrap_or("").split_whitespace().next().unwrap_or("")
+    }
     let is_start = |c: &str| ["G28", "G29", "PRINT_START", "START_PRINT"].iter().any(|s| s.eq_ignore_ascii_case(c));
+    // Filament polecenia `T<n>` (None – inne polecenie albo nieznany filament).
+    let t_of = |c: &str| c.strip_prefix('T').and_then(|r| r.parse::<usize>().ok()).filter(|n| *n < tools.len());
+    // Polecenie czuwania dyszy wstawiane przez Plyline (zapobieganie wyciekom) – tylko te.
+    let standby_of = |l: &str| -> Option<usize> {
+        let (code, comment) = l.split_once(';')?;
+        if comment.trim() != STANDBY_TAG {
+            return None;
+        }
+        let mut w = code.split_whitespace();
+        (w.next()? == "M104").then_some(())?;
+        w.find_map(|x| x.strip_prefix('T')?.parse::<usize>().ok())
+    };
+    // Temperatura, którą zmiana narzędzia naprawdę ustawia (`M109 [T] S…` zaraz po `T<n>`, z
+    // nadpisaniami warstwy i akcjami); bez niej – temperatura filamentu dla warstwy.
+    let real_temp = |j: usize, tool: &PreheatTool| -> i64 {
+        for l in lines.iter().skip(j + 1) {
+            let c = cmd_of(l);
+            if matches!(c, "G0" | "G1" | "G2" | "G3") || t_of(c).is_some() {
+                break;
+            }
+            if c == "M109" || c == "M104" {
+                let code = l.split(';').next().unwrap_or("");
+                if code.split_whitespace().any(|w| w.starts_with('T') && w != format!("T{}", tool.head)) {
+                    continue;
+                }
+                if let Some(t) = code.split_whitespace().find_map(|w| w.strip_prefix('S')?.parse::<f64>().ok()) {
+                    return t.round() as i64;
+                }
+            }
+        }
+        if layer_of[j] > 1 { tool.other } else { tool.first }
+    };
     let step = p.time / p.steps as f64;
     // Wstawki po wierszu (indeks) i wiersze usunięte.
     let mut inserts: Vec<(usize, String)> = Vec::new();
     let mut removed = vec![false; lines.len()];
+    let mut current: Option<usize> = None;
     for j in 0..lines.len() {
-        let cmd = cmd_of(lines[j]);
-        let Some(n) = cmd.strip_prefix('T').and_then(|r| r.parse::<usize>().ok()) else { continue };
-        let Some(tool) = tools.get(n) else { continue };
+        let Some(n) = t_of(cmd_of(lines[j])) else { continue };
+        let tool = tools[n];
+        let prev = current.replace(n);
+        // Ten sam fizyczny ekstruder (kilka filamentów w jednej dyszy) – dysza już grzeje.
+        if prev.is_none_or(|p| tools[p].head == tool.head) {
+            continue;
+        }
         let now = if j == 0 { 0.0 } else { t_end[j - 1] };
-        let temp = if layer_of[j] > 1 { tool.other } else { tool.first };
+        let temp = real_temp(j, &tool);
         let mut r = j as isize - 1;
         let mut last_insertion = f64::NAN;
         for i in 0..p.steps {
             let threshold = now - (i + 1) as f64 * step;
             let start_r = r;
+            let mut drop: Vec<usize> = Vec::new();
+            let stop = |c: &str| is_start(c) || t_of(c).is_some_and(|m| tools[m].head == tool.head);
             while r >= 0 {
                 let ri = r as usize;
                 let c = cmd_of(lines[ri]);
-                if t_end[ri] <= threshold || c == cmd || is_start(&c) {
+                if t_end[ri] <= threshold || stop(c) {
                     break;
                 }
                 // Orca: czuwanie tej dyszy (`;cooldown`) w oknie grzania – zbędne.
-                let l = lines[ri];
-                if c == "M104"
-                    && (l.contains("standby (ooze prevention)") || l.contains("cooldown"))
-                    && l.split(';').next().unwrap_or("").split_whitespace().any(|w| w == format!("T{}", tool.head))
-                {
-                    removed[ri] = true;
+                if standby_of(lines[ri]) == Some(tool.head) {
+                    drop.push(ri);
                 }
                 r -= 1;
             }
-            if r < 0 {
+            if r < 0 || stop(cmd_of(lines[r as usize])) {
                 break;
             }
             let ri = r as usize;
-            let c = cmd_of(lines[ri]);
-            if c == cmd || is_start(&c) {
-                break;
-            }
             if r != start_r && t_end[ri] != last_insertion {
                 last_insertion = t_end[ri];
                 let secs = (now - t_end[ri]).round() as i64;
+                let h = tool.head;
                 let line = if p.xl {
-                    format!("M104.1 T{n} P{secs} S{temp}\n")
+                    format!("M104.1 T{h} P{secs} S{temp}\n")
                 } else if p.rrf {
-                    format!("G10 S{temp} P{h} ; preheat T{h} time: {secs}s\n", h = tool.head)
+                    // RepRapFirmware: niewybrane narzędzie grzeje do temperatury czuwania (R).
+                    format!("G10 P{h} S{temp} R{temp} ; preheat T{h} time: {secs}s\n")
                 } else {
-                    format!("M104 S{temp} T{h} ; preheat T{h} time: {secs}s\n", h = tool.head)
+                    format!("M104 S{temp} T{h} ; preheat T{h} time: {secs}s\n")
                 };
                 inserts.push((ri, line));
+                // Czuwanie usuwane tylko wtedy, gdy ten krok coś wstawił.
+                for d in drop {
+                    removed[d] = true;
+                }
             }
         }
     }
@@ -5711,36 +5758,57 @@ mod tests {
         assert_eq!(num(0.12345678, 5), "0.12346");
     }
 
-    #[test]
-    fn preheat_goes_back_in_time_and_drops_standby_in_the_window() {
-        // Ruchy po 10 s (100 mm przy F600 = 10 mm/s); `T1` po 60 s.
-        let mut body = String::from("G28\nG1 X0 Y0 F600\n;LAYER_CHANGE\n");
+    /// Ruchy po 10 s (100 mm przy F600 = 10 mm/s) po `T0`; `T1` po 60 s i `M109` zmiany narzędzia.
+    fn preheat_body(extra_at_5: &str) -> String {
+        let mut body = String::from("G28\nT0\nG1 X0 Y0 F600\n;LAYER_CHANGE\n");
         for k in 1..=6 {
             body.push_str(&format!("G1 X{} Y0\n", k * 100));
             if k == 5 {
-                body.push_str("M104 T1 S170 ; standby (ooze prevention)\n");
+                body.push_str(extra_at_5);
             }
         }
-        body.push_str("T1\nEND\n");
+        body.push_str("T1\nM109 T1 S225\nG1 X0 E1\nEND\n");
+        body
+    }
+
+    #[test]
+    fn preheat_goes_back_in_time_and_drops_standby_in_the_window() {
+        let body = preheat_body("M104 T1 S170 ; standby (ooze prevention)\nM104 T1 S100 ; cooldown macro\n");
         let end_at = body.find("END").unwrap();
         let tools = [PreheatTool { head: 0, first: 200, other: 210 }, PreheatTool { head: 1, first: 220, other: 230 }];
         let p = Preheat { time: 30.0, steps: 2, xl: false, rrf: false };
         let (out, at) = insert_preheat(&body, end_at, &[], 0.0, p, &tools);
         let lines: Vec<&str> = out.lines().collect();
-        // Kroki co 15 s: 20 s i 30 s przed zmianą (na granicach ruchów), temperatura pierwszej warstwy.
+        // Kroki co 15 s: 20 s i 30 s przed zmianą, temperatura z `M109` zmiany narzędzia.
         assert_eq!(lines.iter().filter(|l| l.contains("; preheat T1")).count(), 2, "{out}");
-        assert!(out.contains("M104 S220 T1 ; preheat T1 time: 20s\n"), "{out}");
-        assert!(out.contains("M104 S220 T1 ; preheat T1 time: 30s\n"), "{out}");
-        // Czuwanie dyszy 2 w oknie grzania – usunięte.
-        assert!(out.contains("; removed M104\n") && !out.contains("standby"));
+        assert!(out.contains("M104 S225 T1 ; preheat T1 time: 20s\n"), "{out}");
+        assert!(out.contains("M104 S225 T1 ; preheat T1 time: 30s\n"), "{out}");
+        // Własne czuwanie dyszy 2 w oknie – usunięte; makro użytkownika („cooldown”) zostaje.
+        assert!(out.contains("; removed M104\n") && !out.contains("standby (ooze"), "{out}");
+        assert!(out.contains("M104 T1 S100 ; cooldown macro"));
         assert_eq!(&out[at..], "END\n");
-        // Prusa XL: `M104.1` z czasem; cofanie kończy się na `G28`.
+        // Prusa XL: `M104.1` z numerem głowicy i czasem; cofanie kończy się na `G28` – bez wstawki
+        // czuwanie zostaje.
+        let xl = |time: f64| {
+            insert_preheat(&body, end_at, &[], 0.0, Preheat { time, steps: 1, xl: true, rrf: false }, &tools).0
+        };
+        let out = xl(120.0);
+        assert!(!out.contains("M104.1") && out.contains("standby (ooze"), "{out}");
+        assert!(xl(45.0).contains("M104.1 T1 P50 S225\n"));
+        // RepRapFirmware: także temperatura czuwania (R) – niewybrane narzędzie grzeje do niej.
+        let (out, _) = insert_preheat(&body, end_at, &[], 0.0, Preheat { rrf: true, ..p }, &tools);
+        assert!(out.contains("G10 P1 S225 R225 ; preheat T1 time: 20s\n"), "{out}");
+    }
+
+    #[test]
+    fn preheat_skips_filaments_on_the_same_nozzle() {
+        // Dwa filamenty w tej samej dyszy – zmiana filamentu nie grzeje „następnej” dyszy.
+        let body = preheat_body("");
+        let end_at = body.find("END").unwrap();
+        let tools = [PreheatTool { head: 0, first: 200, other: 210 }, PreheatTool { head: 0, first: 240, other: 240 }];
         let (out, _) =
-            insert_preheat(&body, end_at, &[], 0.0, Preheat { time: 120.0, steps: 1, xl: true, rrf: false }, &tools);
-        assert!(!out.contains("M104.1"), "przed G28 nie wstawia: {out}");
-        let (out, _) =
-            insert_preheat(&body, end_at, &[], 0.0, Preheat { time: 45.0, steps: 1, xl: true, rrf: false }, &tools);
-        assert!(out.contains("M104.1 T1 P50 S220\n"), "{out}");
+            insert_preheat(&body, end_at, &[], 0.0, Preheat { time: 30.0, steps: 1, xl: false, rrf: false }, &tools);
+        assert!(!out.contains("preheat"), "{out}");
     }
 
     #[test]

@@ -525,7 +525,9 @@ What the importer handles:
 - printer connections: for **your own** Orca / PrusaSlicer printers with a network connection
   (`host_type`, `print_host`; Klipper printers with "Octo/Klipper" become Moonraker, `crealityprint`
   becomes Creality) the import summary offers **Add to My printers**. API keys and passwords
-  (`printhost_apikey`, `printhost_password`) are never imported – only the PrusaLink user name;
+  (`printhost_apikey`, `printhost_password`, `user:password@` in the address) are never imported – only
+  the PrusaLink user name; only `http(s)://` or plain `host[:port]` addresses are accepted, and
+  connections already in My printers are not offered again;
   bundled system presets never give connections, and connection settings are never written into
   presets. Bambu Lab printers are offered only with `bbl_use_printhost`.
 - skipped on purpose: the bed texture and model files (`bed_custom_texture`, `bed_custom_model` –
