@@ -346,8 +346,15 @@ pub fn parse_ini(
         let Some((k, v)) = line.split_once('=') else { continue };
         let Some((key, val)) = translate(k.trim(), value(v)) else { continue };
         // PrusaSlicer zawsze robi ramming przy jednej dyszy dla wielu filamentów (MMU).
-        let ram =
-            (key == "single_extruder_multi_material").then(|| ("enable_filament_ramming".to_string(), val.clone()));
+        // PrusaSlicer ma jedną wysokość głowicy (`extruder_clearance_height`): tylko ostatni obiekt
+        // może być wyższy – u nas ta sama wysokość prowadnicy i pokrywy.
+        let ram = match key.as_str() {
+            "single_extruder_multi_material" => Some(("enable_filament_ramming".to_string(), val.clone())),
+            "extruder_clearance_height_to_rod" if k.trim() == "extruder_clearance_height" => {
+                Some(("extruder_clearance_height_to_lid".to_string(), val.clone()))
+            }
+            _ => None,
+        };
         let m = match sections.last_mut() {
             Some((_, m)) => m,
             None => &mut flat,
@@ -643,6 +650,12 @@ printer_variant = 0.4
         assert_eq!(translate("extruder_clearance_height", value("20")).unwrap().0, "extruder_clearance_height_to_rod");
         assert_eq!(translate("extruder_clearance_radius", value("45")).unwrap().0, "extruder_clearance_radius");
         assert_eq!(translate("between_objects_gcode", value("G92 E0")).unwrap().0, "printing_by_object_gcode");
+        // Jedna wysokość głowicy PrusaSlicera = prowadnica i pokrywa (tylko ostatni obiekt wyższy).
+        let (_, presets) =
+            parse_ini("extruder_clearance_height = 20\nnozzle_diameter = 0.4\n", "v", true, Some(Kind::Machine), "p")
+                .unwrap();
+        assert_eq!(presets[0].config["extruder_clearance_height_to_rod"], value("20"));
+        assert_eq!(presets[0].config["extruder_clearance_height_to_lid"], value("20"));
         assert_eq!(translate("wipe_into_infill", value("1")).unwrap().0, "flush_into_infill");
         assert_eq!(translate("wipe_into_objects", value("1")).unwrap().0, "flush_into_objects");
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");

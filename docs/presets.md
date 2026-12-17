@@ -500,8 +500,9 @@ What the importer handles:
   `print_sequence`, `extruder_clearance_radius`, `extruder_clearance_height_to_rod`,
   `extruder_clearance_height_to_lid`, `extruder_clearance_dist_to_rod`, `nozzle_height`,
   `printing_by_object_gcode` and `print_order` (`best_of` and `snake` become `default`) keep their
-  keys. From PrusaSlicer: `complete_objects` → `print_sequence`, `extruder_clearance_height` →
-  `extruder_clearance_height_to_rod`, `between_objects_gcode` → `printing_by_object_gcode`,
+  keys. From PrusaSlicer: `complete_objects` → `print_sequence`, `extruder_clearance_height` → both
+  `extruder_clearance_height_to_rod` and `extruder_clearance_height_to_lid` (PrusaSlicer's rule: only
+  the last object may be taller), `between_objects_gcode` → `printing_by_object_gcode`,
   `extruder_clearance_radius`.
 
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings

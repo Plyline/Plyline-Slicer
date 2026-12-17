@@ -13,11 +13,15 @@ fn cube(size: f64, height: f64, at: (f64, f64)) -> TriangleMesh {
 }
 
 fn config(set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
+    config_with(&["generic.filament.pla"], set)
+}
+
+fn config_with(filaments: &[&str], set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
     for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
         assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
     }
-    let mut sel = Selection::new("prusa.mk4s.0.4", &["generic.filament.pla"], Some("generic.process.0.20.0.4"));
+    let mut sel = Selection::new("prusa.mk4s.0.4", filaments, Some("generic.process.0.20.0.4"));
     sel.user_layers.push(UserLayer {
         label: "test".into(),
         values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
@@ -69,6 +73,51 @@ fn z_moves(g: &str) -> Vec<(usize, f64)> {
         .collect()
 }
 
+/// Ruchy głowicy poza bezpiecznym obszarem: od linii `from` do `to` każdy ruch XY poniżej
+/// `safe_z` musi zaczynać się i kończyć w obszarze `ok` (obszar drukowanego obiektu, z dala od
+/// wydrukowanych). Symulacja G90/G91, `G0/G1/G2/G3 X Y Z`.
+fn unsafe_moves(g: &str, from: usize, to: usize, safe_z: f64, ok: impl Fn(f64, f64) -> bool) -> Vec<String> {
+    let (mut x, mut y, mut z, mut rel) = (f64::NAN, f64::NAN, f64::NAN, false);
+    let mut bad = Vec::new();
+    for (i, line) in g.lines().enumerate().take(to) {
+        let cmd = line.split(';').next().unwrap_or("").trim();
+        let mut words = cmd.split_whitespace();
+        match words.next() {
+            Some("G90") => rel = false,
+            Some("G91") => rel = true,
+            Some("G0" | "G1" | "G2" | "G3") => {
+                let (mut nx, mut ny, mut nz) = (x, y, z);
+                for w in words {
+                    let v = |w: &str| w[1..].parse::<f64>().ok();
+                    match w.as_bytes().first() {
+                        Some(b'X') => nx = v(w).map_or(nx, |d| if rel { x + d } else { d }),
+                        Some(b'Y') => ny = v(w).map_or(ny, |d| if rel { y + d } else { d }),
+                        Some(b'Z') => nz = v(w).map_or(nz, |d| if rel { z + d } else { d }),
+                        _ => {}
+                    }
+                }
+                let moved_xy = (nx - x).abs() > 1e-6 || (ny - y).abs() > 1e-6 || x.is_nan();
+                if i >= from && moved_xy && !(z >= safe_z - 1e-6 && nz >= safe_z - 1e-6) && !(ok(x, y) && ok(nx, ny)) {
+                    bad.push(format!("{}: {line} (from X{x} Y{y} Z{z})", i + 1));
+                }
+                (x, y, z) = (nx, ny, nz);
+            }
+            _ => {}
+        }
+    }
+    bad
+}
+
+/// Numer linii pierwszego wystąpienia `pat` (od 0).
+fn line_of(g: &str, pat: &str) -> usize {
+    g.lines().position(|l| l.contains(pat)).unwrap_or_else(|| panic!("no {pat}"))
+}
+
+/// Obszar drugiego obiektu (B przy x 150–170), z dala od A (x 60–80) o promień głowicy.
+fn over_b(x: f64, _y: f64) -> bool {
+    x > 100.0
+}
+
 #[test]
 fn two_cubes_print_one_after_another() {
     let meshes = [cube(20.0, 10.0, (60.0, 100.0)), cube(20.0, 6.0, (150.0, 100.0))];
@@ -96,24 +145,29 @@ fn two_cubes_print_one_after_another() {
     let g = &out.text;
     assert_eq!(g.matches(";LAYER_CHANGE").count(), 80);
     assert_eq!(out.stats.layers, 80);
-    // Przejście: podniesienie nad A (10 mm + co najmniej 1 mm), przejazd, zejście na 1. warstwę B.
+    // Przejście: podniesienie nad A (10 mm + co najmniej 2 mm), przejazd, zejście na 1. warstwę B.
     let at = g.find(";PRINT_NEXT_OBJECT").expect("transition");
     let line_no = g[..at].lines().count();
     let zs = z_moves(g);
     let lift = zs.iter().find(|(i, _)| *i >= line_no).unwrap();
-    assert!(lift.1 >= 11.0 - 1e-6, "lift to {}", lift.1);
+    assert!(lift.1 >= 12.0 - 1e-6, "lift to {}", lift.1);
     let travel = g[at..].lines().find(|l| l.starts_with("G0 X")).unwrap();
     let x: f64 = travel.split_whitespace().find_map(|w| w.strip_prefix('X')).unwrap().parse().unwrap();
     assert!(x > 140.0, "{travel}");
-    let travel_line = line_no + g[at..].lines().position(|l| l.starts_with("G0 X")).unwrap();
-    let down = zs.iter().find(|(i, _)| *i > travel_line).unwrap();
+    // Pierwsze zejście poniżej bezpiecznej wysokości – na pierwszą warstwę B, nad B.
+    let down = zs.iter().find(|(i, z)| *i > lift.0 && *z < 12.0 - 1e-6).unwrap();
     assert!((down.1 - r.layers[na].z).abs() < 0.01, "first layer of B at {}", down.1);
-    // Nigdy nie schodzi w dół przed przejazdem nad B.
-    assert!(zs.iter().filter(|(i, _)| *i > lift.0 && *i < travel_line).all(|(_, z)| *z >= lift.1 - 1e-6));
-    // G-code między obiektami ze zmiennymi; temperatura pierwszej warstwy przed B, potem zwykła.
+    assert!(
+        unsafe_moves(g, line_no, usize::MAX, 12.0, over_b).is_empty(),
+        "{:?}",
+        unsafe_moves(g, line_no, usize::MAX, 12.0, over_b)
+    );
+    // G-code między obiektami ze zmiennymi, po nim `G90` i powrót nad B.
     assert!(g.contains("; between 1 50 10"), "{}", &g[at..at + 600]);
+    assert!(g[at..].lines().skip_while(|l| !l.starts_with("; between")).nth(1) == Some("G90"));
+    // Temperatura pierwszej warstwy przed B (wzrost o 10 °C – z czekaniem), potem zwykła.
     let before_b = &g[at..];
-    let t220 = before_b.find("M104 S220").expect("first layer temperature for B");
+    let t220 = before_b.find("M109 S220").expect("first layer temperature for B");
     let t210 = before_b.find("M104 S210").expect("normal temperature on B's second layer");
     assert!(t220 < t210);
     // Pierwsza warstwa B z prędkością pierwszej warstwy (jak pierwsza warstwa A).
@@ -221,4 +275,109 @@ fn prime_tower_is_dropped_with_a_warning() {
     let r = slice(&meshes, &["A", "B"], &cfg).unwrap();
     assert!(r.warnings.iter().any(|w| w.contains("prime tower")), "{:?}", r.warnings);
     assert!(r.layers.iter().flat_map(|l| &l.paths).all(|p| p.role != Role::WipeTower));
+}
+
+/// Wysoki A (10 mm) drukowany pierwszy, niski B (6 mm) ostatni – G-code poza obiektem nie może
+/// przejeżdżać nisko nad A.
+fn tall_then_low() -> [TriangleMesh; 2] {
+    [cube(20.0, 10.0, (60.0, 100.0)), cube(20.0, 6.0, (150.0, 100.0))]
+}
+
+#[test]
+fn timelapse_parks_above_finished_objects() {
+    let meshes = tall_then_low();
+    // Parkowanie jak w typowym G-code zdjęcia: nad warstwą, w rogu stołu (przez A).
+    let tpl = "G1 Z{layer_z + 0.4}\nG1 X5 Y200 F9000\n;SNAP {layer_z} {max_layer_z}";
+    for at_end in [false, true] {
+        // Ruchomy stół – zdjęcie na końcu warstwy; CoreXY – przy zmianie warstwy.
+        let kin = if at_end { "cartesian" } else { "corexy" };
+        let cfg = by_object(&[("time_lapse_gcode", json!(tpl)), ("kinematics", json!(kin))]);
+        let r = slice(&meshes, &["A", "B"], &cfg).unwrap();
+        let g = gcode::generate(&r, &cfg, &job(&meshes, &["A", "B"])).text;
+        let from = line_of(&g, ";PRINT_NEXT_OBJECT");
+        let bad = unsafe_moves(&g, from, usize::MAX, 12.0, over_b);
+        assert!(bad.is_empty(), "at_end={at_end}: {bad:?}");
+        // `layer_z` poza obiektem – bezpieczna wysokość; `max_layer_z` – najwyższa dotąd warstwa.
+        assert!(g[g.find(";PRINT_NEXT_OBJECT").unwrap()..].contains(";SNAP 12 10"), "at_end={at_end}");
+        assert!(g.contains(";SNAP 0.2 0.2"), "first object keeps Orca's values");
+    }
+}
+
+#[test]
+fn tool_change_lifts_above_finished_objects() {
+    let meshes = tall_then_low();
+    let cfg = config_with(
+        &["generic.filament.pla", "generic.filament.pla"],
+        &[
+            ("print_sequence", json!("by_object")),
+            ("wall_filament", json!(2)),
+            ("toolchange_gcode", json!("G1 Z{toolchange_z + 1}\nG1 X5 Y5 F9000\n;TC {toolchange_z} {max_layer_z}")),
+        ],
+    );
+    let r = slice(&meshes, &["A", "B"], &cfg).unwrap();
+    let g = gcode::generate(&r, &cfg, &job(&meshes, &["A", "B"])).text;
+    let from = line_of(&g, ";PRINT_NEXT_OBJECT");
+    assert!(g.lines().skip(from).any(|l| l.starts_with(";TC 12 ")), "tool change on B");
+    let bad = unsafe_moves(&g, from, usize::MAX, 12.0, over_b);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn end_gcode_starts_above_the_tallest_object() {
+    let meshes = tall_then_low();
+    let cfg = by_object(&[("end_gcode", json!(";END {layer_z} {max_layer_z}\nG1 X5 Y200 F9000\nG1 Z{layer_z + 5}"))]);
+    let r = slice(&meshes, &["A", "B"], &cfg).unwrap();
+    let g = gcode::generate(&r, &cfg, &job(&meshes, &["A", "B"])).text;
+    let end = line_of(&g, ";END ");
+    assert!(g.lines().nth(end).unwrap().starts_with(";END 12 10"), "{}", g.lines().nth(end).unwrap());
+    let bad = unsafe_moves(&g, end.saturating_sub(40), usize::MAX, 12.0, over_b);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn macro_between_objects_is_followed_by_a_safe_return() {
+    let meshes = tall_then_low();
+    // Makro bez G0/G1 (np. czyszczenie dyszy) – też mogło przesunąć głowicę.
+    let cfg = by_object(&[("printing_by_object_gcode", json!("CLEAN_NOZZLE"))]);
+    let r = slice(&meshes, &["A", "B"], &cfg).unwrap();
+    let g = gcode::generate(&r, &cfg, &job(&meshes, &["A", "B"])).text;
+    let at = line_of(&g, "CLEAN_NOZZLE");
+    let after: Vec<&str> = g.lines().skip(at + 1).take(3).collect();
+    assert_eq!(after[0], "G90", "{after:?}");
+    assert!(after[1].starts_with("G1 Z12"), "{after:?}");
+    assert!(after[2].starts_with("G0 X"), "{after:?}");
+    // Po makrze głowica nie wie, gdzie jest – nie zjeżdża w dół, zanim nie wróci nad B.
+    let bad = unsafe_moves(&g, at + 1, usize::MAX, 12.0, over_b);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn brim_widens_the_clearance_check() {
+    // 41 mm między kostkami: bez brimu mieści się w promieniu 40 mm, z brimem 5 mm już nie.
+    let meshes = [cube(20.0, 10.0, (60.0, 100.0)), cube(20.0, 10.0, (121.0, 100.0))];
+    assert!(slice(&meshes, &["A", "B"], &by_object(&[("brim_type", json!("none"))])).is_ok());
+    let wide = by_object(&[("brim_type", json!("outer")), ("brim_width", json!(5))]);
+    assert!(matches!(slice(&meshes, &["A", "B"], &wide), Err(SliceError::Sequential(_))));
+    // Brim tylko w ustawieniach jednego obiektu.
+    let plain = by_object(&[("brim_type", json!("none"))]);
+    let objs = [
+        SliceObject { mesh: &meshes[0], config: Some(&wide), ranges: vec![], paint: None, layer_profile: None },
+        SliceObject { mesh: &meshes[1], config: None, ranges: vec![], paint: None, layer_profile: None },
+    ];
+    assert!(matches!(
+        slicer::slice_named_with_progress(&objs, &["A", "B"], &plain, &|_, _| {}),
+        Err(SliceError::Sequential(_))
+    ));
+    let list = [("A", &meshes[0], Some(&wide)), ("B", &meshes[1], None)];
+    assert_eq!(slicer::sequential::check(&list, &plain).unwrap().errors.len(), 1);
+}
+
+#[test]
+fn max_layer_z_is_the_running_maximum() {
+    let meshes = [cube(20.0, 2.0, (100.0, 100.0))];
+    let cfg = by_object(&[("before_layer_change_gcode", json!(";MZ {max_layer_z}"))]);
+    let r = slice(&meshes, &["A"], &cfg).unwrap();
+    let g = gcode::generate(&r, &cfg, &job(&meshes, &["A"])).text;
+    let first = g.lines().find(|l| l.starts_with(";MZ ")).unwrap();
+    assert_eq!(first, ";MZ 0.2");
 }

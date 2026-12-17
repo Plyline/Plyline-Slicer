@@ -791,6 +791,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                         m.translate(core_geom::Vec3::new(0.0, 0.0, -bb.min.z));
                     }
                 }
+                // Miniatura i obrysy obiektów z obiektami na stole.
+                mesh = mesh::primitives::merge(parts.iter().map(|(_, m)| m));
                 let objs: Vec<slicer::SliceObject> = parts
                     .iter()
                     .map(|(_, m)| slicer::SliceObject {

@@ -4,7 +4,8 @@
 //! w całości przed następnym.
 //!
 //! Kontrola kolizji jak OrcaSlicer (`Print::sequential_print_clearance_valid`):
-//! - otoczki wypukłe obiektów powiększone o połowę promienia głowicy
+//! - otoczki wypukłe obiektów – poszerzone o brim i tratwę obiektu (Orca bierze sam model) –
+//!   powiększone o połowę promienia głowicy
 //!   (`extruder_clearance_radius`) i odstęp skirtu obiektu nie mogą na siebie zachodzić; gdy
 //!   wszystkie obiekty są niższe niż dysza (`nozzle_height`), wystarczy odstęp czubka dyszy;
 //! - obiekt wyższy niż odległość dyszy od pokrywy (`extruder_clearance_height_to_lid`) musi być
@@ -15,7 +16,7 @@
 //! - wysokość: tylko ostatni obiekt może sięgać do wysokości drukarki, pozostałe – do pokrywy,
 //!   a gdy prowadnica przejeżdża nad późniejszym obiektem – do prowadnicy.
 
-use crate::params::{Params, spacing};
+use crate::params::{Brim, Params, spacing};
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, convex_hull, scaled, unscaled};
@@ -50,8 +51,6 @@ pub struct Clearance {
     pub skirt_spacing: f64,
     /// Największa wysokość warstwy [mm] (do wysokości skirtu).
     pub max_layer_height: f64,
-    /// Poszerzenie tratwy wokół obiektu (z pierwszą warstwą) [mm]; 0 bez tratwy.
-    pub raft_expansion: f64,
     /// Grubość tratwy z odstępem: obiekty stoją tyle nad stołem [mm].
     pub raft_lift: f64,
 }
@@ -86,8 +85,6 @@ impl Clearance {
             skirt_width: p.first_layer_width,
             skirt_spacing: spacing(p.first_layer_width, p.first_layer_height),
             max_layer_height: max_layer,
-            raft_expansion: raft
-                .map_or(0.0, |r| r.expansion + if r.layers > 1 { r.first_layer_expansion } else { 0.0 }),
             raft_lift: raft.map_or(0.0, |r| r.heights(p.first_layer_height).iter().sum::<f64>() + r.contact_distance),
         }
     }
@@ -104,7 +101,8 @@ impl Clearance {
             return 0.0;
         }
         let width = self.skirt_width + (self.skirt_loops - 1) as f64 * self.skirt_spacing;
-        let border = self.skirt_distance + width + self.raft_expansion;
+        // Tratwa jest już w obrysie obiektu (`margin`) – skirt leży za nią.
+        let border = self.skirt_distance + width;
         if all_short {
             // Same skirty nie mogą na siebie zachodzić – niskie obiekty nie zderzą się z głowicą.
             border * 2.0
@@ -116,6 +114,18 @@ impl Clearance {
         } else {
             border / 2.0
         }
+    }
+}
+
+/// O ile pierwsza warstwa obiektu wystaje poza jego model [mm]: brim zewnętrzny (z odstępem)
+/// albo tratwa (z poszerzeniem pierwszej warstwy) – według ustawień obiektu.
+pub fn margin(p: &Params) -> f64 {
+    match p.adhesion.raft {
+        Some(r) => (r.expansion + if r.layers > 1 { r.first_layer_expansion } else { 0.0 }).max(0.0),
+        None if matches!(p.brim, Brim::Outer | Brim::Both | Brim::Ears) => {
+            (p.brim_width + p.adhesion.brim_gap).max(0.0)
+        }
+        None => 0.0,
     }
 }
 
@@ -132,9 +142,15 @@ pub struct Item {
 }
 
 impl Item {
-    /// Obiekt z siatki we współrzędnych drukarki (stoi na stole albo na tratwie `c.raft_lift`).
-    pub fn new(name: &str, mesh: &TriangleMesh, c: &Clearance) -> Item {
-        let hull = convex_hull(mesh.vertices.iter().map(|v| Point::from_mm(v.x, v.y)));
+    /// Obiekt z siatki we współrzędnych drukarki (stoi na stole albo na tratwie `c.raft_lift`);
+    /// `margin` – brim albo tratwa wokół modelu [mm] (patrz [`margin`]).
+    pub fn new(name: &str, mesh: &TriangleMesh, c: &Clearance, margin: f64) -> Item {
+        let mut hull = convex_hull(mesh.vertices.iter().map(|v| Point::from_mm(v.x, v.y)));
+        if margin > 0.0 && hull.points.len() >= 3 {
+            let grown =
+                clip::offset(&[ExPolygon { contour: hull.clone(), holes: Vec::new() }], scaled(margin), Join::Round);
+            hull = convex_hull(grown.iter().flat_map(|e| e.contour.points.iter().copied()));
+        }
         let z0 = mesh.bounding_box().map_or(0.0, |b| b.min.z);
         let height = mesh.bounding_box().map_or(0.0, |b| b.max.z - z0) + c.raft_lift;
         // Jak Orca: trójkąt z wierzchołkiem nad prowadnicą wnosi wszystkie trzy wierzchołki.
@@ -295,12 +311,16 @@ pub fn plan(items: &[Item], c: &Clearance) -> Plan {
     out
 }
 
-/// Kontrola kolizji obiektów płyty (nazwa, siatka we współrzędnych drukarki) przy druku po
-/// obiekcie; `None` przy druku warstwami.
-pub fn check(objects: &[(&str, &TriangleMesh)], cfg: &ResolvedConfig) -> Option<Plan> {
+/// Kontrola kolizji obiektów płyty (nazwa, siatka we współrzędnych drukarki, ustawienia
+/// obiektu – `None` = płyty) przy druku po obiekcie; `None` przy druku warstwami.
+pub fn check(objects: &[(&str, &TriangleMesh, Option<&ResolvedConfig>)], cfg: &ResolvedConfig) -> Option<Plan> {
     let c = Clearance::from_config(cfg)?;
-    let items: Vec<Item> =
-        objects.iter().filter(|(_, m)| !m.is_empty()).map(|(name, m)| Item::new(name, m, &c)).collect();
+    let plate = margin(&Params::from_config(cfg));
+    let items: Vec<Item> = objects
+        .iter()
+        .filter(|(_, m, _)| !m.is_empty())
+        .map(|(name, m, oc)| Item::new(name, m, &c, oc.map_or(plate, |oc| margin(&Params::from_config(oc)))))
+        .collect();
     Some(plan(&items, &c))
 }
 
@@ -325,14 +345,13 @@ mod tests {
             skirt_width: 0.5,
             skirt_spacing: 0.45,
             max_layer_height: 0.3,
-            raft_expansion: 0.0,
             raft_lift: 0.0,
         }
     }
 
     fn cube(name: &str, x: f64, y: f64, size: f64, h: f64, c: &Clearance) -> Item {
         let m = mesh::primitives::cuboid(Vec3::new(x - size / 2.0, y - size / 2.0, 0.0), Vec3::new(size, size, h));
-        Item::new(name, &m, c)
+        Item::new(name, &m, c, 0.0)
     }
 
     #[test]
@@ -379,6 +398,17 @@ mod tests {
         assert_eq!(plan(&items, &c).order, vec![1, 0]);
         let items = [cube("A", 50.0, 50.0, 10.0, 120.0, &c), cube("B", 150.0, 150.0, 10.0, 120.0, &c)];
         assert!(!plan(&items, &c).errors.is_empty());
+    }
+
+    #[test]
+    fn brim_and_raft_widen_the_footprint() {
+        let c = clearance();
+        let m = |x: f64| mesh::primitives::cuboid(Vec3::new(x - 5.0, 45.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
+        let (a, b) = (m(50.0), m(101.0));
+        // 41 mm między modelami – bez brimu mieści się w promieniu 40 mm, z brimem 5 mm już nie.
+        assert!(plan(&[Item::new("A", &a, &c, 0.0), Item::new("B", &b, &c, 0.0)], &c).errors.is_empty());
+        let p = plan(&[Item::new("A", &a, &c, 5.0), Item::new("B", &b, &c, 0.0)], &c);
+        assert_eq!(p.errors.len(), 1, "{p:?}");
     }
 
     #[test]

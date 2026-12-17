@@ -955,7 +955,11 @@ fn slice_sequential(
         .zip(&fallback)
         .map(|(&i, f)| {
             let name = names.get(i).copied().filter(|n| !n.trim().is_empty()).unwrap_or(f);
-            sequential::Item::new(name, objects[i].mesh, c)
+            // Brim / tratwa według ustawień obiektu (albo płyty).
+            let margin = objects[i]
+                .config
+                .map_or_else(|| sequential::margin(&p), |oc| sequential::margin(&Params::from_config(oc)));
+            sequential::Item::new(name, objects[i].mesh, c, margin)
         })
         .collect();
     let plan = sequential::plan(&items, c);

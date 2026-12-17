@@ -760,11 +760,20 @@ PrusaSlicer `complete_objects`). The implementation follows OrcaSlicer's `GCode:
   (first-layer speeds, fan delay, "full fan at layer", cooling) restart for every object, like in
   Orca where the layer index of each object starts again.
 - **Between objects** the nozzle retracts, writes `;PRINT_NEXT_OBJECT`, moves up to the top of the
-  tallest object printed so far plus the Z-hop height (at least 1 mm – Orca adds only the Z-hop),
-  travels over the next object's first move and then goes down to its first layer. The first-layer
-  bed and nozzle temperatures of the next object are set (`M140`/`M104`, without waiting) unless
-  `printing_by_object_gcode` sets them itself; then `printing_by_object_gcode` is inserted. When it
-  moves the head (`G0`/`G1`/`G28`…), the head is lifted and brought back over the next object.
+  tallest object printed so far plus the Z-hop height (at least 2 mm – Orca adds only the Z-hop),
+  travels over the next object's first move (or the centre of its first layer) and goes down to its
+  first layer only there. The first-layer bed and nozzle temperatures of the next object are set
+  unless `printing_by_object_gcode` sets them itself – without waiting, like Orca, unless the
+  temperature rises by more than 5 °C (then `M190`/`M109`; Orca does not wait, which starts the
+  first layer on a cooler nozzle or bed). Then `printing_by_object_gcode` is inserted; after any
+  non-empty snippet Plyline writes `G90`, lifts to the safe height again and travels back over the
+  next object, because the snippet or a macro in it may have moved the head.
+- **Safe height for custom G-code.** From the second object on, tool changes, time-lapse G-code and
+  the end of the print first lift to that safe height. Their `layer_z` and `toolchange_z` are at least
+  the safe height (Orca passes the layer height, so a time-lapse park move to `{layer_z + 0.4}` would
+  sweep over a finished object), and afterwards the head travels back at the safe height and goes
+  down over the next path. The end G-code starts above the tallest object, also when the last object
+  is lower. `max_layer_z` is the highest layer printed so far in every template (as in Orca).
 - **Templates.** `layer_num` counts through the whole print (the second object starts at the number
   after the last layer of the first), `layer_z` restarts at the bottom for each object;
   `total_layer_count` is the sum of all objects' layers. `printing_by_object_gcode` gets
@@ -784,10 +793,10 @@ slicing – and live in the plate view – Plyline runs Orca's checks:
 
 | Setting | Key | Notes |
 |---|---|---|
-| Extruder clearance radius | `extruder_clearance_radius` | Convex outlines of the objects (with brim, raft, and per-object skirt), grown by half of this radius minus 0.1 mm, must not overlap. When all objects are lower than `nozzle_height`, only the nozzle tip (4 mm) counts. |
+| Extruder clearance radius | `extruder_clearance_radius` | Convex outlines of the objects, grown by their outer brim (with the brim gap) or raft expansion – from each object's own settings – and by the per-object skirt, then by half of this radius minus 0.1 mm, must not overlap. Orca uses the model outline only. When all objects are lower than `nozzle_height`, only the nozzle tip (4 mm) counts. |
 | Height to rod | `extruder_clearance_height_to_rod` | A taller object is moved after all objects that the X gantry passes over while it is printed (the Y band of the parts above this height, widened by `extruder_clearance_dist_to_rod`); the list order is kept otherwise and a warning names the moved object. |
 | Height to lid | `extruder_clearance_height_to_lid` | An object taller than this must be printed last. Only the last object may reach `max_print_height`. |
-| Distance to rod | `extruder_clearance_dist_to_rod` | Horizontal reach of the gantry from the nozzle (Y). |
+| Distance to rod | `extruder_clearance_dist_to_rod` | Horizontal reach of the gantry from the nozzle (Y). As in Orca, the widened range never reaches past the object's own footprint, so this mostly matters for objects whose tall part is narrower than their base. |
 | Nozzle height | `nozzle_height` | Height of the nozzle tip below the rest of the head. |
 
 Errors ("… is too close to other objects", "… is too tall …") stop slicing and name the objects.
@@ -809,8 +818,9 @@ filament (the loaded filament first), and every change goes through the prime to
 ## Limitations
 
 - **Print sequence** `by_object`: the horizontal and vertical collision checks follow OrcaSlicer, but
-  the per-object skirt width ignores loops added for `min_skirt_length`, and `print_order` other
-  than `default` is not applied when printing layer by layer.
+  the per-object skirt width ignores loops added for `min_skirt_length`, supports reaching outside
+  the model outline (e.g. tree support bases without a raft) are not part of the footprint, and
+  `print_order` other than `default` is not applied when printing layer by layer.
 - **Binary G-code** (`binary_gcode`) is written without compression and without MeatPack encoding
   (both optional in the format) – see [G-code](gcode.md#prusa-binary-g-code-bgcode).
 - **Colour painting** uses a simplified segmentation: the band of a painted face is bounded by angle

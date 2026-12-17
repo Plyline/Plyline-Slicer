@@ -518,7 +518,10 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   runs when printing object by object, after the head has risen above the printed objects and moved
   over the next one, before it goes down to its first layer. Variables: `current_object_idx`
   (0-based position of the next object), `layer_num` (global, of the next object's first layer),
-  `layer_z`, `max_layer_z`. See [Print sequence](slicing.md#print-sequence-object-by-object).
+  `layer_z`, `max_layer_z`. Afterwards Plyline always writes `G90` and returns over the next object
+  at the safe height. In this mode `layer_z` / `toolchange_z` of tool-change, time-lapse and end
+  G-code are at least the safe height above the printed objects. See
+  [Print sequence](slicing.md#print-sequence-object-by-object).
 - **Manual filament change** (`manual_filament_change`): no `T` commands are written (not even the
   first tool select); the tool change G-code (e.g. `M600`) handles the swap. On printers with separate
   nozzles the wait for the new nozzle's temperature names it explicitly (`M109 T1 S…`), since

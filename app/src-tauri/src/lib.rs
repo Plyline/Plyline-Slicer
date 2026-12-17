@@ -766,26 +766,41 @@ async fn sequential_check(
     if objects.len() < 2 {
         return Ok(None);
     }
-    let cfg = {
+    let (cfg, obj_cfgs) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
-        resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
-            .map_err(|e| e.to_string())?
+        // Ustawienia obiektu (brim, tratwa) zmieniają jego obrys na stole.
+        let mut obj_cfgs: Vec<Option<ResolvedConfig>> = Vec::with_capacity(objects.len());
+        for o in &objects {
+            obj_cfgs.push(if o.changes.is_empty() {
+                None
+            } else {
+                let mut ch = changes.clone();
+                ch.extend(o.changes.iter().map(|(k, v)| (k.clone(), v.clone())));
+                let sel = selection(printer.clone(), filaments.clone(), process.clone(), ch, &slot_changes);
+                Some(resolve(&lib, Schema::builtin(), &sel).map_err(|e| e.to_string())?)
+            });
+        }
+        let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
+            .map_err(|e| e.to_string())?;
+        (cfg, obj_cfgs)
     };
-    let placed: Vec<(String, mesh::TriangleMesh)> = {
+    let placed: Vec<(String, mesh::TriangleMesh, Option<ResolvedConfig>)> = {
         let store = state.objects.lock().map_err(|e| e.to_string())?;
         objects
             .iter()
-            .filter_map(|o| {
+            .zip(obj_cfgs)
+            .filter_map(|(o, oc)| {
                 let m = store.meshes.get(&o.id)?;
                 let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
-                Some((label, placed_mesh(m, &o.matrix)))
+                Some((label, placed_mesh(m, &o.matrix), oc))
             })
             .collect()
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let list: Vec<(&str, &mesh::TriangleMesh)> = placed.iter().map(|(n, m)| (n.as_str(), m)).collect();
+        let list: Vec<(&str, &mesh::TriangleMesh, Option<&ResolvedConfig>)> =
+            placed.iter().map(|(n, m, c)| (n.as_str(), m, c.as_ref())).collect();
         slicer::sequential::check(&list, &cfg).map(|plan| SequentialCheck {
-            order: plan.order.iter().filter_map(|&i| list.get(i)).map(|(n, _)| n.to_string()).collect(),
+            order: plan.order.iter().filter_map(|&i| list.get(i)).map(|(n, _, _)| n.to_string()).collect(),
             errors: plan.errors,
             warnings: plan.warnings,
         })

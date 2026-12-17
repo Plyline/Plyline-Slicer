@@ -457,7 +457,10 @@
             .then((r) => {
               if (k === sliceKey) seqCheck = r;
             })
-            .catch(() => (seqCheck = null));
+            .catch((e) => {
+              // Kontrola się nie udała – ostrzeżenie zamiast cichego braku (kolizje nieznane).
+              if (k === sliceKey) seqCheck = { order: [], errors: [t("collision check failed: {error}", { error: String(e) })], warnings: [] };
+            });
         }),
       300,
     );
@@ -2202,7 +2205,7 @@
           <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outsideAll.join(", ") })}</div>
         {/if}
         {#if seqCheck && (seqCheck.errors.length || seqCheck.warnings.length)}
-          <div class="warn-strip" title={t("Print order: {list}", { list: seqCheck.order.join(" → ") })}>
+          <div class="warn-strip" title={seqCheck.order.length ? t("Print order: {list}", { list: seqCheck.order.join(" → ") }) : undefined}>
             {t("Printing object by object: {list}", { list: [...seqCheck.errors, ...seqCheck.warnings].join("; ") })}
             {#if seqCheck.errors.length}{t("Move the objects apart or click “Arrange”.")}{/if}
           </div>
