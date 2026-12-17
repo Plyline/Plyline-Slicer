@@ -112,6 +112,8 @@
       case REASON.layerTime: return t("Minimum layer time");
       case REASON.flow: return t("Flow limit");
       case REASON.overhang: return t("Overhangs");
+      case REASON.smallPerimeter: return t("Small perimeters");
+      case REASON.resonance: return t("Resonance avoidance");
       default: return "";
     }
   }
@@ -131,8 +133,9 @@
           min: fmtValue(num(setting("slow_down_layer_time")?.value)),
         });
       case REASON.firstLayer:
-        return t("On the first layer every line is limited to the first layer speed ({speed} mm/s) for better bed adhesion.", {
+        return t("On the first layer walls are limited to {speed} mm/s and other lines to {infill} mm/s for better bed adhesion.", {
           speed: fmtValue(num(setting("initial_layer_speed")?.value)),
+          infill: fmtValue(num(setting("initial_layer_infill_speed")?.value)),
         });
       case REASON.flow: {
         const r = curReason.roles.find((x) => x.reason === REASON.flow);
@@ -148,6 +151,16 @@
       }
       case REASON.overhang:
         return t("Wall segments hanging over the layer below print at the lower overhang speeds so they don't droop.");
+      case REASON.smallPerimeter:
+        return t("Wall loops no longer than a circle of radius {r} mm (holes, thin details) print at the small perimeter speed ({speed} mm/s).", {
+          r: fmtValue(num(setting("small_perimeter_threshold")?.value)),
+          speed: fmtValue(num(setting("small_perimeter_speed")?.value)),
+        });
+      case REASON.resonance:
+        return t("Outer walls avoid the printer's resonance band {min}–{max} mm/s: speeds in its lower half drop to {min} mm/s.", {
+          min: fmtValue(num(setting("min_resonance_avoidance_speed")?.value)),
+          max: fmtValue(num(setting("max_resonance_avoidance_speed")?.value)),
+        });
       default:
         return "";
     }

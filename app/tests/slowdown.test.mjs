@@ -91,3 +91,22 @@ test("bridges are not a slowdown: the overhang reason lists only overhang speeds
   assert.ok(!REASON_KEYS[REASON.overhang].includes("bridge_speed"));
   assert.ok(REASON_KEYS[REASON.overhang].every((k) => k.startsWith("overhang_")));
 });
+
+test("small perimeters and resonance avoidance match the engine's reason codes and settings", () => {
+  // Kody jak `gcode::SlowReason` (SmallPerimeter = 5, Resonance = 6).
+  assert.equal(REASON.smallPerimeter, 5);
+  assert.equal(REASON.resonance, 6);
+  assert.deepEqual(REASON_KEYS[REASON.smallPerimeter], ["small_perimeter_speed", "small_perimeter_threshold"]);
+  assert.ok(REASON_KEYS[REASON.resonance].includes("min_resonance_avoidance_speed"));
+  assert.ok(REASON_KEYS[REASON.firstLayer].includes("initial_layer_infill_speed"));
+  const r = layerReason({
+    height: 0.2,
+    time_s: 10,
+    time_unslowed_s: 10,
+    paths: [
+      { role: "outer_wall", speed: 20, nominal: 200, reason: REASON.smallPerimeter, width: 0.42, points: line(20) },
+      { role: "inner_wall", speed: 200, nominal: 200, reason: REASON.none, width: 0.45, points: line(20) },
+    ],
+  });
+  assert.equal(r.reason, REASON.smallPerimeter);
+});

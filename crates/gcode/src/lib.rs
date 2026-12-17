@@ -3,6 +3,7 @@
 //! z retrakcjami, z-hopem, chłodzeniem, przyspieszeniami i estymacją czasu.
 
 mod accessory;
+pub mod adaptive_pa;
 pub mod arc;
 pub mod estimate;
 mod fan;
@@ -132,6 +133,11 @@ pub enum SlowReason {
     VolumetricFlow = 3,
     /// Prędkości nawisów ścian.
     Overhang = 4,
+    /// Małe obwody – pętle ścian o promieniu do `small_perimeter_threshold`
+    /// (`small_perimeter_speed`).
+    SmallPerimeter = 5,
+    /// Omijanie pasma rezonansu zewnętrznych ścian (`resonance_avoidance`).
+    Resonance = 6,
 }
 
 /// Spowolnienie jednej warstwy przez chłodzenie.
@@ -192,7 +198,21 @@ struct S {
     /// Prędkości ścian według stopnia nawisu 1…5 (0 = bez zmiany; 5 = most), gdy włączone.
     overhang_speed: Option<[f64; 5]>,
     first_speed: f64,
+    /// Pierwsza warstwa: linie inne niż ściany, brim i skirt (`initial_layer_infill_speed`).
+    first_infill_speed: f64,
+    /// Prędkość skirtu na wszystkich warstwach (`skirt_speed`, 0 = jak pierwsza warstwa).
+    skirt_speed: f64,
+    /// Małe obwody: (prędkość, największa długość pętli [mm]) – gdy `small_perimeter_threshold` > 0.
+    small_perimeter: Option<(f64, f64)>,
+    /// Omijanie rezonansu zewnętrznych ścian: (dolna, górna prędkość pasma) [mm/s].
+    resonance: Option<(f64, f64)>,
     travel_speed: f64,
+    /// Ruchy jałowe na pierwszej warstwie (`initial_layer_travel_speed`).
+    first_travel_speed: f64,
+    /// Prędkość ruchów w Z (`travel_speed_z`, 0 = `machine_max_speed_z`).
+    travel_speed_z: f64,
+    /// Wycieranie z prędkością ostatniej linii (`role_based_wipe_speed`).
+    role_wipe: bool,
     accel_default: f64,
     accel_outer: f64,
     accel_inner: f64,
@@ -202,6 +222,24 @@ struct S {
     accel_solid: f64,
     accel_travel: f64,
     accel_first: f64,
+    /// Przyspieszenie ruchów jałowych pierwszej warstwy (`initial_layer_travel_acceleration`).
+    accel_first_travel: f64,
+    /// Jerk na typ linii (None = `default_jerk` 0 – bez ustawiania).
+    jerk: Option<Jerk>,
+    /// Klipper: `ACCEL_TO_DECEL` jako ułamek przyspieszenia (`accel_to_decel_enable`,
+    /// `accel_to_decel_factor`).
+    accel_to_decel: Option<f64>,
+    /// Marlin: odchylenie złącza na pierwszej warstwie (`default_junction_deviation`) i limit
+    /// maszyny (`machine_max_junction_deviation`) [mm].
+    junction_deviation: f64,
+    machine_junction_deviation: f64,
+    /// Limity maszyny: przyspieszenie retrakcji (`M204 R`), min. prędkość ekstruzji i ruchów
+    /// jałowych (`M205 S T`).
+    machine_accel_retract: f64,
+    min_extruding_rate: f64,
+    min_travel_rate: f64,
+    /// Mnożniki przepływu procesu (`print_flow_ratio`, …).
+    flow: FlowRatios,
     /// Prędkość wycierania jako ułamek prędkości przejazdu.
     wipe_speed: f64,
     /// Limity maszyny (jerk / square corner velocity…) zapisywane na początku G-code.
@@ -252,6 +290,89 @@ struct S {
     extra_loading_move: f64,
 }
 
+/// Jerk na typ linii jak w Orca (`default_jerk`, `outer_wall_jerk`, …; 0 w typie = domyślny).
+#[derive(Debug, Clone, Copy)]
+struct Jerk {
+    default: f64,
+    outer: f64,
+    inner: f64,
+    infill: f64,
+    top: f64,
+    first: f64,
+    travel: f64,
+    /// Limity maszyny X, Y (gdy zapisywane do G-code) – jerk nie większy; Z i E do `M205`
+    /// drukarek Bambu.
+    max_xy: Option<(f64, f64)>,
+    ze: (f64, f64),
+}
+
+/// Mnożniki przepływu procesu jak w Orca (`GCode::extrusion_mm3_per_mm`).
+#[derive(Debug, Clone)]
+struct FlowRatios {
+    print: f64,
+    top: f64,
+    bottom: f64,
+    /// Mnożniki innych typów linii (`set_other_flow_ratios`).
+    other: Option<OtherFlow>,
+}
+
+#[derive(Debug, Clone)]
+struct OtherFlow {
+    first: f64,
+    outer: f64,
+    inner: f64,
+    overhang: f64,
+    sparse: f64,
+    solid: f64,
+    gap: f64,
+    support: f64,
+    interface: f64,
+}
+
+impl FlowRatios {
+    /// Mnożnik przepływu linii `role`; `first` – pierwsza warstwa (pełne wypełnienie na niej to
+    /// dolna powierzchnia), `hanging` – ściana w powietrzu (nawis jak most).
+    fn factor(&self, role: Role, first: bool, hanging: bool) -> f64 {
+        // Wieża czyszcząca ma własny przepływ (jak w Orca – poza `extrusion_mm3_per_mm`).
+        if role == Role::WipeTower {
+            return 1.0;
+        }
+        let mut f = self.print;
+        match role {
+            Role::TopSolidInfill => f *= self.top,
+            Role::SolidInfill if first => f *= self.bottom,
+            _ => {}
+        }
+        if let Some(o) = &self.other {
+            f *= match role {
+                Role::OuterWall | Role::InnerWall if hanging => o.overhang,
+                Role::OuterWall => o.outer,
+                Role::InnerWall => o.inner,
+                Role::SparseInfill => o.sparse,
+                Role::SolidInfill if !first => o.solid,
+                Role::GapFill => o.gap,
+                Role::Support => o.support,
+                Role::SupportInterface => o.interface,
+                _ => 1.0,
+            };
+            if first && !matches!(role, Role::Skirt | Role::Brim) {
+                f *= o.first;
+            }
+        }
+        f
+    }
+}
+
+/// Adaptacyjny pressure advance filamentu (`adaptive_pressure_advance`).
+#[derive(Debug, Clone)]
+struct AdaptivePa {
+    model: adaptive_pa::Model,
+    /// Ponowne wyliczanie przy zmianie prędkości / przepływu w obrębie typu linii (nawisy).
+    overhangs: bool,
+    /// Stały PA mostów (0 = z modelu jak ściany).
+    bridges: f64,
+}
+
 /// Ustawienia jednego filamentu.
 #[derive(Debug, Clone)]
 struct Tool {
@@ -288,6 +409,8 @@ struct Tool {
     air_filter: bool,
     exhaust_during: Option<f64>,
     exhaust_after: Option<f64>,
+    /// Adaptacyjny pressure advance (None = stała wartość `pa`).
+    adaptive: Option<AdaptivePa>,
 }
 
 /// Ustawienia wyładowania i ładowania filamentu przy rammingu (jak w PrusaSlicerze).
@@ -362,6 +485,11 @@ impl Tool {
                 .then(|| f("during_print_exhaust_fan_speed")),
             exhaust_after: (filter && b("activate_air_filtration_on_completion"))
                 .then(|| f("complete_print_exhaust_fan_speed")),
+            adaptive: b("adaptive_pressure_advance").then(|| AdaptivePa {
+                model: adaptive_pa::Model::parse(&s("adaptive_pressure_advance_model")),
+                overhangs: b("adaptive_pressure_advance_overhangs"),
+                bridges: f("adaptive_pressure_advance_bridges").max(0.0),
+            }),
         }
     }
 }
@@ -373,7 +501,7 @@ impl S {
         let b = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_bool()).unwrap_or(false);
         let s = |k: &str| cfg.get_for(k, 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
         let speed = HashMap::from([
-            (Role::Skirt, f("initial_layer_speed")),
+            (Role::Skirt, if f("skirt_speed") > 0.0 { f("skirt_speed") } else { f("initial_layer_speed") }),
             (Role::Brim, f("initial_layer_speed")),
             (Role::OuterWall, f("outer_wall_speed")),
             (Role::InnerWall, f("inner_wall_speed")),
@@ -438,7 +566,17 @@ impl S {
                 ]
             }),
             first_speed: f("initial_layer_speed"),
+            first_infill_speed: f("initial_layer_infill_speed"),
+            skirt_speed: f("skirt_speed"),
+            small_perimeter: (f("small_perimeter_threshold") > 0.0)
+                .then(|| (f("small_perimeter_speed"), f("small_perimeter_threshold") * 2.0 * PI)),
+            resonance: b("resonance_avoidance")
+                .then(|| (f("min_resonance_avoidance_speed"), f("max_resonance_avoidance_speed")))
+                .filter(|(lo, hi)| *hi > 0.0 && lo <= hi),
             travel_speed: f("travel_speed"),
+            first_travel_speed: f("initial_layer_travel_speed"),
+            travel_speed_z: f("travel_speed_z").max(0.0),
+            role_wipe: b("role_based_wipe_speed"),
             accel_default: f("default_acceleration"),
             accel_outer: f("outer_wall_acceleration"),
             accel_inner: f("inner_wall_acceleration"),
@@ -452,6 +590,40 @@ impl S {
             square_corner_velocity: f("machine_square_corner_velocity"),
             min_cruise_ratio: f("machine_min_cruise_ratio") / 100.0,
             accel_first: f("initial_layer_acceleration"),
+            accel_first_travel: f("initial_layer_travel_acceleration"),
+            jerk: (f("default_jerk") > 0.0).then(|| Jerk {
+                default: f("default_jerk"),
+                outer: f("outer_wall_jerk"),
+                inner: f("inner_wall_jerk"),
+                infill: f("infill_jerk"),
+                top: f("top_surface_jerk"),
+                first: f("initial_layer_jerk"),
+                travel: f("travel_jerk"),
+                max_xy: b("emit_machine_limits_to_gcode").then(|| (f("machine_max_jerk_x"), f("machine_max_jerk_y"))),
+                ze: (f("machine_max_jerk_z"), f("machine_max_jerk_e")),
+            }),
+            accel_to_decel: b("accel_to_decel_enable").then(|| (f("accel_to_decel_factor") / 100.0).clamp(0.01, 1.0)),
+            junction_deviation: f("default_junction_deviation"),
+            machine_junction_deviation: f("machine_max_junction_deviation"),
+            machine_accel_retract: f("machine_max_acceleration_retracting"),
+            min_extruding_rate: f("machine_min_extruding_rate"),
+            min_travel_rate: f("machine_min_travel_rate"),
+            flow: FlowRatios {
+                print: f("print_flow_ratio"),
+                top: f("top_solid_infill_flow_ratio"),
+                bottom: f("bottom_solid_infill_flow_ratio"),
+                other: b("set_other_flow_ratios").then(|| OtherFlow {
+                    first: f("first_layer_flow_ratio"),
+                    outer: f("outer_wall_flow_ratio"),
+                    inner: f("inner_wall_flow_ratio"),
+                    overhang: f("overhang_flow_ratio"),
+                    sparse: f("sparse_infill_flow_ratio"),
+                    solid: f("internal_solid_infill_flow_ratio"),
+                    gap: f("gap_fill_flow_ratio"),
+                    support: f("support_flow_ratio"),
+                    interface: f("support_interface_flow_ratio"),
+                }),
+            },
             machine_accel_extrude: f("machine_max_acceleration_extruding"),
             machine_accel_travel: f("machine_max_acceleration_travel"),
             bridge_flow: f("bridge_flow"),
@@ -479,7 +651,12 @@ impl S {
                 // Klipper: złącza z square_corner_velocity zamiast jerku.
                 klipper: (s("gcode_flavor") == "klipper").then(|| estimate::KlipperLimits {
                     scv: f("machine_square_corner_velocity"),
-                    min_cruise_ratio: f("machine_min_cruise_ratio") / 100.0,
+                    // `ACCEL_TO_DECEL` z G-code zastępuje `minimum_cruise_ratio` z printer.cfg.
+                    min_cruise_ratio: if b("accel_to_decel_enable") {
+                        1.0 - (f("accel_to_decel_factor") / 100.0).clamp(0.01, 1.0)
+                    } else {
+                        f("machine_min_cruise_ratio") / 100.0
+                    },
                 }),
             },
             start: s("start_gcode"),
@@ -535,6 +712,39 @@ impl S {
         if a > 0.0 { a } else { self.accel_default }
     }
 
+    /// Jerk linii jak w Orca (`GCode::_extrude`): pierwsza warstwa, ściany, góra, wypełnienie,
+    /// reszta – domyślny; 0 – bez ustawiania.
+    fn path_jerk(&self, role: Role, first_layer: bool) -> f64 {
+        let Some(j) = &self.jerk else { return 0.0 };
+        let own = |v: f64| if v > 0.0 { v } else { j.default };
+        if first_layer && j.first > 0.0 {
+            return j.first;
+        }
+        match role {
+            Role::OuterWall => own(j.outer),
+            Role::InnerWall => own(j.inner),
+            Role::TopSolidInfill => own(j.top),
+            Role::SparseInfill
+            | Role::SolidInfill
+            | Role::BridgeInfill
+            | Role::InternalBridgeInfill
+            | Role::Ironing => own(j.infill),
+            _ => j.default,
+        }
+    }
+
+    /// Jerk przejazdu jak w Orca (`GCode::travel_to`): krótki przejazd (krótszy niż
+    /// `retract_before_travel`) do zewnętrznej ściany – jerk ściany, inaczej jerk ruchów jałowych.
+    fn travel_jerk(&self, first_layer: bool, short: bool, to: Option<Role>) -> f64 {
+        let Some(j) = &self.jerk else { return 0.0 };
+        if !first_layer && short && to == Some(Role::OuterWall) && j.outer > 0.0 { j.outer } else { j.travel }
+    }
+
+    /// Prędkość ruchów w osi Z [mm/s].
+    fn z_speed(&self) -> f64 {
+        if self.travel_speed_z > 0.0 { self.travel_speed_z } else { self.max_speed_z.max(1.0) }
+    }
+
     /// Pole przekroju linii [mm²]: prostokąt z zaokrąglonymi bokami, a dla linii węższych
     /// niż wysokość warstwy (cienkie ściany, szczeliny) – elipsa (ciągłe przy w = h).
     fn area(w: f64, h: f64) -> f64 {
@@ -563,6 +773,13 @@ struct State {
     /// Poziom dodatkowego wentylatora (`FanCmd::level`; -1 = nieznany).
     aux: i64,
     accel: f64,
+    /// Ostatnio ustawiony jerk / square corner velocity (-1 = nieznany).
+    jerk: f64,
+    /// Adaptacyjny PA: typ linii, prędkość [mm/s] i przepływ [mm³/mm] linii, dla której ostatnio
+    /// go wyliczono (None – wyliczyć przy następnej linii).
+    apa_last: Option<(Role, bool, f64, f64)>,
+    /// Prędkość ostatniej ekstruzji [mm/s] (wycieranie z prędkością linii).
+    last_extrude_f: f64,
     role: Option<Role>,
     width: f64,
     known_xy: bool,
@@ -658,7 +875,7 @@ impl Emitter<'_> {
         if !fend.trim().is_empty() {
             self.line(fend.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.st.accel = -1.0;
+            self.forget_motion();
         }
         let next_tool = self.s.tools[next.min(self.s.tools.len() - 1)].clone();
         let ov = self.layer_ov.clone();
@@ -720,7 +937,7 @@ impl Emitter<'_> {
         if !tc.trim().is_empty() {
             self.line(tc.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.st.accel = -1.0;
+            self.forget_motion();
         }
         if !has_t {
             self.line(&format!("T{next}"));
@@ -751,17 +968,21 @@ impl Emitter<'_> {
         if !fstart.trim().is_empty() {
             self.line(fstart.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.st.accel = -1.0;
+            self.forget_motion();
         }
+        // Adaptacyjny PA nowego filamentu – wyliczany przy jego pierwszej linii.
+        self.st.apa_last = None;
         let pa = ov.pressure_advance.unwrap_or(next_tool.pa);
-        if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
+        if (ov.pressure_advance.is_some() || next_tool.adaptive.is_none())
+            && (pa > 0.0 || self.st.pa.is_some() || self.force_pa)
+        {
             self.set_pa(pa);
         }
         self.st.retract_len = ov.retraction_length.unwrap_or(next_tool.retract_len);
         self.st.retract_speed = ov.retraction_speed.unwrap_or(next_tool.retract_speed);
         if self.st.z.is_finite() {
             let zz = self.st.z;
-            self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
+            self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.z_speed() * 60.0, 0)));
         }
         self.fan_barrier_here();
     }
@@ -975,18 +1196,73 @@ impl Emitter<'_> {
         self.st.object = obj;
     }
 
-    fn set_accel(&mut self, a: f64) {
-        if self.s.accel_default <= 0.0 || a <= 0.0 || (a - self.st.accel).abs() < 0.5 {
+    /// Własny G-code mógł zmienić przyspieszenie i jerk – następne ustawienia wysyłamy zawsze.
+    fn forget_motion(&mut self) {
+        self.st.accel = -1.0;
+        self.st.jerk = -1.0;
+    }
+
+    /// Przyspieszenie `a` (0 = bez zmiany) i jerk `jerk` (0 = bez zmiany) jak w Orca
+    /// (`GCodeWriter::set_accel_and_jerk` – Klipper jednym `SET_VELOCITY_LIMIT`,
+    /// `set_print_acceleration` + `set_jerk_xy` – inne: `M204` i `M205 X Y`).
+    fn set_accel_jerk(&mut self, a: f64, jerk: f64) {
+        let s = self.s;
+        let set_a = s.accel_default > 0.0 && a > 0.0 && (a - self.st.accel).abs() >= 0.5;
+        let (jx, jy) = match &s.jerk {
+            Some(j) if jerk >= 0.01 => {
+                let cap = |v: f64, m: f64| if m > 0.0 { v.min(m) } else { v };
+                let (mx, my) = j.max_xy.unwrap_or((0.0, 0.0));
+                (cap(jerk, mx), cap(jerk, my))
+            }
+            _ => (0.0, 0.0),
+        };
+        let set_j = jx > 0.0 && (jx.min(jy) - self.st.jerk).abs() > 1e-6;
+        if !set_a && !set_j {
             return;
         }
-        self.st.accel = a;
         let v = num(a, 0);
-        let l = match self.s.flavor.as_str() {
-            "reprapfirmware" => format!("M204 P{v} T{v}"),
-            "klipper" => format!("SET_VELOCITY_LIMIT ACCEL={v}"),
-            _ => format!("M204 S{v}"),
-        };
-        self.line(&l);
+        if s.flavor == "klipper" {
+            let mut l = String::from("SET_VELOCITY_LIMIT");
+            if set_a {
+                let _ = write!(l, " ACCEL={v}");
+                if let Some(f) = s.accel_to_decel {
+                    let _ = write!(l, " ACCEL_TO_DECEL={} MINIMUM_CRUISE_RATIO={}", num(a * f, 0), num(1.0 - f, 2));
+                }
+            }
+            if set_j {
+                let _ = write!(l, " SQUARE_CORNER_VELOCITY={}", num(jx.min(jy), 2));
+            }
+            self.line(&l);
+        } else {
+            if set_a {
+                let l = match s.flavor.as_str() {
+                    "reprapfirmware" => format!("M204 P{v} T{v}"),
+                    _ => format!("M204 S{v}"),
+                };
+                self.line(&l);
+            }
+            if set_j {
+                let mut l = format!("M205 X{} Y{}", num(jx, 2), num(jy, 2));
+                // Bambu: jerk Z i E z limitów maszyny (jak Orca dla drukarek BBL).
+                if s.flavor == "bambu"
+                    && let Some(j) = &s.jerk
+                {
+                    let _ = write!(l, " Z{} E{}", num(j.ze.0, 2), num(j.ze.1, 2));
+                }
+                self.line(&l);
+            }
+        }
+        if set_a {
+            self.st.accel = a;
+        }
+        if set_j {
+            self.st.jerk = jx.min(jy);
+        }
+    }
+
+    /// Jerk zadany ruchom do estymacji czasu (0 = z limitów maszyny).
+    fn block_jerk(&self) -> f64 {
+        if self.s.jerk.is_some() && self.st.jerk > 0.0 { self.st.jerk } else { 0.0 }
     }
 
     fn block_accel(&self, extruding: bool) -> f64 {
@@ -1048,7 +1324,8 @@ impl Emitter<'_> {
     fn push_block(&mut self, dx: f64, dy: f64, dz: f64, de: f64, feed: f64, extruding: bool) {
         self.note_fan_move(dx, dy, dz, de, feed);
         let accel = self.block_accel(extruding);
-        self.blocks.push(Block { dx, dy, dz, de, feed, accel });
+        let jerk = self.block_jerk();
+        self.blocks.push(Block { dx, dy, dz, de, feed, accel, jerk });
         self.extruding.push(extruding);
         self.block_roles.push(if extruding { self.st.role } else { None });
     }
@@ -1093,7 +1370,12 @@ impl Emitter<'_> {
     /// Ruch wstecz po ostatnio wydrukowanej drodze o `dist` [mm] z retrakcją `amount` [mm]
     /// rozłożoną równo na drogę. Zwraca część retrakcji niewykonaną (za krótka droga).
     fn wipe(&mut self, dist: f64, amount: f64) -> f64 {
-        let travel = self.s.travel_speed * self.s.wipe_speed;
+        // Orca `role_based_wipe_speed`: prędkość ostatnio drukowanej linii.
+        let travel = if self.s.role_wipe && self.st.last_extrude_f > 0.0 {
+            self.st.last_extrude_f
+        } else {
+            self.s.travel_speed * self.s.wipe_speed
+        };
         // Bez szybszego cofania filamentu niż prędkość retrakcji.
         let e_rate_cap = if amount > 1e-9 { self.st.retract_speed * dist / amount } else { f64::INFINITY };
         let f = travel.min(e_rate_cap).max(1.0);
@@ -1185,6 +1467,41 @@ impl Emitter<'_> {
         self.st.retracted = false;
     }
 
+    /// Adaptacyjny pressure advance (Orca `adaptive_pressure_advance`) przed linią `role`:
+    /// wyliczany przy zmianie typu linii (jak znacznik `PA_CHANGE` Orca), a z
+    /// `adaptive_pressure_advance_overhangs` także przy zmianie prędkości lub przepływu w jego
+    /// obrębie. Mosty i ściany w powietrzu – stały PA mostów, gdy > 0. Bez danych w modelu – stała
+    /// wartość filamentu. Nie działa w warstwach, którym zakres wysokości / kalibracja ustawia PA.
+    fn adaptive_pa(&mut self, role: Role, speed: f64, mm3_per_mm: f64, accel: f64, bridge: bool) {
+        let s = self.s;
+        let tool = &s.tools[self.st.tool.min(s.tools.len() - 1)];
+        let Some(apa) = &tool.adaptive else { return };
+        if self.layer_ov.pressure_advance.is_some() || mm3_per_mm <= 0.0 {
+            return;
+        }
+        let evaluate = match self.st.apa_last {
+            None => true,
+            Some((r, b, v, m)) => {
+                r != role
+                    || b != (bridge && apa.bridges > 0.0)
+                    || (apa.overhangs && ((v - speed).abs() > 1e-3 || (m - mm3_per_mm).abs() > 1e-9))
+            }
+        };
+        if !evaluate {
+            return;
+        }
+        self.st.apa_last = Some((role, bridge && apa.bridges > 0.0, speed, mm3_per_mm));
+        let accel = if accel > 0.0 { accel } else { s.machine_accel_extrude };
+        let pa = if bridge && apa.bridges > 0.0 {
+            apa.bridges
+        } else {
+            apa.model.eval(mm3_per_mm * speed, accel).unwrap_or(tool.pa)
+        };
+        if pa > 0.0 || self.st.pa.is_some() {
+            self.set_pa(pa);
+        }
+    }
+
     /// Pressure advance w składni oprogramowania drukarki.
     fn set_pa(&mut self, pa: f64) {
         if self.st.pa.is_some_and(|c| (c - pa).abs() < 1e-6) {
@@ -1202,7 +1519,7 @@ impl Emitter<'_> {
     }
 
     fn move_z(&mut self, z: f64) {
-        let f = self.s.max_speed_z.max(1.0);
+        let f = self.s.z_speed();
         let dz = if self.st.z.is_finite() { z - self.st.z } else { 0.0 };
         self.line(&format!("G1 Z{} F{}", num(z, 3), num(f * 60.0, 0)));
         self.st.f = f;
@@ -1215,8 +1532,18 @@ impl Emitter<'_> {
     /// wyspy, bez retrakcji i podnoszenia dyszy.
     /// `curled` – przejazd nad podwiniętą krawędzią nawisu: zawsze z retrakcją i podniesieniem
     /// dyszy według ustawień Z-hopu (wysokość, zakres Z, rodzaj powierzchni); bez Z-hopu – tylko
-    /// retrakcja.
-    fn travel_via(&mut self, via: &[(f64, f64)], x: f64, y: f64, may_retract: bool, inside: bool, curled: bool) {
+    /// retrakcja. `to` – typ linii na końcu przejazdu (jerk krótkich przejazdów).
+    #[allow(clippy::too_many_arguments)]
+    fn travel_via(
+        &mut self,
+        via: &[(f64, f64)],
+        x: f64,
+        y: f64,
+        may_retract: bool,
+        inside: bool,
+        curled: bool,
+        to: Option<Role>,
+    ) {
         let start = (self.st.x, self.st.y);
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
         if dist < 1e-4 {
@@ -1262,9 +1589,17 @@ impl Emitter<'_> {
                 _ => self.move_z(z + hop),
             }
         }
-        let accel = if self.s.accel_travel > 0.0 { self.s.accel_travel } else { self.s.accel_default };
-        self.set_accel(accel);
-        let f = self.s.travel_speed;
+        let s = self.s;
+        let accel = if self.first_layer && s.accel_first_travel > 0.0 {
+            s.accel_first_travel
+        } else if s.accel_travel > 0.0 {
+            s.accel_travel
+        } else {
+            s.accel_default
+        };
+        let jerk = s.travel_jerk(self.first_layer, dist < s.retract_min_travel, to);
+        self.set_accel_jerk(accel, jerk);
+        let f = self.travel_f();
         if hop > 0.0 && kind == LiftKind::Slope {
             self.slope_travel(&route, z, hop, f);
         } else {
@@ -1323,12 +1658,21 @@ impl Emitter<'_> {
         let (ux, uy) = if d > 1e-9 { (dx / d, dy / d) } else { (1.0, 0.0) };
         // Środek po prawej stronie kierunku (G2 – zgodnie z ruchem wskazówek zegara).
         let (i, j) = (uy * r, -ux * r);
-        let f = self.s.travel_speed;
+        let f = self.travel_f();
         self.line(&format!("G2 Z{} I{} J{} F{}", num(to_z, 3), num(i, 3), num(j, 3), num(f * 60.0, 0)));
         self.st.f = f;
         let c = 2.0 * PI * r;
         self.push_block(ux * c, uy * c, dz, 0.0, f, false);
         self.st.z = to_z;
+    }
+
+    /// Prędkość ruchów jałowych [mm/s] (na pierwszej warstwie `initial_layer_travel_speed`).
+    fn travel_f(&self) -> f64 {
+        if self.first_layer && self.s.first_travel_speed > 0.0 {
+            self.s.first_travel_speed
+        } else {
+            self.s.travel_speed
+        }
     }
 
     fn extrude_to(&mut self, x: f64, y: f64, mm_per_mm: f64, speed: f64) {
@@ -1445,7 +1789,7 @@ impl Emitter<'_> {
         if !before.trim().is_empty() {
             self.line(before.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.st.accel = -1.0;
+            self.forget_motion();
         }
         let spiral = layer.spiral && self.st.z.is_finite();
         if s.retract_layer_change && self.st.known_xy && !spiral {
@@ -1467,7 +1811,7 @@ impl Emitter<'_> {
         if !after.trim().is_empty() {
             self.line(after.trim_end());
             // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.st.accel = -1.0;
+            self.forget_motion();
         }
         // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
         let ov = &layer.overrides;
@@ -1482,9 +1826,24 @@ impl Emitter<'_> {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
         }
-        let pa = ov.pressure_advance.unwrap_or(self.tool().pa);
-        if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
-            self.set_pa(pa);
+        // Adaptacyjny PA zastępuje stałą wartość (chyba że zakres wysokości / kalibracja ustawia
+        // PA warstwy); po stałej wartości adaptacyjny jest wyliczany od nowa.
+        if ov.pressure_advance.is_some() || self.tool().adaptive.is_none() {
+            let pa = ov.pressure_advance.unwrap_or(self.tool().pa);
+            if pa > 0.0 || self.st.pa.is_some() || self.force_pa {
+                self.set_pa(pa);
+            }
+            self.st.apa_last = None;
+        }
+        // Marlin: odchylenie złącza na początku pierwszej warstwy (Orca `default_junction_deviation`,
+        // nie większe niż limit maszyny – zapisywany tylko z limitami maszyny).
+        if li == 0
+            && s.flavor == "marlin2"
+            && s.emit_limits
+            && s.junction_deviation > 0.0
+            && s.machine_junction_deviation > 0.0
+        {
+            self.line(&format!("M205 J{}", num(s.junction_deviation.min(s.machine_junction_deviation), 3)));
         }
         self.st.retract_len = ov.retraction_length.unwrap_or(self.tool().retract_len);
         self.st.retract_speed = ov.retraction_speed.unwrap_or(self.tool().retract_speed);
@@ -1551,7 +1910,15 @@ impl Emitter<'_> {
                 self.set_object(obj);
             }
             let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
-            self.travel_via(&via, unscaled(p0.x), unscaled(p0.y), path.retract, path.travel_inside, path.hop);
+            self.travel_via(
+                &via,
+                unscaled(p0.x),
+                unscaled(p0.y),
+                path.retract,
+                path.travel_inside,
+                path.hop,
+                Some(path.role),
+            );
             if self.st.role != Some(path.role) {
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
                 self.st.role = Some(path.role);
@@ -1560,7 +1927,8 @@ impl Emitter<'_> {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            self.set_accel(s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0));
+            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
+            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
             if fan_up {
                 // Boczny nadmuch: max(zwykły, podbicie na nawisach) – z tym samym wyprzedzeniem.
                 let aux = self.aux_base(li).max(self.tool().aux_overhang);
@@ -1600,6 +1968,21 @@ impl Emitter<'_> {
                 }
                 *speed = v;
             };
+            // Ściana podparta (bez nawisu, mostu i podwiniętej krawędzi pod spodem).
+            let plain_wall = matches!(path.role, Role::OuterWall | Role::InnerWall)
+                && path.overhang == 0
+                && !path.bridge
+                && !path.curled;
+            // Małe obwody (Orca `small_perimeter_speed`): pętle ścian nie dłuższe niż okrąg
+            // o promieniu `small_perimeter_threshold`, bez odcinków nawisów i mostów.
+            if let Some((v, max_len)) = s.small_perimeter
+                && plain_wall
+                && path.loop_len > 0.0
+                && path.loop_len <= max_len + 1e-9
+                && v > 0.0
+            {
+                limit(&mut speed, v, SlowReason::SmallPerimeter);
+            }
             if path.overhang > 0 && wall {
                 // Prędkość nawisu z ustawień obiektu (slicer), inaczej z ustawień płyty.
                 let v = match path.overhang_speed {
@@ -1626,23 +2009,57 @@ impl Emitter<'_> {
                 let v = speed.min(if s.curl_speed > 0.0 { s.curl_speed } else { base * 0.5 });
                 limit(&mut speed, v, SlowReason::Overhang);
             }
-            if li == 0 && s.first_speed > 0.0 {
-                let v = speed.min(s.first_speed);
-                limit(&mut speed, v, SlowReason::FirstLayer);
+            if li == 0 {
+                // Jak Orca: ściany i brim – `initial_layer_speed`, inne linie –
+                // `initial_layer_infill_speed`; skirt z własną prędkością (`skirt_speed`) bez zmiany.
+                let first = match path.role {
+                    Role::OuterWall | Role::InnerWall | Role::Brim => s.first_speed,
+                    Role::Skirt if s.skirt_speed > 0.0 => 0.0,
+                    Role::Skirt => s.first_speed,
+                    _ => s.first_infill_speed,
+                };
+                if first > 0.0 {
+                    let v = speed.min(first);
+                    limit(&mut speed, v, SlowReason::FirstLayer);
+                }
+            }
+            let tool = self.tool();
+            let (mvs, tflow, fil_area) = (tool.mvs, tool.flow, tool.fil_area);
+            // Omijanie rezonansu (Orca `resonance_avoidance`): zewnętrzna ściana wolniejsza niż górna
+            // granica pasma – w dolnej połowie pasma zwalnia do dolnej granicy, w górnej
+            // przyspiesza do górnej (o ile pozwala limit przepływu).
+            if let Some((lo, hi)) = s.resonance
+                && li > 0
+                && path.role == Role::OuterWall
+                && plain_wall
+                && speed <= hi
+            {
+                let cap = if mvs > 0.0 { mvs / area } else { f64::INFINITY };
+                let capped = speed.min(cap);
+                if capped < hi {
+                    let v = if hi > cap || capped < lo + (hi - lo) / 2.0 { capped.min(lo) } else { hi };
+                    if v < capped - 1e-9 {
+                        limit(&mut speed, v, SlowReason::Resonance);
+                    } else if v > speed {
+                        speed = v;
+                    }
+                }
             }
             if factor < 1.0 {
                 let v = (speed * factor).max(s.slow_min.min(speed));
                 limit(&mut speed, v, SlowReason::LayerTime);
             }
-            let tool = self.tool();
-            let (mvs, tflow, fil_area) = (tool.mvs, tool.flow, tool.fil_area);
             if mvs > 0.0 {
                 let v = speed.min(mvs / area);
                 limit(&mut speed, v, SlowReason::VolumetricFlow);
             }
             self.path_nominal.push(nominal);
             self.path_reasons.push(reason);
+            // Ściana w powietrzu – w Orca linia nawisu (`erOverhangPerimeter`).
+            let hanging = matches!(path.role, Role::OuterWall | Role::InnerWall)
+                && (path.bridge || path.overhang >= slicer::overhang::HANGING);
             let flow = path.flow
+                * s.flow.factor(path.role, li == 0, hanging)
                 * match path.role {
                     _ if wall && path.bridge => tflow * s.bridge_flow,
                     Role::BridgeInfill => tflow * s.bridge_flow,
@@ -1657,6 +2074,10 @@ impl Emitter<'_> {
                 }
                 _ => flow,
             };
+            // Adaptacyjny PA: przepływ objętościowy linii po wszystkich spowolnieniach.
+            let bridge_like = path.role == Role::BridgeInfill || hanging;
+            self.adaptive_pa(path.role, speed, area * flow, accel, bridge_like);
+            self.st.last_extrude_f = speed;
             let mm_per_mm = area / fil_area * flow;
             self.path_speeds.push(speed);
             self.path_temps.push(self.nozzle_u16());
@@ -1751,6 +2172,14 @@ fn utc_now() -> String {
     format!("{y:04}-{m:02}-{d:02} at {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// `M204` z przyspieszeniami maszyny (druk / retrakcja / ruchy jałowe) – tylko te większe od 0
+/// (0 w Marlinie znaczyłoby zerowe przyspieszenie); bez żadnego – bez polecenia.
+fn m204(parts: &[(char, f64)]) -> Option<String> {
+    let words: Vec<String> =
+        parts.iter().filter(|(_, v)| *v > 0.0).map(|(c, v)| format!("{c}{}", num(*v, 0))).collect();
+    (!words.is_empty()).then(|| format!("M204 {} ; machine accelerations [mm/s^2]", words.join(" ")))
+}
+
 /// Limity maszyny w składni firmware (`emit_machine_limits_to_gcode`): przyspieszenia,
 /// prędkości i jerk (Marlin, Prusa, RepRapFirmware) albo square corner velocity i minimalny
 /// udział stałej prędkości (Klipper – reszta limitów pochodzi z printer.cfg). Bambu: nic.
@@ -1768,16 +2197,40 @@ fn machine_limits(s: &S) -> Vec<String> {
             num(s.square_corner_velocity, 2),
             num(s.min_cruise_ratio, 2)
         )],
-        "marlin2" | "prusa" => vec![
-            format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
-            format!("M203 {} ; max feedrates [mm/s]", axes(&l.max_speed, 1.0, 2)),
-            format!("M205 {} ; jerk limits [mm/s]", axes(&l.jerk, 1.0, 2)),
-        ],
-        "reprapfirmware" => vec![
-            format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
-            format!("M203 {} ; max feedrates [mm/min]", axes(&l.max_speed, 60.0, 0)),
-            format!("M566 {} ; jerk [mm/min]", axes(&l.jerk, 60.0, 0)),
-        ],
+        "marlin2" | "prusa" => {
+            // Jak PrusaSlicer / Orca: przyspieszenia druku, retrakcji i ruchów jałowych (`M204 P R T`),
+            // odchylenie złącza (`M205 J`, gdy > 0) i minimalne prędkości (`M205 S T`, gdy ustawione).
+            let mut v = vec![
+                format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
+                format!("M203 {} ; max feedrates [mm/s]", axes(&l.max_speed, 1.0, 2)),
+            ];
+            v.extend(m204(&[
+                ('P', s.machine_accel_extrude),
+                ('R', s.machine_accel_retract),
+                ('T', s.machine_accel_travel),
+            ]));
+            v.push(format!("M205 {} ; jerk limits [mm/s]", axes(&l.jerk, 1.0, 2)));
+            if s.machine_junction_deviation > 0.0 {
+                v.push(format!("M205 J{} ; junction deviation [mm]", num(s.machine_junction_deviation, 3)));
+            }
+            if s.min_extruding_rate > 0.0 || s.min_travel_rate > 0.0 {
+                v.push(format!(
+                    "M205 S{} T{} ; min extruding and travel feedrate [mm/s]",
+                    num(s.min_extruding_rate, 0),
+                    num(s.min_travel_rate, 0)
+                ));
+            }
+            v
+        }
+        "reprapfirmware" => {
+            let mut v = vec![
+                format!("M201 {} ; max accelerations [mm/s^2]", axes(&l.max_accel, 1.0, 0)),
+                format!("M203 {} ; max feedrates [mm/min]", axes(&l.max_speed, 60.0, 0)),
+            ];
+            v.extend(m204(&[('P', s.machine_accel_extrude), ('T', s.machine_accel_travel)]));
+            v.push(format!("M566 {} ; jerk [mm/min]", axes(&l.jerk, 60.0, 0)));
+            v
+        }
         _ => Vec::new(),
     }
 }
@@ -1954,6 +2407,9 @@ pub fn generate_with_progress(
             fan: -1,
             aux: -1,
             accel: -1.0,
+            jerk: -1.0,
+            apa_last: None,
+            last_extrude_f: 0.0,
             role: None,
             width: 0.0,
             known_xy: false,
@@ -2200,7 +2656,7 @@ pub fn generate_with_progress(
     if s.end_move_away && em.st.known_xy {
         if let Some((x, y)) = end_move_target(result.layers.last(), (em.st.x, em.st.y), s.bed) {
             em.line(";END_MOVE_AWAY");
-            em.travel_via(&[], x, y, false, false, false);
+            em.travel_via(&[], x, y, false, false, false, None);
         }
     }
     em.set_fan(0.0);
@@ -2289,6 +2745,23 @@ pub fn generate_with_progress(
             }
         },
     };
+    // Adaptacyjny PA: błędne wiersze pomiarów i model bez krzywej (PA ze stałej wartości).
+    for (e, t) in s.tools.iter().enumerate().filter(|(e, _)| used.contains(e)) {
+        let Some(apa) = &t.adaptive else { continue };
+        if apa.model.bad_rows > 0 {
+            warnings.push(i18n::trn!(
+                apa.model.bad_rows,
+                "Filament {f}: {n} adaptive pressure advance row is not “PA,flow,acceleration” and was skipped|Filament {f}: {n} adaptive pressure advance rows are not “PA,flow,acceleration” and were skipped",
+                f = e + 1
+            ));
+        }
+        if apa.model.is_empty() {
+            warnings.push(i18n::tr!(
+                "Filament {f}: adaptive pressure advance needs at least two measurements at one acceleration – the fixed pressure advance is used",
+                f = e + 1
+            ));
+        }
+    }
     if em.st.ram_cut > 0 {
         warnings.push(i18n::trn!(
             em.st.ram_cut,
