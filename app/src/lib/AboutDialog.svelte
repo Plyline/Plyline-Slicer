@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- O programie: wersja, autor, licencja AGPL (wymagane informacje prawne z §5), kod źródłowy,
-     pełny tekst licencji i lista komponentów zewnętrznych (z plików LICENSE i NOTICE repozytorium). -->
+     pełny tekst licencji, lista komponentów zewnętrznych (z plików LICENSE i NOTICE repozytorium)
+     i pełne teksty licencji zależności (THIRD-PARTY-LICENSES.md, ~400 KB – ładowane dopiero po
+     rozwinięciu sekcji, w osobnym fragmencie paczki). -->
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { onMount } from "svelte";
@@ -29,6 +31,16 @@
 
   /** Lista zależności z NOTICE (część od nagłówka „Third-party material”). */
   const thirdParty = NOTICE.slice(Math.max(0, NOTICE.indexOf("Third-party material"))).trim();
+
+  /** Pełne teksty licencji zależności – wczytywane przy pierwszym rozwinięciu sekcji. */
+  let licenses = $state("");
+  let licensesFailed = $state(false);
+  function loadLicenses(e: Event) {
+    if (licenses || !(e.currentTarget as HTMLDetailsElement).open) return;
+    import("../../../THIRD-PARTY-LICENSES.md?raw")
+      .then((m) => (licenses = m.default))
+      .catch(() => (licensesFailed = true));
+  }
 
   async function copy(text: string) {
     try {
@@ -84,6 +96,16 @@
     <details>
       <summary>{t("Third-party components")}</summary>
       <pre>{thirdParty}</pre>
+    </details>
+    <details ontoggle={loadLicenses}>
+      <summary>{t("Third-party licenses (full text)")}</summary>
+      {#if licenses}
+        <pre>{licenses}</pre>
+      {:else if licensesFailed}
+        <p class="muted">{t("The license texts could not be loaded. They are in THIRD-PARTY-LICENSES.md next to the program and in the source repository.")}</p>
+      {:else}
+        <p class="muted">{t("Loading…")}</p>
+      {/if}
     </details>
   </div>
   {#snippet footer()}
