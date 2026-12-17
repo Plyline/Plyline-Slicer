@@ -17,6 +17,7 @@ import {
   plateOfImported,
   plateOrigin,
   stripGcodeExt,
+  templatePlateName,
 } from "../src/lib/plates.ts";
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -111,6 +112,14 @@ test("file names from filename_format lose only the G-code extension", () => {
   assert.equal(stripGcodeExt("cube.bgcode"), "cube");
   assert.equal(stripGcodeExt("cube_0.2mm"), "cube_0.2mm");
   assert.equal(stripGcodeExt(""), "");
+});
+
+test("template names get a plate suffix only when needed", () => {
+  const fmt = "{input_filename_base}_{print_time}.gcode";
+  assert.equal(templatePlateName("cube_1h.gcode", fmt, 0, 1), "cube_1h");
+  assert.equal(templatePlateName("cube_1h.gcode", fmt, 1, 3), "cube_1h_plate_2");
+  assert.equal(templatePlateName("cube_p2.gcode", "{input_filename_base}_p{plate_number}", 1, 3), "cube_p2");
+  assert.equal(templatePlateName(null, fmt, 0, 2), "");
 });
 
 test("plate file names keep the package extension", () => {

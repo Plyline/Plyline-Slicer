@@ -76,7 +76,9 @@ Spiral vase mode ignores colour paint (with a warning).
 
 The outer/inner wall and top/bottom surface filaments follow OrcaSlicer 2.4 (`outer_wall_filament_id`
 … `bottom_surface_filament_id`, imported under these names). As in OrcaSlicer, the "bottom surface"
-is the solid infill on the bed; bottoms of overhanging parts higher up use the solid infill filament.
+is the solid infill on the bed (Orca's `erBottomSurface`, solid non-bridge bottom surfaces); the
+bottom shell layers above it are internal solid infill and bottoms of overhanging parts higher up
+are bridges, both using the solid infill filament.
 
 **Painted colour on top and bottom surfaces** goes **Top / Bottom colour penetration layers**
 (`top_color_penetration_layers`, `bottom_color_penetration_layers`, as in OrcaSlicer) deep into the
@@ -120,7 +122,7 @@ the models instead of in the model.
 | Prime tower X / Y | `wipe_tower_x`, `wipe_tower_y` | −1 = automatic: as close to the models as possible in free space. |
 | Extra flow / spacing of purge lines | `wipe_tower_extra_flow`, `wipe_tower_extra_spacing` | %, 100 = normal. As in OrcaSlicer's `WipeTower2`: purge lines are `extra_flow` × wider and spaced `extra_flow` × `extra_spacing` × the normal spacing (no extra spacing on the first layer); the purged volume stays the same, the tower gets deeper. |
 | Maximum purge speed | `wipe_tower_max_purge_speed` | mm/s (default 90, as in OrcaSlicer). The tower is printed at the sparse infill speed but not faster than this. |
-| Excluded bed area | `bed_exclude_area` | Printer setting: polygon `XxY,…` (e.g. the Bambu waste chute). The automatic tower placement avoids its bounding box; objects standing on it give a warning. |
+| Excluded bed area | `bed_exclude_area` | Printer setting: polygon `XxY,…` (e.g. the Bambu waste chute) in the bed's coordinates (with the bed origin in the centre, negative values for the left / front half). Imported points move with the bed when OrcaSlicer's `printable_area` starts elsewhere. The automatic tower placement avoids its bounding box; objects whose first layer touches the polygon give a warning. |
 
 Layers without a change get a sparse tower layer so the tower keeps growing.
 
@@ -188,7 +190,9 @@ filament statistics count what the change G-code actually extrudes: the sum of `
 otherwise `flush_length`.
 
 Printers whose extruder pushes out filament while grabbing a new one (Bambu Lab H2 series,
-**Grab length** `grab_length`, per extruder) purge `grab_length` × 2.4 mm³ less, as in OrcaSlicer.
+**Grab length** `grab_length`) purge `grab_length` × 2.4 mm³ less, as in OrcaSlicer
+(`GCode::set_extruder`: `wipe_volume = max(0, wipe_volume - grab_length[new_extruder] * 2.4)`);
+the value of the (single) nozzle is used.
 **Long retraction when cut** (`long_retractions_when_cut`, `retraction_distances_when_cut`, printer
 extruder settings that a filament may override) and **on extruder change** (`long_retractions_when_ec`,
 `retraction_distances_when_ec`, filament) are passed to the tool change G-code as
@@ -216,8 +220,10 @@ temperature plus `standby_temperature_delta` (−5 °C by default, as in PrusaSl
 heated back and waited for (`M109`) after the change. Without ooze prevention the program waits only
 when the temperature changes.
 
-**Tool change time** (`machine_tool_change_time`) is added to the time estimate of every change,
-together with the filament load and unload times. IDEX copy / mirror modes and other multi-head
+**Tool change time** (`machine_tool_change_time`) is added to the time estimate of every change
+between separate nozzles / toolheads; on single-nozzle printers each change adds the filament
+load and unload times instead – the same split as OrcaSlicer's `GCodeProcessor` (tool change time
+on an extruder change, load/unload on a filament change in the same nozzle). IDEX copy / mirror modes and other multi-head
 modes are not supported (each object is printed by one toolhead at a time).
 
 ### Manual filament change

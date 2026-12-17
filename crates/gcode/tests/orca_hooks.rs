@@ -104,6 +104,50 @@ fn timelapse_gcode_at_layer_change_or_end_of_layer() {
 }
 
 #[test]
+fn timelapse_with_relative_z_returns_to_the_layer() {
+    // Względny ruch Z w G-code zdjęcia: wysokość nieznana – powrót na wysokość warstwy, `G90`,
+    // a następny ruch z prędkością F.
+    let tl = ("time_lapse_gcode", json!("; SNAP\nG91\nG1 Z2 F600"));
+    let cfg = config(&[tl]);
+    let t = gcode::generate(&plain(&cfg, 10.0), &cfg, &job()).text;
+    let i = t.find("; SNAP\nG91\nG1 Z2 F600\n").unwrap();
+    let after: Vec<&str> = t[i..].lines().skip(3).take(2).collect();
+    assert_eq!(after[0], "G90", "{after:?}");
+    assert!(after[1].starts_with("G1 Z0.2 "), "{after:?}");
+    let next_move = t[i..].lines().skip(5).find(|l| l.starts_with("G0 ") || l.starts_with("G1 X")).unwrap();
+    assert!(next_move.contains(" F"), "{next_move}");
+    // Waza: bez retrakcji przy zdjęciu, przy zmianie warstwy.
+    let vase = config(&[
+        ("time_lapse_gcode", json!("; SNAP")),
+        ("spiral_mode", json!(true)),
+        ("kinematics", json!("cartesian")),
+    ]);
+    let t = gcode::generate(&plain(&vase, 10.0), &vase, &job()).text;
+    let snaps: Vec<usize> = t.match_indices("\n; SNAP\n").map(|(i, _)| i).collect();
+    assert!(snaps.len() > 10);
+    for &i in &snaps[5..8] {
+        let before = &t[t[..i].rfind(";LAYER_CHANGE").unwrap()..i];
+        assert!(!before.lines().any(|l| l.starts_with("G1 E-")), "{before}");
+    }
+}
+
+#[test]
+fn manual_change_on_separate_nozzles_waits_for_the_named_nozzle() {
+    let set = [
+        ("manual_filament_change", json!(true)),
+        ("single_extruder_multi_material", json!(false)),
+        ("toolchange_gcode", json!("M600")),
+    ];
+    let cfg = config_with("creality.k1.0.4", &set, &[(1, &[("nozzle_temperature", json!(240))])]);
+    let t = gcode::generate(&painted(&cfg), &cfg, &job()).text;
+    assert!(
+        t.contains("M109 T1 S240"),
+        "{}",
+        t.lines().filter(|l| l.starts_with("M109")).collect::<Vec<_>>().join("|")
+    );
+}
+
+#[test]
 fn change_extrusion_role_gcode_uses_orca_role_names() {
     let cfg =
         config(&[("change_extrusion_role_gcode", json!("; ROLE {last_extrusion_role}>{extrusion_role} L{layer_num}"))]);
@@ -182,8 +226,14 @@ fn cut_retraction_and_flush_variables_in_tool_change() {
 
 #[test]
 fn tool_change_time_adds_to_estimate() {
-    let base = config(&[]);
-    let slow = config(&[("machine_tool_change_time", json!(10))]);
+    // Orca: czas zmiany narzędzia tylko przy osobnych dyszach / głowicach; przy jednej dyszy –
+    // ładowanie i wyładowanie filamentu.
+    let single = [("machine_tool_change_time", json!(10)), ("single_extruder_multi_material", json!(true))];
+    let (a, b) = (config(&[("single_extruder_multi_material", json!(true))]), config(&single));
+    let (ta, tb) = (gcode::generate(&painted(&a), &a, &job()), gcode::generate(&painted(&b), &b, &job()));
+    assert!((tb.stats.time_s - ta.stats.time_s).abs() < 0.5);
+    let base = config(&[("single_extruder_multi_material", json!(false))]);
+    let slow = config(&[("machine_tool_change_time", json!(10)), ("single_extruder_multi_material", json!(false))]);
     let (a, b) = (gcode::generate(&painted(&base), &base, &job()), gcode::generate(&painted(&slow), &slow, &job()));
     let extra = b.stats.time_s - a.stats.time_s;
     assert!((extra - 10.0 * a.stats.tool_changes as f64).abs() < 1.0, "{extra} {}", a.stats.tool_changes);
@@ -326,6 +376,33 @@ fn output_file_name_from_template() {
     // Rozszerzenie z szablonu (np. Bambu `.gcode.3mf` zachowuje to, co wpisano).
     assert_eq!(name("{input_filename_base}.bgcode").0.0, "my cube.bgcode");
     assert_eq!(name("{printing_filament_types}_{layer_height}mm").0.0, "PLA_0.2mm.gcode");
+    // Nazwa modelu: tylko rozszerzenie pliku modelu jest obcinane.
+    let named = |input: &str, fmt: &str| {
+        let cfg = config(&[("filename_format", json!(fmt))]);
+        let r = plain(&cfg, 10.0);
+        let out = gcode::generate(&r, &cfg, &job());
+        let n = gcode::OutputName { input_filename: input, plate_number: 1, plate_name: "", num_objects: 1 };
+        gcode::output_filename(&cfg, &r, &out.stats, &n).0
+    };
+    assert_eq!(named("part_v1.2", "{input_filename_base}"), "part_v1.2.gcode");
+    assert_eq!(named("part_v1.2.STL", "{input_filename_base}"), "part_v1.2.gcode");
+    assert_eq!(named("bracket.step", "{input_filename_base}_x"), "bracket_x.gcode");
+    // Błąd szablonu: nazwa modelu, też oczyszczona.
+    assert_eq!(named("a:b?.stl", "{nope}"), "a_b_.gcode");
+    // Klamry z tekstu (nie z błędu) zostają.
+    assert_eq!(named("m.stl", "{\"{x}\"}"), "{x}.gcode");
+    assert_eq!(gcode::safe_file_name("con"), "_con.gcode");
+    assert_eq!(gcode::safe_file_name("NUL.gcode"), "_NUL.gcode");
+    assert_eq!(gcode::safe_file_name("com1.tar.gcode"), "_com1.tar.gcode");
+    assert_eq!(gcode::safe_file_name("com0"), "com0.gcode");
+    assert_eq!(gcode::safe_file_name("console"), "console.gcode");
+    assert_eq!(gcode::safe_file_name("lpt9 .bgcode"), "_lpt9.bgcode");
+    assert_eq!(gcode::safe_file_name(".hidden"), "_.hidden.gcode");
+    assert_eq!(gcode::safe_file_name("name. . "), "name.gcode");
+    assert_eq!(gcode::safe_file_name("..."), "plyline.gcode");
+    let long = "x".repeat(500);
+    let n = gcode::safe_file_name(&format!("{long}.gcode"));
+    assert_eq!(n.len(), 200 + ".gcode".len());
     assert_eq!(gcode::short_time(3725.0), "1h2m");
     assert_eq!(gcode::short_time(90000.0), "1d1h0m");
     assert_eq!(gcode::short_time(42.0), "42s");

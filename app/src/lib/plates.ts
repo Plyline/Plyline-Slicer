@@ -151,6 +151,17 @@ export function stripGcodeExt(name: string): string {
   return name.replace(/\.(gcode\.3mf|bgcode|gcode)$/i, "");
 }
 
+/**
+ * Nazwa (bez rozszerzenia) z szablonu `filename_format` dla płyty `plate`: przy kilku płytach
+ * dopisuje `_plate_N`, gdy szablon nie używa numeru ani nazwy płyty (inaczej płyty dostałyby tę
+ * samą nazwę). Pusta, gdy nazwy z szablonu nie ma.
+ */
+export function templatePlateName(fileName: string | null | undefined, format: string, plate: number, plates: number): string {
+  const base = stripGcodeExt(fileName ?? "");
+  if (!base) return "";
+  return plates > 1 && !/plate_(number|name)/.test(format) ? `${base}_plate_${plate + 1}` : base;
+}
+
 export function plateFileName(path: string, plate: number, ext = "gcode"): string {
   const m = /^(.*?)(\.gcode\.3mf|\.3mf|\.bgcode|\.gcode)?$/i.exec(path)!;
   return `${m[1]}_plate_${plate + 1}${m[2] ?? `.${ext}`}`;

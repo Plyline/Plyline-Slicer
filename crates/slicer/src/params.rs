@@ -480,7 +480,9 @@ pub struct PurgeParams {
     /// Macierz z ustawień nie pasuje do liczby filamentów (ostrzeżenie, użyta `prime_volume`).
     pub matrix_bad: bool,
     /// Długość, którą ekstruder chwyta przy ładowaniu (Orca `grab_length`, Bambu H2/X2) – o tyle
-    /// razy 2,4 mm³ mniej płucze drukarka [mm], dla każdego filamentu.
+    /// razy 2,4 mm³ mniej płucze drukarka [mm]. Orca (`GCode::set_extruder`:
+    /// `grab_length.get_at(new_extruder_id) * 2.4`, odejmowane od objętości z macierzy) bierze
+    /// wartość dyszy, do której trafia nowy filament – przy jednej dyszy pierwszą wartość.
     pub grab: Vec<f64>,
 }
 
@@ -514,7 +516,8 @@ impl PurgeParams {
             soluble: (0..n).map(|e| soluble(cfg, e)).collect(),
             flow_ratio: (0..n).map(|e| Some(f("filament_flow_ratio", e)).filter(|&v| v > 0.0).unwrap_or(1.0)).collect(),
             matrix_bad,
-            grab: (0..n).map(|e| f("grab_length", e).max(0.0)).collect(),
+            // Jedna dysza dla wszystkich filamentów – wartość pierwszego ekstrudera (dyszy).
+            grab: vec![f("grab_length", 0).max(0.0); n],
         }
     }
 

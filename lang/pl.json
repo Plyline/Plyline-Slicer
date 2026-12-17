@@ -1896,5 +1896,6 @@
   "Speed of Z moves (layer change, z-hop up and down). 0 = the printer's maximum Z speed ([[machine_max_speed_z]]).": "Prędkość ruchów w osi Z (zmiana warstwy, podnoszenie i opuszczanie dyszy). 0 = maksymalna prędkość Z drukarki ([[machine_max_speed_z]]).",
   "The wipe move ([[wipe]]) runs at the speed of the line printed just before it (e.g. the outer wall) instead of [[wipe_speed]] – as in OrcaSlicer.": "Wycieranie ([[wipe]]) odbywa się z prędkością linii wydrukowanej tuż przed nim (np. zewnętrznej ściany) zamiast [[wipe_speed]] – jak w OrcaSlicerze.",
   "Upper speed of the resonance band ([[resonance_avoidance]]).": "Górna prędkość pasma rezonansu ([[resonance_avoidance]]).",
-  "Wall loops no longer than a circle of radius {r} mm (holes, thin details) print at the small perimeter speed ({speed} mm/s).": "Pętle ścian nie dłuższe niż okrąg o promieniu {r} mm (otwory, cienkie detale) drukują się z prędkością małych obwodów ({speed} mm/s)."
+  "Wall loops no longer than a circle of radius {r} mm (holes, thin details) print at the small perimeter speed ({speed} mm/s).": "Pętle ścian nie dłuższe niż okrąg o promieniu {r} mm (otwory, cienkie detale) drukują się z prędkością małych obwodów ({speed} mm/s).",
+  "file name template (filename_format): {error}": "szablon nazwy pliku (filename_format): {error}"
 }

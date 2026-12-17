@@ -620,6 +620,7 @@
   "file contains no faces": "file contains no faces",
   "file is too short for STL": "file is too short for STL",
   "File name": "File name",
+  "file name template (filename_format): {error}": "file name template (filename_format): {error}",
   "file too large: {name}": "file too large: {name}",
   "File: {name}": "File: {name}",
   "files changed": "files changed",

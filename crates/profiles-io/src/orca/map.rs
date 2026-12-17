@@ -442,6 +442,18 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
     }
 }
 
+/// Punkty „XxY,…” przesunięte o (dx, dy); niepoprawne pomijane.
+fn shift_points(text: &str, dx: f64, dy: f64) -> String {
+    let r = |v: f64| (v * 1000.0).round() / 1000.0;
+    text.split(',')
+        .filter_map(|w| {
+            let (x, y) = w.trim().split_once(['x', 'X'])?;
+            Some(format!("{}x{}", r(x.trim().parse::<f64>().ok()? + dx), r(y.trim().parse::<f64>().ok()? + dy)))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn set(file: &mut PresetFile, key: &str, v: Value) {
     file.settings.insert(key.to_string(), v);
 }
@@ -485,6 +497,16 @@ pub(crate) fn printer(
                 name,
                 i18n::tr!("print area starts at ({x}, {y}) – bed assumed to start at (0, 0)", x = x0, y = y0),
             );
+        }
+        // Wykluczony obszar stołu jest w układzie `printable_area` – przesunięty tak samo jak stół
+        // (narożnik w (0, 0) albo środek w (0, 0)), żeby leżał w tym samym miejscu stołu.
+        let (nx0, ny0) = if centered { (-(x1 - x0) / 2.0, -(y1 - y0) / 2.0) } else { (0.0, 0.0) };
+        let (dx, dy) = (nx0 - x0, ny0 - y0);
+        if (dx.abs() > 1e-9 || dy.abs() > 1e-9)
+            && let Some(area) = file.settings.get("bed_exclude_area").and_then(Value::as_str)
+        {
+            let moved = shift_points(area, dx, dy);
+            set(&mut file, "bed_exclude_area", json!(moved));
         }
     } else {
         report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
@@ -1200,6 +1222,22 @@ mod tests {
             &mut report,
         );
         assert_eq!(p.settings["bed_exclude_area"], json!("0x0,18x0,18x28,0x28"));
+        // Stół ze środkiem w (0, 0) w Orce zaczyna się w (−175, −160): obszar przesunięty razem ze stołem,
+        // stół zaczynający się w (5, 5) – też.
+        let moved = |area: Value| {
+            let p = printer(
+                schema,
+                App::Orca,
+                "x",
+                "v",
+                &flat(json!({"printable_area": area, "bed_exclude_area": ["10x10", "20x10", "20x20"]})),
+                &mut ImportReport::default(),
+            );
+            p.settings["bed_exclude_area"].clone()
+        };
+        assert_eq!(moved(json!(["-175x-160", "175x-160", "175x160", "-175x160"])), json!("10x10,20x10,20x20"));
+        assert_eq!(moved(json!(["-150x-150", "200x-150", "200x150", "-150x150"])), json!("-15x10,-5x10,-5x20"));
+        assert_eq!(moved(json!(["5x5", "305x5", "305x305", "5x305"])), json!("5x5,15x5,15x15"));
         assert_eq!(p.settings["bed_mesh_min"], json!("-99999,-99999"));
         assert_eq!(p.settings["bed_mesh_probe_distance"], json!("40,40"));
         assert_eq!(p.settings["adaptive_bed_mesh_margin"].as_f64(), Some(5.0));

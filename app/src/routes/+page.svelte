@@ -46,6 +46,7 @@
     plateAfterRemove,
     plateFileName,
     stripGcodeExt,
+    templatePlateName,
     plateOfImported,
     plateOrigin,
   } from "$lib/plates";
@@ -215,7 +216,9 @@
    * własny, inaczej z nazw obiektów, przy kilku płytach z numerem płyty (`_plate_N`).
    */
   function gcodeName() {
-    const custom = slicedActive ? stripGcodeExt(sliced?.file_name ?? "") : "";
+    const custom = slicedActive
+      ? templatePlateName(sliced?.file_name, String(value("filename_format") ?? ""), activePlate, plates.length)
+      : "";
     if (custom) return custom;
     return plates.length > 1 ? plateFileName(plateName(), activePlate).replace(/\.gcode$/i, "") : plateName();
   }
@@ -1477,9 +1480,13 @@
       filters: formatFilters(formats),
     });
     if (!path) return;
+    // Własny szablon nazwy pliku (`filename_format`): nazwy płyt powstają po cięciu, w katalogu
+    // wybranego pliku; pytanie o nadpisanie – przy każdym pliku osobno.
+    const format = String(value("filename_format") ?? "");
+    const custom = !["", "{input_filename_base}.gcode"].includes(format.trim());
     // Pliki płyt, które zostaną nadpisane – jedno pytanie z listą.
-    const files = sliceablePlates([]).map((p) => plateFileName(path, p, formats[0]));
-    const existing = await api.existingFiles(files).catch(() => [] as string[]);
+    const files = custom ? [] : sliceablePlates([]).map((p) => plateFileName(path, p, formats[0]));
+    const existing = files.length ? await api.existingFiles(files).catch(() => [] as string[]) : [];
     if (existing.length) {
       const ok = await ask(
         `${tn(existing.length, "This file already exists and will be replaced:|These files already exist and will be replaced:")}\n\n${existing.map((f) => f.split(/[\\/]/).pop()).join("\n")}`,
@@ -1489,10 +1496,22 @@
     }
     const saved: string[] = [];
     let error = "";
+    const dir = path.replace(/[^\\/]*$/, "");
     await slicePlates(async (p, key) => {
       try {
         if (!(await confirmPostProcess(p, key))) return false;
-        const file = plateFileName(path, p, formats[0]);
+        // Własny szablon `filename_format`: nazwa znana dopiero po pocięciu płyty (czas, zużycie).
+        const named = custom ? templatePlateName(sliceCache.get(p)?.summary.file_name, format, p, plates.length) : "";
+        const file = named ? `${dir}${named}.${formats[0]}` : plateFileName(path, p, formats[0]);
+        if (named && (await api.existingFiles([file]).catch(() => [] as string[])).length) {
+          const ok = await ask(`${tn(1, "This file already exists and will be replaced:|These files already exist and will be replaced:")}\n\n${named}.${formats[0]}`, {
+            title: t("Export all plates"),
+            kind: "warning",
+            okLabel: t("Replace"),
+            cancelLabel: t("Cancel"),
+          });
+          if (!ok) return false;
+        }
         await api.saveGcode(p, key, file);
         saved.push(file.split(/[\\/]/).pop() ?? file);
         return true;

@@ -413,21 +413,31 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   `1h23m`), `used_filament` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
   `total_toolchanges`, `total_layer_count`.
 - **Time-lapse G-code** (`time_lapse_gcode`) is inserted on every layer. On printers with a moving
-  bed (`kinematics` = cartesian, Orca's “i3” structure) it comes at the end of the layer, otherwise
-  (CoreXY, delta, spiral vase) right after the move to the new layer and before the after layer
-  change G-code – the same places as in OrcaSlicer. The nozzle is retracted first; afterwards the
-  head position is treated as unknown and Z is taken from the last `G0`/`G1 Z` of the snippet, so
-  the print resumes with a proper travel and Z move. Variables: `layer_num`, `layer_z`,
-  `max_layer_z`, `timelapse_pos_x`/`timelapse_pos_y` (0) and `has_timelapse_safe_pos` (false).
-  Not inserted for the Bambu Lab flavor – the firmware records the time-lapse there.
+  bed (`kinematics` = cartesian, imported from Orca's `printer_structure` = `i3`) it comes at the
+  end of the layer; otherwise (CoreXY, delta) and in spiral vase mode right after the move to the
+  new layer and before the after layer change G-code. OrcaSlicer (`GCode::process_layer`) uses the
+  same rule for non-Bambu printers – layer change unless the structure is i3 and not spiral vase;
+  for i3 it inserts the snapshot after the walls, before the infill of the first region with
+  infill, which Plyline simplifies to the end of the layer. The nozzle is retracted first (not in
+  spiral vase, which has no retractions). Afterwards the head position, feed rate and acceleration
+  are treated as unknown, so the next move sets them again. Z is taken from the last absolute
+  `G0`/`G1 Z` of the snippet; when the snippet moves Z relatively (`G91`) or homes (`G28`), Plyline
+  moves back to the layer height right after it, and a snippet left in relative mode is followed by
+  `G90`. Variables: `layer_num`, `layer_z`, `max_layer_z`, `timelapse_pos_x`/`timelapse_pos_y` (0)
+  and `has_timelapse_safe_pos` (false). Not inserted for the Bambu Lab flavor – the firmware
+  records the time-lapse there.
 - **Extrusion role change G-code** (`change_extrusion_role_gcode`) follows every `;TYPE:` comment,
   with `extrusion_role` and `last_extrusion_role` in OrcaSlicer's names (`ExternalPerimeter`,
   `Perimeter`, `InternalInfill`, `SolidInfill`, `TopSolidInfill`, `BottomSurface` – solid infill
   of the first layer, `BridgeInfill`, `GapFill`, `Ironing`, `Skirt`, `Brim`, `SupportMaterial`,
-  `SupportMaterialInterface`, `WipeTower`; `Mixed` before the first one), `layer_num` (from 1, as
-  in Orca) and `layer_z`.
+  `SupportMaterialInterface`, `WipeTower`; `Mixed` before the first one), `layer_num` and
+  `layer_z`. Note that OrcaSlicer passes `layer_num` here counted from 1 (`m_layer_index + 1` in
+  `GCode::extrude_entity`), while the layer change hooks count from 0 – Plyline does the same, so
+  snippets copied from Orca behave identically.
 - **Manual filament change** (`manual_filament_change`): no `T` commands are written (not even the
-  first tool select); the tool change G-code (e.g. `M600`) handles the swap.
+  first tool select); the tool change G-code (e.g. `M600`) handles the swap. On printers with separate
+  nozzles the wait for the new nozzle's temperature names it explicitly (`M109 T1 S…`), since
+  without `T` the active tool does not change.
 
 ### Adaptive bed mesh
 
@@ -456,11 +466,18 @@ settings it can use `input_filename_base` / `input_filename` (the first object o
 {input_filename_base}_{filament_type[initial_tool]}_{layer_height}mm_{print_time}.gcode
 ```
 
-Characters not allowed in file names become `_`; the `.gcode`, `.bgcode` or `.gcode.3mf` extension
+The name is made safe on every system: characters not allowed in file names become `_`, trailing
+dots and spaces are dropped, a leading dot and Windows device names (`CON`, `NUL`, `AUX`, `PRN`,
+`COM1`–`COM9`, `LPT1`–`LPT9`, also with an extension) get a `_` prefix, and the part before the
+extension is cut to 200 characters. `input_filename_base` drops only a model extension (`.stl`,
+`.3mf`, `.obj`, `.step`, `.stp`, `.amf`, `.ply`). The `.gcode`, `.bgcode` or `.gcode.3mf` extension
 is chosen by the save dialog (other extensions in the template stay in the name). The default
 (`{input_filename_base}.gcode`) keeps the old naming from the objects on the plate (with
-`_plate_N` when there are several plates); if the template has an error the object name is used.
-**Export all plates** still names the files after the project.
+`_plate_N` when there are several plates). If the template has an error the object name is used and
+the error is shown as a slicing warning. **Export all plates** uses the template too – each plate
+is named after slicing, in the folder chosen in the dialog; with several plates `_plate_N` is
+added when the template uses neither `plate_number` nor `plate_name`, so the files do not overwrite
+each other.
 
 ## Thumbnails
 

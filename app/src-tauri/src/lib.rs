@@ -664,7 +664,7 @@ async fn slice_model(
                 .map_err(|e| e.to_string())?;
             let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
-            let file_name = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);
+            let (file_name, name_errors) = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);
             let layers = result
                 .layers
                 .iter()
@@ -722,6 +722,9 @@ async fn slice_model(
             progress.report("preview", 0.98, 1.0, 1.0);
             let mut warnings = result.warnings;
             warnings.extend(out.warnings);
+            warnings.extend(
+                name_errors.into_iter().map(|e| i18n::tr!("file name template (filename_format): {error}", error = e)),
+            );
             Ok((SliceSummary { stats: out.stats, warnings, layers, file_name }, out.text, meta))
         })
         .await
@@ -741,14 +744,15 @@ fn custom_file_name(
     input: &str,
     plate: u32,
     num_objects: usize,
-) -> Option<String> {
+) -> (Option<String>, Vec<String>) {
     let tpl = cfg.get("filename_format").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     if matches!(tpl.trim(), "" | "{input_filename_base}.gcode") {
-        return None;
+        return (None, Vec::new());
     }
     let name =
         gcode::OutputName { input_filename: input, plate_number: plate as usize + 1, plate_name: "", num_objects };
-    Some(gcode::output_filename(cfg, result, stats, &name).0)
+    let (file, errors) = gcode::output_filename(cfg, result, stats, &name);
+    (Some(file), errors)
 }
 
 /// Postęp cięcia płyty dla interfejsu: zdarzenie `slice-progress` z etapem i procentem całości.

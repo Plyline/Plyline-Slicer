@@ -1288,7 +1288,7 @@ pub fn slice_objects_with_progress(
     let has_support = supports.iter().any(|l| !l.is_empty());
     if has_support && extruders > 1 {
         if (soluble_base || soluble_interface)
-            && p.purge.mode == params::PurgeMode::SingleNozzle
+            && matches!(p.purge.mode, params::PurgeMode::SingleNozzle | params::PurgeMode::Printer)
             && (p.tower.is_none() || p.spiral)
         {
             warnings.push(i18n::tr!(
@@ -1496,7 +1496,7 @@ pub fn slice_objects_with_progress(
                 // Ramming poprzedniego filamentu na wieży, zanim zostanie wyciągnięty.
                 if changed
                     && let Some(old) = prev
-                    && let Some(ram) = t.ram_lane(spec.height, volumes, visit, old)
+                    && let Some(ram) = t.ram_lane(li, spec.height, volumes, visit, old)
                 {
                     pos = ram.end();
                     paths.push(ram);

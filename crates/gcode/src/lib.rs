@@ -215,17 +215,16 @@ pub struct OutputName<'a> {
 /// zmienne `input_filename_base`, `input_filename`, `plate_number`, `plate_name`,
 /// `num_objects`, `num_filaments`, `filament_name`, statystyki wydruku (`print_time`,
 /// `used_filament`, `total_weight`…), ustawienia (`filament_type[initial_tool]`,
-/// `layer_height`…) i data (`year`, `timestamp`…). Znaki niedozwolone w nazwach plików są
-/// zastępowane „_”; bez rozszerzenia dopisywane `.gcode`. Pusta nazwa (albo błąd w szablonie)
-/// – nazwa modelu. Zwraca nazwę i błędy szablonu.
+/// `layer_height`…) i data (`year`, `timestamp`…). Pusta nazwa (albo błąd w szablonie) – nazwa
+/// modelu; wynik zawsze przez [`safe_file_name`]. Zwraca nazwę i błędy szablonu.
 pub fn output_filename(
     cfg: &ResolvedConfig,
     result: &SliceResult,
     stats: &PrintStats,
     name: &OutputName,
 ) -> (String, Vec<String>) {
-    let base = name.input_filename.rsplit_once('.').map_or(name.input_filename, |(b, _)| b);
-    let base = if base.is_empty() { "plyline" } else { base };
+    let base = model_base(name.input_filename);
+    let base = if base.trim().is_empty() { "plyline" } else { base };
     let tpl = cfg.get("filename_format").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let tpl = if tpl.trim().is_empty() { "{input_filename_base}.gcode".to_string() } else { tpl };
     let mut extra = orca_variables(result, cfg);
@@ -257,30 +256,9 @@ pub fn output_filename(
         extra.insert(k.to_string(), v);
     }
     let (text, errors) = template::render(&tpl, &TemplateContext { cfg, extra });
-    let mut out: String =
-        text.trim()
-            .chars()
-            .map(|c| {
-                if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-    out = out.trim_end_matches(['.', ' ']).to_string();
-    if !errors.is_empty() || out.is_empty() || out.contains(['{', '}']) {
-        out = base.to_string();
-    }
-    // Rozszerzenie: litery i cyfry, od litery („0.2mm” w nazwie to nie rozszerzenie).
-    let has_ext = out.rsplit_once('.').is_some_and(|(b, e)| {
-        !b.is_empty()
-            && e.starts_with(|c: char| c.is_ascii_alphabetic())
-            && e.chars().all(|c| c.is_ascii_alphanumeric())
-    });
-    if !has_ext {
-        out.push_str(".gcode");
-    }
+    // Błąd w szablonie albo pusta nazwa – nazwa modelu (też oczyszczana niżej).
+    let raw = if errors.is_empty() && !text.trim().is_empty() { text } else { base.to_string() };
+    let out = safe_file_name(&raw);
     (out, errors)
 }
 
@@ -295,6 +273,66 @@ fn filament_types(cfg: &ResolvedConfig, result: &SliceResult) -> String {
         }
     }
     types.join(",")
+}
+
+/// Nazwa modelu bez rozszerzenia pliku modelu (`stl`, `3mf`, `obj`, `step`, `stp`, `amf`, `ply`);
+/// inne kropki zostają („part_v1.2.stl” → „part_v1.2”, „part_v1.2” → „part_v1.2”).
+fn model_base(name: &str) -> &str {
+    const EXT: [&str; 7] = ["stl", "3mf", "obj", "step", "stp", "amf", "ply"];
+    match name.rsplit_once('.') {
+        Some((b, e)) if EXT.iter().any(|x| x.eq_ignore_ascii_case(e)) => b,
+        _ => name,
+    }
+}
+
+/// Najdłuższa nazwa pliku G-code (bez rozszerzenia) [znaki].
+const MAX_FILE_STEM: usize = 200;
+
+/// Nazwa pliku bezpieczna w Windows, macOS i Linuksie: znaki niedozwolone i sterujące → „_”,
+/// bez kropek i spacji na końcu i bez kropki na początku, nazwy zarezerwowane Windows (`CON`,
+/// `NUL`, `COM1`… – także z rozszerzeniem) poprzedzone „_”, najwyżej [`MAX_FILE_STEM`] znaków
+/// przed rozszerzeniem; bez rozszerzenia (litery i cyfry, od litery – „0.2mm” to nie
+/// rozszerzenie) dopisywane `.gcode`.
+pub fn safe_file_name(raw: &str) -> String {
+    let mut out: String =
+        raw.trim()
+            .chars()
+            .map(|c| {
+                if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+    out = out.trim_end_matches(['.', ' ']).trim_start().to_string();
+    let ext_at = out.rfind('.').filter(|&i| {
+        let e = &out[i + 1..];
+        i > 0 && e.starts_with(|c: char| c.is_ascii_alphabetic()) && e.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    let (stem, ext) = match ext_at {
+        Some(i) => (out[..i].to_string(), out[i..].to_string()),
+        None => (out.clone(), ".gcode".to_string()),
+    };
+    let mut stem: String = stem.chars().take(MAX_FILE_STEM).collect();
+    stem = stem.trim_end_matches(['.', ' ']).to_string();
+    if stem.is_empty() {
+        stem = "plyline".into();
+    }
+    if stem.starts_with('.') {
+        stem.insert(0, '_');
+    }
+    // Windows: nazwa urządzenia przed pierwszą kropką, bez względu na wielkość liter.
+    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_lowercase();
+    let reserved = matches!(device.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((device.starts_with("com") || device.starts_with("lpt"))
+            && device.len() == 4
+            && device.as_bytes()[3].is_ascii_digit()
+            && device.as_bytes()[3] != b'0');
+    if reserved {
+        stem.insert(0, '_');
+    }
+    stem + &ext
 }
 
 /// Ustawienia odczytane raz z konfiguracji.
@@ -859,10 +897,13 @@ impl S {
             toolchange_segments: s("toolchange_gcode").contains("flush_length_"),
             ooze: (!b("single_extruder_multi_material") && b("ooze_prevention") && cfg.extruders > 1)
                 .then(|| i("standby_temperature_delta")),
-            // Orca: wyładowanie + ładowanie filamentu i czas zmiany narzędzia (`machine_tool_change_time`).
-            toolchange_time: f("machine_load_filament_time")
-                + f("machine_unload_filament_time")
-                + f("machine_tool_change_time").max(0.0),
+            // Orca (`GCodeProcessor::process_filament_change`): przy zmianie filamentu w tej samej
+            // dyszy – wyładowanie + ładowanie, przy zmianie dyszy / głowicy – `machine_tool_change_time`.
+            toolchange_time: if b("single_extruder_multi_material") {
+                f("machine_load_filament_time") + f("machine_unload_filament_time")
+            } else {
+                f("machine_tool_change_time").max(0.0)
+            },
             arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
             small_area: if b("small_area_infill_flow_compensation") {
                 small_area::FlowModel::parse(&s("small_area_infill_flow_compensation_model"))
@@ -1087,7 +1128,10 @@ impl Emitter<'_> {
             if v == 0 { 100 } else { v }
         };
         let old_feed = feedrate(self.tool());
-        let old = self.tool().clone();
+        let (long_cut, cut_distance, long_ec, ec_distance) = {
+            let t = self.tool();
+            (t.long_cut, t.cut_distance, t.long_ec, t.ec_distance)
+        };
         let vars: [(&str, Value); 22] = [
             // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
             ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
@@ -1110,10 +1154,10 @@ impl Emitter<'_> {
             // Orca: zmienne obecnego (wyładowywanego) filamentu – ustawiane po poprzedniej zmianie
             // (`GCode::set_extruder`), więc w G-code zmiany dotyczą filamentu obcinanego.
             ("current_filament_id", Value::Int(prev as i64)),
-            ("long_retraction_when_cut", Value::Bool(old.long_cut)),
-            ("retraction_distance_when_cut", Value::Float(old.cut_distance)),
-            ("long_retraction_when_ec", Value::Bool(old.long_ec)),
-            ("retraction_distance_when_ec", Value::Float(old.ec_distance)),
+            ("long_retraction_when_cut", Value::Bool(long_cut)),
+            ("retraction_distance_when_cut", Value::Float(cut_distance)),
+            ("long_retraction_when_ec", Value::Bool(long_ec)),
+            ("retraction_distance_when_ec", Value::Float(ec_distance)),
         ];
         let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
         // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu: tyle, ile
@@ -1158,6 +1202,9 @@ impl Emitter<'_> {
             // Zapobieganie wyciekom: nowa dysza czekała w niższej temperaturze – zawsze M109.
             if self.s.single_nozzle && new_temp < self.st.nozzle {
                 self.line(&format!("M104 S{new_temp}"));
+            } else if self.s.manual_change && !self.s.single_nozzle {
+                // Bez polecenia `T` aktywne narzędzie się nie zmienia – dysza wskazana jawnie.
+                self.line(&format!("M109 T{next} S{new_temp}"));
             } else {
                 self.line(&format!("M109 S{new_temp}"));
             }
@@ -1194,7 +1241,10 @@ impl Emitter<'_> {
         self.fan_barrier_here();
     }
 
-    /// Przywraca zwykły prąd ekstrudera po rammingu (`high_current_on_filament_swap`).
+    /// Przywraca zwykły prąd ekstrudera po rammingu (`high_current_on_filament_swap`). Stała
+    /// wartość 550 jak w PrusaSlicerze / Orce (`WipeTower2::tool_change`: `set_extruder_trimpot(550)`
+    /// – prąd oryginalnego MMU2 na Prusie MK3); własnego prądu drukarka nie zgłasza, więc innej
+    /// wartości przywrócić się nie da.
     fn restore_current(&mut self) {
         if self.st.high_current {
             if let Some(cmd) = self.s.trimpot {
@@ -1204,9 +1254,12 @@ impl Emitter<'_> {
         }
     }
 
-    /// G-code zdjęcia poklatkowego (Orca `time_lapse_gcode`): po retrakcji, poza obiektem;
-    /// potem położenie głowicy nieznane, Z – ostatnie z tego G-code.
-    fn timelapse(&mut self, li: usize, z: f64, render_tpl: &RenderTpl) {
+    /// G-code zdjęcia poklatkowego (Orca `time_lapse_gcode`): po retrakcji (w trybie wazy bez
+    /// niej – jak w Orce, gdzie waza nie dostaje retrakcji przy zdjęciu), poza obiektem. Potem
+    /// położenie XY, prędkość i przyspieszenie są nieznane; Z – ostatnie bezwzględne z tego G-code,
+    /// a gdy G-code przesuwa Z względnie (`G91`) albo bazuje osie (`G28`) – Z jest ustawiane od
+    /// nowa na wysokość warstwy. Pozostawiony tryb względny jest wyłączany (`G90`).
+    fn timelapse(&mut self, li: usize, z: f64, spiral: bool, render_tpl: &RenderTpl) {
         if self.s.timelapse.trim().is_empty() {
             return;
         }
@@ -1219,15 +1272,26 @@ impl Emitter<'_> {
         if g.trim().is_empty() {
             return;
         }
-        if self.st.known_xy {
+        if self.st.known_xy && !spiral {
             self.retract();
         }
         self.set_object(None);
         self.line(g.trim_end());
-        self.st.accel = -1.0;
+        self.forget_motion();
+        // Następny ruch zawsze z prędkością F (−1 nie jest żadną prędkością).
+        self.st.f = -1.0;
         self.st.known_xy = false;
-        if let Some(z) = last_z(&g) {
-            self.st.z = z;
+        let effect = snippet_z(&g);
+        if effect.relative_at_end {
+            self.line("G90");
+        }
+        match effect.z {
+            SnippetZ::Untouched => {}
+            SnippetZ::Absolute(at) => self.st.z = at,
+            SnippetZ::Unknown => {
+                self.st.z = f64::NAN;
+                self.move_z(z);
+            }
         }
         self.fan_barrier_here();
     }
@@ -2060,8 +2124,8 @@ impl Emitter<'_> {
         }
         // Orca: zdjęcie poklatkowe przy zmianie warstwy, przed G-code po zmianie warstwy (drukarki
         // z ruchomym stołem – na końcu warstwy).
-        if !s.timelapse_at_end {
-            self.timelapse(li, layer.z, render_tpl);
+        if !s.timelapse_at_end || spiral {
+            self.timelapse(li, layer.z, spiral, render_tpl);
         }
         let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &[]);
         if !after.trim().is_empty() {
@@ -2398,8 +2462,8 @@ impl Emitter<'_> {
             self.set_aux(self.aux_base(li));
         }
         self.restore_current();
-        if s.timelapse_at_end {
-            self.timelapse(li, layer.z, render_tpl);
+        if s.timelapse_at_end && !layer.spiral {
+            self.timelapse(li, layer.z, false, render_tpl);
         }
         self.set_object(None);
         self.no_retract = false;
@@ -2432,17 +2496,49 @@ fn orca_role(role: Role, first_layer: bool) -> &'static str {
     }
 }
 
-/// Ostatnie Z ustawione ruchem `G0`/`G1` w G-code (Orca `GCodeProcessor::get_last_z_from_gcode`).
-fn last_z(gcode: &str) -> Option<f64> {
-    gcode.lines().rev().find_map(|l| {
-        let code = l.split(';').next()?.trim();
+/// Wpływ własnego G-code na Z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SnippetZ {
+    /// Bez ruchu w Z.
+    Untouched,
+    /// Ostatni ruch w Z bezwzględny – na tę wysokość.
+    Absolute(f64),
+    /// Z względne (`G91`) albo bazowanie (`G28`) – wysokość nieznana.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SnippetEffect {
+    z: SnippetZ,
+    /// G-code kończy w trybie względnym (`G91` bez `G90`).
+    relative_at_end: bool,
+}
+
+/// Z po własnym G-code (Orca `GCodeProcessor::get_last_z_from_gcode` – tu z trybem `G90`/`G91`
+/// i bazowaniem `G28`, żeby nie wziąć przesunięcia względnego za wysokość).
+fn snippet_z(gcode: &str) -> SnippetEffect {
+    let mut relative = false;
+    let mut z = SnippetZ::Untouched;
+    for l in gcode.lines() {
+        let code = l.split(';').next().unwrap_or_default().trim();
         let mut words = code.split_whitespace();
-        let cmd = words.next()?.to_ascii_uppercase();
-        if cmd != "G0" && cmd != "G1" {
-            return None;
+        let Some(cmd) = words.next().map(str::to_ascii_uppercase) else { continue };
+        match cmd.as_str() {
+            "G90" => relative = false,
+            "G91" => relative = true,
+            "G28" => z = SnippetZ::Unknown,
+            "G0" | "G1" | "G2" | "G3" => {
+                if let Some(v) = words.find_map(|w| w.strip_prefix(['Z', 'z'])) {
+                    z = match v.parse::<f64>() {
+                        Ok(v) if !relative => SnippetZ::Absolute(v),
+                        _ => SnippetZ::Unknown,
+                    };
+                }
+            }
+            _ => {}
         }
-        words.find_map(|w| w.strip_prefix(['Z', 'z'])?.parse::<f64>().ok())
-    })
+    }
+    SnippetEffect { z, relative_at_end: relative }
 }
 
 /// Odcinki płukania w drukarce `flush_length_1` … `flush_length_4` [mm] z objętości [mm³]
@@ -3424,6 +3520,19 @@ fn boosts_fan(path: &ExtrusionPath) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn snippet_z_tracks_absolute_and_relative_moves() {
+        let e = |g: &str| super::snippet_z(g);
+        assert_eq!(e("M400\nG1 X10").z, super::SnippetZ::Untouched);
+        assert_eq!(e("G1 Z5 F600\nG1 X1 ; Z9").z, super::SnippetZ::Absolute(5.0));
+        assert_eq!(e("G91\nG1 Z2\nG90").z, super::SnippetZ::Unknown);
+        assert_eq!(e("G91\nG1 Z2\nG90\nG1 Z7").z, super::SnippetZ::Absolute(7.0));
+        assert_eq!(e("G28 X\n").z, super::SnippetZ::Unknown);
+        assert!(e("G91\nG1 Z2").relative_at_end);
+        assert!(!e("G91\nG1 Z2\nG90").relative_at_end);
+    }
+
     use super::*;
 
     fn square_layer(x0: f64, y0: f64, x1: f64, y1: f64) -> LayerToolpaths {
