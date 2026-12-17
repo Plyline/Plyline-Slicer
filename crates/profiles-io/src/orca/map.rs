@@ -1655,4 +1655,39 @@ mod tests {
         assert_eq!(legacy.settings["top_surface_filament"], json!(3));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
     }
+
+    #[test]
+    fn layer_action_gcodes_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Orca: pauza (`machine_pause_gcode`), szablon i zmiana filamentu (= zmiana narzędzia).
+        let p = printer(
+            schema,
+            App::Orca,
+            "K1",
+            "Creality",
+            &flat(json!({
+                "machine_pause_gcode": "PAUSE", "template_custom_gcode": ";FILAMENT_CHANGE\nM600",
+                "change_filament_gcode": "T[next_extruder]"
+            })),
+            &mut report,
+        );
+        assert_eq!(p.settings["pause_gcode"], json!("PAUSE"));
+        assert_eq!(p.settings["template_custom_gcode"], json!(";FILAMENT_CHANGE\nM600"));
+        assert_eq!(p.settings["toolchange_gcode"], json!("T{next_extruder}"));
+        // PrusaSlicer (klucze po `prusa::translate`): `pause_print_gcode` → `pause_gcode`,
+        // `color_change_gcode` i `template_custom_gcode` bez zmian.
+        let p = printer(
+            schema,
+            App::Prusa,
+            "MK4",
+            "Prusa",
+            &flat(
+                json!({"pause_gcode": "M601", "color_change_gcode": "M600 X[color_change_extruder]", "template_custom_gcode": ""}),
+            ),
+            &mut report,
+        );
+        assert_eq!(p.settings["color_change_gcode"], json!("M600 X{color_change_extruder}"));
+        assert!(report.unmapped.keys().all(|k| !k.contains("gcode")), "{report:?}");
+    }
 }

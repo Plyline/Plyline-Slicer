@@ -12,6 +12,7 @@ pub mod calib;
 pub mod fuzzy;
 pub mod infill;
 pub mod interlock;
+pub mod layer_actions;
 pub mod layer_profile;
 pub mod medial;
 pub mod mmu;
@@ -34,6 +35,7 @@ pub mod tree;
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
+pub use layer_actions::{ActionKind, LayerAction};
 use mesh::TriangleMesh;
 use params::{Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
@@ -898,6 +900,18 @@ pub fn slice_objects_with_progress(
     cfg: &ResolvedConfig,
     progress: Progress,
 ) -> Result<SliceResult, SliceError> {
+    slice_plate(objects, cfg, &[], progress)
+}
+
+/// [`slice_objects_with_progress`] z akcjami na warstwach płyty (suwak warstw podglądu):
+/// przejścia na inny filament zmieniają filament linii od swojej warstwy w górę.
+/// Pozostałe akcje (pauza, zmiana koloru, własny G-code) wstawia generator G-code.
+pub fn slice_plate(
+    objects: &[SliceObject],
+    cfg: &ResolvedConfig,
+    actions: &[LayerAction],
+    progress: Progress,
+) -> Result<SliceResult, SliceError> {
     if objects.iter().all(|o| o.mesh.is_empty()) {
         return Err(SliceError::EmptyMesh);
     }
@@ -1533,6 +1547,38 @@ pub fn slice_objects_with_progress(
     for gp in group_plans {
         for (li, l) in gp.into_iter().enumerate() {
             plans[li].extend(l);
+        }
+    }
+    // Przejścia na inny filament z suwaka warstw (PrusaSlicer / Orca `extruder_override` w trybie
+    // „MultiAsSingle”): wyspy obiektów od warstwy akcji w górę drukowane tym filamentem, zmiana
+    // i płukanie – zwykłą drogą. Jak w PrusaSlicer / Orca (`ToolOrdering`: przełączenia tylko, gdy
+    // wszystkie obiekty drukują jednym filamentem) – płyta z malowaniem kolorów albo filamentami
+    // obiektów / zakresów / linii pomija przełączenia z ostrzeżeniem. Podpory i tratwa (dodawane
+    // niżej) zostają przy swoich filamentach; podpory „dowolnym” drukują bieżącym.
+    let tops: Vec<f64> = specs.iter().map(|s| s.z).collect();
+    let switches: Vec<&LayerAction> =
+        actions.iter().filter(|a| matches!(a.kind, ActionKind::ToolChange { .. }) && a.z > 0.0).collect();
+    if switches.iter().any(|a| matches!(a.kind, ActionKind::ToolChange { extruder } if extruder >= extruders)) {
+        warnings.push(i18n::tr!(
+            "a filament change on the layer slider uses a filament the printer does not have – ignored"
+        ));
+    }
+    if !switches.is_empty() {
+        let mut object_tools: Vec<usize> = plans.iter().flatten().filter_map(|ip| ip.extruder).collect();
+        object_tools.sort_unstable();
+        object_tools.dedup();
+        if object_tools.len() > 1 {
+            warnings.push(i18n::tr!(
+                "filament switches on the layer slider are ignored – the objects already use several filaments (colour painting or filaments set per object, range or feature), as in PrusaSlicer / OrcaSlicer"
+            ));
+        } else {
+            for (l, tool) in plans.iter_mut().zip(layer_actions::tool_overrides(&tops, actions, extruders)) {
+                if let Some(e) = tool {
+                    for ip in l.iter_mut() {
+                        ip.extruder = Some(e);
+                    }
+                }
+            }
         }
     }
     // Prasowanie styku podpór drukowane filamentem styku.

@@ -66,11 +66,11 @@ struct ModelFile {
     build: Vec<(String, Mat)>,
 }
 
-fn local(name: &str) -> &str {
+pub(crate) fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-fn attrs(e: &BytesStart) -> HashMap<String, String> {
+pub(crate) fn attrs(e: &BytesStart) -> HashMap<String, String> {
     e.attributes()
         .flatten()
         .map(|a| {
@@ -510,7 +510,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<(String, TriangleMesh)>, String> {
     Ok(read(bytes)?.items.into_iter().map(|it| (it.placed_mesh(), it.name)).map(|(m, name)| (name, m)).collect())
 }
 
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 

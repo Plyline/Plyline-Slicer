@@ -25,6 +25,7 @@ fn job(objects: &[(&str, &TriangleMesh)]) -> gcode::JobInfo {
         process: "0.20".into(),
         objects: objects.iter().map(|(n, m)| gcode::objects::ObjectInfo::from_mesh(n, m)).collect(),
         mesh: None,
+        layer_actions: Vec::new(),
     }
 }
 

@@ -49,7 +49,7 @@ fn config(printer: &str, set: &[(&str, Value)], second: &[(&str, Value)]) -> Res
 }
 
 fn job() -> gcode::JobInfo {
-    gcode::JobInfo { printer: "t".into(), filament: "t".into(), process: "t".into(), objects: vec![], mesh: None }
+    gcode::JobInfo { printer: "t".into(), filament: "t".into(), process: "t".into(), ..Default::default() }
 }
 
 fn cube(size: f64, at: (f64, f64)) -> TriangleMesh {

@@ -46,6 +46,9 @@ pub struct JobInfo {
     pub objects: Vec<ObjectInfo>,
     /// Cała płyta we współrzędnych drukarki – do miniatur.
     pub mesh: Option<Arc<mesh::TriangleMesh>>,
+    /// Akcje na warstwach z suwaka warstw (pauza, zmiana koloru, własny G-code); przejścia na
+    /// inny filament są już w ścieżkach (silnik cięcia, [`slicer::slice_plate`]).
+    pub layer_actions: Vec<slicer::LayerAction>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -67,6 +70,23 @@ pub struct PrintStats {
     pub tool_changes: usize,
     /// Filament zużyty na płukanie przy zmianach (wieża, obiekty, sama drukarka).
     pub purge: PurgeStats,
+    /// Zużycie w podziale na kolory, gdy wydruk ma zmiany koloru (`M600`) z suwaka warstw –
+    /// kolejno dla każdego filamentu: kolor początkowy, potem po każdej zmianie.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<ColorStat>,
+}
+
+/// Zużycie jednego koloru filamentu między zmianami koloru.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ColorStat {
+    /// Filament (od 0).
+    pub extruder: usize,
+    /// Kolor `#RRGGBB`.
+    pub color: String,
+    /// Numer warstwy (od 0), od której drukuje ten kolor.
+    pub from_layer: usize,
+    pub filament_mm: f64,
+    pub filament_g: f64,
 }
 
 /// Filament zużyty na płukanie dyszy przy zmianach filamentu [mm filamentu, g].
@@ -496,6 +516,10 @@ struct S {
     role_gcode: String,
     /// Ręczna zmiana filamentu: bez poleceń `T` (Orca `manual_filament_change`).
     manual_change: bool,
+    /// G-code akcji z suwaka warstw: pauza, zmiana koloru i szablon własnego G-code.
+    pause: String,
+    color_change: String,
+    template_custom: String,
     /// Wyższy prąd silnika ekstrudera w czasie rammingu (`high_current_on_filament_swap`):
     /// polecenie ustawienia prądu (`M907 E` / `M906 E`; None = wyłączone albo Klipper).
     trimpot: Option<&'static str>,
@@ -1104,6 +1128,9 @@ impl S {
             timelapse_at_end: !b("spiral_mode") && matches!(s("kinematics").as_str(), "cartesian" | ""),
             role_gcode: s("change_extrusion_role_gcode"),
             manual_change: b("manual_filament_change"),
+            pause: action_gcode(cfg, "pause_gcode"),
+            color_change: action_gcode(cfg, "color_change_gcode"),
+            template_custom: s("template_custom_gcode"),
             trimpot: match s("gcode_flavor").as_str() {
                 _ if !b("high_current_on_filament_swap") => None,
                 "klipper" => None,
@@ -1327,6 +1354,10 @@ struct Emitter<'a> {
     slowable: Vec<bool>,
     /// Warstwa przejściowa wazy (pierwsza spiralna) i ostatnia warstwa spiralna.
     spiral_edge: (bool, bool),
+    /// Akcje z suwaka warstw na początku bieżącej warstwy.
+    actions: Vec<slicer::LayerAction>,
+    /// Zmiany koloru: (filament, kolor, warstwa, zużycie filamentu [mm] w chwili zmiany).
+    color_marks: Vec<(usize, String, usize, f64)>,
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -1522,6 +1553,88 @@ impl Emitter<'_> {
                 self.line(&format!("{cmd}550"));
             }
             self.st.high_current = false;
+        }
+    }
+
+    /// Akcje z suwaka warstw na początku warstwy `li` (PrusaSlicer / Orca
+    /// `emit_custom_gcode_per_print_z`): znacznik dla przeglądarek G-code (`;PAUSE_PRINT`,
+    /// `;COLOR_CHANGE,T0,#RRGGBB`, `;CUSTOM_GCODE`; w Bambu jak Orca: `; PAUSE_PRINTING`…) i G-code
+    /// z ustawień drukarki ze zmiennymi `color_change_extruder`, `layer_num`, `layer_z`,
+    /// `max_layer_z`. Przed akcją retrakcja (dysza jest już na wysokości nowej warstwy, nad
+    /// wydrukiem) i wyjście z etykiety obiektu; po niej położenie XY, prędkość i przyspieszenie
+    /// są nieznane, a Z – jak po zdjęciu poklatkowym. Po zmianie koloru filament jest uznany za
+    /// wypchnięty (PrusaSlicer: `M600` kończy się czyszczeniem dyszy, bez powrotu retrakcji).
+    /// Czas pauzy nie jest doliczany (jak w Orca).
+    fn layer_actions(&mut self, li: usize, z: f64, spiral: bool, render_tpl: &RenderTpl) {
+        let bambu = self.s.flavor == "bambu";
+        let tag = |name: &str| if bambu { format!("; {name}") } else { format!(";{name}") };
+        let multi = self.s.tools.len() > 1;
+        for a in std::mem::take(&mut self.actions) {
+            let cur = self.st.tool;
+            let (text, color) = match &a.kind {
+                // Zmiana narzędzia jest już w ścieżkach warstwy.
+                slicer::ActionKind::ToolChange { .. } => continue,
+                slicer::ActionKind::Pause { message } => {
+                    let vars = [("color_change_extruder", Value::Int(cur as i64))];
+                    let mut g = tag(if bambu { "PAUSE_PRINTING" } else { "PAUSE_PRINT" }) + "\n";
+                    if !message.trim().is_empty() && !bambu {
+                        g += &format!("M117 {}\n", slicer::layer_actions::one_line(message));
+                    }
+                    g += &render_tpl(&self.s.pause, li, z, self.st.filament_mm, &vars);
+                    (g, None)
+                }
+                slicer::ActionKind::ColorChange { extruder, color } => {
+                    let e = (*extruder).min(self.s.tools.len() - 1);
+                    let vars = [("color_change_extruder", Value::Int(e as i64))];
+                    // Tylko `#RRGGBB` – kolor z obcego pliku nie może wstawić G-code do komentarza.
+                    let color = slicer::layer_actions::valid_color(color);
+                    let mut g = tag("COLOR_CHANGE") + &format!(",T{e},{color}\n");
+                    if multi && e != cur {
+                        // PrusaSlicer: zmiana koloru filamentu, który teraz nie drukuje – pauza
+                        // z komunikatem (`M600` wymieniłby filament w bieżącej dyszy).
+                        g += &render_tpl(&self.s.pause, li, z, self.st.filament_mm, &vars);
+                        g += &format!("\nM117 Change filament for Extruder {e}\n");
+                    } else {
+                        g += &render_tpl(&self.s.color_change, li, z, self.st.filament_mm, &vars);
+                    }
+                    (g, Some((e, color, e == cur)))
+                }
+                slicer::ActionKind::Custom { gcode } => (tag("CUSTOM_GCODE") + "\n" + gcode, None),
+                slicer::ActionKind::Template => {
+                    let g = render_tpl(&self.s.template_custom, li, z, self.st.filament_mm, &[]);
+                    (tag("CUSTOM_GCODE") + "\n" + &g, None)
+                }
+            };
+            if self.st.known_xy && !spiral {
+                self.retract();
+            }
+            self.set_object(None);
+            self.line(text.trim_end());
+            self.forget_motion();
+            self.st.f = -1.0;
+            self.st.known_xy = false;
+            if let Some((e, color, refilled)) = color {
+                let used = self.st.tool_mm.get(e).copied().unwrap_or(0.0);
+                self.color_marks.push((e, color, li, used));
+                if refilled {
+                    self.st.retracted = false;
+                    self.st.retracted_len = 0.0;
+                    self.st.retracted_amt = 0.0;
+                }
+            }
+            let effect = snippet_z(&text);
+            if effect.relative_at_end {
+                self.line("G90");
+            }
+            match effect.z {
+                SnippetZ::Untouched => {}
+                SnippetZ::Absolute(at) => self.st.z = at,
+                SnippetZ::Unknown => {
+                    self.st.z = f64::NAN;
+                    self.move_z(z);
+                }
+            }
+            self.fan_barrier_here();
         }
     }
 
@@ -2533,6 +2646,11 @@ impl Emitter<'_> {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
         }
+        // Akcje z suwaka warstw (jak `emit_custom_gcode_per_print_z` w Orca / PrusaSlicer: po zmianie
+        // warstwy i temperaturach, przed pierwszą ścieżką).
+        if !self.actions.is_empty() {
+            self.layer_actions(li, layer.z, spiral, render_tpl);
+        }
         // Adaptacyjny PA zastępuje stałą wartość (chyba że zakres wysokości / kalibracja ustawia
         // PA warstwy); po stałej wartości adaptacyjny jest wyliczany od nowa.
         if ov.pressure_advance.is_some() || self.tool().adaptive.is_none() {
@@ -3095,6 +3213,65 @@ fn needs(start: &str, codes: &[&str]) -> bool {
 
 /// Zmienne szablonów znane z PrusaSlicer/OrcaSlicer, liczone z wyniku cięcia
 /// (obrys pierwszej warstwy do siatki poziomowania, typ płyty, prędkość objętościowa).
+/// Zużycie filamentu w podziale na kolory przy zmianach koloru `marks` (filament, kolor,
+/// warstwa, zużycie w chwili zmiany); `total` – zużycie każdego filamentu na końcu.
+fn color_stats(cfg: &ResolvedConfig, s: &S, marks: &[(usize, String, usize, f64)], total: &[f64]) -> Vec<ColorStat> {
+    let mut out = Vec::new();
+    for (e, t) in s.tools.iter().enumerate() {
+        let mine: Vec<&(usize, String, usize, f64)> = marks.iter().filter(|m| m.0 == e).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let base =
+            cfg.get_for("filament_colour", e).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+        let mut from = (base, 0usize, 0.0);
+        for m in mine.iter().map(|m| Some(*m)).chain([None]) {
+            let at = m.map_or(total.get(e).copied().unwrap_or(0.0), |m| m.3);
+            let mm = (at - from.2).max(0.0);
+            out.push(ColorStat {
+                extruder: e,
+                color: from.0.clone(),
+                from_layer: from.1,
+                filament_mm: mm,
+                filament_g: mm * t.fil_area / 1000.0 * t.density,
+            });
+            if let Some(m) = m {
+                from = (m.1.clone(), m.2, m.3);
+            }
+        }
+    }
+    out
+}
+
+/// G-code pauzy / zmiany koloru zależny od firmware, gdy drukarka go nie określa (wartość
+/// domyślna ustawienia albo pusta, jak `machine_pause_gcode` w wielu profilach Orca):
+/// Klipper – makra `PAUSE` i `M600`, Bambu – `M400 U1` (pauza z ekranu drukarki, filament
+/// wymieniany ręcznie; zmiana z AMS to przejście na inny filament), RepRapFirmware – `M226`,
+/// pozostałe – jak PrusaSlicer: `M601` i `M600`.
+pub fn default_action_gcode(key: &str, flavor: &str) -> &'static str {
+    let color = key == "color_change_gcode";
+    match flavor {
+        "klipper" if color => "M600",
+        "klipper" => "PAUSE",
+        "bambu" => "M400 U1",
+        "reprapfirmware" if !color => "M226",
+        _ if color => "M600",
+        _ => "M601",
+    }
+}
+
+/// G-code akcji z ustawień drukarki; wartość domyślna albo pusta – [`default_action_gcode`].
+fn action_gcode(cfg: &ResolvedConfig, key: &str) -> String {
+    let flavor = cfg.get_for("gcode_flavor", 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default();
+    match cfg.get_for(key, 0) {
+        Some(r) if r.source.layer != config::Layer::Default => {
+            let v = r.value.as_str().unwrap_or("").to_string();
+            if v.trim().is_empty() { default_action_gcode(key, &flavor).to_string() } else { v }
+        }
+        _ => default_action_gcode(key, &flavor).to_string(),
+    }
+}
+
 fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String, Value> {
     let mut v = HashMap::new();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -3311,6 +3488,36 @@ pub fn generate_with_progress(
         ));
     }
     let total_layers = result.layers.len();
+    // Akcje z suwaka warstw przypisane do warstw (pierwsza warstwa z górą na wysokości akcji).
+    let mut layer_actions: Vec<Vec<slicer::LayerAction>> = vec![Vec::new(); total_layers];
+    {
+        // Jedna akcja na warstwę (`slicer::layer_actions::per_layer`: pierwsza wg wysokości),
+        // tak samo jak przełączenia filamentu w silniku cięcia i znaczniki na suwaku.
+        let tops: Vec<f64> = result.layers.iter().map(|l| l.z).collect();
+        let (kept, beyond, shadowed) = slicer::layer_actions::per_layer(&tops, &job.layer_actions);
+        for (li, a) in kept {
+            layer_actions[li].push(a);
+        }
+        if shadowed > 0 {
+            warnings.push(i18n::trn!(
+                shadowed,
+                "{n} action on the layer slider falls on a layer that already has one and was skipped|{n} actions on the layer slider fall on layers that already have one and were skipped"
+            ));
+        }
+        if beyond > 0 {
+            warnings.push(i18n::trn!(
+                beyond,
+                "{n} action on the layer slider is above the last layer and was skipped|{n} actions on the layer slider are above the last layer and were skipped"
+            ));
+        }
+        if s.template_custom.trim().is_empty()
+            && job.layer_actions.iter().any(|a| a.kind == slicer::ActionKind::Template)
+        {
+            warnings.push(i18n::tr!(
+                "the custom G-code template is empty – template actions on the layer slider insert nothing"
+            ));
+        }
+    }
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
@@ -3413,6 +3620,8 @@ pub fn generate_with_progress(
         layer_time: Clock::NONE,
         slowable: Vec::new(),
         spiral_edge: (false, false),
+        actions: Vec::new(),
+        color_marks: Vec::new(),
     };
 
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
@@ -3589,6 +3798,8 @@ pub fn generate_with_progress(
             layer_time: Clock::NONE,
             slowable: Vec::new(),
             spiral_edge: em.spiral_edge,
+            actions: Vec::new(),
+            color_marks: Vec::new(),
         };
         trial.layer(layer, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
@@ -3605,6 +3816,7 @@ pub fn generate_with_progress(
         let start = em.blocks.len();
         let extra0 = em.st.extra_s;
         let clock = Clock { time: total, slow: slow_time };
+        em.actions = std::mem::take(&mut layer_actions[layer_no]);
         em.layer(layer, factor, clock, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
@@ -3704,6 +3916,7 @@ pub fn generate_with_progress(
         travel_s,
         extruders: if multi { per.clone() } else { Vec::new() },
         tool_changes: em.st.tool_changes,
+        colors: color_stats(cfg, &s, &em.color_marks, &em.st.tool_mm),
         purge: {
             let grams =
                 |v: &[f64]| -> f64 { v.iter().zip(&s.tools).map(|(mm, t)| mm * t.fil_area / 1000.0 * t.density).sum() };
