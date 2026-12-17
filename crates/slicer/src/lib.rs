@@ -35,7 +35,7 @@ pub mod tree;
 
 use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
-use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
+use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled, unscaled};
 pub use layer_actions::{ActionKind, LayerAction};
 use mesh::TriangleMesh;
 use params::{Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
@@ -1632,11 +1632,14 @@ fn slice_part(
         // Warstwy tratwy bez modelu; pierwsza warstwa obiektu leży na tratwie jak na stole (bez
         // mostu pod spodem).
         let mut surfaces: Vec<Vec<IslandSurfaces>> = vec![Vec::new(); raft_n];
+        // Orca `interface_shells`: powierzchnie z obrysu samego regionu – pełne powłoki tam,
+        // gdzie stykają się filamenty (bez – z obrysu całego obiektu).
+        let outline = outlines[gi].as_deref().filter(|_| !g.params.base.details.interface_shells);
         surfaces.extend(regions::classify_layers_in(
             &walls[raft_n..],
             &specs[raft_n..],
             &g.params.base,
-            outlines[gi].as_deref().map(|o| &o[raft_n..]),
+            outline.map(|o| &o[raft_n..]),
         ));
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
@@ -1752,7 +1755,12 @@ fn slice_part(
     // Filament załadowany przed każdą warstwą (ostatni blok poprzedniej warstwy).
     let mut loaded_before: Vec<Option<usize>> = Vec::with_capacity(n);
     let mut cur: Option<usize> = None;
-    for layer in plans {
+    // Orca `toolchange_ordering` = `cyclic`: ta sama kolejność filamentów na każdej warstwie
+    // (rosnąco, bez zaczynania od załadowanego – więcej zmian, dłuższe stygnięcie warstwy);
+    // pierwsza warstwa jak zwykle (`toolchange_cyclic_first_layer` domyślnie wyłączone).
+    let cyclic =
+        cfg.get_for("toolchange_ordering", 0).and_then(|r| r.value.as_str().map(|v| v == "cyclic")).unwrap_or(false);
+    for (li, layer) in plans.into_iter().enumerate() {
         let mut any = Vec::new();
         let mut tools: Vec<(usize, Vec<IslandPlan>)> = Vec::new();
         for ip in layer {
@@ -1764,13 +1772,25 @@ fn slice_part(
                 },
             }
         }
-        tools.sort_by_key(|(t, _)| (Some(*t) != cur, *t));
+        if cyclic && li > 0 {
+            tools.sort_by_key(|(t, _)| *t);
+        } else {
+            tools.sort_by_key(|(t, _)| (Some(*t) != cur, *t));
+        }
         if tools.is_empty() {
             tools.push((cur.unwrap_or(p.tools.object), Vec::new()));
         }
         // Podstawa podpór „dowolnym” filamentem – nie filamentem styku, jeśli jest inny blok
         // (Orca `support_interface_not_for_body`).
-        let host = avoid_for_body.and_then(|a| tools.iter().position(|(t, _)| *t != a)).unwrap_or(0);
+        // Orca (`GCode.cpp`, „dontcare extruder”): nie filamentem rozpuszczalnym ani podporowym
+        // (`filament_is_support`), gdy na warstwie jest inny.
+        let plain = |t: usize| !p.purge.is_soluble(t) && !p.purge.is_support(t);
+        let host = avoid_for_body
+            .and_then(|a| tools.iter().position(|(t, _)| *t != a))
+            .filter(|&i| plain(tools[i].0) || !tools.iter().any(|(t, _)| plain(*t)))
+            .or_else(|| tools.iter().position(|(t, _)| plain(*t) && Some(*t) != avoid_for_body))
+            .or_else(|| avoid_for_body.and_then(|a| tools.iter().position(|(t, _)| *t != a)))
+            .unwrap_or(0);
         tools[host].1.extend(any);
         let blocks: Vec<purge::Block> =
             tools.into_iter().map(|(tool, plans)| purge::Block { tool, plans, ..Default::default() }).collect();
@@ -1831,12 +1851,35 @@ fn slice_part(
     let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
     // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu: (wieża, przesunięta) albo
     // `Err(głębokość)`, gdy nie mieści się na stole.
+    // Z warstw wieży: bez rzadkich warstw (Orca / PrusaSlicer `wipe_tower_no_sparse_layers`)
+    // wieża rośnie tylko na warstwach ze zmianą – każda jej warstwa leży na poprzedniej
+    // (`WipeTowerIntegration::tool_change`: `m_last_wipe_tower_print_z + layer_height`).
+    let no_sparse = p.tower.is_some_and(|t| t.no_sparse);
+    let tower_z = |volumes: &[Vec<f64>]| -> Vec<f64> {
+        let mut z = 0.0;
+        specs
+            .iter()
+            .enumerate()
+            .map(|(li, s)| {
+                if !no_sparse {
+                    return s.z;
+                }
+                if li == 0 || !volumes[li].is_empty() {
+                    z = if li == 0 { s.z } else { z + s.height };
+                }
+                z
+            })
+            .collect()
+    };
     let place_tower = |volumes: &[Vec<f64>]| -> Option<Result<(tower::Tower, bool), f64>> {
         let tp = p.tower.filter(|_| !p.spiral)?;
         let last = volumes.iter().rposition(|c| !c.is_empty())?;
         let lw = p.infill_width;
-        let depth = tower::Tower::depth_for(&tp, lw, &volumes[..=last], &heights[..=last]);
-        Some(match tower::Tower::place(&tp, lw, depth, bed, &obstacles, margin, last) {
+        // Ściana z żebrami: wieża kwadratowa (Orca `WipeTower2::generate`).
+        let (width, depth) = tower::Tower::size(&tp, lw, &volumes[..=last], &heights[..=last]);
+        let tp = params::TowerParams { width, ..tp };
+        let height = tower_z(volumes)[last];
+        Some(match tower::Tower::place(&tp, lw, depth, height, bed, &obstacles, margin, last) {
             (Some(t), moved) => Ok((t, moved)),
             (None, _) => Err(depth),
         })
@@ -1868,6 +1911,57 @@ fn slice_part(
         }
         None => None,
     };
+    let tower_zs = tower_z(&tower_volumes);
+    if let Some(t) = &tower
+        && (0..=t.last_layer).any(|li| tower_zs[li] < specs[li].z - 1e-6)
+    {
+        warnings.push(i18n::tr!(
+            "no sparse layers: the prime tower is printed lower than the current layer on layers with a filament change – the print head moves down to it, make sure it cannot hit the printed objects"
+        ));
+    }
+    let tp_interface = tower.is_some() && p.tower.is_some_and(|t| t.interface);
+    let mut prev_tower_changes = false;
+    // Orca `single_extruder_multi_material_priming` (`WipeTower2::prime`): wszystkie filamenty
+    // wydruku napełniane na przedniej krawędzi stołu, na końcu ten, którym zaczyna się wydruk.
+    let mut priming_paths: Vec<ExtrusionPath> = Vec::new();
+    if tower.is_some()
+        && p.tower.is_some_and(|t| t.priming)
+        && let Some(first) = by_tool.first().and_then(|b| b.first()).map(|b| b.tool)
+    {
+        let mut used: Vec<usize> = by_tool.iter().flatten().map(|b| b.tool).collect();
+        used.sort_unstable();
+        used.dedup();
+        used.retain(|&t| t != first);
+        used.push(first);
+        if used.len() > 1 {
+            // Orca: 20 mm³ każdego filamentu, ostatni płucze poprzedni (objętość z macierzy).
+            let mut vols = vec![20.0; used.len()];
+            let (prev, last) = (used[used.len() - 2], first);
+            vols[used.len() - 1] = match p.purge.mode {
+                params::PurgeMode::SingleNozzle => p.purge.flush_volume(prev, last),
+                _ => p.purge.prime_volume,
+            }
+            .max(1.0);
+            priming_paths = tower::priming(bed, &used, &vols, p.infill_width, specs[0].height);
+            let bb = |q: &ExtrusionPath| q.points.iter().map(|pt| (unscaled(pt.x), unscaled(pt.y))).collect::<Vec<_>>();
+            let pts: Vec<(f64, f64)> = priming_paths.iter().flat_map(bb).collect();
+            let r = [
+                pts.iter().map(|q| q.0).fold(f64::MAX, f64::min) - 0.5,
+                pts.iter().map(|q| q.1).fold(f64::MAX, f64::min) - 0.5,
+                pts.iter().map(|q| q.0).fold(f64::MIN, f64::max) + 0.5,
+                pts.iter().map(|q| q.1).fold(f64::MIN, f64::max) + 0.5,
+            ];
+            let hit = obstacles
+                .iter()
+                .chain(tower.iter().map(|t| t.footprint()).collect::<Vec<_>>().iter())
+                .any(|o| r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]);
+            if hit {
+                warnings.push(i18n::tr!(
+                    "the priming lines at the front edge of the bed overlap the print or the prime tower – move the objects back or turn off priming of all extruders"
+                ));
+            }
+        }
+    }
 
     let mut pos = Point::new(0, 0);
     // W trybie wazy szew wyrównany – każda warstwa zaczyna się tam, gdzie skończyła poprzednia.
@@ -1946,9 +2040,36 @@ fn slice_part(
             seam.enforce.clone_from(&lp.seam_enforce);
             seam.block.clone_from(&lp.seam_block);
         }
-        let in_tower = tower.as_ref().filter(|t| li <= t.last_layer);
         let volumes = &tower_volumes[li];
+        // Bez rzadkich warstw: wieża tylko na pierwszej warstwie i na warstwach ze zmianą.
+        let in_tower = tower.as_ref().filter(|t| li <= t.last_layer && !(no_sparse && li > 0 && volumes.is_empty()));
+        let tower_dz = (tower_zs[li] - spec.z).min(0.0);
+        // Orca `enable_tower_interface_features`: warstwa wieży nad warstwą ze zmianami
+        // (stykiem materiałów) drukowana najwyżej 20 mm/s (`WipeTower2::finish_layer`).
+        let tower_slow = if tp_interface && prev_tower_changes { 20.0 } else { 0.0 };
+        if in_tower.is_some() {
+            prev_tower_changes = !volumes.is_empty();
+        }
+        // Wizyta drukująca ścianę i rzadką część: pierwsza zmiana na filament wieży
+        // (`wipe_tower_filament`) albo na filament nierozpuszczalny i nie podporowy (Orca
+        // `first_toolchange_to_nonsoluble_nonsupport`); inaczej pierwsza wizyta.
+        let finish_visit = {
+            let changes: Vec<usize> = tools.iter().filter(|b| b.change).map(|b| b.tool).collect();
+            let wall = |t: usize| match p.tower.and_then(|t| t.filament) {
+                Some(f) => t == f,
+                None => !p.purge.is_soluble(t) && !p.purge.is_support(t),
+            };
+            changes.iter().position(|&t| wall(t)).unwrap_or(0)
+        };
         let mut paths: Vec<ExtrusionPath> = Vec::new();
+        // Napełnienie filamentów na przedniej krawędzi stołu przed wydrukiem (Orca
+        // `single_extruder_multi_material_priming`, wieża typu 2).
+        if li == 0 {
+            paths.append(&mut priming_paths);
+            if let Some(last) = paths.last() {
+                pos = last.end();
+            }
+        }
         let mut visit = 0;
         // Filament załadowany według planu płukania (także po warstwie bez ścieżek) – odwiedziny
         // wieży zgodne z objętościami zmian.
@@ -1964,12 +2085,28 @@ fn slice_part(
                 // Ramming poprzedniego filamentu na wieży, zanim zostanie wyciągnięty.
                 if changed
                     && let Some(old) = prev
-                    && let Some(ram) = t.ram_lane(li, spec.height, volumes, visit, old)
+                    && let Some(mut ram) = t.ram_lane(li, spec.height, volumes, visit, old)
                 {
+                    tower::adjust(std::slice::from_mut(&mut ram), tower_dz, 0.0);
                     pos = ram.end();
                     paths.push(ram);
                 }
-                lead.extend(t.visit(li, spec.height, volumes, visit, tool));
+                let v = tower::Visit {
+                    li,
+                    z: tower_zs[li],
+                    h: spec.height,
+                    volumes,
+                    index: visit,
+                    finish: visit == finish_visit,
+                    interface: tp_interface && changed,
+                };
+                let mut tw = t.visit(&v, tool);
+                // Ściana i rzadka część wolniej nad stykiem; cała wieża niżej bez rzadkich warstw.
+                for q in &mut tw {
+                    let slow = if q.tower_interface || q.role == Role::Brim { 0.0 } else { tower_slow };
+                    tower::adjust(std::slice::from_mut(q), tower_dz, slow);
+                }
+                lead.extend(tw);
                 visit += 1;
             }
             for l in &mut lead {

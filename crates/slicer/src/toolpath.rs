@@ -111,6 +111,9 @@ pub struct ExtrusionPath {
     /// Długość całej pętli ściany [mm], z której pochodzi ścieżka (przed podziałem na odcinki
     /// nawisów i szerokości); 0 – nie pętla. Do prędkości małych obwodów (`small_perimeter_speed`).
     pub loop_len: f64,
+    /// Pas płukania na wieży na styku materiałów (Orca `enable_tower_interface_features`):
+    /// generator G-code ustawia przed nim temperaturę styku i wytłacza filament wstępnie.
+    pub tower_interface: bool,
 }
 
 /// Atrybut punktu ścieżki.
@@ -171,6 +174,7 @@ impl ExtrusionPath {
             approach: None,
             exit: None,
             loop_len: 0.0,
+            tower_interface: false,
         }
     }
 

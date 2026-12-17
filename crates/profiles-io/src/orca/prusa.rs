@@ -86,6 +86,7 @@ const KEYS: &[(&str, &str)] = &[
     ("wipe_tower", "enable_prime_tower"),
     ("wipe_tower_width", "prime_tower_width"),
     ("wipe_tower_brim_width", "prime_tower_brim_width"),
+    ("wipe_tower_extruder", "wipe_tower_filament"),
     ("support_material_extruder", "support_filament"),
     ("support_material_interface_extruder", "support_interface_filament"),
     // płukanie przy zmianie (Orca: `flush_*`)
@@ -660,6 +661,7 @@ printer_variant = 0.4
         assert_eq!(translate("color_change_gcode", value("M600")).unwrap().0, "color_change_gcode");
         assert_eq!(translate("template_custom_gcode", value("G4")).unwrap().0, "template_custom_gcode");
         assert_eq!(translate("wipe_into_infill", value("1")).unwrap().0, "flush_into_infill");
+        assert_eq!(translate("wipe_tower_extruder", value("2")).unwrap().0, "wipe_tower_filament");
         assert_eq!(translate("wipe_into_objects", value("1")).unwrap().0, "flush_into_objects");
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");
         assert_eq!(

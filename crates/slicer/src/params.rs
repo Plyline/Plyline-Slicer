@@ -204,6 +204,9 @@ pub struct Details {
     pub precise_z: bool,
     /// Liczba warstw kompensacji stopy słonia (`elefant_foot_compensation_layers`); 0/1 = pierwsza.
     pub elephant_foot_layers: usize,
+    /// Pełne powłoki na granicach regionów filamentów (Orca / PrusaSlicer `interface_shells`):
+    /// góra i dół pomalowanych regionów z ich własnego obrysu, nie całego obiektu.
+    pub interface_shells: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -741,6 +744,7 @@ impl Details {
             },
             precise_z: flag(cfg, "precise_z_height"),
             elephant_foot_layers: (num(cfg, "elefant_foot_compensation_layers").round() as i64).max(0) as usize,
+            interface_shells: flag(cfg, "interface_shells"),
         };
         (details, unsupported)
     }
@@ -861,6 +865,51 @@ pub struct TowerParams {
     /// `wipe_tower_extra_spacing`, ułamek: 1 = 100 %).
     pub extra_flow: f64,
     pub extra_spacing: f64,
+    /// Kształt ściany wieży (Orca `wipe_tower_wall_type`).
+    pub wall: TowerWall,
+    /// Kąt wierzchołka stożka stabilizującego [°] (Orca `wipe_tower_cone_angle`, ściana `cone`).
+    pub cone_angle: f64,
+    /// Szerokość żeber [mm] i ich dodatkowa długość [mm] (Orca `wipe_tower_rib_width`,
+    /// `wipe_tower_extra_rib_length`), zaokrąglenie narożników ściany (`wipe_tower_fillet_wall`).
+    pub rib_width: f64,
+    pub extra_rib: f64,
+    pub fillet: bool,
+    /// Obrót wieży wokół lewego dolnego rogu [°] (Orca `wipe_tower_rotation_angle`).
+    pub rotation: f64,
+    /// Największy odstęp linii rzadkiej części wieży [mm] (Orca `wipe_tower_bridging`).
+    pub bridging: f64,
+    /// Przerwa w ścianie wieży przy wejściu każdej zmiany (Orca `prime_tower_skip_points`).
+    pub skip_points: bool,
+    /// Bez rzadkich warstw: wieża tylko na warstwach ze zmianą, ułożona ciasno w dół
+    /// (Orca / PrusaSlicer `wipe_tower_no_sparse_layers`).
+    pub no_sparse: bool,
+    /// Filament obwodu i rzadkiej części wieży (Orca `wipe_tower_filament`, od 0; None =
+    /// dowolny – nierozpuszczalny i nie podporowy, gdy jest).
+    pub filament: Option<usize>,
+    /// Orca `enable_tower_interface_features`: na warstwach ze zmianami wieża drukuje styk
+    /// materiałów (temperatura, dodatkowe płukanie, wolniejsza wieża warstwę wyżej).
+    pub interface: bool,
+    /// Orca `single_extruder_multi_material_priming`: napełnienie wszystkich filamentów na
+    /// przedniej krawędzi stołu przed wydrukiem (tylko wieża typu 2).
+    pub priming: bool,
+}
+
+/// Kształt ściany wieży czyszczącej (Orca `WipeTowerWallType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TowerWall {
+    #[default]
+    Rectangle,
+    /// Stożek stabilizujący u podstawy (tylko wieża typu 2).
+    Cone,
+    /// Cztery żebra po przekątnych, wieża kwadratowa.
+    Rib,
+}
+
+/// Wieża typu 1 (Bambu, drukarki z obcinaczem: wieża tylko napełnia dyszę, płucze drukarka)
+/// czy typu 2 (PrusaSlicer: płukanie na wieży) – Orca `wipe_tower_type`, dla drukarek Bambu
+/// zawsze typ 1 (`Print::wipe_tower_type`).
+pub fn tower_type1(cfg: &ResolvedConfig) -> bool {
+    text(cfg, "gcode_flavor") == "bambu" || text(cfg, "wipe_tower_type") == "type1"
 }
 
 /// Gdzie wolno wypłukać dyszę po zmianie filamentu zamiast na wieży (Orca `flush_into_infill`,
@@ -923,6 +972,16 @@ pub struct PurgeParams {
     /// `grab_length.get_at(new_extruder_id) * 2.4`, odejmowane od objętości z macierzy) bierze
     /// wartość dyszy, do której trafia nowy filament – przy jednej dyszy pierwszą wartość.
     pub grab: Vec<f64>,
+    /// Napełnienie na wieży typu 1 każdego filamentu po zmianie na niego [mm³] (Orca
+    /// `filament_prime_volume`, zamiast `prime_volume`); puste = `prime_volume`.
+    pub prime: Vec<f64>,
+    /// Filamenty podporowe (Orca `filament_is_support`): jak rozpuszczalne – nic nie jest
+    /// w nie płukane i one nie są płukane w obiekty (`WipingExtrusions::mark_wiping_extrusions`).
+    pub support: Vec<bool>,
+    /// Dodatkowe płukanie na wieży po zmianie na każdy filament [mm³] (Orca
+    /// `enable_tower_interface_features`: `filament_tower_interface_purge_volume` [mm] × pole
+    /// przekroju filamentu, `WipeTower2::tool_change`); puste = bez.
+    pub tower_extra: Vec<f64>,
 }
 
 impl PurgeParams {
@@ -930,7 +989,11 @@ impl PurgeParams {
         let n = cfg.extruders.max(1);
         // Brak klucza (starsze presety) = płukanie na wieży, jak domyślnie w Orce.
         let in_tower = cfg.get_for("purge_in_prime_tower", 0).and_then(|r| r.value.as_bool()).unwrap_or(true);
-        let mode = if text(cfg, "gcode_flavor") == "bambu" {
+        // Wieża typu 1 (Bambu, drukarki z obcinaczem): płucze drukarka (`flush_length`), wieża
+        // tylko napełnia dyszę; `purge_in_prime_tower` nie ma znaczenia (Orca `Print::
+        // _make_wipe_tower` – gałąź `!is_wipe_tower_type2`).
+        let type1 = tower_type1(cfg);
+        let mode = if text(cfg, "gcode_flavor") == "bambu" || (type1 && flag(cfg, "single_extruder_multi_material")) {
             PurgeMode::Bambu
         } else if flag(cfg, "single_extruder_multi_material") && !in_tower {
             PurgeMode::Printer
@@ -957,7 +1020,37 @@ impl PurgeParams {
             matrix_bad,
             // Jedna dysza dla wszystkich filamentów – wartość pierwszego ekstrudera (dyszy).
             grab: vec![f("grab_length", 0).max(0.0); n],
+            prime: if type1 { (0..n).map(|e| f("filament_prime_volume", e).max(0.0)).collect() } else { Vec::new() },
+            support: (0..n)
+                .map(|e| cfg.get_for("filament_is_support", e).and_then(|r| r.value.as_bool()).unwrap_or(false))
+                .collect(),
+            tower_extra: if !type1 && flag(cfg, "enable_prime_tower") && flag(cfg, "enable_tower_interface_features") {
+                (0..n)
+                    .map(|e| {
+                        f("filament_tower_interface_purge_volume", e).max(0.0)
+                            * PI
+                            * (f("filament_diameter", e) / 2.0).powi(2)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
+    }
+
+    /// Napełnienie dyszy na wieży po zmianie na filament `to` (bez płukania koloru) [mm³]:
+    /// wieża typu 1 – `filament_prime_volume` filamentu, inaczej `prime_volume`.
+    pub fn prime_for(&self, to: usize) -> f64 {
+        self.prime.get(to).copied().unwrap_or(self.prime_volume)
+    }
+
+    /// Dodatkowe płukanie styku materiałów na wieży po zmianie na `to` [mm³].
+    pub fn extra_for(&self, to: usize) -> f64 {
+        self.tower_extra.get(to).copied().unwrap_or(0.0)
+    }
+
+    pub fn is_support(&self, e: usize) -> bool {
+        self.support.get(e).copied().unwrap_or(false)
     }
 
     /// Płukanie w drukarce po odjęciu tego, co ekstruder wytłacza przy chwytaniu nowego
@@ -1036,6 +1129,17 @@ pub struct RammingProfile {
     pub width_pct: f64,
     pub step_pct: f64,
     pub speeds: Vec<f64>,
+    /// Czas jednego odcinka prędkości [s]: 0,25 s w profilu PrusaSlicera; przy rammingu
+    /// wielu narzędzi (Orca `filament_multitool_ramming`) jeden odcinek objętość / przepływ.
+    pub step_s: f64,
+    /// Ramming przed zmianą ekstrudera (wieża typu 1, Orca `filament_change_length`): dysza
+    /// stygnie do tej temperatury w czasie rammingu (`filament_pre_cooling_temperature`, 0 = bez).
+    pub pre_cool: i64,
+    /// Ruch wsteczny bez wytłaczania po rammingu [s] (`filament_ramming_travel_time`).
+    pub reverse_s: f64,
+    /// Po rammingu filament jest wyciągany do rurki chłodzącej (jedna dysza, MMU – PrusaSlicer
+    /// `toolchange_Unload`); przy osobnych dyszach tylko zwykła retrakcja.
+    pub unload: bool,
 }
 
 /// Czas jednego odcinka rammingu [s] (jak w PrusaSlicerze).
@@ -1049,12 +1153,33 @@ impl RammingProfile {
             return None;
         }
         let speeds: Vec<f64> = nums[2..].iter().map(|v| v.max(0.0)).collect();
-        Some(RammingProfile { width_pct: nums[0].max(1.0), step_pct: nums[1].max(1.0), speeds })
+        Some(RammingProfile {
+            width_pct: nums[0].max(1.0),
+            step_pct: nums[1].max(1.0),
+            speeds,
+            step_s: RAMMING_STEP_S,
+            pre_cool: 0,
+            reverse_s: 0.0,
+            unload: true,
+        })
+    }
+
+    /// Ramming o stałym przepływie `flow` [mm³/s] i objętości `volume` [mm³] (jeden odcinek).
+    pub fn constant(volume: f64, flow: f64, width_pct: f64) -> Option<RammingProfile> {
+        (volume > 0.0 && flow > 0.0).then(|| RammingProfile {
+            width_pct,
+            step_pct: 100.0,
+            speeds: vec![flow],
+            step_s: volume / flow,
+            pre_cool: 0,
+            reverse_s: 0.0,
+            unload: false,
+        })
     }
 
     /// Objętość rammingu [mm³].
     pub fn volume(&self) -> f64 {
-        self.speeds.iter().sum::<f64>() * RAMMING_STEP_S
+        self.speeds.iter().sum::<f64>() * self.step_s
     }
 }
 
@@ -1089,6 +1214,42 @@ pub fn ramming_enabled(cfg: &ResolvedConfig) -> bool {
 pub fn ramming_profile(cfg: &ResolvedConfig, e: usize) -> Option<RammingProfile> {
     let t = cfg.get_for("filament_ramming_parameters", e).and_then(|r| r.value.as_str().map(str::to_string))?;
     RammingProfile::parse(&t).filter(|p| p.volume() > 0.0)
+}
+
+/// Ramming filamentu `e` przed jego zmianą na wieży, zależnie od drukarki (None = bez):
+/// - jedna dysza (MMU): profil PrusaSlicera ([`ramming_enabled`], [`ramming_profile`]);
+/// - osobne narzędzia, wieża typu 2: Orca `filament_multitool_ramming` – objętość
+///   `filament_multitool_ramming_volume` z przepływem `filament_multitool_ramming_flow`, linią
+///   2× szerszą (`WipeTower2::set_extruder`: `ramming_line_width_multiplicator = 2`);
+/// - osobne narzędzia, wieża typu 1: Orca `filament_change_length` [mm filamentu] z prędkością
+///   `filament_ramming_volumetric_speed` (−1 = maks. prędkość objętościowa), studzenie do
+///   `filament_pre_cooling_temperature` i ruch wsteczny `filament_ramming_travel_time`
+///   (`WipeTower::set_toolchange` / `toolchange_wipe_new`, zmiana ekstrudera).
+pub fn tool_ramming(cfg: &ResolvedConfig, e: usize) -> Option<RammingProfile> {
+    if cfg.extruders < 2 || !flag(cfg, "enable_prime_tower") {
+        return None;
+    }
+    if flag(cfg, "single_extruder_multi_material") {
+        return if ramming_enabled(cfg) { ramming_profile(cfg, e) } else { None };
+    }
+    let f = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+    let b = |k: &str| cfg.get_for(k, e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+    if tower_type1(cfg) {
+        let d = f("filament_diameter");
+        let volume = f("filament_change_length").max(0.0) * PI * (d / 2.0).powi(2);
+        let v = f("filament_ramming_volumetric_speed");
+        let flow = if v > 0.0 { v } else { f("filament_max_volumetric_speed") };
+        let flow = if flow > 0.0 { flow } else { 10.0 };
+        RammingProfile::constant(volume, flow, 100.0).map(|p| RammingProfile {
+            pre_cool: f("filament_pre_cooling_temperature").round().max(0.0) as i64,
+            reverse_s: f("filament_ramming_travel_time").max(0.0),
+            ..p
+        })
+    } else if b("filament_multitool_ramming") {
+        RammingProfile::constant(f("filament_multitool_ramming_volume"), f("filament_multitool_ramming_flow"), 200.0)
+    } else {
+        None
+    }
 }
 
 /// Mosty.
@@ -1451,19 +1612,42 @@ impl Params {
             tools: Params::tools_from(cfg),
             tower: flag(cfg, "enable_prime_tower").then(|| {
                 let pos = |k: &str| Some(num(cfg, k)).filter(|v| *v >= 0.0);
+                let type1 = tower_type1(cfg);
                 TowerParams {
                     width: num(cfg, "prime_tower_width").max(5.0),
                     brim: num(cfg, "prime_tower_brim_width").max(0.0),
                     x: pos("wipe_tower_x"),
                     y: pos("wipe_tower_y"),
-                    ram: if ramming_enabled(cfg) {
+                    ram: {
                         let lw = num(cfg, "infill_line_width").max(0.1);
-                        ram_lane_params(lw, (0..cfg.extruders).filter_map(|e| ramming_profile(cfg, e)))
-                    } else {
-                        None
+                        ram_lane_params(lw, (0..cfg.extruders).filter_map(|e| tool_ramming(cfg, e)))
                     },
-                    extra_flow: pct_factor(cfg, "wipe_tower_extra_flow"),
-                    extra_spacing: pct_factor(cfg, "wipe_tower_extra_spacing"),
+                    // Wieża typu 1 (Orca `WipeTower`): bez dodatkowego przepływu, odstęp linii
+                    // z `prime_tower_infill_gap` (`m_extra_spacing`).
+                    extra_flow: if type1 { 1.0 } else { pct_factor(cfg, "wipe_tower_extra_flow") },
+                    extra_spacing: pct_factor(
+                        cfg,
+                        if type1 { "prime_tower_infill_gap" } else { "wipe_tower_extra_spacing" },
+                    ),
+                    wall: match text(cfg, "wipe_tower_wall_type").as_str() {
+                        // Orca: stożek tylko w wieży typu 2 (`Print.cpp`: `has_cone`).
+                        "cone" if !type1 => TowerWall::Cone,
+                        "rib" => TowerWall::Rib,
+                        _ => TowerWall::Rectangle,
+                    },
+                    cone_angle: num(cfg, "wipe_tower_cone_angle").clamp(0.0, 90.0),
+                    rib_width: num(cfg, "wipe_tower_rib_width").max(0.0),
+                    extra_rib: num(cfg, "wipe_tower_extra_rib_length"),
+                    fillet: flag(cfg, "wipe_tower_fillet_wall"),
+                    rotation: num(cfg, "wipe_tower_rotation_angle"),
+                    bridging: cfg.f64("wipe_tower_bridging").unwrap_or(10.0).max(1.0),
+                    skip_points: flag(cfg, "prime_tower_skip_points"),
+                    no_sparse: flag(cfg, "wipe_tower_no_sparse_layers"),
+                    filament: Some(num(cfg, "wipe_tower_filament").round() as i64)
+                        .filter(|&f| f >= 1)
+                        .map(|f| (f as usize - 1).min(cfg.extruders.max(1) - 1)),
+                    interface: flag(cfg, "enable_tower_interface_features"),
+                    priming: !type1 && flag(cfg, "single_extruder_multi_material_priming"),
                 }
             }),
             purge: PurgeParams::from_config(cfg),

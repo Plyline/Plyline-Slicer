@@ -544,6 +544,9 @@ struct S {
     /// Wyższy prąd silnika ekstrudera w czasie rammingu (`high_current_on_filament_swap`):
     /// polecenie ustawienia prądu (`M907 E` / `M906 E`; None = wyłączone albo Klipper).
     trimpot: Option<&'static str>,
+    /// Orca `enable_tower_interface_cooldown_during_tower`: powrót do zwykłej temperatury od
+    /// razu po osiągnięciu temperatury styku (wieża drukowana w czasie stygnięcia).
+    tower_cooldown: bool,
     /// Drukarka IDEX/IQEX: wybrany tryb i strefy stołu (None = zwykła drukarka).
     imex: Option<ImexRun>,
     /// Głowice pomocnicze trybu równoległego IDEX: (fizyczny numer, filament) – bez zmian
@@ -712,6 +715,16 @@ struct Tool {
     flush_speed: f64,
     /// Adaptacyjny pressure advance (None = stała wartość `pa`).
     adaptive: Option<AdaptivePa>,
+    /// Styk materiałów na wieży (Orca `enable_tower_interface_features`): temperatura styku
+    /// [°C] (`filament_tower_interface_print_temp`, −1 = górna temperatura filamentu), wstępne
+    /// wytłoczenie [mm filamentu] na drodze [mm] (`filament_tower_interface_pre_extrusion_*`),
+    /// długość dodatkowego płukania [mm] i spadek temperatury przed wieżą [°C]
+    /// (`filament_tower_interface_purge_volume`, `filament_cooling_before_tower` – zmienne G-code).
+    interface_temp: i64,
+    pre_dist: f64,
+    pre_len: f64,
+    interface_purge: f64,
+    cooling_before_tower: f64,
 }
 
 /// Chłodzenie filamentu (jak `CoolingBuffer::apply_layer_cooldown` w OrcaSlicerze).
@@ -833,6 +846,10 @@ struct UnloadCfg {
     cooling_final_speed: f64,
     /// Czekanie po wyładowaniu [s].
     delay: f64,
+    /// „Stemplowanie” między ruchami chłodzącymi (Orca `filament_stamping_distance` [mm od
+    /// środka rurki chłodzącej], `filament_stamping_loading_speed` [mm/s]); 0 = bez.
+    stamping_distance: f64,
+    stamping_speed: f64,
 }
 
 impl Tool {
@@ -868,7 +885,7 @@ impl Tool {
             },
             wipe_distance: if wipe { f("wipe_distance").max(0.0) } else { 0.0 },
             retract_before_wipe: (f("retract_before_wipe") / 100.0).clamp(0.0, 1.0),
-            ramming: if slicer::params::ramming_enabled(cfg) { slicer::params::ramming_profile(cfg, e) } else { None },
+            ramming: slicer::params::tool_ramming(cfg, e),
             unload: UnloadCfg {
                 unloading_speed: f("filament_unloading_speed").max(1.0),
                 unloading_speed_start: f("filament_unloading_speed_start").max(1.0),
@@ -878,6 +895,8 @@ impl Tool {
                 cooling_initial_speed: f("filament_cooling_initial_speed").max(0.1),
                 cooling_final_speed: f("filament_cooling_final_speed").max(0.1),
                 delay: f("filament_toolchange_delay").max(0.0),
+                stamping_distance: f("filament_stamping_distance").max(0.0),
+                stamping_speed: f("filament_stamping_loading_speed").max(0.0),
             },
             aux_fan: f("additional_cooling_fan_speed").clamp(0.0, 100.0),
             aux_overhang: f("additional_fan_overhang_speed").clamp(0.0, 100.0),
@@ -954,6 +973,16 @@ impl Tool {
                 overhangs: b("adaptive_pressure_advance_overhangs"),
                 bridges: f("adaptive_pressure_advance_bridges").max(0.0),
             }),
+            // Orca `WipeTower2::set_extruder`: −1 = `nozzle_temperature_range_high`.
+            interface_temp: match f("filament_tower_interface_print_temp").round() as i64 {
+                t if t >= 0 => t,
+                _ if f("nozzle_temperature_range_high") > 0.0 => f("nozzle_temperature_range_high").round() as i64,
+                _ => f("nozzle_temperature").round() as i64,
+            },
+            pre_dist: f("filament_tower_interface_pre_extrusion_dist").max(0.0),
+            pre_len: f("filament_tower_interface_pre_extrusion_length").max(0.0),
+            interface_purge: f("filament_tower_interface_purge_volume").max(0.0),
+            cooling_before_tower: f("filament_cooling_before_tower").max(0.0),
         }
     }
 }
@@ -1213,6 +1242,7 @@ impl S {
             pause: action_gcode(cfg, "pause_gcode"),
             color_change: action_gcode(cfg, "color_change_gcode"),
             template_custom: s("template_custom_gcode"),
+            tower_cooldown: b("enable_tower_interface_cooldown_during_tower"),
             trimpot: match s("gcode_flavor").as_str() {
                 _ if !b("high_current_on_filament_swap") => None,
                 "klipper" => None,
@@ -1549,7 +1579,7 @@ impl Emitter<'_> {
 
     /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`; `flush` – objętość [mm³],
     /// którą drukarka sama płucze w G-code zmiany (Bambu `flush_length`).
-    fn tool_change(&mut self, next: usize, flush: f64, li: usize, z: f64, render_tpl: &RenderTpl) {
+    fn tool_change(&mut self, next: usize, flush: f64, li: usize, z: f64, interface: bool, render_tpl: &RenderTpl) {
         let prev = self.st.tool;
         let layer_z = z;
         // Druk po obiekcie: szablony zmiany dostają wysokość ponad wydrukowanymi obiektami.
@@ -1600,7 +1630,15 @@ impl Emitter<'_> {
             let t = self.tool();
             (t.long_cut, t.cut_distance, t.long_ec, t.ec_distance)
         };
-        let vars: [(&str, Value); 22] = [
+        // Orca (`GCode.cpp`, wieża typu 1): spadek temperatury przed wieżą każdego filamentu –
+        // 0 na styku materiałów i na pierwszej warstwie.
+        let cooling: Vec<Value> = self
+            .s
+            .tools
+            .iter()
+            .map(|t| Value::Float(if interface || li == 0 { 0.0 } else { t.cooling_before_tower }))
+            .collect();
+        let vars: [(&str, Value); 26] = [
             // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
             ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
             ("previous_extruder", Value::Int(prev as i64)),
@@ -1626,6 +1664,11 @@ impl Emitter<'_> {
             ("retraction_distance_when_cut", Value::Float(cut_distance)),
             ("long_retraction_when_ec", Value::Bool(long_ec)),
             ("retraction_distance_when_ec", Value::Float(ec_distance)),
+            // Styk materiałów na wieży (Orca `enable_tower_interface_features`).
+            ("is_prime_tower_interface", Value::Bool(interface)),
+            ("filament_tower_interface_purge_volume", Value::Float(next_tool.interface_purge)),
+            ("filament_tower_interface_print_temp", Value::Int(next_tool.interface_temp)),
+            ("filament_cooling_before_tower", Value::List(cooling)),
         ];
         let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
         // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu: tyle, ile
@@ -1951,19 +1994,27 @@ impl Emitter<'_> {
         let area = S::area(path.width, path.height);
         let per_mm = area / self.tool().fil_area;
         // PrusaSlicer / Orca (`WipeTower2::set_extruder_trimpot`): wyższy prąd silnika ekstrudera
-        // na ramming, przywracany po płukaniu nowego filamentu.
-        if let Some(cmd) = self.s.trimpot {
+        // na ramming, przywracany po płukaniu nowego filamentu (tylko jedna dysza – MMU).
+        if profile.unload
+            && let Some(cmd) = self.s.trimpot
+        {
             self.line(&format!("{cmd}750"));
             self.st.high_current = true;
         }
         self.line("; CP TOOLCHANGE UNLOAD (ramming)");
+        // Orca (wieża typu 1, zmiana ekstrudera): dysza stygnie do `filament_pre_cooling_temperature`
+        // już w czasie rammingu.
+        if profile.pre_cool > 0 && profile.pre_cool < self.st.nozzle {
+            self.line(&format!("M104 S{}", profile.pre_cool));
+            self.st.nozzle = profile.pre_cool;
+        }
         let mut next = 1;
         'steps: for &v in &profile.speeds {
             if v <= 0.0 {
                 continue;
             }
             let speed = v / area;
-            let mut left = v * slicer::params::RAMMING_STEP_S / area;
+            let mut left = v * profile.step_s / area;
             while left > 1e-6 {
                 let Some(&(tx, ty)) = pts.get(next) else {
                     // Pas za krótki na profil rammingu – reszta pominięta.
@@ -1983,7 +2034,28 @@ impl Emitter<'_> {
                 }
             }
         }
-        self.st.rammed = Some((xl, xr));
+        // Orca `filament_ramming_travel_time`: ruch wsteczny bez wytłaczania po rammingu
+        // (z prędkością przejazdu, najwyżej do początku pasa).
+        if profile.reverse_s > 0.0
+            && let Some(&(x0, y0)) = pts.first()
+        {
+            let d = (x0 - self.st.x).hypot(y0 - self.st.y);
+            let f = self.s.travel_speed.max(1.0);
+            let k = (profile.reverse_s * f / d.max(1e-9)).min(1.0);
+            if d > 1e-3 {
+                let (x, y) = (self.st.x + (x0 - self.st.x) * k, self.st.y + (y0 - self.st.y) * k);
+                self.line(&format!("G1 {} F{}", self.xyw(x, y), num(f * 60.0, 0)));
+                self.st.f = f;
+                self.push_block(x - self.st.x, y - self.st.y, 0.0, 0.0, f, false);
+                self.st.x = x;
+                self.st.y = y;
+            }
+        }
+        // Wyładowanie do rurki chłodzącej tylko przy jednej dyszy (MMU); osobne dysze – zwykła
+        // retrakcja przy zmianie.
+        if profile.unload {
+            self.st.rammed = Some((xl, xr));
+        }
     }
 
     /// Po rammingu: szybkie wyciągnięcie do rurki chłodzącej, ruchy chłodzące i odstawienie
@@ -2016,6 +2088,12 @@ impl Emitter<'_> {
                 let (t1, t2) = (ctl / speed, ctl / back);
                 let dist = (turn - x0).abs().min(50.0 * t1.min(t2));
                 let x1 = x0 + dist * (turn - x0).signum();
+                // Orca (`WipeTower2::toolchange_Unload`, `filament_stamping_distance`):
+                // między ruchami chłodzącymi końcówka filamentu „stemplowana” – wsuwana
+                // w stronę dyszy i wyciągana z powrotem.
+                if i > 0 && u.stamping_distance > 0.0 {
+                    self.stamp(&u, (xl, xr));
+                }
                 self.e_move_timed_x(x1, ctl, t1);
                 self.e_move_timed_x(x0, -ctl, t2);
             }
@@ -2029,6 +2107,55 @@ impl Emitter<'_> {
         self.e_move(withdrawn - park, 2000.0 / 60.0);
         self.st.retracted = true;
         self.st.retracted_len = 0.0;
+    }
+
+    /// Początek płukania na styku materiałów (Orca `WipeTower2::tool_change`, interface layer):
+    /// `M109` do temperatury styku, przy chłodzeniu w trakcie wieży od razu `M104` zwykłej,
+    /// wstępne wytłoczenie `filament_tower_interface_pre_extrusion_length` mm na drodze
+    /// `…_dist` mm (F600). Zwraca temperaturę do przywrócenia po pasie (None = nic).
+    fn tower_interface_start(&mut self) -> Option<i64> {
+        let (temp, pre_dist, pre_len) = (self.tool().interface_temp, self.tool().pre_dist, self.tool().pre_len);
+        let base = self.st.nozzle;
+        let mut restore = None;
+        if temp > 0 && temp != base {
+            self.line(&format!("M109 S{temp} ; tower interface"));
+            self.st.nozzle = temp;
+            if self.s.tower_cooldown {
+                self.line(&format!("M104 S{base}"));
+                self.st.nozzle = base;
+            } else {
+                restore = Some(base);
+            }
+        }
+        if pre_dist > 0.0 && pre_len > 0.0 && self.st.known_xy {
+            let x = self.st.x + pre_dist;
+            let e = self.e_word(pre_len);
+            self.line(&format!("G1 X{} E{e} F600", num(self.gpos(x, 0.0).0, 3)));
+            self.st.f = 10.0;
+            self.push_block(pre_dist, 0.0, 0.0, pre_len, 10.0, false);
+            self.st.x = x;
+            self.st.filament_mm += pre_len;
+        }
+        restore
+    }
+
+    /// Stemplowanie końcówki filamentu (Orca `WipeTower2::toolchange_Unload`): filament wsuwany
+    /// o `filament_stamping_distance` + połowę rurki chłodzącej (ostatnie 5 mm szybko, z
+    /// ruchem do punktu zwrotnego najwyżej 20 mm od miejsca) i wyciągany z prędkością
+    /// wyładowania.
+    fn stamp(&mut self, u: &UnloadCfg, (xl, xr): (f64, f64)) {
+        let dist = u.stamping_distance + self.s.cooling_tube_length / 2.0;
+        let x0 = self.st.x;
+        let turn = if xr - x0 > x0 - xl { (x0 + 20.0).min(xr) } else { (x0 - 20.0).max(xl) };
+        let speed = if u.stamping_speed > 0.0 { u.stamping_speed } else { u.loading_speed };
+        if dist > 5.0 {
+            self.e_move_x(turn, dist - 5.0, speed);
+            self.e_move_x(x0, 5.0, self.s.travel_speed.max(speed));
+        } else {
+            self.e_move_x(turn, dist / 2.0, speed);
+            self.e_move_x(x0, dist / 2.0, speed);
+        }
+        self.e_move(-dist, u.unloading_speed.max(0.01));
     }
 
     /// Ładowanie nowego filamentu z pozycji parkowania po zmianie: na pasie rammingu
@@ -3057,7 +3184,7 @@ impl Emitter<'_> {
             }
             let p0 = path.first();
             if path.extruder != self.st.tool {
-                self.tool_change(path.extruder, path.flush, li, layer.z, render_tpl);
+                self.tool_change(path.extruder, path.flush, li, layer.z, path.tower_interface, render_tpl);
                 // Zakresy wysokości nadpisują retrakcję także po zmianie.
                 if let Some(r) = ov.retraction_length {
                     self.st.retract_len = r;
@@ -3146,6 +3273,10 @@ impl Emitter<'_> {
                 self.move_z(start_z);
             }
             self.deretract();
+            // Orca `enable_tower_interface_features` (`WipeTower2::tool_change`): płukanie na
+            // styku materiałów w temperaturze styku, z wstępnym wytłoczeniem; potem powrót do
+            // zwykłej temperatury (od razu przy `enable_tower_interface_cooldown_during_tower`).
+            let interface_base = if path.tower_interface { self.tower_interface_start() } else { None };
             let used_before = self.st.filament_mm;
             if path.ramming {
                 self.path_speeds.push(0.0);
@@ -3355,6 +3486,12 @@ impl Emitter<'_> {
                 }
             }
             self.note_purge(path, used_before);
+            if let Some(base) = interface_base
+                && base != self.st.nozzle
+            {
+                self.line(&format!("M104 S{base}"));
+                self.st.nozzle = base;
+            }
             // Ruch do środka po ścianie zewnętrznej (`wipe_on_loops`).
             if let Some(q) = path.exit.filter(|_| !spiral) {
                 self.travel_via(&[], unscaled(q.x), unscaled(q.y), false, true, false, None);
@@ -3727,6 +3864,17 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig, shift: (f64, f64))
     v.insert("retraction_distance_when_cut".into(), Value::Float(t0.cut_distance));
     v.insert("long_retraction_when_ec".into(), Value::Bool(t0.long_ec));
     v.insert("retraction_distance_when_ec".into(), Value::Float(t0.ec_distance));
+    // Orca (`GCode.cpp`): napełnianie wszystkich filamentów przed wydrukiem – tylko wieża typu 2.
+    let flag = |k: &str| cfg.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    v.insert(
+        "has_single_extruder_multi_material_priming".into(),
+        Value::Bool(
+            !slicer::params::tower_type1(cfg)
+                && flag("enable_prime_tower")
+                && cfg.extruders > 1
+                && flag("single_extruder_multi_material_priming"),
+        ),
+    );
     v
 }
 
