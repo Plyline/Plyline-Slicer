@@ -24,7 +24,8 @@ derived from those programs:
   (AdaptivePAInterpolator.cpp, PchipInterpolatorHelper.cpp), flush volumes and
   purging into infill/objects/supports (ToolOrdering.cpp, Print.cpp), wipe tower
   and ramming behaviour, support and raft rules (SupportMaterial.cpp,
-  SupportCommon.cpp, Slicing.cpp), scarf seams, interlocking beams, the meaning
+  SupportCommon.cpp, Slicing.cpp), scarf seams, interlocking beams, sequential
+  (object by object) printing clearance checks (Print.cpp), the meaning
   of the OrcaSlicer setting keys and of the G-code template placeholders.
 - Bambu Studio (https://github.com/bambulab/BambuStudio; copyright Bambu Lab):
   the 3MF project format shared with OrcaSlicer (bbs_3mf.cpp: plates in
