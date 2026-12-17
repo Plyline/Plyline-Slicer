@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "snapmaker.process.0_30_draft_snapmaker_u1_0_6_nozzle",
+  "type": "process",
+  "name": "0.30 Draft",
+  "inherits": "snapmaker.process.fdm_process_u1_0_6_common",
+  "origin": "system",
+  "compatible": "has_tag('model:snapmaker.u1') && has_tag('nozzle:0.6')",
+  "settings": {
+    "initial_layer_height": 0.3,
+    "inner_wall_speed": 330,
+    "layer_height": 0.3,
+    "outer_wall_speed": 220,
+    "prime_tower_brim_width": 5,
+    "prime_tower_width": 30,
+    "prime_volume": 68,
+    "slowdown_for_curled_perimeters": false,
+    "solid_infill_speed": 280,
+    "sparse_infill_speed": 300
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: 0.30 Draft @Snapmaker U1 (0.6 nozzle)"
+}

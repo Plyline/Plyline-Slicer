@@ -46,7 +46,17 @@ fn config_for(lib: &PresetLibrary, printer: &str, set: &[(&str, serde_json::Valu
 /// Cięcie małej kostki (na wielu ekstruderach – dwie kostki, druga drugim ekstruderem, żeby
 /// wyrenderować G-code zmiany narzędzia) i błędy szablonów G-code.
 fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> Vec<String> {
-    let cfg = config_for(lib, printer, &[]);
+    // Pełna walidacja sprawdza G-code generatora z ustawieniami drukarki (retrakcje, wycieranie,
+    // odmiana G-code); szablony producenta bywają poza jej regułami (ruchy E przed M82/M83,
+    // parkowanie głowicy poza stołem, makra Klippera), więc wtedy są puste.
+    let own: &[(&str, serde_json::Value)] = &[
+        ("start_gcode", json!("")),
+        ("end_gcode", json!("")),
+        ("before_layer_change_gcode", json!("")),
+        ("layer_change_gcode", json!("")),
+        ("toolchange_gcode", json!("")),
+    ];
+    let cfg = config_for(lib, printer, if check { own } else { &[] });
     assert!(!cfg.has_errors(), "{printer}: {:?}", cfg.diagnostics);
     let bed = BedVolume::from_config(&cfg);
     let (cx, cy) = ((bed.x0 + bed.x1) / 2.0, (bed.y0 + bed.y1) / 2.0);
@@ -55,7 +65,8 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
     let b = cuboid(Vec3::new(cx + 2.0, cy - 5.0, 0.0), Vec3::new(10.0, 10.0, h));
     let multi = cfg.extruders > 1;
     let second = multi.then(|| config_for(lib, printer, &[("extruder", json!(2))]));
-    let mut objs = vec![slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None }];
+    let mut objs =
+        vec![slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None }];
     if let Some(s) = &second {
         objs.push(slicer::SliceObject { mesh: &b, config: Some(s), ranges: vec![], paint: None, layer_profile: None });
     }
@@ -73,6 +84,9 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         let retract = (0..cfg.extruders.max(1))
             .filter_map(|i| cfg.get_for("retraction_length", i).and_then(|e| e.value.as_f64()))
             .fold(0.0, f64::max);
+        if let Ok(d) = std::env::var("PLYLINE_DUMP_DIR") {
+            std::fs::write(Path::new(&d).join(format!("{printer}.gcode")), &out.text).unwrap();
+        }
         let errors = validate(&out.text, &bed, layers_n, retract);
         assert!(errors.is_empty(), "{printer}: invalid G-code:\n  {}", errors.join("\n  "));
     }
@@ -101,17 +115,16 @@ fn every_printer_resolves_and_renders_gcode() {
         let flat = lib.flatten(id).unwrap();
         let model = flat.printer_model.clone().unwrap_or_else(|| panic!("{id}: no printer model"));
         assert!(lib.get(&model).is_some(), "{id}: {model}");
-        let vendor = flat.tags.iter().find_map(|t| t.strip_prefix("vendor:")).unwrap_or_else(|| panic!("{id}: no vendor tag"));
+        let vendor =
+            flat.tags.iter().find_map(|t| t.strip_prefix("vendor:")).unwrap_or_else(|| panic!("{id}: no vendor tag"));
         vendors.entry(vendor.to_string()).or_default().push(id.clone());
         // Każda drukarka: G-code startowy/końcowy/zmiany warstwy/narzędzia przez generator.
         for e in slice_cube(&lib, id, 2.0, false) {
             template_errors.entry(e).or_default().push(id.clone());
         }
     }
-    let report: Vec<String> = template_errors
-        .iter()
-        .map(|(e, ids)| format!("{e} – {} printers, e.g. {}", ids.len(), ids[0]))
-        .collect();
+    let report: Vec<String> =
+        template_errors.iter().map(|(e, ids)| format!("{e} – {} printers, e.g. {}", ids.len(), ids[0])).collect();
     assert!(report.is_empty(), "template errors:\n{}", report.join("\n"));
 
     // Próbka: pierwsza i ostatnia drukarka każdego producenta – pełna walidacja G-code.
@@ -142,7 +155,10 @@ fn legacy_ids_and_accessories() {
     assert_eq!(flavor("bambu.a1.0.4"), "bambu");
     assert_eq!(flavor("prusa.mk4s.0.4"), "prusa");
     assert_eq!(flavor("creality.k1.0.4"), "klipper");
-    assert_eq!(cfg("prusa.mk4s.0.4").get("printer_model").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("MK4S"));
+    assert_eq!(
+        cfg("prusa.mk4s.0.4").get("printer_model").and_then(|v| v.as_str().map(str::to_string)).as_deref(),
+        Some("MK4S")
+    );
     // Model z okładką i listą dysz.
     let model = lib.get("bambu.model.a1").unwrap();
     assert_eq!(model.file.metadata["vendor"], json!("Bambu Lab"));

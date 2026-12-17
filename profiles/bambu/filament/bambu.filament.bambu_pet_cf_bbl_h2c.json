@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pet_cf_bbl_h2c",
+  "type": "filament",
+  "name": "Bambu PET-CF",
+  "inherits": "bambu.filament.bambu_pet_cf_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "settings": {
+    "chamber_temperature": 50,
+    "fan_max_speed": 80,
+    "fan_min_speed": 1,
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_flow_ratio": 0.9555,
+    "filament_max_volumetric_speed": 5,
+    "filament_start_gcode": "; filament start gcode\n",
+    "overhang_fan_speed": 75,
+    "slow_down_layer_time": 1,
+    "slow_down_min_speed": 35
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PET-CF @BBL H2C"
+}

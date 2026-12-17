@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_support_for_pla_petg_base",
+  "type": "filament",
+  "name": "Bambu Support For PLA/PETG @base",
+  "inherits": "bambu.filament.fdm_filament_pla",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 60,
+    "bed_temperature_initial_layer": 60,
+    "fan_max_speed": 30,
+    "fan_min_speed": 20,
+    "filament_cost": 69.98,
+    "filament_density": 1.19,
+    "filament_max_volumetric_speed": 6,
+    "filament_vendor": "Bambu Lab",
+    "nozzle_temperature": 210,
+    "nozzle_temperature_initial_layer": 210,
+    "slow_down_layer_time": 8
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu Support For PLA/PETG @base"
+}

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "snapmaker.filament.polylite_petg_translucent_snapmaker_u1_base",
+  "type": "filament",
+  "name": "PolyLite PETG Translucent @Snapmaker U1 base",
+  "inherits": "snapmaker.filament.fdm_filament_petg",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 80,
+    "bed_temperature_initial_layer": 80,
+    "disable_fan_first_layers": 3,
+    "fan_max_speed": 40,
+    "fan_min_speed": 0,
+    "filament_cost": 0,
+    "filament_density": 1.25,
+    "filament_flow_ratio": 0.92,
+    "filament_max_volumetric_speed": 7.5,
+    "filament_vendor": "Polymaker",
+    "nozzle_temperature": 260,
+    "nozzle_temperature_initial_layer": 260,
+    "overhang_fan_speed": 100,
+    "slow_down_layer_time": 6,
+    "slow_down_min_speed": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: PolyLite PETG Translucent @Snapmaker U1 base"
+}

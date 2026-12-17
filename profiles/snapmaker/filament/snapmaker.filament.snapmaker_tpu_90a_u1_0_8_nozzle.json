@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "snapmaker.filament.snapmaker_tpu_90a_u1_0_8_nozzle",
+  "type": "filament",
+  "name": "Snapmaker TPU 90A",
+  "inherits": "snapmaker.filament.fdm_filament_tpu",
+  "origin": "system",
+  "compatible": "has_tag('model:snapmaker.u1') && has_tag('nozzle:0.8')",
+  "settings": {
+    "activate_air_filtration": false,
+    "chamber_temperature": 0,
+    "complete_print_exhaust_fan_speed": 70,
+    "during_print_exhaust_fan_speed": 70,
+    "fan_max_speed": 100,
+    "filament_end_gcode": "; filament end gcode \n\n",
+    "filament_flow_ratio": 1.095,
+    "filament_max_volumetric_speed": 3.5,
+    "filament_start_gcode": "; filament start gcode\n",
+    "filament_vendor": "Snapmaker",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "overhang_fan_speed": 100,
+    "slow_down_layer_time": 14
+  },
+  "overrides": {
+    "deretraction_speed": 20,
+    "retract_on_layer_change": true,
+    "retraction_length": 1.2,
+    "retraction_speed": 20,
+    "z_hop_types": "slope"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker TPU 90A @U1 0.8 nozzle"
+}

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.generic_pla_plus_x_plus_5_series",
+  "type": "filament",
+  "name": "Generic PLA+@X-Plus 5-Series",
+  "inherits": "qidi.filament.fdm_filament_x5_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "filament_density": 1.2,
+    "filament_max_volumetric_speed": 12,
+    "filament_vendor": "Generic",
+    "nozzle_temperature": 230,
+    "nozzle_temperature_initial_layer": 230
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: Generic PLA+@X-Plus 5-Series"
+}

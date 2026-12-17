@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "creality.process.fdm_process_common_klipper",
+  "type": "process",
+  "name": "fdm_process_common_klipper",
+  "inherits": "creality.process.fdm_process_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "label_objects": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: fdm_process_common_klipper"
+}

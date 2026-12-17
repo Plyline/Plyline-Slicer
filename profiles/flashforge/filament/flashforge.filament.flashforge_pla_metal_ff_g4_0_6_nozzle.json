@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "flashforge.filament.flashforge_pla_metal_ff_g4_0_6_nozzle",
+  "type": "filament",
+  "name": "Flashforge PLA Metal",
+  "inherits": "flashforge.filament.fdm_filament_pla",
+  "origin": "system",
+  "compatible": "has_tag('printer:flashforge.guider4.0.6') || has_tag('printer:flashforge.guider4.0.8hf') || has_tag('printer:flashforge.guider4pro.0.6') || has_tag('printer:flashforge.guider4pro.0.8hf')",
+  "settings": {
+    "activate_air_filtration": true,
+    "additional_cooling_fan_speed": 40,
+    "bed_temperature": 55,
+    "bed_temperature_initial_layer": 55,
+    "complete_print_exhaust_fan_speed": 40,
+    "during_print_exhaust_fan_speed": 40,
+    "filament_diameter": 1.75,
+    "filament_end_gcode": "; filament end gcode\n",
+    "filament_flow_ratio": 0.96,
+    "filament_max_volumetric_speed": 25,
+    "filament_start_gcode": "; filament start gcode\n;right_extruder_material:PLA\n\n",
+    "filament_unloading_speed": 40,
+    "filament_unloading_speed_start": 40,
+    "filament_vendor": "Flashforge",
+    "nozzle_temperature": 205,
+    "nozzle_temperature_initial_layer": 205,
+    "pressure_advance": 0.025,
+    "slow_down_layer_time": 9,
+    "slow_down_min_speed": 20
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge PLA Metal @FF G4 0.6 nozzle"
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_tough_bbl_p1p_0_2_nozzle",
+  "type": "filament",
+  "name": "Bambu PLA Tough @BBL P1P 0.2 nozzle",
+  "inherits": "bambu.filament.bambu_pla_tough_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.p1p') && has_tag('nozzle:0.2')",
+  "settings": {
+    "bed_temperature": 65,
+    "bed_temperature_initial_layer": 65,
+    "fan_min_speed": 50,
+    "filament_max_volumetric_speed": 2,
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Tough @BBL P1P 0.2 nozzle"
+}

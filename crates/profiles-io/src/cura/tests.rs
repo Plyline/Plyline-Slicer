@@ -31,9 +31,11 @@ fn curaprofile() -> Vec<u8> {
 
 fn library() -> PresetLibrary {
     let mut lib = PresetLibrary::new();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    let diags = lib.load_dir(&dir, Origin::System);
-    assert!(diags.is_empty(), "{diags:?}");
+    // Presety generyczne i stałe presety testowe drukarek (`tests/fixtures/legacy-profiles`).
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        let diags = lib.load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System);
+        assert!(diags.is_empty(), "{diags:?}");
+    }
     lib
 }
 

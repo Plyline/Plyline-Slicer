@@ -11,8 +11,12 @@ use std::path::{Path, PathBuf};
 /// Rozwiązana konfiguracja z presetów systemowych `profiles/` + zmiany `set`.
 pub fn config(printer: &str, filaments: &[&str], set: &[(&str, Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    // Presety generyczne i stałe presety testowe drukarek (`tests/fixtures/legacy-profiles`:
+    // dawne ręcznie pisane Bambu A1, Prusa MK4S, Creality K1/K1 Max) – testy nie zależą od
+    // generowanej biblioteki producentów.
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        assert!(lib.load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
+    }
     let mut sel = Selection::new(printer, filaments, Some("generic.process.0.20.0.4"));
     sel.user_layers.push(UserLayer {
         label: "golden".into(),
@@ -265,8 +269,10 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
         }
         // Makra startowe Klippera z temperaturami.
         if upper.starts_with("START_PRINT") || upper.starts_with("PRINT_START") {
-            nozzle_hot |= upper.contains("EXTRUDER_TEMP=") || upper.contains("HOTEND_TEMP=");
-            bed_hot |= upper.contains("BED_TEMP=");
+            // Nazwy parametrów różnią się między producentami (EXTRUDER=, EXTRUDER_TEMP=, HOTEND_TEMP=…).
+            let keys: Vec<&str> = upper.split_whitespace().filter_map(|w| w.split_once('=').map(|p| p.0)).collect();
+            nozzle_hot |= keys.iter().any(|k| ["EXTRUDER", "HOTEND", "NOZZLE"].iter().any(|n| k.contains(n)));
+            bed_hot |= keys.iter().any(|k| k.contains("BED"));
         }
         let cmd = upper.split_whitespace().next().unwrap_or("").to_string();
         let is_gm = cmd.len() > 1
@@ -315,7 +321,8 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
                             err(n, line, "extrusion before the bed temperature is set");
                         }
                     }
-                    if retracted > 1e-6 {
+                    // Tolerancja na zaokrąglenie E do 5 miejsc w kilku odcinkach wycierania.
+                    if retracted > 1e-4 {
                         err(n, line, "extrusion while retracted");
                     }
                 } else if de < -1e-9 {
@@ -323,7 +330,7 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
                         err(n, line, "negative E during an XY move");
                     }
                     retracted -= de;
-                    if retracted > max_retract + 1e-6 {
+                    if retracted > max_retract + 1e-4 {
                         err(n, line, "retraction longer than the configured maximum");
                     }
                 } else if de > 1e-9 {

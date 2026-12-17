@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_petg_rapido_q2c_series",
+  "type": "filament",
+  "name": "QIDI PETG Rapido@Q2C-Series",
+  "inherits": "qidi.filament.fdm_filament_q_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 80,
+    "bed_temperature_initial_layer": 80,
+    "disable_fan_first_layers": 3,
+    "fan_max_speed": 40,
+    "fan_min_speed": 20,
+    "filament_flow_ratio": 0.95,
+    "filament_max_volumetric_speed": 18,
+    "filament_type": "PETG",
+    "nozzle_temperature": 250,
+    "nozzle_temperature_initial_layer": 250,
+    "pressure_advance": 0.054
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI PETG Rapido@Q2C-Series"
+}

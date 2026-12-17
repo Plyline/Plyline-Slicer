@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "flashforge.printer.ad5x_common",
+  "type": "printer",
+  "name": "Flashforge AD5X (common)",
+  "inherits": "flashforge.printer.fdm_adventurer5m_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_origin": "corner",
+    "cooling_tube_length": 0,
+    "cooling_tube_retraction": 0,
+    "emit_machine_limits_to_gcode": true,
+    "enable_filament_ramming": false,
+    "extra_loading_move": 0,
+    "extruder_count": 1,
+    "fan_speedup_time": 0,
+    "machine_load_filament_time": 39,
+    "machine_unload_filament_time": 39,
+    "parking_pos_retraction": 0,
+    "printer_model": "Flashforge AD5X",
+    "printer_notes": "",
+    "retract_lift_above": 0,
+    "retract_lift_below": 0,
+    "retract_lift_enforce": "all",
+    "single_extruder_multi_material": true,
+    "support_air_filtration": true,
+    "support_chamber_temp_control": true,
+    "travel_slope": 3
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge AD5X (common)"
+}

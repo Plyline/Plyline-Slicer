@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pps_cf_base",
+  "type": "filament",
+  "name": "Generic PPS-CF @base",
+  "inherits": "bambu.filament.fdm_filament_pps",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "fan_max_speed": 30,
+    "filament_abrasive": true,
+    "filament_cost": 240,
+    "filament_density": 1.26,
+    "filament_max_volumetric_speed": 3
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PPS-CF @base"
+}

@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "flashforge.guider3ultra.0.4",
+  "type": "printer",
+  "name": "Flashforge Guider 3 Ultra 0.4 Nozzle",
+  "inherits": "flashforge.printer.guider3ultra_common",
+  "origin": "system",
+  "tags": [
+    "vendor:flashforge",
+    "model:flashforge.guider3ultra",
+    "nozzle:0.4"
+  ],
+  "printer_model": "flashforge.model.guider3ultra",
+  "settings": {
+    "deretraction_speed": 35,
+    "enable_filament_ramming": false,
+    "fan_speedup_time": 0,
+    "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
+    "machine_load_filament_time": 0,
+    "machine_unload_filament_time": 0,
+    "max_layer_height": 0.28,
+    "nozzle_diameter": 0.4,
+    "printer_notes": "",
+    "retract_before_travel": 1,
+    "retract_before_wipe": 100,
+    "retract_lift_above": 0,
+    "retract_lift_below": 0,
+    "retract_lift_enforce": "all",
+    "retraction_length": 0.8,
+    "retraction_speed": 35,
+    "support_air_filtration": true,
+    "support_chamber_temp_control": true,
+    "thumbnails": "140x110/PNG",
+    "use_relative_e": true,
+    "wipe_distance": 2,
+    "z_hop_types": "normal"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge Guider 3 Ultra 0.4 Nozzle"
+}

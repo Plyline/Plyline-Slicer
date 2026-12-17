@@ -25,11 +25,17 @@ use std::path::{Path, PathBuf};
 const SKIPPED_VENDORS: &[&str] = &["OrcaArena", "Custom", "OrcaFilamentLibrary"];
 
 /// Stałe identyfikatory pakietów (zgodne z wcześniejszymi wersjami biblioteki).
-const VENDOR_IDS: &[(&str, &str)] =
-    &[("BBL", "bambu"), ("Prusa", "prusa"), ("Prusa Research", "prusa"), ("PrusaResearch", "prusa"), ("Creality", "creality")];
+const VENDOR_IDS: &[(&str, &str)] = &[
+    ("BBL", "bambu"),
+    ("Prusa", "prusa"),
+    ("Prusa Research", "prusa"),
+    ("PrusaResearch", "prusa"),
+    ("Creality", "creality"),
+];
 
 /// Nazwy wyświetlane producentów, gdy źródło podaje inną (Orca: „Bambulab”).
-const VENDOR_NAMES: &[(&str, &str)] = &[("BBL", "Bambu Lab"), ("Prusa", "Prusa Research"), ("PrusaResearch", "Prusa Research")];
+const VENDOR_NAMES: &[(&str, &str)] =
+    &[("BBL", "Bambu Lab"), ("Prusa", "Prusa Research"), ("PrusaResearch", "Prusa Research")];
 
 /// Słowa zarezerwowane w identyfikatorach (`<producent>.printer.<baza>` itd.).
 const RESERVED: &[&str] = &["printer", "filament", "process", "model"];
@@ -259,7 +265,7 @@ impl Ctx<'_> {
         let file = match kind {
             Kind::Machine => {
                 let mut f = map::printer(self.schema, app, name, "", &flat, &mut rep);
-                fix_printer(&self.vid, &mut f);
+                fix_printer(&self.vid, &flat, &mut f);
                 f
             }
             Kind::Filament => map::filament(self.schema, app, name, &flat, &mut rep),
@@ -279,7 +285,11 @@ impl Ctx<'_> {
     /// Najbliższy niewybieralny przodek presetu (wybieralnych rodziców pomijamy: ich tagi
     /// i warunki zgodności przeszłyby na dzieci).
     fn base_parent(&self, kind: Kind, name: &str) -> Option<String> {
-        self.lib.lineage(kind, name).into_iter().skip(1).find(|n| self.lib.get(kind, n).is_some_and(|p| !p.instantiable))
+        self.lib
+            .lineage(kind, name)
+            .into_iter()
+            .skip(1)
+            .find(|n| self.lib.get(kind, n).is_some_and(|p| !p.instantiable))
     }
 
     /// Przydziela identyfikatory `<producent>.<rodzaj>.<nazwa>` presetom `names` i ich przodkom:
@@ -308,11 +318,22 @@ impl Ctx<'_> {
     }
 
     fn id_of(&self, kind: Kind, name: &str) -> String {
-        self.ids.get(&(kind, name.to_string())).cloned().unwrap_or_else(|| format!("{}.{}.{}", self.vid, kind_word(kind), slug(name)))
+        self.ids
+            .get(&(kind, name.to_string()))
+            .cloned()
+            .unwrap_or_else(|| format!("{}.{}.{}", self.vid, kind_word(kind), slug(name)))
     }
 
     /// Dodaje preset i jego przodków-bazy do `nodes` (mapowanie raz na preset).
-    fn add_chain(&mut self, nodes: &mut IndexMap<String, Node>, kind: Kind, app: App, name: &str, id: String, nozzle: f64) -> bool {
+    fn add_chain(
+        &mut self,
+        nodes: &mut IndexMap<String, Node>,
+        kind: Kind,
+        app: App,
+        name: &str,
+        id: String,
+        nozzle: f64,
+    ) -> bool {
         if nodes.contains_key(name) {
             return true;
         }
@@ -364,28 +385,48 @@ fn prusa_buddy(code: &str) -> bool {
 }
 
 /// Poprawki po mapowaniu, zależne od producenta (odmiany G-code tej aplikacji).
-fn fix_printer(vid: &str, f: &mut PresetFile) {
+fn fix_printer(vid: &str, flat: &IndexMap<String, Value>, f: &mut PresetFile) {
+    let model = first_str(flat.get("printer_model"));
+    let name = f.name.clone();
     match vid {
         // Orca zapisuje drukarki Bambu jako `klipper`; nasza odmiana `bambu` daje nagłówek
         // firmware Bambu i paczkę .gcode.3mf.
         "bambu" => {
             f.settings.insert("gcode_flavor".into(), json!("bambu"));
+            // Dodatkowy wentylator chłodzenia (M106 P2): w profilach Orca/Bambu Studio zawsze
+            // `auxiliary_fan = 0` (firmware Bambu steruje nim z `additional_cooling_fan_speed`),
+            // a mają go X1/X1C/X1E, P1S, P2S, H2D/H2D Pro/H2S/H2C i X2D (A1, A1 mini, A2L i P1P – nie).
+            const AUX: &[&str] = &["X1", "X1 Carbon", "X1E", "P1S", "P2S", "H2D", "H2D Pro", "H2S", "H2C", "X2D"];
+            let short = model.trim_start_matches("Bambu Lab ").trim();
+            if AUX.contains(&short) {
+                f.settings.insert("auxiliary_fan".into(), json!(true));
+            }
         }
         // Prusa: kod modelu dla `M862.3` / .bgcode z G-code startowego; firmware Buddy – odmiana
         // `prusa` (M572, M486, M73), starsze (MK3S, 8-bit) – Marlin (Orca podaje tu `klipper`).
         "prusa" => {
             let start = f.settings.get("start_gcode").and_then(Value::as_str).unwrap_or("").to_string();
-            // Dysza wysokoprzepływowa: `M862.1 … F1` w G-code startowym (jak w PrusaSlicerze).
-            if regex::Regex::new(r"M862\.1\b[^\n]*\bF1\b").unwrap().is_match(&start) {
-                f.settings.insert("nozzle_high_flow".into(), json!(true));
-            }
             if let Some(code) = prusa_model_code(&start) {
                 let flavor = if prusa_buddy(&code) { "prusa" } else { "marlin2" };
+                // Komora sterowana (M141) – CORE One / CORE One L / INDX, jak przy imporcie z
+                // PrusaSlicera.
+                if code.starts_with("COREONE") {
+                    f.settings.insert("support_chamber_temp_control".into(), json!(true));
+                }
                 f.settings.insert("printer_model".into(), json!(code));
                 f.settings.insert("gcode_flavor".into(), json!(flavor));
             }
         }
         _ => {}
+    }
+    // Dysza wysokoprzepływowa: `HF` w nazwie modelu/drukarki (Prusa „MK4S HF0.4”, „CORE One HF”)
+    // albo rodzaj dyszy Bambu `High Flow`.
+    let hf_name = regex::Regex::new(r"\bHF(\b|\d)").unwrap();
+    let hf_volume = ["nozzle_volume_type", "default_nozzle_volume_type"]
+        .iter()
+        .any(|k| first_str(flat.get(*k)).eq_ignore_ascii_case("high flow"));
+    if hf_name.is_match(&model) || hf_name.is_match(&name) || hf_volume {
+        f.settings.insert("nozzle_high_flow".into(), json!(true));
     }
 }
 
@@ -513,7 +554,12 @@ fn build_vendor(
                 n += 1;
             }
             used_slugs.insert(s.clone(), model_name.clone());
-            models.push(ModelOut { display: model_name.clone(), slug: s, nozzles: BTreeSet::new(), printers: Vec::new() });
+            models.push(ModelOut {
+                display: model_name.clone(),
+                slug: s,
+                nozzles: BTreeSet::new(),
+                printers: Vec::new(),
+            });
             models.len() - 1
         });
         let nozzle = nozzle_str(d);
@@ -540,7 +586,8 @@ fn build_vendor(
         return None;
     }
 
-    let mut stats = PackageStats { source_vendor: vendor.to_string(), source_version: version.clone(), ..Default::default() };
+    let mut stats =
+        PackageStats { source_vendor: vendor.to_string(), source_version: version.clone(), ..Default::default() };
     let mut presets: Vec<PresetFile> = Vec::new();
     let mut nodes: IndexMap<String, Node> = IndexMap::new();
     // Drukarki mają własne identyfikatory; zajmujemy je przed bazami.
@@ -571,7 +618,8 @@ fn build_vendor(
             .filter(|(k, v)| names[1..].iter().all(|n| nodes[*n].mapped.settings.get(*k) == Some(*v)))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let node = Node { name: String::new(), id: String::new(), kind: Kind::Machine, mapped: Mapped::default(), parent };
+        let node =
+            Node { name: String::new(), id: String::new(), kind: Kind::Machine, mapped: Mapped::default(), parent };
         let mut full = parent_settings(&cx, &nodes, &node);
         if common.iter().all(|(k, v)| full.get(k) == Some(v)) {
             continue;
@@ -609,7 +657,8 @@ fn build_vendor(
             let p = &printers[i];
             let m = &models[p.model];
             file.printer_model = Some(format!("{vid}.model.{}", m.slug));
-            file.tags = vec![format!("vendor:{vid}"), format!("model:{vid}.{}", m.slug), format!("nozzle:{}", p.nozzle)];
+            file.tags =
+                vec![format!("vendor:{vid}"), format!("model:{vid}.{}", m.slug), format!("nozzle:{}", p.nozzle)];
             if ambiguous.contains(&i) {
                 file.tags.push(format!("printer:{}", p.id));
             }
@@ -721,13 +770,16 @@ fn build_vendor(
             .iter()
             .filter(|(n, _)| !merged_away.contains(*n))
             .map(|(n, node)| {
-                (n.clone(), Node {
-                    name: node.name.clone(),
-                    id: node.id.clone(),
-                    kind: node.kind,
-                    mapped: node.mapped.clone(),
-                    parent: node.parent.clone(),
-                })
+                (
+                    n.clone(),
+                    Node {
+                        name: node.name.clone(),
+                        id: node.id.clone(),
+                        kind: node.kind,
+                        mapped: node.mapped.clone(),
+                        parent: node.parent.clone(),
+                    },
+                )
             })
             .collect();
         let before = presets.len();
@@ -777,7 +829,12 @@ fn parent_settings(cx: &Ctx, nodes: &IndexMap<String, Node>, node: &Node) -> Ind
 }
 
 /// Zamienia węzły na pliki presetów (bazy niewybieralne, liście z `finish`).
-fn emit_nodes(cx: &Ctx, nodes: &IndexMap<String, Node>, out: &mut Vec<PresetFile>, mut finish: impl FnMut(&Node, &mut PresetFile)) {
+fn emit_nodes(
+    cx: &Ctx,
+    nodes: &IndexMap<String, Node>,
+    out: &mut Vec<PresetFile>,
+    mut finish: impl FnMut(&Node, &mut PresetFile),
+) {
     // Bazy tylko wtedy, gdy któryś zapisany preset po nich dziedziczy.
     let mut used: BTreeSet<&str> = BTreeSet::new();
     for node in nodes.values() {
@@ -806,8 +863,13 @@ fn emit_nodes(cx: &Ctx, nodes: &IndexMap<String, Node>, out: &mut Vec<PresetFile
         });
         f.settings = diff(cx.schema, &node.mapped.settings, &parent_settings(cx, nodes, node));
         let parent_ov = node.parent.as_ref().map(|p| nodes[p].mapped.overrides.clone()).unwrap_or_default();
-        f.overrides =
-            node.mapped.overrides.iter().filter(|(k, v)| parent_ov.get(*k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        f.overrides = node
+            .mapped
+            .overrides
+            .iter()
+            .filter(|(k, v)| parent_ov.get(*k) != Some(v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         f.source = Some(cx.source(&node.name));
         if instantiable {
             finish(node, &mut f);
@@ -818,7 +880,13 @@ fn emit_nodes(cx: &Ctx, nodes: &IndexMap<String, Node>, out: &mut Vec<PresetFile
 
 /// Warunek zgodności z drukarkami `set` na tagach: cały producent, całe modele albo modele
 /// z wybranymi dyszami.
-fn condition(vid: &str, set: &BTreeSet<usize>, printers: &[PrinterOut], models: &[ModelOut], ambiguous: &BTreeSet<usize>) -> String {
+fn condition(
+    vid: &str,
+    set: &BTreeSet<usize>,
+    printers: &[PrinterOut],
+    models: &[ModelOut],
+    ambiguous: &BTreeSet<usize>,
+) -> String {
     if set.len() == printers.len() {
         return format!("has_tag('vendor:{vid}')");
     }
@@ -858,7 +926,8 @@ fn condition(vid: &str, set: &BTreeSet<usize>, printers: &[PrinterOut], models: 
 // ---------- okładki modeli ----------
 
 fn cover(opts: &LibraryOptions, vendor: &str, model: &str, report: &mut LibraryReport) -> Option<Vec<u8>> {
-    let path = opts.cover_dirs.iter().map(|d| d.join(vendor).join(format!("{model}_cover.png"))).find(|p| p.is_file())?;
+    let path =
+        opts.cover_dirs.iter().map(|d| d.join(vendor).join(format!("{model}_cover.png"))).find(|p| p.is_file())?;
     let bytes = std::fs::read(&path).ok()?;
     match shrink_png(&bytes, opts.cover_size) {
         Ok(png) if png.len() <= opts.cover_max_bytes => Some(png),
@@ -957,7 +1026,11 @@ pub fn write_package(root: &Path, pkg: &Package) -> Result<usize, String> {
         let is_pkg = dir.join(config::bundles::VENDOR_META).is_file()
             || std::fs::read_dir(&dir).map(|mut r| r.next().is_none()).unwrap_or(false);
         if !is_pkg {
-            return Err(format!("{}: not a preset package folder (no {})", dir.display(), config::bundles::VENDOR_META));
+            return Err(format!(
+                "{}: not a preset package folder (no {})",
+                dir.display(),
+                config::bundles::VENDOR_META
+            ));
         }
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -1016,7 +1089,8 @@ mod tests {
     #[test]
     fn diff_restores_defaults() {
         let schema = Schema::builtin();
-        let parent: IndexMap<String, Value> = [("z_hop".to_string(), json!(0.4)), ("retraction_length".into(), json!(1))].into_iter().collect();
+        let parent: IndexMap<String, Value> =
+            [("z_hop".to_string(), json!(0.4)), ("retraction_length".into(), json!(1))].into_iter().collect();
         let child: IndexMap<String, Value> = [("retraction_length".to_string(), json!(1))].into_iter().collect();
         let d = diff(schema, &child, &parent);
         assert_eq!(d.len(), 1);
@@ -1031,7 +1105,8 @@ mod tests {
             enc.set_color(png::ColorType::Rgba);
             enc.set_depth(png::BitDepth::Eight);
             let mut w = enc.write_header().unwrap();
-            let data: Vec<u8> = (0..240 * 240).flat_map(|i| [(i % 240) as u8, 100, 50, if i % 7 == 0 { 0 } else { 255 }]).collect();
+            let data: Vec<u8> =
+                (0..240 * 240).flat_map(|i| [(i % 240) as u8, 100, 50, if i % 7 == 0 { 0 } else { 255 }]).collect();
             w.write_image_data(&data).unwrap();
         }
         let out = shrink_png(&src, 120).unwrap();

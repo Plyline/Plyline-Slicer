@@ -54,6 +54,22 @@ pub const MAX_ENTRY_SIZE: u64 = 2 * 1024 * 1024;
 pub const MAX_UNPACKED_SIZE: u64 = 64 * 1024 * 1024;
 /// Najwięcej wpisów w archiwum.
 pub const MAX_ENTRIES: usize = 10_000;
+/// Największy obrazek w pakiecie (miniatury modeli `metadata.cover`).
+pub const MAX_IMAGE_SIZE: u64 = 1024 * 1024;
+
+/// Obrazek modelu dozwolony w pakiecie obok presetów `.json`: PNG, JPEG albo WebP.
+pub fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Czy dane zaczynają się sygnaturą PNG, JPEG albo WebP.
+pub fn is_image_data(data: &[u8]) -> bool {
+    data.starts_with(b"\x89PNG\r\n\x1a\n")
+        || data.starts_with(&[0xff, 0xd8, 0xff])
+        || (data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP")
+}
 
 /// `_vendor.json`: opis pakietu producenta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -619,8 +635,9 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Rozpakowuje archiwum pakietu do pustego katalogu `dest` i zwraca liczbę plików.
-/// Odrzuca całe archiwum przy niebezpiecznej nazwie, dowiązaniu, pliku innym niż `.json`,
-/// zbyt dużym pliku lub zbyt wielu wpisach.
+/// Odrzuca całe archiwum przy niebezpiecznej nazwie, dowiązaniu, pliku innym niż `.json`
+/// albo obrazek modelu (PNG/JPEG/WebP z poprawną sygnaturą, do [`MAX_IMAGE_SIZE`]), zbyt dużym
+/// pliku lub zbyt wielu wpisach.
 pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
     let err = |e: &dyn std::fmt::Display| i18n::tr!("Invalid preset archive: {err}", err = e);
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| err(&e))?;
@@ -641,10 +658,12 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
         if f.is_dir() {
             continue;
         }
-        if !rel.extension().is_some_and(|e| e == "json") {
-            return Err(err(&i18n::tr!("only .json files are allowed: {name}", name = shown)));
+        let image = is_image_path(&rel);
+        if !rel.extension().is_some_and(|e| e == "json") && !image {
+            return Err(err(&i18n::tr!("only .json files and pictures are allowed: {name}", name = shown)));
         }
-        if f.size() > MAX_ENTRY_SIZE {
+        let limit = if image { MAX_IMAGE_SIZE } else { MAX_ENTRY_SIZE };
+        if f.size() > limit {
             return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
         }
         // Wielkość liter: dwa wpisy różniące się tylko nią nadpisałyby się na Windows.
@@ -652,9 +671,12 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
             return Err(err(&i18n::tr!("duplicate file: {name}", name = shown)));
         }
         let mut data = Vec::new();
-        f.by_ref().take(MAX_ENTRY_SIZE + 1).read_to_end(&mut data).map_err(|e| err(&e))?;
-        if data.len() as u64 > MAX_ENTRY_SIZE {
+        f.by_ref().take(limit + 1).read_to_end(&mut data).map_err(|e| err(&e))?;
+        if data.len() as u64 > limit {
             return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
+        }
+        if image && !is_image_data(&data) {
+            return Err(err(&i18n::tr!("not a PNG, JPEG or WebP picture: {name}", name = shown)));
         }
         total += data.len() as u64;
         if total > MAX_UNPACKED_SIZE {
@@ -902,7 +924,7 @@ fn collect_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> R
         }
         if ty.is_dir() {
             collect_files(&path, base, out)?;
-        } else if path.extension().is_some_and(|x| x == "json") {
+        } else if path.extension().is_some_and(|x| x == "json") || is_image_path(&path) {
             let rel = path.strip_prefix(base).map_err(|e| e.to_string())?;
             let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
             if safe_entry_path(&name).is_none() {

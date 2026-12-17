@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "lh.process.0_14mm_detail_lh_stinger",
+  "type": "process",
+  "name": "0.14mm Detail",
+  "inherits": "lh.process.fdm_process_lh_common",
+  "origin": "system",
+  "compatible": "has_tag('vendor:lh')",
+  "settings": {
+    "bottom_shell_layers": 5,
+    "bridge_flow": 1.2,
+    "enable_support": true,
+    "gap_fill": false,
+    "infill_wall_overlap": 10,
+    "internal_bridge_flow": 1.2,
+    "layer_height": 0.14,
+    "max_travel_detour_distance": 50,
+    "reduce_crossing_wall": true,
+    "skirt_loops": 2,
+    "sparse_infill_density": 15,
+    "sparse_infill_pattern": "rectilinear",
+    "support_base_pattern_spacing": 1.5,
+    "support_bottom_z_distance": 0.15,
+    "support_type": "tree",
+    "top_shell_layers": 6,
+    "wall_generator": "arachne",
+    "wall_loops": 3
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile LH 2.4.0.7: 0.14mm Detail @LH Stinger"
+}

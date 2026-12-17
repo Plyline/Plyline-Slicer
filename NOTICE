@@ -18,6 +18,18 @@ The project does not contain code copied from other slicers. Presets imported by
 the user from PrusaSlicer, OrcaSlicer or Bambu Studio (all AGPL-3.0) keep their
 origin in the preset's `source` field.
 
+The vendor preset packages in profiles/ (every folder except profiles/generic)
+are generated from the vendor profiles distributed with OrcaSlicer 2.5.0
+(https://github.com/SoftFever/OrcaSlicer, resources/profiles), licensed under
+the GNU Affero General Public License v3.0; the printer model pictures in
+profiles/<vendor>/cover/ are downscaled copies of OrcaSlicer's
+<model>_cover.png files. OrcaSlicer's profiles are themselves based on Bambu
+Studio (Bambu Lab), PrusaSlicer (Prusa Research) and the printer vendors'
+contributions; copyright remains with their authors. Each generated preset
+names its source file in the `source` field, and each package's _vendor.json
+names the source version and the command used (plyline-cli presets
+build-library).
+
 Dependencies (their own licenses, compatible with AGPL-3.0):
 - Tauri (MIT / Apache-2.0)
 - Svelte, SvelteKit, Vite (MIT)

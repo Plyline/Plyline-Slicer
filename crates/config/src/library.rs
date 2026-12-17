@@ -385,7 +385,9 @@ impl PresetLibrary {
                 }
                 if f.instantiable {
                     match printers.iter().find(|(p, _, _)| *p == f.id).map(|(_, cfg, _)| cfg) {
-                        Some(Ok(cfg)) => out.extend(cfg.diagnostics.iter().filter(|d| d.preset.as_deref() == id).cloned()),
+                        Some(Ok(cfg)) => {
+                            out.extend(cfg.diagnostics.iter().filter(|d| d.preset.as_deref() == id).cloned())
+                        }
                         Some(Err(e)) => out.push(Diagnostic::error(id, None, e.clone())),
                         None => {}
                     }

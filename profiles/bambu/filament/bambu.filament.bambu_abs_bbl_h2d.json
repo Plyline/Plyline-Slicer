@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_abs_bbl_h2d",
+  "type": "filament",
+  "name": "Bambu ABS @BBL H2D",
+  "inherits": "bambu.filament.bambu_abs_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "settings": {
+    "chamber_temperature": 65,
+    "fan_max_speed": 60,
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_max_volumetric_speed": 20,
+    "filament_start_gcode": "; filament start gcode\n",
+    "slow_down_layer_time": 12
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.4,
+    "wipe": true,
+    "wipe_distance": 1,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu ABS @BBL H2D"
+}

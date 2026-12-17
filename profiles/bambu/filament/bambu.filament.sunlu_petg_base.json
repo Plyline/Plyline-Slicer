@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.sunlu_petg_base",
+  "type": "filament",
+  "name": "SUNLU PETG @base",
+  "inherits": "bambu.filament.fdm_filament_pet",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 60,
+    "bed_temperature_initial_layer": 60,
+    "fan_max_speed": 30,
+    "fan_min_speed": 10,
+    "filament_cost": 22.99,
+    "filament_density": 1.27,
+    "filament_flow_ratio": 0.95,
+    "filament_max_volumetric_speed": 12,
+    "filament_vendor": "SUNLU",
+    "nozzle_temperature": 245,
+    "nozzle_temperature_initial_layer": 250,
+    "overhang_fan_speed": 90,
+    "slow_down_layer_time": 12
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: SUNLU PETG @base"
+}

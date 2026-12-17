@@ -320,6 +320,21 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   `perimeters`, `fill_density`, `retract_length`, `retract_lift`, `extrusion_multiplier`,
   `min_fan_speed`, `max_fan_speed`. Common Orca-only variables (`z_offset`, `filament_notes`,
   `has_wipe_tower`, …) have sensible values.
+- **Vendor G-code from OrcaSlicer** (Bambu Lab, Prusa, Snapmaker, Qidi, …) renders without errors:
+  Orca's per-filament and per-nozzle names (`initial_no_support_filament_id`, `next_filament_id`,
+  `current_hotend`, `filament_map`, `flush_temperatures`, `nozzle_temperature_range_low/high`,
+  `temperature_vitrification`, `bed_mesh_probe_count`, `adaptive_bed_mesh_min/max`, `year`/`month`/…),
+  `name_single` (first extruder's value) and `name_0` (= `name[0]`) forms, `%` (remainder), unary `+`,
+  `one_of(…)`, `is_nil(…)`, `size(…)`, `int(…)`, `digits(…)`/`zdigits(…)` and `random(a, b)` (here
+  deterministic: the middle of the range). An index past the end of a list gives the first element, as
+  in PrusaSlicer. Features that depend on the printer's own firmware state (Bambu timelapse, first-layer
+  scan, nozzle-change retractions) are off. Conditions may span several lines and `{if(…)}` works
+  without a space.
+- **PrusaSlicer macros**: a block may hold several statements separated by `;` or new lines –
+  `local x = …` (until the end of this G-code snippet), `global x = …` (shared by all snippets of the
+  file, e.g. set in start G-code and used in tool-change G-code, as on the Prusa XL and CORE One INDX),
+  plain assignments (`x = …`, `e_retracted[0] = …`), `if … then … elsif … then … else … endif` and string
+  expressions that are written to the output (`"G1 F" + speed + "\n"`).
 - Template errors (unknown variable, unbalanced `{if}`) are reported as slicing warnings.
 
 ## Thumbnails

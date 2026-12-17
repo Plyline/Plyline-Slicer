@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "flashforge.process.0_20mm_standard_ff_c5",
+  "type": "process",
+  "name": "0.20mm Standard @FF C5",
+  "inherits": "flashforge.process.fdm_process_flashforge_0_20",
+  "origin": "system",
+  "compatible": "(has_tag('model:flashforge.creator5') || has_tag('model:flashforge.creator5pro')) && has_tag('nozzle:0.4')",
+  "settings": {
+    "elephant_foot_compensation": 0.1,
+    "gap_fill": true,
+    "infill_wall_overlap": 15,
+    "initial_layer_height": 0.25,
+    "inner_wall_acceleration": 10000,
+    "max_travel_detour_distance": 300,
+    "overhang_1_4_speed": 50,
+    "post_process": "",
+    "prime_tower_brim_width": 5,
+    "prime_tower_width": 28,
+    "prime_volume": 40,
+    "seam_slope_inner_walls": true,
+    "skirt_loops": 0,
+    "support_bottom_z_distance": 0.2,
+    "support_interface_spacing": 0.2,
+    "support_top_z_distance": 0.2,
+    "support_type": "tree"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.20mm Standard @FF C5"
+}

@@ -475,4 +475,43 @@ mod tests {
             json.len() / 1024
         );
     }
+
+    /// Wbudowana biblioteka producentów (`profiles/`): kontrakt kreatora – każdy model ma
+    /// producenta i nazwę, każdy `metadata.cover` wskazuje poprawny obrazek w pakiecie.
+    /// `cargo test -p plyline bundled_library_catalog -- --nocapture` wypisuje czasy.
+    #[test]
+    fn bundled_library_catalog() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+        let t = Instant::now();
+        let (lib, sources) = load(&root);
+        let load_ms = t.elapsed().as_millis();
+        let t = Instant::now();
+        let cat = build(&lib, &sources);
+        let build_ms = t.elapsed().as_millis();
+        assert!(cat.iter().all(|v| v.name.is_some()), "printers without a vendor");
+        let models: Vec<&CatalogModel> = cat.iter().flat_map(|v| &v.models).collect();
+        let printers: usize = models.iter().map(|m| m.nozzles.len()).sum();
+        let mut covers = 0;
+        for p in lib.of_kind(PresetType::PrinterModel).filter(|p| p.file.origin == Origin::System) {
+            let meta = &p.file.metadata;
+            for k in ["vendor", "model"] {
+                assert!(
+                    meta.get(k).and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()),
+                    "{}: {k}",
+                    p.file.id
+                );
+            }
+            if meta.contains_key("cover") {
+                let path = cover_path(&lib, &sources, &p.file.id).unwrap_or_else(|e| panic!("{}: {e}", p.file.id));
+                read_cover(&path).unwrap_or_else(|e| panic!("{}: {e}", p.file.id));
+                covers += 1;
+            }
+        }
+        assert!(models.iter().filter(|m| m.cover).count() == covers && covers > 300, "{covers} covers");
+        eprintln!(
+            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms",
+            cat.len(),
+            models.len()
+        );
+    }
 }

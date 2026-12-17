@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "creality.filament.generic_petg_creality_ender_3v3_all",
+  "type": "filament",
+  "name": "Generic PETG @Creality Ender-3V3-all",
+  "inherits": "creality.filament.fdm_filament_pet",
+  "origin": "system",
+  "compatible": "has_tag('model:creality.ender_3v3ke') && has_tag('nozzle:0.4')",
+  "settings": {
+    "bed_temperature": 70,
+    "bed_temperature_initial_layer": 70,
+    "fan_max_speed": 90,
+    "fan_min_speed": 40,
+    "filament_flow_ratio": 0.95,
+    "filament_max_volumetric_speed": 9,
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 250,
+    "nozzle_temperature_initial_layer": 250,
+    "overhang_fan_speed": 90,
+    "slow_down_layer_time": 5,
+    "slow_down_min_speed": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: Generic PETG @Creality Ender-3V3-all"
+}

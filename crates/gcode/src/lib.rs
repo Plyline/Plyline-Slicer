@@ -26,7 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use template::{TemplateContext, render};
+use template::TemplateContext;
 
 /// Liczba z `decimals` miejscami, bez końcowych zer (`12.500` → `12.5`).
 pub(crate) fn num(v: f64, decimals: usize) -> String {
@@ -1799,6 +1799,8 @@ pub fn generate_with_progress(
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
+    // Zmienne `global` z makr PrusaSlicera, wspólne dla wszystkich szablonów tego G-code.
+    let tpl_globals = std::cell::RefCell::new(std::collections::HashMap::new());
     let base_extra = orca_variables(result, cfg);
     let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
     let first_tool = result.initial_extruder().min(s.tools.len() - 1);
@@ -1822,7 +1824,7 @@ pub fn generate_with_progress(
         extra.insert("layer_z".to_string(), Value::Float(z));
         extra.insert("total_layer_count".to_string(), Value::Int(total_layers as i64));
         let ctx = TemplateContext { cfg, extra };
-        let (text, errs) = render(tpl, &ctx);
+        let (text, errs) = template::render_with_globals(tpl, &ctx, &tpl_globals);
         tpl_errors.borrow_mut().extend(errs);
         text
     };

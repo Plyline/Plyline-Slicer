@@ -70,7 +70,7 @@ matching `=~ /…/` and `!~`, and the functions `min`, `max`, `abs`, `round`, `f
 | `instantiable: false` | A base preset that is not offered in the lists (e.g. `fdm.process.common`). |
 | `tags` | Printer tags such as `vendor:prusa`, `model:k1`, `nozzle:0.4`, used by `has_tag(…)` in conditions. |
 | `printer_model` | (printer) the `printer_model` preset the printer belongs to. |
-| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `covers/k1max.png`; letters, digits, `._-` and `/` only, no Windows device names, at most 1 MiB; the file must stay inside the package after resolving links). Missing or invalid pictures fall back to an icon. The picker offers one nozzle button per `printer` preset of the model. |
+| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `cover/k1max.png`; letters, digits, `._-` and `/` only, no Windows device names, at most 1 MiB; the file must stay inside the package after resolving links). Missing or invalid pictures fall back to an icon. The picker offers one nozzle button per `printer` preset of the model. |
 | `compatible` | (filament, process) a condition evaluated against the printer, e.g. `nozzle_diameter[0] == 0.4`. |
 | `settings` | Values of settings owned by this preset type. |
 | `overrides` | (filament) values of printer settings that this filament changes, e.g. `"z_hop": 0.4`. |
@@ -86,13 +86,55 @@ so that they match the printer they were imported with.
 
 ## Bundled system presets
 
-The `profiles/` directory contains starter presets: common bases (`fdm.*.common`), printers
-**Original Prusa MK4S**, **Bambu Lab A1**, **Creality K1** and **K1 Max** (0.4 mm nozzle), generic
-**PLA, PETG, ABS, ASA, TPU** filaments and processes **0.12 / 0.16 / 0.20 / 0.28 mm** for 0.4 mm nozzles.
-They contain approximate values (not `verified`). For real-world use import your printer's vendor
-profile from OrcaSlicer or PrusaSlicer (below). `plyline-cli presets validate` checks all presets.
+The `profiles/` directory holds one **vendor package** per printer manufacturer
+(`profiles/<vendor>/`) next to `profiles/generic` (common bases `fdm.*.common`, generic **PLA, PETG,
+ABS, ASA, TPU** filaments and **0.12 / 0.16 / 0.20 / 0.28 mm** processes for 0.4 mm nozzles).
+`plyline-cli presets validate` checks all presets; `$SLICER_PROFILES` (or `--profiles` in the CLI)
+points to another system preset folder.
+
+The vendor packages – **69 vendors, 446 printer models, 1,174 printers** (one per nozzle size),
+**4,832 filaments** and **2,547 processes**, about 15 MB in 11,400 files – are generated from the
+vendor profiles shipped with **OrcaSlicer 2.5.0** (AGPL-3.0; see `NOTICE`): all Bambu Lab models
+(A1, A1 mini, A2L, P1P, P1S, P2S, X1, X1 Carbon, X1E, H2C, H2D, H2D Pro, H2S, X2D), Prusa (MK3S,
+MK3.5, MK4, MK4S – also HF and MMU3 –, MINI, XL, XL 5T, CORE One, CORE One L, CORE One INDX),
+Creality (K1, K1 Max, K1C, K1 SE, K2, K2 Plus, K2 Pro, Hi, Ender, CR, Sermoon…) and every other manufacturer Orca includes (Anycubic, Elegoo, Flashforge,
+Qidi, Snapmaker, Sovol, Voron, Ratrig, …). Each `_vendor.json` names the source version and the
+command that built the package. The values are the vendors' own, but they have not been checked on a
+real printer by this project (`verified` is absent).
+
+Layout of a package:
+
+| Folder | Contents |
+|---|---|
+| `printer_model/` | One preset per model (`<vendor>.model.<model>`) with `metadata.vendor`, `metadata.model`, `metadata.nozzles` and `metadata.cover`. |
+| `printer/` | One printer per model and nozzle, id `<vendor>.<model>.<nozzle>` (e.g. `bambu.a1.0.4`, `prusa.mk4s.0.4`, `creality.k1max.0.4`), tags `vendor:<vendor>`, `model:<vendor>.<model>`, `nozzle:<size>`. Shared values sit in non-selectable bases (`<vendor>.printer.…`). |
+| `filament/`, `process/` | The vendor's filaments and processes; `compatible` uses the tags, e.g. `has_tag('vendor:bambu') and has_tag('model:bambu.a1') and nozzle_diameter[0] == 0.4`. Identical presets for several printers are stored once. |
+| `cover/` | Model pictures (`<model>.png`), Orca's `<model>_cover.png` downscaled to 96 px (at most 30 KB each). |
+
+Accessories the vendor data describes are kept: auxiliary (side) fan, chamber temperature control,
+exhaust / air filtration fan, several extruders or tool heads (Prusa XL and CORE One INDX, Bambu
+H2D/H2C/X2D, Snapmaker J1/U1, IDEX printers), high-flow nozzles, thumbnail formats, `printer_model`
+codes for Prusa's `M862.3` check and the G-code flavor (Bambu printers get the `bambu` flavor with
+`.gcode.3mf` output; Prusa Buddy printers `prusa`, the MK3S `marlin2`). Vendor start, end,
+layer-change and tool-change G-code works as written in OrcaSlicer, including PrusaSlicer macro blocks
+(`local`/`global` variables, `if … then … endif`) – see [G-code templates](gcode.md#custom-g-code-and-templates).
+
+**Regenerating.** With OrcaSlicer installed:
+
+```sh
+plyline-cli presets build-library --orca "C:/Program Files/OrcaSlicer/resources/profiles" \
+    --package-version 2.0.0 --source-name "OrcaSlicer 2.5.0" -o profiles
+```
+
+`--vendor <name>` limits the build to some vendors, `--prusa <dir>` adds PrusaSlicer's vendor bundles
+(`PrusaResearch.ini`), which then replace Orca's Prusa profiles, and `--no-covers` skips pictures.
+The output is deterministic (same input – same files and ids); the command lists what it skipped and
+the vendor keys that have no equivalent here. Not included: OrcaSlicer's `OrcaArena`, `Custom` and
+`OrcaFilamentLibrary` (Orca's generic filament library – `profiles/generic` already provides generic
+filaments, and its ~1,000 presets would mostly duplicate the vendors' own), and printers without a
+nozzle diameter.
+
 Newer versions of these packages can be installed online – see [Preset updates](#preset-updates).
-`$SLICER_PROFILES` (or `--profiles` in the CLI) points to another system preset folder.
 
 ## Saving your own presets
 
@@ -190,7 +232,7 @@ Post-processing scripts in restored presets must be confirmed once before they r
 ## Preset updates
 
 The bundled system presets are split into **vendor packages** – the folders of `profiles/`
-(`prusa`, `bambu`, `creality`, `generic`). Each has a `_vendor.json` with its id (the folder name),
+(`prusa`, `bambu`, `creality`, …, `generic`). Each has a `_vendor.json` with its id (the folder name),
 version and change notes:
 
 ```json
@@ -255,7 +297,8 @@ configuration updates.
   a whole if any entry has an unsafe name – outside the package folder (absolute, `..`, drive
   letters, backslashes), hidden, a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
   `LPT1`–`LPT9`, also with an extension), ending in `.` or a space, characters other than
-  `A–Z a–z 0–9 . _ -` and space, deeper than 8 levels – is a symbolic link, is not a `.json` file, is
+  `A–Z a–z 0–9 . _ -` and space, deeper than 8 levels – is a symbolic link, is neither a `.json` file nor a model picture
+  (`.png`/`.jpg`/`.jpeg`/`.webp` with a matching PNG/JPEG/WebP signature, at most 1 MB), is
   larger than 2 MB, or if the archive unpacks to more than 64 MB / 10,000 files. Versions have at most
   4 numeric parts, each at most 9999. Its `_vendor.json` must name the same vendor and version as the
   index, and every preset is validated against the schema together with the other system presets

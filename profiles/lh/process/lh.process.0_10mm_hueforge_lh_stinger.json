@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "lh.process.0_10mm_hueforge_lh_stinger",
+  "type": "process",
+  "name": "0.10mm HueForge",
+  "inherits": "lh.process.fdm_process_lh_common",
+  "origin": "system",
+  "compatible": "has_tag('vendor:lh')",
+  "settings": {
+    "bottom_shell_layers": 999,
+    "brim_type": "none",
+    "ensure_vertical_shell_thickness": false,
+    "gap_fill": false,
+    "initial_layer_acceleration": 1000,
+    "initial_layer_height": 0.16,
+    "initial_layer_speed": 80,
+    "layer_height": 0.1,
+    "max_travel_detour_distance": 60,
+    "reduce_crossing_wall": true,
+    "reduce_infill_retraction": true,
+    "skirt_loops": 1,
+    "sparse_infill_density": 0,
+    "top_shell_layers": 0,
+    "wall_generator": "arachne",
+    "wall_loops": 1,
+    "wall_sequence": "inner_outer"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile LH 2.4.0.7: 0.10mm HueForge @LH Stinger"
+}

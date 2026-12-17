@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "snapmaker.filament.fiberon_pa12_cf10_snapmaker_u1_base",
+  "type": "filament",
+  "name": "Fiberon PA12-CF10 @Snapmaker U1 base",
+  "inherits": "snapmaker.filament.fdm_filament_pa",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "fan_max_speed": 50,
+    "fan_min_speed": 20,
+    "filament_density": 1.06,
+    "filament_flow_ratio": 0.87,
+    "filament_type": "PA-CF",
+    "filament_vendor": "Polymaker",
+    "nozzle_temperature": 270,
+    "nozzle_temperature_initial_layer": 270,
+    "slow_down_layer_time": 8,
+    "slow_down_min_speed": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Fiberon PA12-CF10 @Snapmaker U1 base"
+}

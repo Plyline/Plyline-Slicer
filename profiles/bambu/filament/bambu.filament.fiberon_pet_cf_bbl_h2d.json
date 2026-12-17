@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.fiberon_pet_cf_bbl_h2d",
+  "type": "filament",
+  "name": "Fiberon PET-CF",
+  "inherits": "bambu.filament.fiberon_pet_cf_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2d')",
+  "settings": {
+    "slow_down_layer_time": 2,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Fiberon PET-CF @BBL H2D"
+}

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pva_bbl_h2c",
+  "type": "filament",
+  "name": "Generic PVA @BBL H2C",
+  "inherits": "bambu.filament.generic_pva_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "settings": {
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_start_gcode": "; filament start gcode\n"
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PVA @BBL H2C"
+}

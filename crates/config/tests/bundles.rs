@@ -15,6 +15,21 @@ fn repo_profiles() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles")
 }
 
+/// Mała kopia wbudowanych presetów (generic + Bambu, Creality, Prusa) z wersjami pakietów
+/// producentów 1.0.0 – testy aktualizacji nie zależą od wersji ani rozmiaru biblioteki.
+fn small_profiles(tmp: &Tmp) -> PathBuf {
+    let root = tmp.0.join("bundled");
+    if !root.exists() {
+        for v in ["generic", "bambu", "creality", "prusa"] {
+            copy_dir(&repo_profiles().join(v), &root.join(v));
+        }
+        for v in ["bambu", "creality", "prusa"] {
+            set_version(&root.join(v), v, "1.0.0");
+        }
+    }
+    root
+}
+
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Self {
@@ -125,7 +140,8 @@ fn index_parsing() {
     assert!(bad(&v("prusa", "1.0", &sha, 1 << 40)));
 
     // Dostępne aktualizacje: nowsze od zainstalowanej wersji, z pominięciem zbyt nowych dla aplikacji.
-    let installed = system_sources(&repo_profiles(), None);
+    let tmp = Tmp::new("index");
+    let installed = system_sources(&small_profiles(&tmp), None);
     let ups = available_updates(&index, &installed, "0.1.0");
     assert_eq!(ups.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["prusa"]);
     assert_eq!(available_updates(&index, &installed, "9.0.0").len(), 2);
@@ -203,18 +219,25 @@ fn archive_safety() {
         buf.into_inner()
     };
     reject(link, "symlink");
+    // Obrazki modeli: tylko z sygnaturą PNG/JPEG/WebP i do MAX_IMAGE_SIZE.
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    reject(zip_of(&[("cover/a.png", b"<svg/>")]), "fake-png");
+    reject(zip_of(&[("cover/a.svg", b"<svg/>")]), "svg");
+    let mut big_png = png.to_vec();
+    big_png.resize((bundles::MAX_IMAGE_SIZE + 1) as usize, 0);
+    reject(zip_of(&[("cover/a.png", &big_png)]), "oversized-png");
 
     let dest = tmp.0.join("ok");
     std::fs::create_dir_all(&dest).unwrap();
-    assert_eq!(extract_bundle(&zip_of(&[("process/x.json", preset)]), &dest).unwrap(), 1);
+    assert_eq!(extract_bundle(&zip_of(&[("process/x.json", preset), ("cover/x.png", png)]), &dest).unwrap(), 2);
     assert!(dest.join("process/x.json").is_file());
+    assert!(dest.join("cover/x.png").is_file());
 }
 
 #[test]
 fn cache_overrides_bundled_only_when_newer() {
     let tmp = Tmp::new("override");
-    let bundled = tmp.0.join("profiles");
-    copy_dir(&repo_profiles(), &bundled);
+    let bundled = small_profiles(&tmp);
     let cache = tmp.0.join("cache");
 
     // Nowsza wersja w pamięci – używana.
@@ -255,7 +278,7 @@ fn cache_overrides_bundled_only_when_newer() {
 #[test]
 fn install_verifies_and_switches_atomically() {
     let tmp = Tmp::new("install");
-    let bundled = repo_profiles();
+    let bundled = small_profiles(&tmp);
     let cache = tmp.0.join("cache");
     let schema = Schema::builtin();
 
@@ -313,23 +336,25 @@ fn install_verifies_and_switches_atomically() {
 #[test]
 fn bundle_tool_output() {
     let tmp = Tmp::new("build");
-    let index = build_bundles(&repo_profiles(), &tmp.0, None, 1_700_000_000).unwrap();
+    let bundled = small_profiles(&tmp);
+    let out = tmp.0.join("out");
+    let index = build_bundles(&bundled, &out, None, 1_700_000_000).unwrap();
     let ids: Vec<&str> = index.vendors.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["bambu", "creality", "generic", "prusa"]);
-    let text = std::fs::read_to_string(tmp.0.join(INDEX_FILE)).unwrap();
+    let text = std::fs::read_to_string(out.join(INDEX_FILE)).unwrap();
     let parsed: ProfilesIndex = parse_index(&text).unwrap();
     assert_eq!(parsed, index);
     for e in &index.vendors {
-        let bytes = std::fs::read(tmp.0.join(&e.url)).unwrap();
+        let bytes = std::fs::read(out.join(&e.url)).unwrap();
         assert_eq!(bytes.len() as u64, e.size);
         assert_eq!(sha256_hex(&bytes), e.sha256);
         assert!(!e.changelog.is_empty());
         // Archiwum da się zainstalować (wersja równa wbudowanej, ale instalacja i tak przechodzi walidację).
         let cache = tmp.0.join("cache");
-        install_bundle(&cache, &repo_profiles(), e, &bytes, Schema::builtin()).unwrap();
+        install_bundle(&cache, &bundled, e, &bytes, Schema::builtin()).unwrap();
     }
     // Deterministyczne archiwa.
-    let again = build_bundles(&repo_profiles(), &tmp.0.join("again"), Some("https://x/y/"), 1_700_000_001).unwrap();
+    let again = build_bundles(&bundled, &tmp.0.join("again"), Some("https://x/y/"), 1_700_000_001).unwrap();
     assert_eq!(again.vendors[0].sha256, index.vendors[0].sha256);
     assert_eq!(again.vendors[0].url, format!("https://x/y/{}", index.vendors[0].url));
 }
@@ -337,7 +362,7 @@ fn bundle_tool_output() {
 #[test]
 fn cache_manifest_detects_tampering_and_reset() {
     let tmp = Tmp::new("manifest");
-    let bundled = repo_profiles();
+    let bundled = small_profiles(&tmp);
     let cache = tmp.0.join("cache");
     let src = tmp.0.join("src");
     copy_dir(&bundled.join("prusa"), &src);
@@ -421,12 +446,14 @@ fn freshness_blocks_rollback() {
 fn signed_index_is_verified_before_parsing() {
     use config::signing::{SecretKey, parse_public_keys};
     let tmp = Tmp::new("signed");
-    build_bundles(&repo_profiles(), &tmp.0, None, 1_700_000_000).unwrap();
+    let bundled = small_profiles(&tmp);
+    let out = tmp.0.join("out");
+    build_bundles(&bundled, &out, None, 1_700_000_000).unwrap();
     let key = SecretKey::from_seed(&[7; 32]);
-    let sig_path = bundles::sign_index_file(&tmp.0, &key).unwrap();
+    let sig_path = bundles::sign_index_file(&out, &key).unwrap();
     assert!(sig_path.ends_with("profiles-index.json.sig"));
     let keys = parse_public_keys(&key.public().to_line("test")).unwrap();
-    let bytes = std::fs::read(tmp.0.join(INDEX_FILE)).unwrap();
+    let bytes = std::fs::read(out.join(INDEX_FILE)).unwrap();
     let sig = std::fs::read(&sig_path).unwrap();
     assert_eq!(bundles::verify_index(&bytes, Some(&sig), &keys).unwrap().vendors.len(), 4);
     // Zmieniony indeks (np. inna suma archiwum) – odrzucony.
@@ -449,8 +476,7 @@ fn signed_index_is_verified_before_parsing() {
 fn package_diff_shows_changes_and_inherited_effects() {
     use config::bundle_diff::{KeyCategory, diff_bundle};
     let tmp = Tmp::new("diff");
-    let bundled = tmp.0.join("profiles");
-    copy_dir(&repo_profiles(), &bundled);
+    let bundled = small_profiles(&tmp);
     let cache = tmp.0.join("cache");
     let user = tmp.0.join("user");
     // Preset użytkownika dziedziczący po filamencie generic.

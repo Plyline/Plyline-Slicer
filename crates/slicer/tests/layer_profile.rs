@@ -25,8 +25,12 @@ fn cube(size: f64, at: (f64, f64)) -> TriangleMesh {
 
 fn config(set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    // Presety generyczne i stałe presety testowe drukarek (`tests/fixtures/legacy-profiles`:
+    // dawne ręcznie pisane Bambu A1, Prusa MK4S, Creality K1/K1 Max) – testy nie zależą od
+    // generowanej biblioteki producentów.
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
+    }
     let mut sel = Selection::new("creality.k1.0.4", &["generic.filament.pla"], Some("generic.process.0.20.0.4"));
     sel.user_layers.push(UserLayer {
         label: "test".into(),

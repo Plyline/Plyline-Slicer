@@ -305,7 +305,13 @@ fn build_library(
         let s = &p.stats;
         println!(
             "{:<16} {:<24} printers {:>4}  models {:>3}  filaments {:>5}  processes {:>4}  covers {:>3}",
-            p.id, format!("{} {}", s.source_vendor, s.source_version), s.printers, s.models, s.filaments, s.processes, s.covers
+            p.id,
+            format!("{} {}", s.source_vendor, s.source_version),
+            s.printers,
+            s.models,
+            s.filaments,
+            s.processes,
+            s.covers
         );
         total.0 += s.printers;
         total.1 += s.models;

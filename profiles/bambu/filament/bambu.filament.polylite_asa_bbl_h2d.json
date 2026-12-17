@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.polylite_asa_bbl_h2d",
+  "type": "filament",
+  "name": "PolyLite ASA @BBL H2D",
+  "inherits": "bambu.filament.polylite_asa_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "settings": {
+    "chamber_temperature": 60,
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_max_volumetric_speed": 13,
+    "filament_start_gcode": "; filament start gcode\n"
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: PolyLite ASA @BBL H2D"
+}

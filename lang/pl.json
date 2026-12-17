@@ -1512,7 +1512,6 @@
   "No snapshots yet.": "Nie ma jeszcze migawek.",
   "Not a preset update index (format `{format}`)": "To nie jest indeks aktualizacji presetów (format `{format}`)",
   "Online updates of vendor presets and snapshots of your configuration": "Aktualizacje presetów producentów przez sieć i migawki Twojej konfiguracji",
-  "only .json files are allowed: {name}": "dozwolone są tylko pliki .json: {name}",
   "path not allowed: {name}": "niedozwolona ścieżka: {name}",
   "Preset update index, vendor `{id}`: {what}": "Indeks aktualizacji presetów, producent `{id}`: {what}",
   "Preset updates": "Aktualizacje presetów",
@@ -1766,5 +1765,11 @@
   "Vendors": "Producenci",
   "The current printer stays in the list until you switch to another printer.": "Bieżąca drukarka zostaje na liście, dopóki nie przełączysz się na inną.",
   "The picture of the printer model cannot be read": "Nie można odczytać obrazka modelu drukarki",
-  "The picture of the printer model is not a PNG, JPEG or WebP image": "Obrazek modelu drukarki nie jest plikiem PNG, JPEG ani WebP"
+  "The picture of the printer model is not a PNG, JPEG or WebP image": "Obrazek modelu drukarki nie jest plikiem PNG, JPEG ani WebP",
+  "{packages} packages: {printers} printers ({models} models), {filaments} filaments, {processes} processes in {secs} s": "pakiety: {packages}, drukarki: {printers} (modele: {models}), filamenty: {filaments}, procesy: {processes} w {secs} s",
+  "give --orca and/or --prusa profile directories": "podaj katalogi profili --orca i/lub --prusa",
+  "not a PNG, JPEG or WebP picture: {name}": "to nie jest obrazek PNG, JPEG ani WebP: {name}",
+  "only .json files and pictures are allowed: {name}": "dozwolone są tylko pliki .json i obrazki: {name}",
+  "skipped: {msg}": "pominięto: {msg}",
+  "usage: {name}(value, digits, decimals)": "użycie: {name}(wartość, cyfry, miejsca po przecinku)"
 }

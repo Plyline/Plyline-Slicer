@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.generic_pla_silk_x_smart_5_series",
+  "type": "filament",
+  "name": "Generic PLA Silk@X-Smart 5-Series",
+  "inherits": "qidi.filament.fdm_filament_x5_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "bed_temperature": 55,
+    "bed_temperature_initial_layer": 55,
+    "filament_density": 1.2,
+    "filament_max_volumetric_speed": 12,
+    "filament_vendor": "Generic",
+    "nozzle_temperature_initial_layer": 220,
+    "pressure_advance": 0.024,
+    "slow_down_layer_time": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: Generic PLA Silk@X-Smart 5-Series"
+}

@@ -2,14 +2,20 @@
   "schema": 1,
   "id": "prusa.model.mk4s",
   "type": "printer_model",
-  "name": "Original Prusa MK4S",
+  "name": "Prusa MK4S",
   "origin": "system",
   "metadata": {
     "vendor": "Prusa Research",
-    "model": "Original Prusa MK4S",
+    "model": "Prusa MK4S",
     "nozzles": [
-      0.4
-    ]
+      0.25,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.8
+    ],
+    "cover": "cover/mk4s.png"
   },
-  "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
+  "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: Prusa MK4S"
 }

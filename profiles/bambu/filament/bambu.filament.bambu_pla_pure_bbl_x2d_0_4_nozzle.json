@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_pure_bbl_x2d_0_4_nozzle",
+  "type": "filament",
+  "name": "Bambu PLA Pure @BBL X2D 0.4 nozzle",
+  "inherits": "bambu.filament.bambu_pla_pure_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x2d')",
+  "settings": {
+    "additional_cooling_fan_speed": 75,
+    "filament_max_volumetric_speed": 12,
+    "filament_start_gcode": "",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.4,
+    "wipe": true,
+    "wipe_distance": 1,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Pure @BBL X2D 0.4 nozzle"
+}

@@ -1,6 +1,6 @@
 {
   "vendor": "prusa",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "Prusa Research",
-  "changelog": "Original Prusa MK4S (0.4 mm nozzle)."
+  "changelog": "Generated from OrcaSlicer 2.5.0 vendor profiles \"Prusa\" 2.4.0.18 with `plyline-cli presets build-library --orca \"C:/Program Files/OrcaSlicer/resources/profiles\" --package-version 2.0.0 --source-name \"OrcaSlicer 2.5.0\" -o profiles`: 69 printers (18 models), 328 filaments, 336 processes."
 }

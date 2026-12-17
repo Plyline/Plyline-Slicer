@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "meltingplot.filament.extrudr_pla_nx2_matt",
+  "type": "filament",
+  "name": "Extrudr PLA NX2 Matt",
+  "inherits": "meltingplot.filament.generic_pla_matte_base",
+  "origin": "system",
+  "compatible": "(has_tag('model:meltingplot.chx350') || has_tag('model:meltingplot.mbl133') || has_tag('model:meltingplot.mbl136') || has_tag('model:meltingplot.mbl308') || has_tag('model:meltingplot.mbl480')) && has_tag('nozzle:1.2')",
+  "settings": {
+    "bed_temperature": 60,
+    "bed_temperature_initial_layer": 60,
+    "filament_cost": 13,
+    "filament_density": 1.3,
+    "filament_diameter": 2.85,
+    "filament_max_volumetric_speed": 30,
+    "filament_vendor": "Extrudr",
+    "slow_down_layer_time": 83
+  },
+  "overrides": {
+    "retraction_length": 0.8
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Meltingplot 2.4.0.2: Extrudr PLA NX2 Matt"
+}

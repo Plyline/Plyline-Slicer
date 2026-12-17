@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_asa_bbl_p2s_0_4_nozzle",
+  "type": "filament",
+  "name": "Bambu ASA @BBL P2S 0.4 nozzle",
+  "inherits": "bambu.filament.bambu_asa_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.p2s')",
+  "settings": {
+    "activate_air_filtration": false,
+    "chamber_temperature": 65,
+    "filament_max_volumetric_speed": 18,
+    "filament_start_gcode": "; filament start gcode\n"
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.4,
+    "wipe": true,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu ASA @BBL P2S 0.4 nozzle"
+}

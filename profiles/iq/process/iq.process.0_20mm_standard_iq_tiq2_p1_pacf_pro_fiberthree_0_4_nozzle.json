@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "iq.process.0_20mm_standard_iq_tiq2_p1_pacf_pro_fiberthree_0_4_nozzle",
+  "type": "process",
+  "name": "0.20mm Standard @iQ TiQ2 P1 - PACF Pro Fiberthree (0.4 Nozzle)",
+  "inherits": "iq.process.fdm_process_tiq_common",
+  "origin": "system",
+  "compatible": "has_tag('model:iq.tiq2') && has_tag('nozzle:0.4')",
+  "settings": {
+    "bridge_flow": 1.07,
+    "bridge_speed": 25,
+    "brim_type": "none",
+    "enable_support": true,
+    "label_objects": false,
+    "prime_tower_width": 80,
+    "reduce_crossing_wall": true,
+    "skirt_loops": 2,
+    "solid_infill_speed": 60,
+    "sparse_infill_density": 30,
+    "support_base_pattern_spacing": 1,
+    "support_bottom_z_distance": 0.24,
+    "support_interface_spacing": 0,
+    "support_object_xy_distance": 0.25,
+    "support_on_build_plate_only": true,
+    "support_top_z_distance": 0.26,
+    "support_type": "tree",
+    "top_shell_thickness": 0,
+    "tree_support_branch_diameter_angle": 10,
+    "tree_support_tip_diameter": 2,
+    "wall_loops": 2
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile iQ 2.4.0.5: 0.20mm Standard @iQ TiQ2 P1 - PACF Pro Fiberthree (0.4 Nozzle)"
+}

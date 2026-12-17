@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_lite_bbl_h2c",
+  "type": "filament",
+  "name": "Bambu PLA Lite @BBL H2C",
+  "inherits": "bambu.filament.bambu_pla_lite_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2c')",
+  "settings": {
+    "additional_cooling_fan_speed": 75,
+    "fan_max_speed": 80,
+    "fan_min_speed": 60,
+    "filament_cost": 24.99,
+    "filament_density": 1.32,
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_flow_ratio": 1.01,
+    "filament_max_volumetric_speed": 20,
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.4,
+    "wipe": true,
+    "wipe_distance": 1,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Lite @BBL H2C"
+}

@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "vivedino.printer.xplorer_common",
+  "type": "printer",
+  "name": "Xplorer common",
+  "inherits": "vivedino.printer.fdm_klipper_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_size_x": 400,
+    "bed_size_y": 400,
+    "end_gcode": "end_print",
+    "fan_speedup_time": 0,
+    "single_extruder_multi_material": false,
+    "support_air_filtration": true,
+    "support_chamber_temp_control": true,
+    "thumbnails": "48x48/PNG, 300x300/PNG",
+    "use_relative_e": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Vivedino 2.4.0.13: Xplorer common"
+}

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "flyingbear.filament.fdm_filament_pla_hyper",
+  "type": "filament",
+  "name": "fdm_filament_pla_Hyper",
+  "inherits": "flyingbear.filament.fdm_filament_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "bed_temperature": 60,
+    "bed_temperature_initial_layer": 60,
+    "disable_fan_first_layers": 1,
+    "fan_max_speed": 100,
+    "fan_min_speed": 100,
+    "filament_cost": 20,
+    "filament_density": 1.24,
+    "filament_max_volumetric_speed": 12,
+    "filament_start_gcode": "; filament start gcode\n",
+    "filament_type": "PLA",
+    "filament_vendor": "InfiMech",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "overhang_fan_speed": 100,
+    "slow_down_layer_time": 8,
+    "slow_down_min_speed": 20
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile FlyingBear 2.4.0.6: fdm_filament_pla_Hyper"
+}

@@ -445,6 +445,9 @@ impl Expr {
 fn num(v: &Value) -> Result<f64, ExprError> {
     match v {
         Value::Int(_) | Value::Float(_) => Ok(v.as_f64().unwrap()),
+        // Lista w kontekście liczby: pierwszy element (Orca: `nozzle_diameter == 0.4` przy jednym
+        // ekstruderze).
+        Value::List(l) if matches!(l.first(), Some(Value::Int(_) | Value::Float(_))) => num(&l[0]),
         _ => Err(ExprError::Type(i18n::tr!("expected a number, got {ty} `{value}`", ty = v.type_name(), value = v))),
     }
 }
@@ -476,6 +479,8 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
             let eq = match (&a, &b) {
                 (Value::Str(x), Value::Str(y)) => x == y,
                 (Value::Bool(x), Value::Bool(y)) => x == y,
+                // Orca: `enable_pressure_advance[0] == "true"`.
+                (Value::Bool(_), Value::Str(_)) | (Value::Str(_), Value::Bool(_)) => a.to_string() == b.to_string(),
                 _ => (num(&a)? - num(&b)?).abs() < EPS,
             };
             Ok(Value::Bool(if op == Eq { eq } else { !eq }))
@@ -500,7 +505,8 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
                 .map_err(|e| ExprError::Type(i18n::tr!("pattern /{pattern}/: {err}", pattern = pattern, err = e)))?;
             Ok(Value::Bool(re.is_match(&text) == (op == Match)))
         }
-        Add if matches!((&a, &b), (Value::Str(_), Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
+        // Łączenie napisów; PrusaSlicer zamienia też liczbę na napis (`"G1 F" + speed`).
+        Add if matches!((&a, &b), (Value::Str(_), _) | (_, Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
         Add | Sub | Mul => {
             if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
                 let r = match op {
@@ -529,7 +535,11 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
         // Reszta z dzielenia (PrusaSlicer/Orca `%`); znak jak w C++.
         Mod => {
             if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
-                return if *y == 0 { Err(ExprError::Type("dzielenie przez zero".into())) } else { Ok(Value::Int(x % y)) };
+                return if *y == 0 {
+                    Err(ExprError::Type("dzielenie przez zero".into()))
+                } else {
+                    Ok(Value::Int(x % y))
+                };
             }
             let (x, y) = (num(&a)?, num(&b)?);
             if y == 0.0 {
@@ -593,7 +603,16 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
             };
             Ok(Value::Int(r as i64))
         }
-        "len" => {
+        // PrusaSlicer: `is_nil(x)` – wartość nieustawiona (tu: nieznana zmienna).
+        "is_nil" => {
+            arity(1)?;
+            match args[0].eval(ctx) {
+                Ok(_) => Ok(Value::Bool(false)),
+                Err(ExprError::UnknownVariable(_)) => Ok(Value::Bool(true)),
+                Err(e) => Err(e),
+            }
+        }
+        "len" | "size" => {
             arity(1)?;
             match args[0].eval(ctx)? {
                 Value::List(l) => Ok(Value::Int(l.len() as i64)),
@@ -636,6 +655,21 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
                 }
             }
             Ok(Value::Float(last.1))
+        }
+        // PrusaSlicer: `one_of(wartość, "A", "B", …)` – równa któremuś (albo pasuje jak wzorzec).
+        "one_of" => {
+            let v = vals()?;
+            let Some((first, rest)) = v.split_first() else {
+                return Err(ExprError::Type(i18n::tr!("`{name}` requires arguments", name = name)));
+            };
+            let text = match first {
+                Value::List(l) => l.first().map(|x| x.to_string()).unwrap_or_default(),
+                x => x.to_string(),
+            };
+            Ok(Value::Bool(rest.iter().any(|p| {
+                let p = p.to_string();
+                p == text || regex::Regex::new(&format!("(?s)^(?:{p})$")).is_ok_and(|re| re.is_match(&text))
+            })))
         }
         "int" => {
             arity(1)?;
@@ -742,6 +776,8 @@ mod tests {
         assert_eq!(ev("digits(3.14159, 0, 2)"), Value::Str("3.14".into()));
         assert_eq!(ev("zdigits(7, 3)"), Value::Str("007".into()));
         assert_eq!(ev("int(2.9)"), Value::Int(2));
+        assert_eq!(ev("one_of('PETG', 'PLA', 'PET.*')"), Value::Bool(true));
+        assert_eq!(ev("one_of('ABS', 'PLA', 'TPU')"), Value::Bool(false));
         assert_eq!(ev("max(1, 2.5, 2)"), Value::Float(2.5));
         assert_eq!(ev("round(2.6)"), Value::Int(3));
         assert_eq!(ev("len(nozzle_diameter)"), Value::Int(2));

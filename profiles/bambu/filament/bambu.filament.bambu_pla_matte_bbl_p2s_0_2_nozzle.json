@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_matte_bbl_p2s_0_2_nozzle",
+  "type": "filament",
+  "name": "Bambu PLA Matte @BBL P2S 0.2 nozzle",
+  "inherits": "bambu.filament.bambu_pla_matte_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.p2s') && has_tag('nozzle:0.2')",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "filament_max_volumetric_speed": 2,
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.8,
+    "wipe": true,
+    "wipe_distance": 0,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Matte @BBL P2S 0.2 nozzle"
+}

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "lh.filament.lhs_pc_cf",
+  "type": "filament",
+  "name": "LHS PC CF",
+  "inherits": "lh.filament.fdm_filament_pla",
+  "origin": "system",
+  "compatible": "has_tag('vendor:lh')",
+  "settings": {
+    "additional_cooling_fan_speed": 0,
+    "bed_temperature": 105,
+    "bed_temperature_initial_layer": 105,
+    "disable_fan_first_layers": 4,
+    "fan_max_speed": 5,
+    "fan_min_speed": 5,
+    "filament_cooling_final_speed": 0,
+    "filament_cooling_initial_speed": 0,
+    "filament_cooling_moves": 0,
+    "filament_density": 1.18,
+    "filament_flow_ratio": 0.945,
+    "filament_loading_speed": 0,
+    "filament_loading_speed_start": 0,
+    "filament_max_volumetric_speed": 35,
+    "filament_shrink": 99.8,
+    "filament_start_gcode": "; filament start gcode\n; MPC_SET HEATER=extruder FILAMENT_DENSITY=1.36 FILAMENT_HEAT_CAPACITY=2.6\nMAX_FAN LINK_AUX=0",
+    "filament_type": "PC",
+    "filament_unloading_speed": 0,
+    "filament_unloading_speed_start": 0,
+    "filament_vendor": "LH Stinger",
+    "nozzle_temperature": 300,
+    "nozzle_temperature_initial_layer": 300,
+    "overhang_fan_speed": 35,
+    "pressure_advance": 0.025,
+    "slow_down_layer_time": 7,
+    "slow_down_min_speed": 12
+  },
+  "overrides": {
+    "retraction_length": 0.4
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile LH 2.4.0.7: LHS PC CF"
+}

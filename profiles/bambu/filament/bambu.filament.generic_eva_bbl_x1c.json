@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_eva_bbl_x1c",
+  "type": "filament",
+  "name": "Generic EVA",
+  "inherits": "bambu.filament.generic_eva_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.p1p') || has_tag('model:bambu.p1s') || has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon') || has_tag('model:bambu.x1e')",
+  "settings": {
+    "filament_flow_ratio": 1
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic EVA @BBL X1C"
+}

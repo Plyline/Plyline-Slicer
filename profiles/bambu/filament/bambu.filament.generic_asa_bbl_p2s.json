@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_asa_bbl_p2s",
+  "type": "filament",
+  "name": "Generic ASA @BBL P2S",
+  "inherits": "bambu.filament.generic_asa_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.p2s') || has_tag('model:bambu.x2d')",
+  "settings": {
+    "chamber_temperature": 60,
+    "filament_flow_ratio": 0.95,
+    "filament_start_gcode": "; filament start gcode\n"
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic ASA @BBL P2S"
+}

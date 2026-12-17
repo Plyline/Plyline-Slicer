@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_metal_bbl_x1",
+  "type": "filament",
+  "name": "Bambu PLA Metal @BBL X1",
+  "inherits": "bambu.filament.bambu_pla_metal_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x1')",
+  "settings": {
+    "filament_max_volumetric_speed": 21,
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_layer_time": 8,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Metal @BBL X1"
+}

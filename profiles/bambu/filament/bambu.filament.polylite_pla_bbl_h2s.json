@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.polylite_pla_bbl_h2s",
+  "type": "filament",
+  "name": "PolyLite PLA @BBL H2S",
+  "inherits": "bambu.filament.polylite_pla_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2s')",
+  "settings": {
+    "additional_cooling_fan_speed": 75,
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: PolyLite PLA @BBL H2S"
+}

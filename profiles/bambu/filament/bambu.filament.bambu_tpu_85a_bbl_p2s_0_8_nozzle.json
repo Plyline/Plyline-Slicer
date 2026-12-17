@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_tpu_85a_bbl_p2s_0_8_nozzle",
+  "type": "filament",
+  "name": "Bambu TPU 85A",
+  "inherits": "bambu.filament.bambu_tpu_85a_base",
+  "origin": "system",
+  "compatible": "(has_tag('model:bambu.p2s') || has_tag('model:bambu.x2d')) && has_tag('nozzle:0.8')",
+  "settings": {
+    "filament_flow_ratio": 1,
+    "filament_start_gcode": "; filament start gcode\n",
+    "slow_down_min_speed": 10
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 1.2,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu TPU 85A @BBL P2S 0.8 nozzle"
+}

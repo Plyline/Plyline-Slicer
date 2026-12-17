@@ -68,6 +68,7 @@ const RENAMES: &[(&str, &str)] = &[
     ("gap_infill_speed", "gap_fill_speed"),
     ("support_interface_top_layers", "support_interface_layers"),
     ("exclude_object", "label_objects"),
+    ("gcode_label_objects", "label_objects"),
     ("minimum_sparse_infill_area", "solid_infill_threshold_area"),
 ];
 
@@ -657,7 +658,9 @@ mod tests {
         assert_eq!(convert_gcode("{if layer_num==1}G1{endif}"), "{if layer_num==1}G1{endif}");
         // Indeks w wyrażeniu zostaje indeksem; zmienna jako indeks w nawiasach – też.
         assert_eq!(
-            convert_gcode("M1002 set_filament_type:{filament_type[initial_no_support_extruder]} [bed_temperature[initial_extruder]]"),
+            convert_gcode(
+                "M1002 set_filament_type:{filament_type[initial_no_support_extruder]} [bed_temperature[initial_extruder]]"
+            ),
             "M1002 set_filament_type:{filament_type[initial_no_support_extruder]} {bed_temperature[initial_extruder]}"
         );
     }

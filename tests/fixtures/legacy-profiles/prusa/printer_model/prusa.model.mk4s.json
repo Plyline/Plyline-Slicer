@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "prusa.model.mk4s",
+  "type": "printer_model",
+  "name": "Original Prusa MK4S",
+  "origin": "system",
+  "metadata": {
+    "vendor": "Prusa Research",
+    "model": "Original Prusa MK4S",
+    "nozzles": [
+      0.4
+    ]
+  },
+  "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
+}
