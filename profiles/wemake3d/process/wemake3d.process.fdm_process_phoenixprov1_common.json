@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "wemake3d.process.fdm_process_phoenixprov1_common",
+  "type": "process",
+  "name": "fdm_process_phoenixProV1_common",
+  "inherits": "wemake3d.process.fdm_process_common",
+  "instantiable": false,
+  "origin": "system",
+  "source": "OrcaSlicer 2.5.0 vendor profile WEMAKE3D 2.4.0.3: fdm_process_phoenixProV1_common"
+}

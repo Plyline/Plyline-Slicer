@@ -183,17 +183,16 @@ pub fn cover_path(lib: &PresetLibrary, vendors: &[VendorSource], model: &str) ->
     Ok(path)
 }
 
-/// Czyta obrazek (zwykły plik do [`MAX_COVER_SIZE`]) i sprawdza sygnaturę PNG/JPEG/WebP.
+/// Czyta obrazek (zwykły plik do [`MAX_COVER_SIZE`]) i sprawdza nagłówek PNG/JPEG/WebP oraz
+/// wymiary (najwyżej [`config::bundles::MAX_IMAGE_SIDE`] px na bok).
 /// Komunikaty bez ścieżek.
 pub fn read_cover(path: &Path) -> Result<Vec<u8>, String> {
     let data = config::bundles::read_limited(path, MAX_COVER_SIZE)
         .map_err(|_| i18n::tr!("The picture of the printer model cannot be read"))?;
-    let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
-    let jpeg = data.starts_with(&[0xff, 0xd8, 0xff]);
-    let webp = data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP";
-    if !(png || jpeg || webp) {
+    if config::bundles::image_size(&data).is_none() {
         return Err(i18n::tr!("The picture of the printer model is not a PNG, JPEG or WebP image"));
     }
+    config::bundles::check_image(&data).map_err(|_| i18n::tr!("The picture of the printer model is too large"))?;
     Ok(data)
 }
 
@@ -229,7 +228,8 @@ mod tests {
     }
 
     const NOZZLES: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    /// Nagłówek PNG 64×64 (wystarcza do sprawdzenia wymiarów).
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0";
 
     fn write(path: &Path, v: serde_json::Value) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -371,6 +371,12 @@ mod tests {
         let (mut lib, vendors) = load(&tmp.0);
         let path = cover_path(&lib, &vendors, "vendor00.model.m00").unwrap();
         assert_eq!(read_cover(&path).unwrap(), PNG);
+        // „Bomba”: mały plik z ogromnymi wymiarami.
+        let mut huge = PNG.to_vec();
+        huge[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
+        std::fs::write(&path, &huge).unwrap();
+        assert!(read_cover(&path).is_err());
+        std::fs::write(&path, PNG).unwrap();
         // Bez obrazka, nie model, nieznany.
         for id in ["vendor00.model.m01", "vendor00.m00.0.4", "nope"] {
             assert!(cover_path(&lib, &vendors, id).is_err(), "{id}");
@@ -473,6 +479,45 @@ mod tests {
              compatible filaments+processes {compat_ms} ms, preset manager (3 my printers) {infos_ms} ms",
             lib.len(),
             json.len() / 1024
+        );
+    }
+
+    /// Wbudowana biblioteka producentów (`profiles/`): kontrakt kreatora – każdy model ma
+    /// producenta i nazwę, każdy `metadata.cover` wskazuje poprawny obrazek w pakiecie.
+    /// `cargo test -p plyline bundled_library_catalog -- --nocapture` wypisuje czasy.
+    #[test]
+    fn bundled_library_catalog() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+        let t = Instant::now();
+        let (lib, sources) = load(&root);
+        let load_ms = t.elapsed().as_millis();
+        let t = Instant::now();
+        let cat = build(&lib, &sources);
+        let build_ms = t.elapsed().as_millis();
+        assert!(cat.iter().all(|v| v.name.is_some()), "printers without a vendor");
+        let models: Vec<&CatalogModel> = cat.iter().flat_map(|v| &v.models).collect();
+        let printers: usize = models.iter().map(|m| m.nozzles.len()).sum();
+        let mut covers = 0;
+        for p in lib.of_kind(PresetType::PrinterModel).filter(|p| p.file.origin == Origin::System) {
+            let meta = &p.file.metadata;
+            for k in ["vendor", "model"] {
+                assert!(
+                    meta.get(k).and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()),
+                    "{}: {k}",
+                    p.file.id
+                );
+            }
+            if meta.contains_key("cover") {
+                let path = cover_path(&lib, &sources, &p.file.id).unwrap_or_else(|e| panic!("{}: {e}", p.file.id));
+                read_cover(&path).unwrap_or_else(|e| panic!("{}: {e}", p.file.id));
+                covers += 1;
+            }
+        }
+        assert!(models.iter().filter(|m| m.cover).count() == covers && covers > 300, "{covers} covers");
+        eprintln!(
+            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms",
+            cat.len(),
+            models.len()
         );
     }
 }

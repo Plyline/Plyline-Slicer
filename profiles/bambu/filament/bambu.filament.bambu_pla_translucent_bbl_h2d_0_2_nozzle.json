@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pla_translucent_bbl_h2d_0_2_nozzle",
+  "type": "filament",
+  "name": "Bambu PLA Translucent @BBL H2D 0.2 nozzle",
+  "inherits": "bambu.filament.bambu_pla_translucent_base",
+  "origin": "system",
+  "compatible": "(has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')) && has_tag('nozzle:0.2')",
+  "settings": {
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_max_volumetric_speed": 1.6,
+    "filament_start_gcode": "; filament start gcode\nM145 P0 ; set airduct mode to cooling mode\nM142 P1 R35 S40 U0.3 V0.5 ; set chamber autocooling",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Translucent @BBL H2D 0.2 nozzle"
+}

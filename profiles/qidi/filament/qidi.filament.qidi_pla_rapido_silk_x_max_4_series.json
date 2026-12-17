@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_pla_rapido_silk_x_max_4_series",
+  "type": "filament",
+  "name": "QIDI PLA Rapido Silk@X-Max 4-Series",
+  "inherits": "qidi.filament.fdm_filament_x4_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "bed_temperature": 55,
+    "bed_temperature_initial_layer": 55,
+    "filament_max_volumetric_speed": 10,
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "pressure_advance": 0.024
+  },
+  "overrides": {
+    "retraction_length": 0.4,
+    "wipe_distance": 1,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI PLA Rapido Silk@X-Max 4-Series"
+}

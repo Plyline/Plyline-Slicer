@@ -253,13 +253,31 @@ impl PresetLibrary {
     /// Pełna walidacja biblioteki (do CI repo presetów i komendy `validate`).
     pub fn validate(&self, schema: &Schema) -> Vec<Diagnostic> {
         let mut out = Vec::new();
+        // Każda wybieralna drukarka rozwiązana raz (sprawdzenie drukarki i zgodności
+        // filamentów/procesów – przy dużej bibliotece to większość czasu).
+        let printers: Vec<(&str, Result<ResolvedConfig, String>, Vec<String>)> = self
+            .of_kind(PresetType::Printer)
+            .filter(|p| p.file.instantiable)
+            .map(|p| {
+                let id = p.file.id.as_str();
+                let cfg = resolve(self, schema, &Selection::printer_only(id)).map_err(|e| e.to_string());
+                let tags = self.flatten(id).map(|f| f.tags).unwrap_or_default();
+                (id, cfg, tags)
+            })
+            .collect();
         for p in self.presets.values() {
-            self.validate_preset(schema, &p.file, &mut out);
+            self.validate_preset(schema, &p.file, &printers, &mut out);
         }
         out
     }
 
-    fn validate_preset(&self, schema: &Schema, f: &PresetFile, out: &mut Vec<Diagnostic>) {
+    fn validate_preset(
+        &self,
+        schema: &Schema,
+        f: &PresetFile,
+        printers: &[(&str, Result<ResolvedConfig, String>, Vec<String>)],
+        out: &mut Vec<Diagnostic>,
+    ) {
         let id = Some(f.id.as_str());
         let flat = match self.flatten(&f.id) {
             Ok(flat) => flat,
@@ -366,17 +384,22 @@ impl PresetLibrary {
                     }
                 }
                 if f.instantiable {
-                    match resolve(self, schema, &Selection::printer_only(&f.id)) {
-                        Ok(cfg) => out.extend(cfg.diagnostics.into_iter().filter(|d| d.preset.as_deref() == id)),
-                        Err(e) => out.push(Diagnostic::error(id, None, e.to_string())),
+                    match printers.iter().find(|(p, _, _)| *p == f.id).map(|(_, cfg, _)| cfg) {
+                        Some(Ok(cfg)) => {
+                            out.extend(cfg.diagnostics.iter().filter(|d| d.preset.as_deref() == id).cloned())
+                        }
+                        Some(Err(e)) => out.push(Diagnostic::error(id, None, e.clone())),
+                        None => {}
                     }
                 }
             }
             PresetType::Filament | PresetType::Process if f.instantiable => {
-                let any = self
-                    .of_kind(PresetType::Printer)
-                    .filter(|p| p.file.instantiable)
-                    .any(|p| self.is_compatible(schema, &f.id, &p.file.id).unwrap_or(false));
+                let any = match flat.compatible.as_deref() {
+                    None => !printers.is_empty(),
+                    Some(cond) => printers.iter().any(|(_, cfg, tags)| {
+                        cfg.as_ref().is_ok_and(|cfg| eval_compat(cond, cfg, tags).unwrap_or(false))
+                    }),
+                };
                 if !any {
                     out.push(Diagnostic::warning(id, None, i18n::tr!("Does not match any printer in the library")));
                 }

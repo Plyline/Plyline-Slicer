@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "wondermaker.printer.zr_common",
+  "type": "printer",
+  "name": "WonderMaker ZR (common)",
+  "inherits": "wondermaker.printer.fdm_klipper_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "enable_filament_ramming": false,
+    "machine_load_filament_time": 80,
+    "machine_unload_filament_time": 40,
+    "printer_model": "WonderMaker ZR",
+    "retract_before_wipe": 80
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile WonderMaker 2.4.0.5: WonderMaker ZR (common)"
+}

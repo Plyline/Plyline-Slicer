@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "ratrig.filament.fdm_filament_pctg",
+  "type": "filament",
+  "name": "fdm_filament_pctg",
+  "inherits": "ratrig.filament.fdm_filament_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 80,
+    "bed_temperature_initial_layer": 80,
+    "fan_min_speed": 20,
+    "filament_cost": 30,
+    "filament_density": 1.27,
+    "filament_max_volumetric_speed": 25,
+    "filament_type": "OTHER",
+    "nozzle_temperature": 255,
+    "nozzle_temperature_initial_layer": 255
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Ratrig 2.4.0.7: fdm_filament_pctg"
+}

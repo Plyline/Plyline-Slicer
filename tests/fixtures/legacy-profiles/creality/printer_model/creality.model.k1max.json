@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "creality.model.k1max",
+  "type": "printer_model",
+  "name": "Creality K1 Max",
+  "origin": "system",
+  "metadata": {
+    "vendor": "Creality",
+    "model": "Creality K1 Max",
+    "nozzles": [
+      0.4
+    ]
+  },
+  "source": "Wartości orientacyjne (pole robocze 300 × 300 × 300 mm wg specyfikacji producenta), do zastąpienia importem z profili producenta w fazie 2"
+}

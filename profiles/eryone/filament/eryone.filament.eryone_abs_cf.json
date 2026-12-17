@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "eryone.filament.eryone_abs_cf",
+  "type": "filament",
+  "name": "Eryone ABS-CF",
+  "inherits": "eryone.filament.eryone_standard_pla",
+  "origin": "system",
+  "compatible": "has_tag('model:eryone.thinkerx400')",
+  "settings": {
+    "bed_temperature": 100,
+    "bed_temperature_initial_layer": 100,
+    "disable_fan_first_layers": 3,
+    "fan_max_speed": 60,
+    "fan_min_speed": 30,
+    "filament_end_gcode": "; filament end gcode \nSET_FAN_SPEED FAN=filter_fan SPEED=0",
+    "filament_flow_ratio": 0.92,
+    "filament_max_volumetric_speed": 10,
+    "filament_start_gcode": "; filament start gcode\nSET_FAN_SPEED FAN=filter_fan SPEED=0",
+    "filament_type": "OTHER",
+    "nozzle_temperature": 250,
+    "nozzle_temperature_initial_layer": 260,
+    "slow_down_layer_time": 10
+  },
+  "overrides": {
+    "retraction_length": 1
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Eryone 2.4.0.7: Eryone ABS-CF"
+}

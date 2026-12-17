@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_pla_basic_q2c_series",
+  "type": "filament",
+  "name": "QIDI PLA Basic@Q2C-Series",
+  "inherits": "qidi.filament.fdm_filament_q_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "filament_max_volumetric_speed": 18
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI PLA Basic@Q2C-Series"
+}

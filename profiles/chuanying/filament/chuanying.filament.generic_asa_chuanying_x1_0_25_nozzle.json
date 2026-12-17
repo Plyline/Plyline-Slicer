@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "chuanying.filament.generic_asa_chuanying_x1_0_25_nozzle",
+  "type": "filament",
+  "name": "Generic ASA @Chuanying X1 0.25 Nozzle",
+  "inherits": "chuanying.filament.fdm_filament_asa",
+  "origin": "system",
+  "compatible": "has_tag('model:chuanying.x1') && has_tag('nozzle:0.25')",
+  "settings": {
+    "additional_cooling_fan_speed": 0,
+    "bed_temperature": 105,
+    "bed_temperature_initial_layer": 105,
+    "chamber_temperature": 0,
+    "disable_fan_first_layers": 2,
+    "fan_max_speed": 50,
+    "filament_abrasive": false,
+    "filament_cost": 40,
+    "filament_diameter": 1.75,
+    "filament_end_gcode": "; filament end gcode\n",
+    "filament_flow_ratio": 1,
+    "filament_max_volumetric_speed": 2,
+    "filament_minimal_purge_on_wipe_tower": 15,
+    "filament_shrink": 100,
+    "filament_soluble": false,
+    "filament_start_gcode": "; filament start gcode\n;right_extruder_material: ASA\n",
+    "filament_vendor": "Generic",
+    "pressure_advance": 0.1,
+    "slow_down_layer_time": 5
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Chuanying 2.4.0.6: Generic ASA @Chuanying X1 0.25 Nozzle"
+}

@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_peba_95a_x_smart_5_series",
+  "type": "filament",
+  "name": "QIDI PEBA 95A@X-Smart 5-Series",
+  "inherits": "qidi.filament.fdm_filament_x5_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 35,
+    "bed_temperature_initial_layer": 35,
+    "filament_density": 1.15,
+    "filament_flow_ratio": 1,
+    "filament_max_volumetric_speed": 6,
+    "filament_type": "OTHER",
+    "nozzle_temperature": 250,
+    "nozzle_temperature_initial_layer": 250,
+    "pressure_advance": 0.04,
+    "slow_down_layer_time": 14
+  },
+  "overrides": {
+    "retraction_length": 0.8,
+    "z_hop": 0
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI PEBA 95A@X-Smart 5-Series"
+}

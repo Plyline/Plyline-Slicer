@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pa_cf_base",
+  "type": "filament",
+  "name": "Generic PA-CF @base",
+  "inherits": "bambu.filament.fdm_filament_pa",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "fan_max_speed": 30,
+    "fan_min_speed": 10,
+    "filament_type": "PA-CF",
+    "overhang_fan_speed": 40
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PA-CF @base"
+}

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "seemecnc.filament.seemecnc_tpu",
+  "type": "filament",
+  "name": "SeeMeCNC TPU",
+  "inherits": "seemecnc.filament.seemecnc_filament_base",
+  "origin": "system",
+  "compatible": "(has_tag('model:seemecnc.artemis300') || has_tag('model:seemecnc.bossdelta300') || has_tag('model:seemecnc.bossdelta500_0505') || has_tag('model:seemecnc.bossdelta500_0510') || has_tag('model:seemecnc.bossdelta500_0521') || has_tag('model:seemecnc.rostockmaxv3_2') || has_tag('model:seemecnc.rostockmaxv4')) && has_tag('nozzle:0.7')",
+  "settings": {
+    "bed_temperature": 60,
+    "bed_temperature_initial_layer": 60,
+    "disable_fan_first_layers": 999,
+    "fan_max_speed": 60,
+    "fan_min_speed": 35,
+    "filament_cost": 35,
+    "filament_density": 1.22,
+    "filament_max_volumetric_speed": 4,
+    "filament_type": "TPU",
+    "nozzle_temperature": 200,
+    "nozzle_temperature_initial_layer": 200,
+    "overhang_fan_speed": 30,
+    "pressure_advance": 0.8,
+    "slow_down_layer_time": 0,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "deretraction_speed": 25,
+    "retract_before_travel": 15,
+    "retract_before_wipe": 0,
+    "retract_lift_above": 0,
+    "retract_lift_below": 0,
+    "retract_lift_enforce": "all",
+    "retract_on_layer_change": false,
+    "retraction_length": 6,
+    "retraction_speed": 30,
+    "z_hop": 0.3,
+    "z_hop_types": "normal"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile SeeMeCNC 2.4.0.6: SeeMeCNC TPU"
+}

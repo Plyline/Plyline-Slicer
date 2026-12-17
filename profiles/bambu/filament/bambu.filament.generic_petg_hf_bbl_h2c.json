@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_petg_hf_bbl_h2c",
+  "type": "filament",
+  "name": "Generic PETG HF @BBL H2C",
+  "inherits": "bambu.filament.generic_petg_hf_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2c')",
+  "settings": {
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_flow_ratio": 0.97,
+    "filament_max_volumetric_speed": 16,
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 10
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 0.4,
+    "wipe": true,
+    "wipe_distance": 1,
+    "z_hop_types": "spiral"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PETG HF @BBL H2C"
+}

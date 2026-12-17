@@ -851,8 +851,21 @@ mod tests {
         }
     }
 
-    fn repo_profiles() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles")
+    /// Mała kopia wbudowanych presetów w `tmp/bundled` (generic, Creality, Prusa – wersje
+    /// producentów 1.0.0): testy nie zależą od wersji ani rozmiaru biblioteki producentów.
+    fn repo_profiles(tmp: &Tmp) -> PathBuf {
+        let root = tmp.0.join("bundled");
+        if !root.exists() {
+            let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+            for v in ["generic", "creality", "prusa"] {
+                copy_dir(&repo.join(v), &root.join(v));
+            }
+            for v in ["creality", "prusa"] {
+                let meta = format!(r#"{{"vendor":"{v}","version":"1.0.0","changelog":"test"}}"#);
+                std::fs::write(root.join(v).join(bundles::VENDOR_META), meta).unwrap();
+            }
+        }
+        root
     }
 
     fn copy_dir(from: &Path, to: &Path) {
@@ -878,7 +891,7 @@ mod tests {
     /// Wydanie z pakietem `prusa` w wersji `version`, reszta bez zmian; podpisane kluczem testowym.
     fn release_v(tmp: &Tmp, tag: &str, version: &str, generated: u64) -> PathBuf {
         let src = tmp.0.join(format!("src-{tag}"));
-        copy_dir(&repo_profiles(), &src);
+        copy_dir(&repo_profiles(tmp), &src);
         std::fs::write(
             src.join("prusa").join(bundles::VENDOR_META),
             format!(
@@ -1058,7 +1071,7 @@ mod tests {
         let tmp = Tmp::new("file");
         let out = release(&tmp);
         let src = signed_source(file_url(&out.join(bundles::INDEX_FILE)));
-        let installed = bundles::system_sources(&repo_profiles(), None);
+        let installed = bundles::system_sources(&repo_profiles(&tmp), None);
         let (index, signed) = fetch_index(&src, None).await.unwrap();
         assert!(signed);
         let ups = newer(&index, &installed);
@@ -1079,15 +1092,15 @@ mod tests {
 
         let cache = tmp.0.join("cache");
         let policy = src.policy();
-        let staged = download_staged(&src.url, &ups[0], &policy, &cache, &repo_profiles()).await.unwrap();
-        let diff = bundle_diff::diff_bundle(&staged.dir, "prusa", &repo_profiles(), &cache, None);
+        let staged = download_staged(&src.url, &ups[0], &policy, &cache, &repo_profiles(&tmp)).await.unwrap();
+        let diff = bundle_diff::diff_bundle(&staged.dir, "prusa", &repo_profiles(&tmp), &cache, None);
         staged.discard();
         let view = diff_view(diff);
         assert!(view.firmware.is_empty());
 
-        let meta = download_and_install(&src.url, &ups[0], &policy, &cache, &repo_profiles()).await.unwrap();
+        let meta = download_and_install(&src.url, &ups[0], &policy, &cache, &repo_profiles(&tmp)).await.unwrap();
         assert_eq!(meta.version, "1.0.1");
-        let now = bundles::system_sources(&repo_profiles(), Some(&cache));
+        let now = bundles::system_sources(&repo_profiles(&tmp), Some(&cache));
         assert!(now.iter().any(|s| s.vendor == "prusa" && s.from_cache && s.version.as_deref() == Some("1.0.1")));
         assert!(newer(&fetch_index(&src, None).await.unwrap().0, &now).is_empty());
     }
@@ -1142,11 +1155,11 @@ mod tests {
         let policy = src.policy();
         assert_eq!(policy.allow_host.as_deref(), Some("127.0.0.1"));
         assert!(policy.allow_http);
-        let installed = bundles::system_sources(&repo_profiles(), None);
+        let installed = bundles::system_sources(&repo_profiles(&tmp), None);
         let (index, _) = fetch_index(&src, None).await.unwrap();
         let ups = newer(&index, &installed);
         let cache = tmp.0.join("cache");
-        download_and_install(&url, &ups[0], &policy, &cache, &repo_profiles()).await.unwrap();
+        download_and_install(&url, &ups[0], &policy, &cache, &repo_profiles(&tmp)).await.unwrap();
 
         let err = fetch(&format!("{base}/missing-index.json"), 1000, &policy).await.unwrap_err();
         assert!(err.contains("404"), "{err}");
@@ -1157,8 +1170,9 @@ mod tests {
         let last = bytes.len() - 1;
         bytes[last] ^= 0xff;
         std::fs::write(&zip, bytes).unwrap();
-        let err =
-            download_and_install(&url, &ups[0], &policy, &tmp.0.join("cache2"), &repo_profiles()).await.unwrap_err();
+        let err = download_and_install(&url, &ups[0], &policy, &tmp.0.join("cache2"), &repo_profiles(&tmp))
+            .await
+            .unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
         assert!(!tmp.0.join("cache2/prusa").exists());
     }

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.hatchbox_pla_q2_series",
+  "type": "filament",
+  "name": "HATCHBOX PLA@Q2-Series",
+  "inherits": "qidi.filament.fdm_filament_q_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "filament_vendor": "HATCHBOX"
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: HATCHBOX PLA@Q2-Series"
+}

@@ -4,6 +4,7 @@
 //! zgodność filamentów i procesów z drukarką (`compatible_printers`,
 //! `compatible_printers_condition`) i zamiana na presety tej aplikacji.
 
+pub mod build;
 mod cond;
 mod map;
 pub mod opc;
@@ -125,6 +126,8 @@ pub struct OrcaLibrary {
     renames: HashMap<(Kind, String), String>,
     /// Wersje producentów (do opisu źródła).
     pub vendors: IndexMap<String, String>,
+    /// Nazwy wyświetlane producentów (`BBL` → „Bambu Lab”).
+    pub vendor_names: IndexMap<String, String>,
     /// Pliki, których nie dało się odczytać.
     pub errors: Vec<String>,
     /// Etykiety źródeł presetów wczytanych z plików.
@@ -245,6 +248,9 @@ impl OrcaLibrary {
                 match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| opc::read(&b)) {
                     Ok((vendor, presets)) => {
                         self.vendors.insert(vendor.name.clone(), vendor.version.clone());
+                        if !vendor.full_name.is_empty() {
+                            self.vendor_names.insert(vendor.name.clone(), vendor.full_name.clone());
+                        }
                         for p in presets {
                             self.add(p);
                         }
@@ -395,35 +401,27 @@ impl OrcaLibrary {
     /// (także przodków drukarki), a gdy jest pusta – warunek; brak obu = pasuje.
     pub fn compatible(&self, kind: Kind, name: &str, printer: &str) -> bool {
         let Ok(flat) = self.flatten(kind, name) else { return false };
-        let list: Vec<String> = match flat.get("compatible_printers") {
-            Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
-            Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
-            _ => Vec::new(),
-        };
-        if !list.is_empty() {
-            // Nazwy drukarki i jej przodków, także dawne.
-            let mut names = self.lineage(Kind::Machine, printer);
-            for n in names.clone() {
-                if let Some(p) = self.get(Kind::Machine, &n) {
-                    names.extend(p.renamed_from.iter().cloned());
-                }
+        compatible_with(&flat, &self.printer_ctx(printer))
+    }
+
+    /// Nazwy drukarki i jej przodków (także dawne) oraz jej pełne ustawienia – do wielokrotnego
+    /// sprawdzania zgodności ([`compatible_with`]).
+    pub(crate) fn printer_ctx(&self, printer: &str) -> PrinterCtx {
+        let mut names = self.lineage(Kind::Machine, printer);
+        for n in names.clone() {
+            if let Some(p) = self.get(Kind::Machine, &n) {
+                names.extend(p.renamed_from.iter().cloned());
             }
-            return names.iter().any(|n| list.contains(n));
         }
-        let condition = flat.get("compatible_printers_condition").and_then(Value::as_str).unwrap_or("").trim();
-        if condition.is_empty() {
-            return true;
-        }
-        let mut pflat = self.flatten(Kind::Machine, printer).unwrap_or_default();
-        if !pflat.contains_key("num_extruders") {
-            let n = match pflat.get("nozzle_diameter") {
+        let mut flat = self.flatten(Kind::Machine, printer).unwrap_or_default();
+        if !flat.contains_key("num_extruders") {
+            let n = match flat.get("nozzle_diameter") {
                 Some(Value::Array(a)) => a.len().max(1),
                 _ => 1,
             };
-            pflat.insert("num_extruders".into(), Value::String(n.to_string()));
+            flat.insert("num_extruders".into(), Value::String(n.to_string()));
         }
-        // Warunek, którego nie umiemy policzyć, nie wyklucza presetu.
-        cond::eval(condition, &pflat).unwrap_or(true)
+        PrinterCtx { names, flat }
     }
 
     /// Własne filamenty i procesy (presety użytkownika Orca i z plików).
@@ -515,6 +513,30 @@ impl OrcaLibrary {
     fn of_kind(&self, kind: Kind) -> impl Iterator<Item = &OrcaPreset> {
         self.presets.values().filter(move |p| p.kind == kind && p.instantiable)
     }
+}
+
+/// Drukarka przygotowana do sprawdzania zgodności ([`OrcaLibrary::printer_ctx`]).
+pub(crate) struct PrinterCtx {
+    names: Vec<String>,
+    flat: IndexMap<String, Value>,
+}
+
+/// Zgodność spłaszczonego filamentu/procesu z drukarką (jak [`OrcaLibrary::compatible`]).
+pub(crate) fn compatible_with(flat: &IndexMap<String, Value>, printer: &PrinterCtx) -> bool {
+    let list: Vec<String> = match flat.get("compatible_printers") {
+        Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+        _ => Vec::new(),
+    };
+    if !list.is_empty() {
+        return printer.names.iter().any(|n| list.contains(n));
+    }
+    let condition = flat.get("compatible_printers_condition").and_then(Value::as_str).unwrap_or("").trim();
+    if condition.is_empty() {
+        return true;
+    }
+    // Warunek, którego nie umiemy policzyć, nie wyklucza presetu.
+    cond::eval(condition, &printer.flat).unwrap_or(true)
 }
 
 pub(crate) fn first_str(v: Option<&Value>) -> String {

@@ -2,20 +2,14 @@
   "schema": 1,
   "id": "prusa.mk4s.0.4",
   "type": "printer",
-  "name": "Original Prusa MK4S 0.4 nozzle",
-  "inherits": "prusa.printer.common",
+  "name": "Prusa MK4S 0.4 nozzle",
+  "inherits": "prusa.printer.fdm_machine_common_mk4s",
   "origin": "system",
-  "printer_model": "prusa.model.mk4s",
   "tags": [
-    "model:mk4s",
+    "vendor:prusa",
+    "model:prusa.mk4s",
     "nozzle:0.4"
   ],
-  "settings": {
-    "bed_size_x": 250,
-    "bed_size_y": 210,
-    "max_print_height": 220,
-    "nozzle_diameter": 0.4,
-    "printer_model": "MK4S"
-  },
-  "source": "Wartości orientacyjne (faza 0), do zastąpienia importem z profili producenta w fazie 2"
+  "printer_model": "prusa.model.mk4s",
+  "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: Prusa MK4S 0.4 nozzle"
 }

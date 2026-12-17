@@ -27,8 +27,12 @@ fn cube(size: f64, at: (f64, f64)) -> TriangleMesh {
 
 fn config(set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    // Presety generyczne i stałe presety testowe drukarek (`tests/fixtures/legacy-profiles`:
+    // dawne ręcznie pisane Bambu A1, Prusa MK4S, Creality K1/K1 Max) – testy nie zależą od
+    // generowanej biblioteki producentów.
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
+    }
     let mut sel = Selection::new(
         "creality.k1.0.4",
         &["generic.filament.pla", "generic.filament.pla"],
@@ -280,8 +284,12 @@ fn ramming_lane_fits_every_filament_profile() {
     // Filament 2: większa objętość rammingu przy gęstszych rzędach – pas musi zmieścić
     // cały jego ramming (wcześniej pas był dobierany z profilu filamentu 1).
     let mut lib = PresetLibrary::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    // Presety generyczne i stałe presety testowe drukarek (`tests/fixtures/legacy-profiles`:
+    // dawne ręcznie pisane Bambu A1, Prusa MK4S, Creality K1/K1 Max) – testy nie zależą od
+    // generowanej biblioteki producentów.
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
+    }
     let mut sel = Selection::new(
         "creality.k1.0.4",
         &["generic.filament.pla", "generic.filament.pla"],
@@ -375,4 +383,26 @@ fn spiral_vase_warns_that_colours_are_ignored() {
     // Bez wazy: bez tego ostrzeżenia i bez fragmentów za wąskich z segmentacji.
     let r = slice(&m, &paint, &config(&[]));
     assert!(!r.warnings.iter().any(|w| w.contains("colour painting") || w.contains("too narrow")), "{:?}", r.warnings);
+}
+
+#[test]
+fn orca_tool_variables_come_from_the_job() {
+    let cfg = config(&[
+        (
+            "start_gcode",
+            serde_json::json!("; used {is_extruder_used[0]} {is_extruder_used[1]} changes {total_toolchanges}"),
+        ),
+        ("toolchange_gcode", serde_json::json!("; change {toolchange_count}\nT[next_extruder]")),
+    ]);
+    let (m, paint) = painted_cube();
+    let r = slice(&m, &paint, &cfg);
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let n = out.stats.tool_changes;
+    assert!(out.text.contains(&format!("; used true true changes {n}")), "{}", &out.text[..2000.min(out.text.len())]);
+    assert!(out.text.contains("; change 1\n") && out.text.contains(&format!("; change {n}\n")));
+    // Jeden filament – drugi nieużywany, bez zmian.
+    let plain = slice(&m, &FacetPaint::default(), &cfg);
+    let out = gcode::generate(&plain, &cfg, &job());
+    assert!(out.text.contains("; used true false changes 0"));
 }

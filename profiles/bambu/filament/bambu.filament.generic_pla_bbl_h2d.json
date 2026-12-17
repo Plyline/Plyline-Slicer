@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pla_bbl_h2d",
+  "type": "filament",
+  "name": "Generic PLA @BBL H2D",
+  "inherits": "bambu.filament.generic_pla_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')",
+  "settings": {
+    "filament_end_gcode": "; filament end gcode \n",
+    "filament_flow_ratio": 0.98,
+    "filament_max_volumetric_speed": 12,
+    "nozzle_temperature": 220,
+    "nozzle_temperature_initial_layer": 220,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PLA @BBL H2D"
+}

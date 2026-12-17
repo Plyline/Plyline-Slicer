@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_petg_cf_base",
+  "type": "filament",
+  "name": "Bambu PETG-CF @base",
+  "inherits": "bambu.filament.fdm_filament_pet",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 70,
+    "bed_temperature_initial_layer": 70,
+    "fan_max_speed": 30,
+    "fan_min_speed": 0,
+    "filament_abrasive": true,
+    "filament_cost": 31.99,
+    "filament_density": 1.25,
+    "filament_flow_ratio": 0.95,
+    "filament_type": "PETG-CF",
+    "filament_vendor": "Bambu Lab",
+    "overhang_fan_speed": 90,
+    "slow_down_layer_time": 6
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PETG-CF @base"
+}

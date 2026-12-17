@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.fiberon_petg_esd_bbl_h2d",
+  "type": "filament",
+  "name": "Fiberon PETG-ESD",
+  "inherits": "bambu.filament.fiberon_petg_esd_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2d') || has_tag('model:bambu.p1s') || has_tag('model:bambu.x1carbon')",
+  "settings": {
+    "filament_cost": 29.99,
+    "filament_max_volumetric_speed": 20,
+    "slow_down_min_speed": 20
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Fiberon PETG-ESD @BBL H2D"
+}

@@ -32,6 +32,11 @@ pub trait EvalContext {
     fn has_tag(&self, _tag: &str) -> bool {
         false
     }
+    /// Czy indeks poza listą zmiennej `var` daje pierwszy element zamiast błędu (szablony
+    /// G-code: wartości na ekstruder, jak `ConfigOptionVector::get_at` w OrcaSlicerze).
+    fn lenient_index(&self, _var: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +68,7 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Mod,
     Match,
     NotMatch,
 }
@@ -167,6 +173,7 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
             '-' => Tok::Op("-"),
             '*' => Tok::Op("*"),
             '/' => Tok::Op("/"),
+            '%' => Tok::Op("%"),
             '!' => Tok::Op("!"),
             _ => return Err(err(start, &i18n::tr!("unexpected character `{ch}`", ch = c))),
         };
@@ -277,6 +284,7 @@ impl Parser {
             let op = match self.peek() {
                 Some(Tok::Op("*")) => BinOp::Mul,
                 Some(Tok::Op("/")) => BinOp::Div,
+                Some(Tok::Op("%")) => BinOp::Mod,
                 _ => return Ok(lhs),
             };
             self.bump();
@@ -287,6 +295,10 @@ impl Parser {
         if self.is_op("-") {
             self.bump();
             return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        if self.is_op("+") {
+            self.bump();
+            return self.unary();
         }
         self.postfix()
     }
@@ -392,17 +404,19 @@ impl Expr {
             Expr::Var(name) => ctx.var(name),
             Expr::Index(target, idx) => {
                 let t = target.eval(ctx)?;
+                let lenient = matches!(target.as_ref(), Expr::Var(n) if ctx.lenient_index(n));
                 let i = num(&idx.eval(ctx)?)?;
                 if i < 0.0 || i.fract() != 0.0 {
                     return Err(ExprError::Type(i18n::tr!("invalid index {i}", i = i)));
                 }
                 let i = i as usize;
                 match t {
+                    Value::List(items) if lenient && i >= items.len() && !items.is_empty() => Ok(items[0].clone()),
                     Value::List(items) => items.get(i).cloned().ok_or_else(|| {
                         ExprError::Type(i18n::tr!("index {i} out of range (length {len})", i = i, len = items.len()))
                     }),
                     // Skalar jak lista jednoelementowa: `nozzle_diameter[0]` działa też dla 1 ekstrudera.
-                    scalar if i == 0 => Ok(scalar),
+                    scalar if i == 0 || lenient => Ok(scalar),
                     _ => Err(ExprError::Type(i18n::tr!("index {i} on a scalar value", i = i))),
                 }
             }
@@ -430,6 +444,9 @@ impl Expr {
 fn num(v: &Value) -> Result<f64, ExprError> {
     match v {
         Value::Int(_) | Value::Float(_) => Ok(v.as_f64().unwrap()),
+        // Lista w kontekście liczby: pierwszy element (Orca: `nozzle_diameter == 0.4` przy jednym
+        // ekstruderze).
+        Value::List(l) if matches!(l.first(), Some(Value::Int(_) | Value::Float(_))) => num(&l[0]),
         _ => Err(ExprError::Type(i18n::tr!("expected a number, got {ty} `{value}`", ty = v.type_name(), value = v))),
     }
 }
@@ -461,6 +478,8 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
             let eq = match (&a, &b) {
                 (Value::Str(x), Value::Str(y)) => x == y,
                 (Value::Bool(x), Value::Bool(y)) => x == y,
+                // Orca: `enable_pressure_advance[0] == "true"`.
+                (Value::Bool(_), Value::Str(_)) | (Value::Str(_), Value::Bool(_)) => a.to_string() == b.to_string(),
                 _ => (num(&a)? - num(&b)?).abs() < EPS,
             };
             Ok(Value::Bool(if op == Eq { eq } else { !eq }))
@@ -485,7 +504,8 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
                 .map_err(|e| ExprError::Type(i18n::tr!("pattern /{pattern}/: {err}", pattern = pattern, err = e)))?;
             Ok(Value::Bool(re.is_match(&text) == (op == Match)))
         }
-        Add if matches!((&a, &b), (Value::Str(_), Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
+        // Łączenie napisów; PrusaSlicer zamienia też liczbę na napis (`"G1 F" + speed`).
+        Add if matches!((&a, &b), (Value::Str(_), _) | (_, Value::Str(_))) => Ok(Value::Str(format!("{a}{b}"))),
         Add | Sub | Mul => {
             if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
                 let r = match op {
@@ -507,9 +527,25 @@ fn binop(op: BinOp, a: Value, b: Value) -> Result<Value, ExprError> {
         Div => {
             let (x, y) = (num(&a)?, num(&b)?);
             if y == 0.0 {
-                return Err(ExprError::Type("dzielenie przez zero".into()));
+                return Err(ExprError::Type(i18n::tr!("division by zero")));
             }
             Ok(Value::Float(x / y))
+        }
+        // Reszta z dzielenia (PrusaSlicer/Orca `%`); znak jak w C++.
+        Mod => {
+            let zero = || ExprError::Type(i18n::tr!("division by zero"));
+            if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
+                return match x.checked_rem(*y) {
+                    Some(r) => Ok(Value::Int(r)),
+                    None if *y == 0 => Err(zero()),
+                    None => Err(ExprError::Type(i18n::tr!("number out of range"))),
+                };
+            }
+            let (x, y) = (num(&a)?, num(&b)?);
+            if y == 0.0 {
+                return Err(zero());
+            }
+            Ok(Value::Float(x % y))
         }
         Or | And => unreachable!("obsłużone z leniwą ewaluacją"),
     }
@@ -567,7 +603,16 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
             };
             Ok(Value::Int(r as i64))
         }
-        "len" => {
+        // PrusaSlicer: `is_nil(x)` – wartość nieustawiona (tu: nieznana zmienna).
+        "is_nil" => {
+            arity(1)?;
+            match args[0].eval(ctx) {
+                Ok(_) => Ok(Value::Bool(false)),
+                Err(ExprError::UnknownVariable(_)) => Ok(Value::Bool(true)),
+                Err(e) => Err(e),
+            }
+        }
+        "len" | "size" => {
             arity(1)?;
             match args[0].eval(ctx)? {
                 Value::List(l) => Ok(Value::Int(l.len() as i64)),
@@ -610,6 +655,49 @@ fn call(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Result<Value, ExprE
                 }
             }
             Ok(Value::Float(last.1))
+        }
+        // PrusaSlicer: `one_of(wartość, "A", "B", …)` – równa któremuś (albo pasuje jak wzorzec).
+        "one_of" => {
+            let v = vals()?;
+            let Some((first, rest)) = v.split_first() else {
+                return Err(ExprError::Type(i18n::tr!("`{name}` requires arguments", name = name)));
+            };
+            let text = match first {
+                Value::List(l) => l.first().map(|x| x.to_string()).unwrap_or_default(),
+                x => x.to_string(),
+            };
+            Ok(Value::Bool(rest.iter().any(|p| {
+                let p = p.to_string();
+                p == text || regex::Regex::new(&format!("(?s)^(?:{p})$")).is_ok_and(|re| re.is_match(&text))
+            })))
+        }
+        "int" => {
+            arity(1)?;
+            Ok(Value::Int(num(&args[0].eval(ctx)?)?.trunc() as i64))
+        }
+        // PrusaSlicer: `random(min, max)`. Tu deterministycznie (powtarzalny G-code): środek
+        // przedziału, dla liczb całkowitych zaokrąglony w dół.
+        "random" => {
+            arity(2)?;
+            let v = vals()?;
+            match (&v[0], &v[1]) {
+                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(((*a as i128 + *b as i128).div_euclid(2)) as i64)),
+                (a, b) => Ok(Value::Float((num(a)? + num(b)?) / 2.0)),
+            }
+        }
+        // PrusaSlicer: `digits(x, cyfry, miejsca_po_przecinku)` – napis wyrównany spacjami,
+        // `zdigits` – zerami.
+        "digits" | "zdigits" => {
+            if !(1..=3).contains(&args.len()) {
+                return Err(ExprError::Type(i18n::tr!("usage: {name}(value, digits, decimals)", name = name)));
+            }
+            let v = vals()?;
+            let x = num(&v[0])?;
+            // Szerokość do 64 znaków (napis bez końca z błędnego szablonu).
+            let width = v.get(1).map(num).transpose()?.unwrap_or(0.0).clamp(0.0, 64.0) as usize;
+            let dec = v.get(2).map(num).transpose()?.unwrap_or(0.0).clamp(0.0, 20.0) as usize;
+            let total = if dec > 0 { width + dec + 1 } else { width };
+            Ok(Value::Str(if name == "zdigits" { format!("{x:0total$.dec$}") } else { format!("{x:total$.dec$}") }))
         }
         _ => Err(ExprError::UnknownFunction(name.to_string())),
     }
@@ -683,6 +771,17 @@ mod tests {
 
     #[test]
     fn functions() {
+        assert_eq!(ev("7 % 3"), Value::Int(1));
+        assert!(parse("7 % 0").unwrap().eval(&ctx()).is_err());
+        assert_eq!(ev("random(-3, 4)"), Value::Int(0));
+        assert_eq!(ev("len(digits(1, 1000))"), Value::Int(64));
+        assert_eq!(ev("+0.5 * 2"), Value::Float(1.0));
+        assert_eq!(ev("random(2, 8)"), Value::Int(5));
+        assert_eq!(ev("digits(3.14159, 0, 2)"), Value::Str("3.14".into()));
+        assert_eq!(ev("zdigits(7, 3)"), Value::Str("007".into()));
+        assert_eq!(ev("int(2.9)"), Value::Int(2));
+        assert_eq!(ev("one_of('PETG', 'PLA', 'PET.*')"), Value::Bool(true));
+        assert_eq!(ev("one_of('ABS', 'PLA', 'TPU')"), Value::Bool(false));
         assert_eq!(ev("max(1, 2.5, 2)"), Value::Float(2.5));
         assert_eq!(ev("round(2.6)"), Value::Int(3));
         assert_eq!(ev("len(nozzle_diameter)"), Value::Int(2));

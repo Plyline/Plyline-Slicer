@@ -26,7 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use template::{TemplateContext, render};
+use template::TemplateContext;
 
 /// Liczba z `decimals` miejscami, bez końcowych zer (`12.500` → `12.5`).
 pub(crate) fn num(v: f64, decimals: usize) -> String {
@@ -677,7 +677,9 @@ impl Emitter<'_> {
             if v == 0 { 100 } else { v }
         };
         let old_feed = feedrate(self.tool());
-        let vars: [(&str, Value); 16] = [
+        let vars: [(&str, Value); 17] = [
+            // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
+            ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
             ("previous_extruder", Value::Int(prev as i64)),
             ("next_extruder", Value::Int(next as i64)),
             ("current_extruder", Value::Int(next as i64)),
@@ -1837,6 +1839,13 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String,
         .filter_map(|&e| cfg.get_for("chamber_temperature", e).and_then(|r| r.value.as_f64()))
         .fold(0.0, f64::max);
     v.insert("overall_chamber_temperature".into(), Value::Int(chamber.round() as i64));
+    // Orca/PrusaSlicer: użyte ekstrudery i liczba zmian narzędzia w całym wydruku.
+    let used = result.used_extruders();
+    let used_flags = (0..cfg.extruders.max(1)).map(|e| Value::Bool(used.contains(&e))).collect();
+    v.insert("is_extruder_used".into(), Value::List(used_flags));
+    let order = result.layers.iter().flat_map(|l| &l.paths).map(|p| p.extruder);
+    let changes = order.fold((None, 0i64), |(prev, n), e| (Some(e), n + i64::from(prev.is_some_and(|p| p != e)))).1;
+    v.insert("total_toolchanges".into(), Value::Int(changes));
     let num = |k: &str| match cfg.get(k) {
         Some(Value::List(l)) => l.first().and_then(Value::as_f64),
         Some(x) => x.as_f64(),
@@ -1898,6 +1907,8 @@ pub fn generate_with_progress(
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
+    // Zmienne `global` z makr PrusaSlicera, wspólne dla wszystkich szablonów tego G-code.
+    let tpl_globals = std::cell::RefCell::new(std::collections::HashMap::new());
     let base_extra = orca_variables(result, cfg);
     let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
     let first_tool = result.initial_extruder().min(s.tools.len() - 1);
@@ -1921,7 +1932,7 @@ pub fn generate_with_progress(
         extra.insert("layer_z".to_string(), Value::Float(z));
         extra.insert("total_layer_count".to_string(), Value::Int(total_layers as i64));
         let ctx = TemplateContext { cfg, extra };
-        let (text, errs) = render(tpl, &ctx);
+        let (text, errs) = template::render_with_globals(tpl, &ctx, &tpl_globals);
         tpl_errors.borrow_mut().extend(errs);
         text
     };

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "infimech.filament.fdm_filament_abs_other_hsn",
+  "type": "filament",
+  "name": "fdm_filament_abs_other @HSN",
+  "inherits": "infimech.filament.fdm_filament_common_hsn",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "activate_air_filtration": true,
+    "bed_temperature": 105,
+    "bed_temperature_initial_layer": 105,
+    "complete_print_exhaust_fan_speed": 80,
+    "during_print_exhaust_fan_speed": 100,
+    "fan_max_speed": 20,
+    "fan_min_speed": 10,
+    "filament_cost": 20,
+    "filament_density": 1.04,
+    "filament_type": "ABS",
+    "filament_vendor": "Other",
+    "nozzle_temperature": 260,
+    "nozzle_temperature_initial_layer": 260,
+    "overhang_fan_speed": 80,
+    "slow_down_layer_time": 5,
+    "slow_down_min_speed": 20
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile InfiMech 2.4.0.7: fdm_filament_abs_other @HSN"
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.bambu_pa6_gf_bbl_x2d",
+  "type": "filament",
+  "name": "Bambu PA6-GF",
+  "inherits": "bambu.filament.bambu_pa6_gf_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x2d')",
+  "settings": {
+    "chamber_temperature": 60,
+    "filament_max_volumetric_speed": 10.5,
+    "filament_start_gcode": "; filament start gcode\n",
+    "nozzle_temperature": 265,
+    "nozzle_temperature_initial_layer": 265
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "retraction_length": 1,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PA6-GF @BBL X2D"
+}

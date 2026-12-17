@@ -19,6 +19,8 @@ const VERSION: u32 = 2;
 #[derive(Debug, Clone, Default)]
 pub struct OpcVendor {
     pub name: String,
+    /// Nazwa wyświetlana producenta (np. „Bambu Lab” dla `BBL`).
+    pub full_name: String,
     pub version: String,
     pub models: Vec<OpcModel>,
 }
@@ -186,10 +188,14 @@ pub fn read(bytes: &[u8]) -> R<(OpcVendor, Vec<OrcaPreset>)> {
     let enums = r.strings()?;
 
     // Mapa producentów (VendorProfile): interesują nas modele drukarek.
-    let mut vendor = OpcVendor { name: vendor_name.clone(), version: vendor_version, models: Vec::new() };
+    let mut vendor =
+        OpcVendor { name: vendor_name.clone(), full_name: String::new(), version: vendor_version, models: Vec::new() };
     for _ in 0..r.len()? {
         let _key = r.str()?;
-        let (_name, _id, _ver, _url, _changelog) = (r.str()?, r.str()?, r.str()?, r.str()?, r.str()?);
+        let (full_name, _id, _ver, _url, _changelog) = (r.str()?, r.str()?, r.str()?, r.str()?, r.str()?);
+        if vendor.full_name.is_empty() {
+            vendor.full_name = full_name;
+        }
         for _ in 0..r.len()? {
             let id = r.str()?;
             let name = r.str()?;

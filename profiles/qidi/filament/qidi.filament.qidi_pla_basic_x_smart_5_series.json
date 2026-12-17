@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_pla_basic_x_smart_5_series",
+  "type": "filament",
+  "name": "QIDI PLA Basic@X-Smart 5-Series",
+  "inherits": "qidi.filament.fdm_filament_x5_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "additional_cooling_fan_speed": 100,
+    "filament_max_volumetric_speed": 18,
+    "slow_down_layer_time": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI PLA Basic@X-Smart 5-Series"
+}

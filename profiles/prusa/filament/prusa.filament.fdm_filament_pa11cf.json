@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "prusa.filament.fdm_filament_pa11cf",
+  "type": "filament",
+  "name": "fdm_filament_pa11cf",
+  "inherits": "prusa.filament.fdm_filament_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 100,
+    "bed_temperature_initial_layer": 100,
+    "disable_fan_first_layers": 3,
+    "fan_max_speed": 60,
+    "fan_min_speed": 0,
+    "filament_cost": 20,
+    "filament_density": 1.04,
+    "filament_max_volumetric_speed": 8,
+    "filament_type": "OTHER",
+    "nozzle_temperature": 290,
+    "nozzle_temperature_initial_layer": 290,
+    "overhang_fan_speed": 30,
+    "slow_down_layer_time": 2,
+    "slow_down_min_speed": 10
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: fdm_filament_pa11cf"
+}

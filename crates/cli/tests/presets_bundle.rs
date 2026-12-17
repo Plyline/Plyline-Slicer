@@ -1,14 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `plyline-cli presets bundle`: archiwa producentów i indeks aktualizacji presetów.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+/// Mała kopia wbudowanych presetów (generic + Creality) – pełna biblioteka producentów
+/// to kilkadziesiąt pakietów.
+fn small_profiles(base: &Path) -> PathBuf {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+    let dir = base.join("profiles");
+    for v in ["generic", "creality"] {
+        copy_dir(&repo.join(v), &dir.join(v));
+    }
+    dir
+}
 
 #[test]
 fn bundle_writes_archives_and_index() {
-    let profiles = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    let out = std::env::temp_dir().join(format!("plyline-cli-bundle-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&out);
+    let base = std::env::temp_dir().join(format!("plyline-cli-bundle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let profiles = small_profiles(&base);
+    let out = base.join("out");
     let status = Command::new(env!("CARGO_BIN_EXE_plyline-cli"))
         .arg("--profiles")
         .arg(&profiles)
@@ -20,7 +44,7 @@ fn bundle_writes_archives_and_index() {
     assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
     let text = std::fs::read_to_string(out.join("profiles-index.json")).unwrap();
     let index = config::bundles::parse_index(&text).unwrap();
-    assert_eq!(index.vendors.len(), 4);
+    assert_eq!(index.vendors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["creality", "generic"]);
     assert!(index.generated > 1_700_000_000);
     // Bez klucza – indeks niepodpisany (ostrzeżenie).
     assert!(!out.join("profiles-index.json.sig").exists());
@@ -29,14 +53,14 @@ fn bundle_writes_archives_and_index() {
         assert_eq!(config::bundles::sha256_hex(&bytes), e.sha256);
         assert_eq!(e.url, format!("{}-{}.zip", e.id, e.version));
     }
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 fn keygen_and_signed_bundle() {
-    let profiles = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
     let base = std::env::temp_dir().join(format!("plyline-cli-keygen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
+    let profiles = small_profiles(&base);
     let cli = || Command::new(env!("CARGO_BIN_EXE_plyline-cli"));
 
     // Nie wewnątrz repozytorium Git.

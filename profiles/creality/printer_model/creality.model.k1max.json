@@ -8,8 +8,11 @@
     "vendor": "Creality",
     "model": "Creality K1 Max",
     "nozzles": [
-      0.4
-    ]
+      0.4,
+      0.6,
+      0.8
+    ],
+    "cover": "cover/k1max.png"
   },
-  "source": "Wartości orientacyjne (pole robocze 300 × 300 × 300 mm wg specyfikacji producenta), do zastąpienia importem z profili producenta w fazie 2"
+  "source": "OrcaSlicer 2.5.0 vendor profile Creality 2.3.2.88: Creality K1 Max"
 }

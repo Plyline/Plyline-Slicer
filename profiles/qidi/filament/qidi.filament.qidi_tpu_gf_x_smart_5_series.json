@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.qidi_tpu_gf_x_smart_5_series",
+  "type": "filament",
+  "name": "QIDI TPU-GF@X-Smart 5-Series",
+  "inherits": "qidi.filament.fdm_filament_x5_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 35,
+    "bed_temperature_initial_layer": 35,
+    "filament_density": 1.15,
+    "filament_flow_ratio": 1,
+    "filament_max_volumetric_speed": 6,
+    "filament_type": "OTHER",
+    "nozzle_temperature": 240,
+    "nozzle_temperature_initial_layer": 240,
+    "pressure_advance": 0.1
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: QIDI TPU-GF@X-Smart 5-Series"
+}

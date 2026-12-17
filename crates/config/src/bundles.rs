@@ -54,6 +54,79 @@ pub const MAX_ENTRY_SIZE: u64 = 2 * 1024 * 1024;
 pub const MAX_UNPACKED_SIZE: u64 = 64 * 1024 * 1024;
 /// Najwięcej wpisów w archiwum.
 pub const MAX_ENTRIES: usize = 10_000;
+/// Największy obrazek w pakiecie (miniatury modeli `metadata.cover`).
+pub const MAX_IMAGE_SIZE: u64 = 1024 * 1024;
+
+/// Obrazek modelu dozwolony w pakiecie obok presetów `.json`: PNG, JPEG albo WebP.
+pub fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Największy bok obrazka modelu (px) – miniatura; większe odrzucane (ochrona przed
+/// „bombami” – mały plik, ogromny obraz po zdekodowaniu).
+pub const MAX_IMAGE_SIDE: u32 = 512;
+
+/// Wymiary obrazka PNG (IHDR), JPEG (SOFn) albo WebP (VP8 / VP8L / VP8X) z nagłówka, bez
+/// dekodowania; `None` – nie jest to obrazek żadnego z tych formatów albo nagłówek uszkodzony.
+pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |i: usize| Some(u16::from_be_bytes(data.get(i..i + 2)?.try_into().ok()?) as u32);
+    let le = |i: usize, n: usize| -> Option<u32> {
+        Some(data.get(i..i + n)?.iter().rev().fold(0u32, |a, b| (a << 8) | *b as u32))
+    };
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if data.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        let w = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?);
+        let h = u32::from_be_bytes(data.get(20..24)?.try_into().ok()?);
+        return Some((w, h));
+    }
+    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        let mut i = 2;
+        while i + 4 <= data.len() {
+            if data[i] != 0xff {
+                return None;
+            }
+            let m = data[i + 1];
+            match m {
+                0xff => i += 1,
+                0x01 | 0xd0..=0xd8 => i += 2,
+                0xc0..=0xcf if !matches!(m, 0xc4 | 0xc8 | 0xcc) => return Some((be16(i + 7)?, be16(i + 5)?)),
+                0xd9 | 0xda => return None,
+                _ => i += 2 + be16(i + 2)? as usize,
+            }
+        }
+        return None;
+    }
+    if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return match data.get(12..16)? {
+            b"VP8 " => Some((le(26, 2)? & 0x3fff, le(28, 2)? & 0x3fff)),
+            b"VP8L" => {
+                let b = le(21, 4)?;
+                Some(((b & 0x3fff) + 1, ((b >> 14) & 0x3fff) + 1))
+            }
+            b"VP8X" => Some((le(24, 3)? + 1, le(27, 3)? + 1)),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Sprawdza obrazek modelu: PNG/JPEG/WebP z poprawnym nagłówkiem, boki 1…[`MAX_IMAGE_SIDE`] px.
+pub fn check_image(data: &[u8]) -> Result<(), String> {
+    match image_size(data) {
+        None => Err(i18n::tr!("not a PNG, JPEG or WebP picture")),
+        Some((w, h)) if w == 0 || h == 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE => Err(i18n::tr!(
+            "picture too large: {w}×{h} px (at most {max} px per side)",
+            w = w,
+            h = h,
+            max = MAX_IMAGE_SIDE
+        )),
+        Some(_) => Ok(()),
+    }
+}
 
 /// `_vendor.json`: opis pakietu producenta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -619,8 +692,9 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Rozpakowuje archiwum pakietu do pustego katalogu `dest` i zwraca liczbę plików.
-/// Odrzuca całe archiwum przy niebezpiecznej nazwie, dowiązaniu, pliku innym niż `.json`,
-/// zbyt dużym pliku lub zbyt wielu wpisach.
+/// Odrzuca całe archiwum przy niebezpiecznej nazwie, dowiązaniu, pliku innym niż `.json`
+/// albo obrazek modelu (PNG/JPEG/WebP z poprawną sygnaturą, do [`MAX_IMAGE_SIZE`]), zbyt dużym
+/// pliku lub zbyt wielu wpisach.
 pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
     let err = |e: &dyn std::fmt::Display| i18n::tr!("Invalid preset archive: {err}", err = e);
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| err(&e))?;
@@ -641,10 +715,12 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
         if f.is_dir() {
             continue;
         }
-        if !rel.extension().is_some_and(|e| e == "json") {
-            return Err(err(&i18n::tr!("only .json files are allowed: {name}", name = shown)));
+        let image = is_image_path(&rel);
+        if !rel.extension().is_some_and(|e| e == "json") && !image {
+            return Err(err(&i18n::tr!("only .json files and pictures are allowed: {name}", name = shown)));
         }
-        if f.size() > MAX_ENTRY_SIZE {
+        let limit = if image { MAX_IMAGE_SIZE } else { MAX_ENTRY_SIZE };
+        if f.size() > limit {
             return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
         }
         // Wielkość liter: dwa wpisy różniące się tylko nią nadpisałyby się na Windows.
@@ -652,9 +728,12 @@ pub fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<usize, String> {
             return Err(err(&i18n::tr!("duplicate file: {name}", name = shown)));
         }
         let mut data = Vec::new();
-        f.by_ref().take(MAX_ENTRY_SIZE + 1).read_to_end(&mut data).map_err(|e| err(&e))?;
-        if data.len() as u64 > MAX_ENTRY_SIZE {
+        f.by_ref().take(limit + 1).read_to_end(&mut data).map_err(|e| err(&e))?;
+        if data.len() as u64 > limit {
             return Err(err(&i18n::tr!("file too large: {name}", name = shown)));
+        }
+        if image && let Err(e) = check_image(&data) {
+            return Err(err(&format!("{shown}: {e}")));
         }
         total += data.len() as u64;
         if total > MAX_UNPACKED_SIZE {
@@ -902,7 +981,7 @@ fn collect_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> R
         }
         if ty.is_dir() {
             collect_files(&path, base, out)?;
-        } else if path.extension().is_some_and(|x| x == "json") {
+        } else if path.extension().is_some_and(|x| x == "json") || is_image_path(&path) {
             let rel = path.strip_prefix(base).map_err(|e| e.to_string())?;
             let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
             if safe_entry_path(&name).is_none() {

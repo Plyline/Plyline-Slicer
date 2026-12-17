@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "pragostroj.process.process_common_kinarb",
+  "type": "process",
+  "name": "process_common_kinarb",
+  "inherits": "pragostroj.process.fdm_process_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bridge_speed": 25,
+    "initial_layer_acceleration": 700,
+    "internal_bridge_speed": 50,
+    "label_objects": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Pragostroj 1.0.1.1: process_common_kinarb"
+}

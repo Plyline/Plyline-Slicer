@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_abs_bbl_h2s_0_2_nozzle",
+  "type": "filament",
+  "name": "Generic ABS @BBL H2S 0.2 nozzle",
+  "inherits": "bambu.filament.generic_abs_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.h2s') && has_tag('nozzle:0.2')",
+  "settings": {
+    "chamber_temperature": 60,
+    "fan_max_speed": 60,
+    "fan_min_speed": 40,
+    "filament_flow_ratio": 0.95,
+    "filament_max_volumetric_speed": 2,
+    "filament_start_gcode": "; filament start gcode\n"
+  },
+  "overrides": {
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic ABS @BBL H2S 0.2 nozzle"
+}

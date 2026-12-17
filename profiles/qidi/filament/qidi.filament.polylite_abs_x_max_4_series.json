@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "qidi.filament.polylite_abs_x_max_4_series",
+  "type": "filament",
+  "name": "PolyLite ABS@X-Max 4-Series",
+  "inherits": "qidi.filament.fdm_filament_x4_common",
+  "instantiable": false,
+  "origin": "system",
+  "settings": {
+    "bed_temperature": 85,
+    "bed_temperature_initial_layer": 85,
+    "chamber_temperature": 60,
+    "disable_fan_first_layers": 3,
+    "during_print_exhaust_fan_speed": 0,
+    "fan_max_speed": 80,
+    "fan_min_speed": 20,
+    "filament_density": 1.12,
+    "filament_flow_ratio": 0.96,
+    "filament_max_volumetric_speed": 17,
+    "filament_type": "ABS",
+    "filament_vendor": "Polymaker",
+    "nozzle_temperature": 255,
+    "nozzle_temperature_initial_layer": 250,
+    "overhang_fan_speed": 80,
+    "pressure_advance": 0.033,
+    "slow_down_layer_time": 6
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: PolyLite ABS@X-Max 4-Series"
+}

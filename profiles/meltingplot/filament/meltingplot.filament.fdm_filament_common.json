@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "meltingplot.filament.fdm_filament_common",
+  "type": "filament",
+  "name": "fdm_filament_common",
+  "inherits": "fdm.filament.common",
+  "instantiable": false,
+  "origin": "system",
+  "source": "OrcaSlicer 2.5.0 vendor profile Meltingplot 2.4.0.2: fdm_filament_common"
+}

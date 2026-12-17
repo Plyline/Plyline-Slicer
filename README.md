@@ -8,9 +8,9 @@ Rust crates; the desktop app is a Tauri 2 shell with a Svelte 5 frontend and a T
 layout follows the familiar Prepare / Preview / Device workflow of OrcaSlicer and Bambu Studio.
 
 > **Status:** under active development. Slicing, G-code, the preview, printer connections and
-> calibration all work, but the bundled printer presets contain approximate values
-> (`verified: false`) – import your printer from OrcaSlicer or PrusaSlicer for real profiles. The
-> project has no binary releases yet; build it from source.
+> calibration all work. The bundled printer presets come from the vendors' OrcaSlicer profiles but
+> are not yet verified on real printers by this project. The project has no binary releases yet;
+> build it from source.
 
 ![Sliced part with gyroid infill, built up layer by layer to mid-height](docs/images/hero.gif)
 
@@ -67,7 +67,11 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   compatible `SLIC3R_*` environment, one-time confirmation of scripts from untrusted presets, scripts
   with hidden Unicode/control characters refused).
   → [G-code](docs/gcode.md)
-- **Presets** – printer / filament / process presets with inheritance, formulas, compatibility
+- **Presets** – a bundled **vendor library generated from OrcaSlicer's profiles**: 69 manufacturers,
+  446 printer models and 1,174 printers (one per nozzle, all Bambu Lab, Prusa and Creality models
+  included) with the vendors' filaments and processes, model pictures and accessories (auxiliary fan,
+  chamber heating, exhaust fan, tool changers, high-flow nozzles), regenerated with
+  `plyline-cli presets build-library`; printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
   **OrcaSlicer** and **PrusaSlicer**, and of **Cura** profiles (`.curaprofile`, `.inst.cfg`) and
   printer definitions (`.def.json`); a **preset manager** (rename, duplicate, delete, export/import,
