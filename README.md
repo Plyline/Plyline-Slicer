@@ -56,7 +56,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   colour painting on the model (brush or smart fill, PrusaSlicer / Orca compatible 3MF), ramming
   before filament changes on MMU printers (with optional high extruder current), manual filament
   changes, prime tower line flow / spacing / speed and bed exclude areas, optional interlocking structure between touching
-  materials. → [Multi-material printing](docs/multi-material.md)
+  materials, IDEX / IQEX copy and mirror modes (OrcaSlicer-compatible mode table, zones and preview
+  copies), extruder offsets and per-nozzle reach checks (Bambu Lab H2D). → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature;
   a layer card explains why a layer is slower than its configured speed (cooling, first layer, flow
@@ -154,7 +155,7 @@ colours as the app's preview.
 | [Using the app](docs/getting-started.md) | Tabs, plates, objects, modifiers, projects, keyboard shortcuts |
 | [Slicing](docs/slicing.md) | Walls, Arachne wall generator, thin walls, brick layers, seams, scarf seams, overhangs, fuzzy skin, infill, surfaces, bridges, ironing, adaptive and manual variable layer height, compensations, polyholes |
 | [Supports](docs/supports.md) | Normal and tree supports, painted enforcers / blockers, settings |
-| [Multi-material printing](docs/multi-material.md) | Several filaments, colour painting, prime tower, purge volumes, purging into objects, soluble supports, ramming, interlocking structure, AMS/CFS slots |
+| [Multi-material printing](docs/multi-material.md) | Several filaments, colour painting, prime tower, purge volumes, purging into objects, soluble supports, ramming, interlocking structure, AMS/CFS slots, IDEX copy / mirror modes |
 | [Preview](docs/preview.md) | G-code preview, sliders, colour modes, statistics |
 | [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, preset manager, Git backup, online preset updates and snapshots, import from OrcaSlicer, PrusaSlicer and Cura |
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |

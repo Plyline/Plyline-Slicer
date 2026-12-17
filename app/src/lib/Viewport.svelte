@@ -15,6 +15,7 @@
   import { heightColor } from "./layerProfile";
   import type { PreviewGeometry } from "./preview";
   import { nozzleAt } from "./preview";
+  import type { Rect, ZoneLayout } from "./imex";
 
   export type Tool = "select" | "move" | "rotate" | "scale" | "layflat" | "paint";
   /** Tryb pędzla: szew, wymuszenie podpór, blokada podpór, gumka. */
@@ -63,6 +64,8 @@
     onplate?: (index: number) => void;
     /** Nagłówek płyty (nazwa i przyciski) przy tylnym lewym rogu jej stołu. */
     plateHeader?: Snippet<[number]>;
+    /** IDEX/IQEX w trybie kopii / lustra: strefy stołu i kopie wydruku drugiej głowicy. */
+    imexZones?: ZoneLayout | null;
   }
   let {
     bed,
@@ -91,6 +94,7 @@
     activePlate = 0,
     onplate,
     plateHeader,
+    imexZones = null,
   }: Props = $props();
 
   const rect = $derived(bedRect(bed));
@@ -113,6 +117,9 @@
   let bedGroup: THREE.Group | undefined;
   const meshes = new Map<number, THREE.Mesh>();
   let previewMesh: THREE.Mesh | undefined;
+  /** Kopie / odbicia podglądu drukowane przez drugą głowicę IDEX (ta sama geometria). */
+  let ghostMeshes: THREE.Mesh[] = [];
+  let ghostKey = "";
   let travelLines: THREE.LineSegments | undefined;
   let seamDots: THREE.Points | undefined;
   let retractDots: THREE.Points | undefined;
@@ -257,6 +264,31 @@
     const axes = new THREE.AxesHelper(Math.min(bed.x, bed.y) * 0.12);
     axes.position.set(x0, y0, 0.05);
     g.add(axes);
+    if (imexZones) buildImexZones(g, imexZones);
+  }
+
+  /** Strefy IDEX/IQEX na stole: strefy drugiej głowicy przyciemnione, pas kolizji karetek
+   *  czerwony, margines bursztynowy, strefa głównej głowicy obwiedziona (jak Orca). */
+  function buildImexZones(g: THREE.Group, z: ZoneLayout) {
+    const fill = (r: Rect, color: string, opacity: number) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(r[2] - r[0], r[3] - r[1]),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+      );
+      m.position.set((r[0] + r[2]) / 2, (r[1] + r[3]) / 2, 0.03);
+      m.renderOrder = 1;
+      g.add(m);
+    };
+    for (const r of [...z.copyZones, ...z.mirrorZones]) fill(r, "#000000", 0.28);
+    for (const r of z.collisionZones) fill(r, "#e5484d", 0.35);
+    for (const r of z.marginBands) fill(r, "#f5a524", 0.25);
+    const p = z.primaryZone;
+    const edge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(p[2] - p[0], p[3] - p[1])),
+      new THREE.LineBasicMaterial({ color: css("--accent") }),
+    );
+    edge.position.set((p[0] + p[2]) / 2, (p[1] + p[3]) / 2, 0.05);
+    g.add(edge);
   }
 
   export function setView(name: "iso" | "top" | "front" | "fit") {
@@ -647,6 +679,39 @@
   }
 
   // ---------- podgląd ----------
+  /** Kopie podglądu dla drugiej głowicy IDEX: geometria wspólna z podglądem (ten sam zakres
+   *  warstw), przekształcenie kopii / lustra z układu stref. */
+  function syncGhosts(source: THREE.Mesh | undefined) {
+    if (!scene) return;
+    const ghosts = source ? (imexZones?.ghosts ?? []) : [];
+    const key = `${source?.geometry.id ?? ""}|${JSON.stringify(ghosts)}`;
+    if (key !== ghostKey) {
+      for (const m of ghostMeshes) {
+        scene.remove(m);
+        (m.material as THREE.Material).dispose();
+      }
+      ghostMeshes = [];
+      ghostKey = key;
+      for (const gh of ghosts) {
+        const m = new THREE.Mesh(
+          source!.geometry,
+          new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.45, depthWrite: false }),
+        );
+        m.frustumCulled = false;
+        m.scale.set(gh.sx, gh.sy, 1);
+        m.userData.ghost = gh;
+        scene.add(m);
+        ghostMeshes.push(m);
+      }
+    }
+    const off = originOf(activePlate);
+    for (const m of ghostMeshes) {
+      const gh = m.userData.ghost as { dx: number; dy: number };
+      m.position.set(off.x + gh.dx, off.y + gh.dy, 0);
+      m.visible = mode === "preview";
+    }
+  }
+
   function syncPreview() {
     if (!scene) return;
     if (previewMesh?.geometry !== preview?.mesh) {
@@ -674,6 +739,7 @@
       }
     }
     if (!preview || !previewMesh || !travelLines) {
+      syncGhosts(undefined);
       if (nozzle) nozzle.visible = false;
       return;
     }
@@ -683,6 +749,7 @@
     const ends = preview.pathEnds[hi];
     const end = move >= 0 && move < ends.length ? (move === 0 ? preview.layerStart[hi] : ends[move - 1]) : preview.layerEnd[hi];
     previewMesh.geometry.setDrawRange(preview.layerStart[lo], Math.max(0, end - preview.layerStart[lo]));
+    syncGhosts(previewMesh);
     travelLines.geometry.setDrawRange(preview.travelStart[lo], Math.max(0, preview.travelEnd[hi] - preview.travelStart[lo]));
     const off = originOf(activePlate);
     for (const o of [previewMesh, travelLines, seamDots, retractDots]) o?.position.set(off.x, off.y, 0);
@@ -938,7 +1005,7 @@
   let lastBedKey = "";
   $effect(() => {
     const key = `${bed.shape},${bed.x},${bed.y},${bed.h},${bed.centered}`;
-    void [origins, activePlate];
+    void [origins, activePlate, imexZones];
     buildBed();
     if (lastBedKey && key !== lastBedKey) setView("iso");
     lastBedKey = key;
@@ -951,7 +1018,7 @@
   });
 
   $effect(() => {
-    void [preview, layerLo, layerHi, move, showTravel, showSeams, showRetracts, mode, activePlate, origins];
+    void [preview, layerLo, layerHi, move, showTravel, showSeams, showRetracts, mode, activePlate, origins, imexZones];
     syncPreview();
   });
 </script>

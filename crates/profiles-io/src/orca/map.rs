@@ -78,7 +78,25 @@ const RENAMES: &[(&str, &str)] = &[
     ("bottom_surface_filament_id", "bottom_surface_filament"),
     ("top_solid_infill_filament", "top_surface_filament"),
     ("bottom_solid_infill_filament", "bottom_surface_filament"),
+    // Orca: dawne nazwy kluczy IDEX/IQEX (`ixex_*`, `PrintConfigDef::handle_legacy`).
+    ("is_ixex", "is_imex"),
+    ("ixex_firmware_managed_zones", "imex_firmware_managed_zones"),
+    ("ixex_gantry_count", "imex_gantry_count"),
+    ("ixex_tools_per_gantry", "imex_tools_per_gantry"),
+    ("ixex_tool_layout", "imex_tool_layout"),
+    ("ixex_carriage_width_x", "imex_nozzle_clearance_x"),
+    ("ixex_carriage_width_y", "imex_nozzle_clearance_y"),
+    ("ixex_carriage_margin", "imex_carriage_margin"),
+    ("ixex_parallel_mode", "imex_parallel_mode"),
+    ("ixex_mode_names", "imex_mode_names"),
+    ("ixex_mode_active_tools", "imex_mode_active_tools"),
+    ("ixex_mode_gcodes", "imex_mode_gcodes"),
 ];
+
+/// Ustawienia na ekstruder przenoszone całą listą (każda głowica ma inną wartość); pozostałe
+/// klucze na ekstruder biorą pierwszy element listy Orca (wariant pierwszego ekstrudera).
+const PER_EXTRUDER_LISTS: &[&str] =
+    &["extruder_offset", "extruder_printable_area", "extruder_printable_height", "physical_extruder_map"];
 
 /// Nadpisania ustawień drukarki w filamencie (Orca: `filament_*`, „nil” = brak).
 const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
@@ -146,6 +164,17 @@ const HANDLED: &[&str] = &[
     "support_material_closing_radius",
     // Komentarze opisowe w G-code – Plyline zawsze zapisuje komentarze potrzebne podglądowi.
     "gcode_comments",
+    // Orca: warianty ekstruderów (H2D: Direct Drive Standard / High Flow) rozwijane przy wczytaniu
+    // presetu – import bierze wartości pierwszego wariantu; domyślny ekstruder automatycznego
+    // grupowania filamentów (`master_extruder_id`) – u nas filament N drukuje ekstruder N.
+    "printer_extruder_id",
+    "printer_extruder_variant",
+    "master_extruder_id",
+    // Orca IDEX/IQEX: kolory stref w widoku (interfejs) i ręczne przypisanie filamentów głowicom
+    // płyty (tryb deweloperski, w projekcie 3MF).
+    "imex_viz_theme",
+    "ixex_viz_theme",
+    "imex_head_filament_map",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
@@ -384,6 +413,15 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
         ("bed_exclude_area", Value::Array(a)) => {
             a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(",")
         }
+        // Tabela trybów IDEX/IQEX: jeden tryb na wiersz (w G-code trybu nowa linia jako `\n`).
+        ("imex_mode_names" | "imex_mode_active_tools", Value::Array(a)) => {
+            a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join("\n")
+        }
+        ("imex_mode_gcodes", Value::Array(a)) => a
+            .iter()
+            .map(|x| first_str(Some(x)).trim().replace("\r\n", "\n").replace('\n', "\\n"))
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
@@ -481,6 +519,22 @@ fn map_common(ctx: &Ctx, flat: &IndexMap<String, Value>, file: &mut PresetFile, 
                 continue;
             }
         };
+        // Wartości każdej głowicy (przesunięcie, zasięg): cała lista.
+        if def.per_extruder
+            && PER_EXTRUDER_LISTS.contains(&key)
+            && let Value::Array(items) = raw
+            && items.len() > 1
+        {
+            let vals: Result<Vec<Value>, String> = items.iter().map(|x| convert(ctx, def, x)).collect();
+            match vals {
+                Ok(v) => {
+                    file.settings.insert(key.to_string(), Value::Array(v));
+                }
+                Err(e) if e.is_empty() => {}
+                Err(e) => report.warn(ctx.preset, format!("{key}: {e}")),
+            }
+            continue;
+        }
         match convert(ctx, def, raw) {
             Ok(v) => {
                 file.settings.insert(key.to_string(), v);
@@ -556,6 +610,20 @@ pub(crate) fn printer(
         {
             let moved = shift_points(area, dx, dy);
             set(&mut file, "bed_exclude_area", json!(moved));
+        }
+        // Zasięg ekstruderów (Orca `extruder_printable_area`) też w układzie `printable_area`.
+        if dx.abs() > 1e-9 || dy.abs() > 1e-9 {
+            let shift = |v: &Value| match v {
+                Value::String(a) if !a.trim().is_empty() => json!(shift_points(a, dx, dy)),
+                other => other.clone(),
+            };
+            match file.settings.get("extruder_printable_area").cloned() {
+                Some(Value::Array(a)) => {
+                    set(&mut file, "extruder_printable_area", json!(a.iter().map(shift).collect::<Vec<_>>()))
+                }
+                Some(v @ Value::String(_)) => set(&mut file, "extruder_printable_area", shift(&v)),
+                _ => {}
+            }
         }
     } else {
         report.warn(name, i18n::tr!("no print area (printable_area) – the default bed is kept"));
@@ -1689,5 +1757,74 @@ mod tests {
         );
         assert_eq!(p.settings["color_change_gcode"], json!("M600 X{color_change_extruder}"));
         assert!(report.unmapped.keys().all(|k| !k.contains("gcode")), "{report:?}");
+    }
+
+    #[test]
+    fn idex_and_multi_head_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Vivedino Xplorer IDEX (Orca 2.5): tabela trybów, pozycja T1 i odstęp karetek.
+        let p = printer(
+            schema,
+            App::Orca,
+            "Xplorer IDEX",
+            "Vivedino",
+            &flat(json!({
+                "printable_area": ["10x0", "410x0", "410x342.5", "10x342.5"],
+                "nozzle_diameter": ["0.4", "0.4"],
+                "is_imex": "1", "imex_tool_layout": "front-left", "imex_nozzle_clearance_x": "40",
+                "imex_gantry_count": "1", "imex_tools_per_gantry": "2",
+                "imex_mode_names": ["primary", "copy", "mirror"],
+                "imex_mode_active_tools": ["0:P", "0:P,1:C", "0:P,1:M"],
+                "imex_mode_gcodes": ["SET_PRINT_MODE MODE=PRIMARY", "SET_PRINT_MODE MODE=COPY T=[initial_tool]", "M605 S3\nM400"],
+                "imex_viz_theme": "standard",
+                "extruder_offset": ["0x0", "0.5x-0.25"],
+                "extruder_printable_area": ["10x0,335x0,335x320,10x320", "35x0,360x0,360x320,35x320"],
+                "extruder_printable_height": ["320", "325"],
+                "physical_extruder_map": ["1", "0"],
+                "master_extruder_id": "2", "printer_extruder_id": ["1", "2"],
+                "printer_extruder_variant": ["Direct Drive Standard", "Direct Drive Standard"]
+            })),
+            &mut report,
+        );
+        assert_eq!(p.settings["is_imex"], json!(true));
+        assert_eq!(p.settings["imex_tool_layout"], json!("front-left"));
+        assert_eq!(p.settings["imex_nozzle_clearance_x"].as_f64(), Some(40.0));
+        assert_eq!(p.settings["imex_tools_per_gantry"], json!(2));
+        assert_eq!(p.settings["imex_mode_names"], json!("primary\ncopy\nmirror"));
+        assert_eq!(p.settings["imex_mode_active_tools"], json!("0:P\n0:P,1:C\n0:P,1:M"));
+        // Placeholder Orki zamieniony, wieloliniowy G-code trybu w jednym wierszu (`\n`).
+        assert_eq!(
+            p.settings["imex_mode_gcodes"],
+            json!("SET_PRINT_MODE MODE=PRIMARY\nSET_PRINT_MODE MODE=COPY T={initial_tool}\nM605 S3\\nM400")
+        );
+        assert_eq!(p.settings["extruder_offset"], json!(["0x0", "0.5x-0.25"]));
+        // Obszary ekstruderów przesunięte razem ze stołem (stół Orki zaczyna się w X = 10).
+        assert_eq!(
+            p.settings["extruder_printable_area"],
+            json!(["0x0,325x0,325x320,0x320", "25x0,350x0,350x320,25x320"])
+        );
+        assert_eq!(p.settings["extruder_printable_height"], json!([320.0, 325.0]));
+        assert_eq!(p.settings["physical_extruder_map"], json!([1, 0]));
+        for k in ["imex_viz_theme", "master_extruder_id", "printer_extruder_id", "printer_extruder_variant"] {
+            assert!(!report.unmapped.contains_key(k), "{k}");
+            assert!(!p.settings.contains_key(k));
+        }
+        // Dawne nazwy (`ixex_*`) i tryb w procesie.
+        let p = printer(
+            schema,
+            App::Orca,
+            "old",
+            "v",
+            &flat(json!({"is_ixex": "1", "ixex_carriage_width_x": "35", "ixex_tool_layout": "rear-right"})),
+            &mut report,
+        );
+        assert_eq!(p.settings["is_imex"], json!(true));
+        assert_eq!(p.settings["imex_nozzle_clearance_x"].as_f64(), Some(35.0));
+        assert_eq!(p.settings["imex_tool_layout"], json!("rear-right"));
+        let pr = process(schema, App::Orca, "p", &flat(json!({"imex_parallel_mode": "mirror"})), 0.4, &mut report);
+        assert_eq!(pr.settings["imex_parallel_mode"], json!("mirror"));
+        // Tylko ostrzeżenia o obszarze stołu (stół Orki od X = 10, drukarka bez stołu).
+        assert!(report.warnings.iter().all(|w| w.contains("print area")), "{:?}", report.warnings);
     }
 }

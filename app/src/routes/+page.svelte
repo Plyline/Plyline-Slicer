@@ -38,6 +38,7 @@
   import PresetManager from "$lib/PresetManager.svelte";
   import PlateBar from "$lib/PlateBar.svelte";
   import type { PlateInfo } from "$lib/plates";
+  import { PRIMARY as IMEX_PRIMARY, imexFromConfig, modeTools, violatesZones, zoneLayout } from "$lib/imex";
   import {
     MAX_PLATES,
     isBlankProject,
@@ -154,6 +155,19 @@
     h: Number(value("max_print_height") ?? 250),
     centered: value("bed_origin") === "center",
   });
+  /** IDEX/IQEX (Orca `is_imex`): tryb kopii / lustra – modele tylko w strefie głównej głowicy. */
+  const imex = $derived(imexFromConfig(value));
+  const imexMode = $derived(String(value("imex_parallel_mode") ?? IMEX_PRIMARY) || IMEX_PRIMARY);
+  const imexZones = $derived.by(() => {
+    if (!imex || imexMode === IMEX_PRIMARY) return null;
+    const tools = modeTools(imex, imexMode);
+    return tools ? zoneLayout(imex, tools, bedRect(bed)) : null;
+  });
+  /** Obiekt mieści się na stole (i w strefie głównej głowicy w trybie kopii / lustra). */
+  function fitsPrint(o: PlateObject): boolean {
+    const pl = placement(o);
+    return fitsBed(pl, bed) && !(imexZones && violatesZones(imexZones, [pl.min.x, pl.min.y, pl.max.x, pl.max.y]));
+  }
   const errors = $derived((config?.diagnostics ?? []).filter((d) => d.severity === "error"));
 
   // ---------- płyta ----------
@@ -243,8 +257,8 @@
 
   const selectedObject = $derived(selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined);
   /** Obiekty poza stołem swojej płyty (wszystkie płyty / płyta aktywna). */
-  const outsideAll = $derived(objects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
-  const outside = $derived(plateObjects.filter((o) => !fitsBed(placement(o), bed)).map((o) => o.name));
+  const outsideAll = $derived(objects.filter((o) => !fitsPrint(o)).map((o) => o.name));
+  const outside = $derived(plateObjects.filter((o) => !fitsPrint(o)).map((o) => o.name));
 
   // ---------- cięcie i podgląd ----------
   // Bez głębokiej reaktywności: wynik cięcia jest tylko podmieniany w całości (duże tablice ścieżek).
@@ -1460,7 +1474,7 @@
     return plates.flatMap((_, p) => {
       const list = objects.filter((o) => plateOf(o) === p);
       if (!list.length) return [];
-      if (list.some((o) => !fitsBed(placement(o), bed))) {
+      if (list.some((o) => !fitsPrint(o))) {
         skipped.push(t("plate {n}: objects outside the print area", { n: p + 1 }));
         return [];
       }
@@ -1927,6 +1941,18 @@
             </select>
           </label>
         {/if}
+        {#if imex && imex.names.length > 1}
+          <label class="plate-type">
+            <span class="sub">{t("IDEX mode")}</span>
+            <select
+              title={t("Print mode of the independent toolheads: in copy and mirror modes the second toolhead prints a copy of the primary zone")}
+              value={imexMode}
+              onchange={(e) => setValue("imex_parallel_mode", e.currentTarget.value)}
+            >
+              {#each imex.names.filter((n, i) => n && imex.names.indexOf(n) === i) as n (n)}<option value={n}>{n}</option>{/each}
+            </select>
+          </label>
+        {/if}
       </section>
 
       <section class="card rise" style:animation-delay="60ms">
@@ -1982,7 +2008,7 @@
                   <button class="plate-name" onclick={() => selectPlate(plateOf(o))}>{plates[plateOf(o)]?.name || t("Plate {n}", { n: plateOf(o) + 1 })}</button>
                 </li>
               {/if}
-              {@const ok = fitsBed(pl, bed)}
+              {@const ok = fitsPrint(o)}
               <li class:sel={selected.includes(o.id)}>
                 <button class="obj" onclick={(e) => onselect(o.id, e.shiftKey || e.ctrlKey)} title={o.name}>
                   <span class="obj-ico"><Icon name="cube" size={16} stroke={1.7} /></span><span class="name" class:bad={!ok}>{o.name}{#if Object.keys(o.changes ?? {}).length || o.ranges?.length || o.layer_profile?.length}<b class="mod" title={t("The object has its own settings, height ranges or layer height profile")}> •</b>{/if}</span>
@@ -2085,6 +2111,7 @@
         onchange={changeObject}
         onpaint={(id, paint) => commitPaint([{ id, paint }])}
         modelColors={filamentColors}
+        {imexZones}
         {paintMode}
         {brush}
         {paintColor}
@@ -2188,7 +2215,9 @@
           </div>
         {/if}
 
-        {#if outsideAll.length}
+        {#if outsideAll.length && imexZones}
+          <div class="warn-strip">{t("Outside the print area or the primary toolhead zone of the IDEX mode: {list}. Move the models into the highlighted zone or choose another mode.", { list: outsideAll.join(", ") })}</div>
+        {:else if outsideAll.length}
           <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outsideAll.join(", ") })}</div>
         {/if}
       {:else if sliced && previewGeom}

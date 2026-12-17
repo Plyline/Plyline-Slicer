@@ -223,8 +223,61 @@ when the temperature changes.
 **Tool change time** (`machine_tool_change_time`) is added to the time estimate of every change
 between separate nozzles / toolheads; on single-nozzle printers each change adds the filament
 load and unload times instead – the same split as OrcaSlicer's `GCodeProcessor` (tool change time
-on an extruder change, load/unload on a filament change in the same nozzle). IDEX copy / mirror modes and other multi-head
-modes are not supported (each object is printed by one toolhead at a time).
+on an extruder change, load/unload on a filament change in the same nozzle). For copy and mirror
+printing see [IDEX / IQEX copy and mirror modes](#idex--iqex-copy-and-mirror-modes).
+
+**Extruder offset** (`extruder_offset`, `XxY` per nozzle): as in OrcaSlicer, every X/Y coordinate
+printed by that nozzle is written as *position − offset* (travels, extrusions, arcs, wipes). The
+preview stays in model coordinates. Leave it at `0x0` when the firmware applies tool offsets
+(Klipper / RepRapFirmware tool changers, IDEX firmware).
+
+**Nozzle reach** (Bambu Lab H2D and similar): `extruder_printable_area` (polygon `XxY,XxY,…` per
+nozzle, empty = whole bed) and `extruder_printable_height` (mm, 0 = printer height). After slicing,
+a filament whose toolpaths leave the area of its nozzle, or go higher than its height, gives a
+warning – the same check as OrcaSlicer's G-code processor. Filament *N* is printed by extruder *N*;
+`physical_extruder_map` (template variable of the same name) tells which physical nozzle that is.
+
+### IDEX / IQEX copy and mirror modes
+
+Printers with independent toolheads (OrcaSlicer's IMEX model: **IDEX** – two carriages on one gantry,
+**IQEX** – two gantries with two carriages each, **dual gantry**) can print the same part with
+several toolheads at once. Plyline follows OrcaSlicer: the slicer prints only the zone of the
+primary toolhead and the **firmware** drives the other toolheads with a copy or a mirror image after
+a mode command. The printer preset describes the hardware and the modes:
+
+| Setting | Key | Meaning |
+|---|---|---|
+| Independent toolheads | `is_imex` | Enables the modes. |
+| Gantries / toolheads per gantry | `imex_gantry_count`, `imex_tools_per_gantry` | Zone grid: IDEX 1 × 2, IQEX 2 × 2, dual gantry 2 × 1. |
+| Tool layout | `imex_tool_layout` | Where T0 sits: `front-left`, `front-right`, `rear-left`, `rear-right`. |
+| Collision clearance X / Y | `imex_nozzle_clearance_x`, `imex_nozzle_clearance_y` | Strip next to a mirror zone that must stay empty (carriages move towards each other). |
+| Carriage margin | `imex_carriage_margin` | Advisory band next to the strip (drawn only). |
+| Firmware-managed zones | `imex_firmware_managed_zones` | In copy / mirror modes the G-code is moved so that the centre of the primary zone is (0, 0). |
+| Mode names / tools / G-code | `imex_mode_names`, `imex_mode_active_tools`, `imex_mode_gcodes` | One mode per line. Tools: `tool:role` with roles `P` primary, `C` copy, `M` mirror, `S` second colour on the primary gantry (e.g. `0:P,1:M`). G-code: one line per mode, `\n` for a line break inside a mode. |
+
+The mode (`imex_parallel_mode`, a name from `imex_mode_names`; `primary` = one toolhead) is chosen in
+the **IDEX mode** list under the printer. In a copy or mirror mode:
+
+- the bed is split into zones (two toolheads: the half of the bed on T0's side); the primary zone is
+  outlined, the other toolheads' zones are shaded and the collision strip of a mirror mode is red.
+  Models must stay inside the primary zone and outside the strip – otherwise the object list marks
+  them and the plate is not sliced (as OrcaSlicer's plate check). The G-code also warns when the
+  skirt, brim or prime tower leaves the zone;
+- the preview shows the copy / mirror image printed by the other toolheads;
+- the mode G-code (`imex_mode_gcode`, e.g. `SET_PRINT_MODE MODE=COPY` or `M605 S2`) is written just
+  before the start G-code; the start G-code sees `imex_mode` and `imex_mode_index`;
+- no first `T` command is written (the mode selects the tools); the secondary toolheads are heated
+  and waited for when the start G-code does not heat itself, get their own pressure advance
+  (`SET_PRESSURE_ADVANCE … EXTRUDER=extruder1`, `M572 D1`, `M900 … T1`) and the second-layer
+  temperature (`M104 T1 S… ; set IMEX tool temperature`). Each secondary toolhead uses the filament
+  assigned to it (`physical_extruder_map`), or the primary filament when none is;
+- a multi-colour print is refused (warning) unless the mode has a span tool (`S`) on the primary
+  gantry and the filaments use only those toolheads;
+- an unknown mode, or a mode without tools, prints in the primary mode with a warning.
+
+Differences from OrcaSlicer: the mode is a print setting (one for the whole project) rather than a
+setting of each plate, there is no manual per-plate filament map (`imex_head_filament_map`) and the
+zone colours are fixed (`imex_viz_theme` is ignored).
 
 ### Manual filament change
 
