@@ -2250,6 +2250,7 @@
 
 {#if myPrintersOpen}
   <MyPrintersDialog
+    {presets}
     initial={myPrinters}
     current={printer}
     onclose={() => (myPrintersOpen = false)}

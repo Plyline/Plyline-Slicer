@@ -5,24 +5,36 @@
 import type { CatalogModel, CatalogNozzle, CatalogVendor } from "./api";
 
 /** Wartość pozycji „Dodaj drukarkę…” w liście drukarek okna głównego. */
-export const ADD_PRINTER = "\u0000add-printer";
+export const ADD_PRINTER = "__add_printer__";
 
-const NUMBER = /^\d*\.?\d+$/;
+/** Rozmiar dyszy w zapytaniu: „0.4”, „.6”, „1.0” (bez samych liczb całkowitych jak „4”). */
+const NOZZLE = /^\d?\.\d+$/;
+const INTEGER = /^\d+$/;
 
-/** Słowa zapytania (małe litery); „0,6”/„0.6mm” → „0.6”. */
+/** Klucz producenta (listy, wybór): `v:<nazwa>`, a bez producenta – pusty napis. */
+export function vendorKey(v: CatalogVendor): string {
+  return v.name === null ? "" : `v:${v.name}`;
+}
+
+/** Słowa zapytania (małe litery); „0,6”/„0.6mm” → „0.6”, samo „mm” pomijane. */
 export function queryWords(query: string): string[] {
   return query
+    .trim()
     .toLowerCase()
     .split(/\s+/)
-    .filter(Boolean)
+    .filter((w) => w && w !== "mm")
     .map((w) => {
       const n = w.replace(",", ".").replace(/mm$/, "");
-      return NUMBER.test(n) ? n : w;
+      return NOZZLE.test(n) || INTEGER.test(n) ? n : w;
     });
 }
 
+/** Słowo pasuje do dyszy: rozmiar („0.6”) – ta średnica; liczba całkowita – nigdy; inne
+ *  słowo – nazwa presetu (np. „hf”). */
 function nozzleMatches(n: CatalogNozzle, word: string): boolean {
-  return (NUMBER.test(word) && n.nozzle === Number(word)) || n.name.toLowerCase().includes(word);
+  if (NOZZLE.test(word)) return n.nozzle === Number(word);
+  if (INTEGER.test(word)) return false;
+  return n.name.toLowerCase().includes(word);
 }
 
 /**
@@ -37,7 +49,7 @@ export function searchCatalog(vendors: CatalogVendor[], query: string): CatalogV
   for (const v of vendors) {
     const models: CatalogModel[] = [];
     for (const m of v.models) {
-      const text = `${v.name} ${m.model}`.toLowerCase();
+      const text = `${v.name ?? ""} ${m.model}`.toLowerCase();
       let nozzles = m.nozzles;
       for (const w of words) {
         if (text.includes(w)) continue;
@@ -88,19 +100,19 @@ export function limitModels(vendors: CatalogVendor[], limit: number): { vendors:
   return { vendors: out, hidden };
 }
 
-/** Producent drukarki (presetu) albo `null`. */
+/** Klucz producenta drukarki (presetu) albo `null`. */
 export function vendorOf(vendors: CatalogVendor[], printer: string): string | null {
-  for (const v of vendors) for (const m of v.models) if (m.nozzles.some((n) => n.printer === printer)) return v.name;
+  for (const v of vendors) for (const m of v.models) if (m.nozzles.some((n) => n.printer === printer)) return vendorKey(v);
   return null;
 }
 
-/** Producent pokazany na start: pierwszej wybranej drukarki, potem bieżącej, potem pierwszy. */
+/** Producent (klucz) pokazany na start: pierwszej wybranej drukarki, potem bieżącej, potem pierwszy. */
 export function initialVendor(vendors: CatalogVendor[], chosen: string[], current: string): string | null {
   for (const id of [...chosen, current]) {
     const v = id ? vendorOf(vendors, id) : null;
-    if (v) return v;
+    if (v !== null) return v;
   }
-  return vendors[0]?.name ?? null;
+  return vendors[0] ? vendorKey(vendors[0]) : null;
 }
 
 /** Napis na przycisku dyszy: średnica, a gdy model ma kilka presetów tej samej średnicy –
@@ -121,6 +133,12 @@ interface PresetLike {
   id: string;
   kind: string;
   origin: string;
+}
+
+/** Tylko identyfikatory istniejących presetów drukarek (kolejność zachowana). */
+export function existingPrinters(ids: string[], presets: PresetLike[]): string[] {
+  const printers = new Set(presets.filter((p) => p.kind === "printer").map((p) => p.id));
+  return ids.filter((id) => printers.has(id));
 }
 
 /**

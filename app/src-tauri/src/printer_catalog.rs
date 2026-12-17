@@ -15,7 +15,8 @@ use config::{Origin, PresetLibrary, PresetType};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri::State;
 
 /// Największy obrazek modelu (miniatura do karty w kreatorze).
@@ -42,12 +43,21 @@ pub struct CatalogModel {
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct CatalogVendor {
-    pub name: String,
+    /// Producent z `metadata.vendor`; `None` – drukarki bez producenta („Inne”, tłumaczone
+    /// w interfejsie i zawsze na końcu).
+    pub name: Option<String>,
     pub models: Vec<CatalogModel>,
 }
 
-/// Wersja biblioteki → katalog.
-pub(crate) type CatalogCache = std::sync::Mutex<Option<(u64, Arc<Vec<CatalogVendor>>)>>;
+/// Katalog z wersją biblioteki systemowej (klucz pamięci obrazków w interfejsie).
+#[derive(Serialize, Clone, Debug)]
+pub struct PrinterCatalog {
+    pub rev: u64,
+    pub vendors: Arc<Vec<CatalogVendor>>,
+}
+
+/// Ostatnio zbudowany katalog (wersja biblioteki systemowej w `rev`).
+pub(crate) type CatalogCache = Mutex<Option<PrinterCatalog>>;
 
 fn meta_text<'a>(lib: &'a PresetLibrary, model: Option<&str>, key: &str) -> Option<&'a str> {
     lib.get(model?)?.file.metadata.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty())
@@ -63,61 +73,70 @@ fn name_key(s: &str) -> (String, String) {
     (s.to_lowercase(), s.to_string())
 }
 
-/// Buduje katalog z wybieralnych drukarek systemowych biblioteki.
-pub fn build(lib: &PresetLibrary) -> Vec<CatalogVendor> {
-    let other = i18n::tr!("Other");
+/// Buduje katalog z wybieralnych drukarek systemowych biblioteki; `vendors` – katalogi pakietów
+/// (obrazek modelu oznaczany tylko, gdy plik istnieje w pakiecie).
+pub fn build(lib: &PresetLibrary, vendors: &[VendorSource]) -> Vec<CatalogVendor> {
     // (producent, klucz modelu) → model
-    let mut models: HashMap<(String, String), (CatalogModel, String)> = HashMap::new();
+    type Key = (Option<String>, String);
+    let mut models: HashMap<Key, CatalogModel> = HashMap::new();
     for p in lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable && p.file.origin == Origin::System) {
         let Ok(flat) = lib.flatten(&p.file.id) else { continue };
         let model_id = flat.printer_model.as_deref().filter(|m| lib.get(m).is_some());
-        let vendor = meta_text(lib, model_id, "vendor").map(str::to_string).unwrap_or_else(|| other.clone());
-        let model = meta_text(lib, model_id, "model").map(str::to_string).unwrap_or_else(|| p.file.name.clone());
-        let cover = meta_text(lib, model_id, "cover").is_some_and(|c| safe_relative(c).is_some());
+        let vendor = meta_text(lib, model_id, "vendor").map(str::to_string);
         let nozzle = flat.settings.get("nozzle_diameter").and_then(|d| nozzle_of(&d.raw)).unwrap_or(0.4);
         let id = model_id.unwrap_or(&p.file.id).to_string();
-        let entry = models
-            .entry((vendor.clone(), id.clone()))
-            .or_insert_with(|| (CatalogModel { id, model, cover, nozzles: Vec::new() }, vendor));
-        entry.0.nozzles.push(CatalogNozzle { nozzle, printer: p.file.id.clone(), name: p.file.name.clone() });
+        let entry = models.entry((vendor, id.clone())).or_insert_with(|| CatalogModel {
+            model: meta_text(lib, model_id, "model").map(str::to_string).unwrap_or_else(|| p.file.name.clone()),
+            cover: model_id.is_some_and(|m| cover_path(lib, vendors, m).is_ok()),
+            id,
+            nozzles: Vec::new(),
+        });
+        entry.nozzles.push(CatalogNozzle { nozzle, printer: p.file.id.clone(), name: p.file.name.clone() });
     }
-    let mut vendors: HashMap<String, Vec<CatalogModel>> = HashMap::new();
-    for (mut m, vendor) in models.into_values() {
+    let mut by_vendor: HashMap<Option<String>, Vec<CatalogModel>> = HashMap::new();
+    for ((vendor, _), mut m) in models {
         m.nozzles.sort_by(|a, b| a.nozzle.total_cmp(&b.nozzle).then_with(|| name_key(&a.name).cmp(&name_key(&b.name))));
-        vendors.entry(vendor).or_default().push(m);
+        by_vendor.entry(vendor).or_default().push(m);
     }
-    let mut out: Vec<CatalogVendor> = vendors
+    let mut out: Vec<CatalogVendor> = by_vendor
         .into_iter()
         .map(|(name, mut models)| {
             models.sort_by(|a, b| name_key(&a.model).cmp(&name_key(&b.model)).then_with(|| a.id.cmp(&b.id)));
             CatalogVendor { name, models }
         })
         .collect();
-    // „Inne” na końcu.
+    // Bez producenta na końcu.
     out.sort_by(|a, b| {
-        (a.name == other).cmp(&(b.name == other)).then_with(|| name_key(&a.name).cmp(&name_key(&b.name)))
+        a.name
+            .is_none()
+            .cmp(&b.name.is_none())
+            .then_with(|| a.name.as_deref().map(name_key).cmp(&b.name.as_deref().map(name_key)))
     });
     out
 }
 
-/// Katalog drukarek systemowych (z pamięci, gdy biblioteka się nie zmieniła).
+/// Katalog drukarek systemowych (z pamięci, gdy biblioteka systemowa się nie zmieniła –
+/// zmiany presetów użytkownika go nie unieważniają).
 #[tauri::command]
-pub fn printer_catalog(state: State<AppState>) -> CmdResult<Arc<Vec<CatalogVendor>>> {
-    let rev = crate::plates::library_rev(&state);
-    let mut cache = state.printer_catalog.lock().map_err(|e| e.to_string())?;
-    if let Some((r, c)) = cache.as_ref()
-        && *r == rev
-    {
-        return Ok(c.clone());
+pub fn printer_catalog(state: State<AppState>) -> CmdResult<PrinterCatalog> {
+    let rev = state.system_rev.load(Ordering::SeqCst);
+    let cached = state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(c) = cached.filter(|c| c.rev == rev) {
+        return Ok(c);
     }
-    let lib = state.library.read().map_err(|e| e.to_string())?;
-    let catalog = Arc::new(build(&lib));
-    *cache = Some((rev, catalog.clone()));
+    // Budowa poza blokadą pamięci (równoległe wywołania najwyżej zbudują go dwa razy).
+    let vendors = {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        let sources = state.vendors.read().map_err(|e| e.to_string())?;
+        build(&lib, &sources)
+    };
+    let catalog = PrinterCatalog { rev, vendors: Arc::new(vendors) };
+    *state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner) = Some(catalog.clone());
     Ok(catalog)
 }
 
-/// Bezpieczna ścieżka względna obrazka: części `[A-Za-z0-9._-]` (bez `..`, bez ukrytych),
-/// rozdzielone `/`, rozszerzenie png/jpg/jpeg/webp.
+/// Bezpieczna ścieżka względna obrazka: części `[A-Za-z0-9._-]` (bez `..`, bez ukrytych, bez
+/// nazw urządzeń Windows), rozdzielone `/`, rozszerzenie png/jpg/jpeg/webp.
 fn safe_relative(rel: &str) -> Option<PathBuf> {
     let lower = rel.to_ascii_lowercase();
     if rel.len() > 200 || ![".png", ".jpg", ".jpeg", ".webp"].iter().any(|e| lower.ends_with(e)) {
@@ -127,7 +146,9 @@ fn safe_relative(rel: &str) -> Option<PathBuf> {
     for part in rel.split('/') {
         let ok = !part.is_empty()
             && !part.starts_with('.')
-            && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            && !part.ends_with('.')
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            && !config::bundles::reserved_windows_name(part);
         if !ok {
             return None;
         }
@@ -137,7 +158,8 @@ fn safe_relative(rel: &str) -> Option<PathBuf> {
 }
 
 /// Plik obrazka modelu `model` (preset `printer_model` systemowy): `metadata.cover` względem
-/// katalogu pakietu producenta, z którego preset wczytano. Inne ścieżki nie są czytane.
+/// katalogu pakietu producenta, z którego preset wczytano. Ścieżka po rozwinięciu dowiązań
+/// (także pośrednich katalogów) musi leżeć w pakiecie i wskazywać zwykły plik.
 pub fn cover_path(lib: &PresetLibrary, vendors: &[VendorSource], model: &str) -> Result<PathBuf, String> {
     let none = || i18n::tr!("The printer model has no picture");
     let p = lib.get(model).ok_or_else(none)?;
@@ -153,17 +175,24 @@ pub fn cover_path(lib: &PresetLibrary, vendors: &[VendorSource], model: &str) ->
         .filter(|d| file.starts_with(d))
         .max_by_key(|d| d.as_os_str().len())
         .ok_or_else(none)?;
-    Ok(dir.join(rel))
+    let root = dir.canonicalize().map_err(|_| none())?;
+    let path = dir.join(rel).canonicalize().map_err(|_| none())?;
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err(none());
+    }
+    Ok(path)
 }
 
 /// Czyta obrazek (zwykły plik do [`MAX_COVER_SIZE`]) i sprawdza sygnaturę PNG/JPEG/WebP.
+/// Komunikaty bez ścieżek.
 pub fn read_cover(path: &Path) -> Result<Vec<u8>, String> {
-    let data = config::bundles::read_limited(path, MAX_COVER_SIZE)?;
+    let data = config::bundles::read_limited(path, MAX_COVER_SIZE)
+        .map_err(|_| i18n::tr!("The picture of the printer model cannot be read"))?;
     let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
     let jpeg = data.starts_with(&[0xff, 0xd8, 0xff]);
     let webp = data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP";
     if !(png || jpeg || webp) {
-        return Err(i18n::tr!("{path}: not a PNG, JPEG or WebP picture", path = path.display()));
+        return Err(i18n::tr!("The picture of the printer model is not a PNG, JPEG or WebP image"));
     }
     Ok(data)
 }
@@ -294,9 +323,12 @@ mod tests {
     fn catalog_groups_vendors_models_and_nozzles() {
         let tmp = Tmp::new("small");
         synthetic_profiles(&tmp.0, 3, 2);
-        let (lib, _) = load(&tmp.0);
-        let cat = build(&lib);
-        assert_eq!(cat.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Vendor 00", "Vendor 01", "Vendor 02"]);
+        let (lib, vendors) = load(&tmp.0);
+        let cat = build(&lib, &vendors);
+        assert_eq!(
+            cat.iter().map(|v| v.name.as_deref().unwrap()).collect::<Vec<_>>(),
+            ["Vendor 00", "Vendor 01", "Vendor 02"]
+        );
         let m = &cat[1].models[0];
         assert_eq!((m.id.as_str(), m.model.as_str(), m.cover), ("vendor01.model.m00", "Vendor 01 Model 00", true));
         assert!(!cat[1].models[1].cover);
@@ -308,15 +340,26 @@ mod tests {
     fn printers_without_model_go_to_other_last() {
         let tmp = Tmp::new("other");
         synthetic_profiles(&tmp.0, 1, 1);
+        // Producent nazwany dosłownie „Other” nie łączy się z drukarkami bez producenta.
+        write(
+            &tmp.0.join("zz").join("printer_model").join("o.json"),
+            serde_json::json!({"schema": 1, "id": "o.model", "type": "printer_model", "name": "O", "origin": "system",
+                "metadata": {"vendor": "Other", "model": "Other X"}}),
+        );
+        write(
+            &tmp.0.join("zz").join("printer").join("o.json"),
+            serde_json::json!({"schema": 1, "id": "o.x", "type": "printer", "name": "Other X 0.4", "inherits": "fdm.printer.common",
+                "origin": "system", "printer_model": "o.model", "settings": {"nozzle_diameter": 0.4}}),
+        );
         write(
             &tmp.0.join("zz").join("printer").join("lone.json"),
             serde_json::json!({"schema": 1, "id": "lone", "type": "printer", "name": "Lone printer", "inherits": "fdm.printer.common",
                 "origin": "system", "settings": {"nozzle_diameter": [0.5]}}),
         );
-        let (lib, _) = load(&tmp.0);
-        let cat = build(&lib);
+        let (lib, vendors) = load(&tmp.0);
+        let cat = build(&lib, &vendors);
+        assert_eq!(cat.iter().map(|v| v.name.as_deref()).collect::<Vec<_>>(), [Some("Other"), Some("Vendor 00"), None]);
         let last = cat.last().unwrap();
-        assert_eq!(last.name, i18n::tr!("Other"));
         assert_eq!(last.models[0].model, "Lone printer");
         assert_eq!(last.models[0].nozzles[0].nozzle, 0.5);
     }
@@ -342,6 +385,11 @@ mod tests {
             "covers\\x.png",
             "a.json",
             "",
+            "nul.png",
+            "covers/CON.png",
+            "com1/x.png",
+            "lpt9.cover.png",
+            "covers./x.png",
         ] {
             assert!(safe_relative(bad).is_none(), "{bad}");
             let mut p = lib.get("vendor00.model.m00").unwrap().clone();
@@ -354,9 +402,30 @@ mod tests {
         user.metadata.insert("cover".into(), "covers/m00.png".into());
         lib.add(user, Some(tmp.0.join("vendor00/u.json"))).unwrap();
         assert!(cover_path(&lib, &vendors, "u.model").is_err());
-        // Plik, który nie jest obrazkiem.
+        // Obrazek w metadanych, ale bez pliku – bez znacznika w katalogu.
+        let mut p = lib.get("vendor00.model.m00").unwrap().clone();
+        p.file.metadata.insert("cover".into(), "covers/missing.png".into());
+        lib.upsert(p.file, p.path);
+        assert!(cover_path(&lib, &vendors, "vendor00.model.m00").is_err());
+        assert!(!build(&lib, &vendors)[0].models[0].cover);
+        // Katalog w pakiecie będący dowiązaniem poza pakiet (gdy system pozwala je tworzyć).
+        let outside = tmp.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("x.png"), PNG).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, tmp.0.join("vendor00/linked")).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&outside, tmp.0.join("vendor00/linked")).is_ok();
+        if linked {
+            let mut p = lib.get("vendor00.model.m00").unwrap().clone();
+            p.file.metadata.insert("cover".into(), "linked/x.png".into());
+            lib.upsert(p.file, p.path);
+            assert!(cover_path(&lib, &vendors, "vendor00.model.m00").is_err());
+        }
+        // Plik, który nie jest obrazkiem; komunikat bez ścieżki.
         std::fs::write(tmp.0.join("vendor00/covers/m00.png"), b"<svg/>").unwrap();
-        assert!(read_cover(&path).is_err());
+        let err = read_cover(&path).unwrap_err();
+        assert!(!err.contains("m00.png"), "{err}");
     }
 
     /// Pomiar na bibliotece rozmiaru docelowego (70 producentów × 15 modeli × 4 dysze).
@@ -366,13 +435,13 @@ mod tests {
         let tmp = Tmp::new("scale");
         synthetic_profiles(&tmp.0, 70, 15);
         let t = Instant::now();
-        let (lib, _) = load(&tmp.0);
+        let (lib, sources) = load(&tmp.0);
         let load_ms = t.elapsed().as_millis();
         let printers = lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable).count();
         assert_eq!(printers, 70 * 15 * 4);
 
         let t = Instant::now();
-        let cat = build(&lib);
+        let cat = build(&lib, &sources);
         let build_ms = t.elapsed().as_millis();
         assert_eq!(cat.len(), 70);
         assert_eq!(cat.iter().map(|v| v.models.len()).sum::<usize>(), 70 * 15);

@@ -22,7 +22,7 @@
   import PrinterDialog from "./PrinterDialog.svelte";
   import PrinterPicker from "./PrinterPicker.svelte";
   import { api, PRINTER_KINDS } from "./api";
-  import type { CatalogVendor, PresetSummary, PrinterView } from "./api";
+  import type { PresetSummary, PrinterCatalog, PrinterView } from "./api";
   import { toggleId } from "./printerCatalog";
   import { AUTO, i18n, setLanguage, systemLanguageName, t, tn } from "./i18n.svelte";
 
@@ -60,15 +60,19 @@
   }
 
   // ---------- drukarki systemowe ----------
-  let catalog = $state.raw<CatalogVendor[] | null>(null);
+  let catalog = $state.raw<PrinterCatalog | null>(null);
   let catalogError = $state("");
   let chosen = $state<string[]>((() => [...initial])());
-  onMount(async () => {
+  async function loadCatalog() {
+    catalogError = "";
     try {
       catalog = await api.printerCatalog();
     } catch (e) {
       catalogError = String(e);
     }
+  }
+  onMount(async () => {
+    await loadCatalog();
     try {
       physical = await api.listPrinters();
     } catch {
@@ -201,7 +205,7 @@
           {:else if step === 1}
             <h2>{t("Which printers do you have?")}</h2>
             <p class="lead">{t("Pick one or more. Matching filament and process presets come with them.")}</p>
-            <PrinterPicker {catalog} bind:chosen {current} error={catalogError} />
+            <PrinterPicker {catalog} bind:chosen {current} error={catalogError} onretry={loadCatalog} />
             <p class="sub foot-note">
               {chosen.length ? tn(chosen.length, "{n} printer selected|{n} printers selected") : t("Not on the list? Import it from another slicer in the next step.")}
             </p>
@@ -304,6 +308,7 @@
     onimported={async (ids) => {
       importOpen = false;
       await onlibrary();
+      await loadCatalog();
       imported = [...new Set([...imported, ...ids])];
       chosen = [...new Set([...chosen, ...ids])];
     }}

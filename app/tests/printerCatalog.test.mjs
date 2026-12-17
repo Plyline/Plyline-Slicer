@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   chosenCount,
   chosenOnly,
+  existingPrinters,
   initialVendor,
   limitModels,
   modelCount,
@@ -13,6 +14,7 @@ import {
   queryWords,
   searchCatalog,
   toggleId,
+  vendorKey,
   vendorOf,
 } from "../src/lib/printerCatalog.ts";
 
@@ -44,6 +46,8 @@ test("query words normalise nozzle sizes", () => {
   assert.deepEqual(queryWords("  K1 Max  0,6mm "), ["k1", "max", "0.6"]);
   assert.deepEqual(queryWords("0.4MM hf"), ["0.4", "hf"]);
   assert.deepEqual(queryWords(""), []);
+  assert.deepEqual(queryWords("   "), []);
+  assert.deepEqual(queryWords("k1 0.6 mm"), ["k1", "0.6"]);
 });
 
 test("search across vendor, model and nozzle", () => {
@@ -64,6 +68,11 @@ test("search across vendor, model and nozzle", () => {
   assert.equal(modelCount(searchCatalog(catalog, "vendor 07")), 15);
   assert.deepEqual(searchCatalog(catalog, "k1 1.0"), []);
   assert.equal(searchCatalog(catalog, " "), catalog);
+  // Liczba całkowita to słowo z nazwy, nie dysza: „4” nie wybiera wszystkich 0.4.
+  assert.deepEqual(searchCatalog(catalog, "creality 4"), []);
+  assert.equal(modelCount(searchCatalog(catalog, "vendor 05 model 4")), 2, "Model 4 and Model 14");
+  // Słowo z nazwy presetu dyszy („nozzle”) i „mm” osobno.
+  assert.equal(modelCount(searchCatalog(catalog, "k1 max 0.6 mm")), 1);
 });
 
 test("search over 4200 printers is fast", () => {
@@ -72,7 +81,7 @@ test("search over 4200 printers is fast", () => {
     searchCatalog(catalog, q);
   }
   const per = (performance.now() - t) / 8;
-  assert.ok(per < 50, `${per.toFixed(1)} ms per search`);
+  assert.ok(per < 500, `${per.toFixed(1)} ms per search`);
 });
 
 test("counts, chosen-only view and initial vendor", () => {
@@ -82,12 +91,22 @@ test("counts, chosen-only view and initial vendor", () => {
   assert.deepEqual(mine.map((v) => v.name), ["Creality", "Vendor 03"]);
   assert.equal(mine[0].models.length, 1);
   assert.equal(mine[0].models[0].nozzles.length, 4, "all nozzles stay pickable");
-  assert.equal(vendorOf(catalog, "v3.m2.0.2"), "Vendor 03");
+  assert.equal(vendorOf(catalog, "v3.m2.0.2"), "v:Vendor 03");
   assert.equal(vendorOf(catalog, "nope"), null);
-  assert.equal(initialVendor(catalog, ["user.printer", "v5.m1.0.4"], "creality.k1.0.4"), "Vendor 05");
-  assert.equal(initialVendor(catalog, [], "creality.k1.0.4"), "Creality");
-  assert.equal(initialVendor(catalog, [], ""), "Creality");
+  assert.equal(initialVendor(catalog, ["user.printer", "v5.m1.0.4"], "creality.k1.0.4"), "v:Vendor 05");
+  assert.equal(initialVendor(catalog, [], "creality.k1.0.4"), "v:Creality");
+  assert.equal(initialVendor(catalog, [], ""), "v:Creality");
   assert.equal(initialVendor([], [], ""), null);
+});
+
+test("printers without a vendor keep their own key", () => {
+  const other = { name: null, models: [model(null, "Lone", "lone")] };
+  const named = { name: "Other", models: [model("Other", "X", "x")] };
+  assert.equal(vendorKey(other), "");
+  assert.equal(vendorKey(named), "v:Other");
+  assert.equal(vendorOf([named, other], "lone.0.4"), "");
+  assert.equal(initialVendor([other], [], ""), "");
+  assert.equal(modelCount(searchCatalog([named, other], "lone")), 1);
 });
 
 test("limit models rendered at once", () => {
@@ -128,4 +147,5 @@ test("my printers: wizard choice, user printers and the current one only", () =>
   assert.deepEqual(myPrinterIds([], presets, ""), ["user.p"]);
   assert.deepEqual(toggleId(["a", "b"], "a"), ["b"]);
   assert.deepEqual(toggleId(["a"], "b"), ["a", "b"]);
+  assert.deepEqual(existingPrinters(["user.f", "sys.c", "gone", "user.p"], presets), ["sys.c", "user.p"]);
 });

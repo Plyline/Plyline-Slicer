@@ -70,7 +70,7 @@ matching `=~ /…/` and `!~`, and the functions `min`, `max`, `abs`, `round`, `f
 | `instantiable: false` | A base preset that is not offered in the lists (e.g. `fdm.process.common`). |
 | `tags` | Printer tags such as `vendor:prusa`, `model:k1`, `nozzle:0.4`, used by `has_tag(…)` in conditions. |
 | `printer_model` | (printer) the `printer_model` preset the printer belongs to. |
-| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `covers/k1max.png`, letters, digits, `._-` and `/` only, at most 1 MiB). The picker offers one nozzle button per `printer` preset of the model. |
+| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `covers/k1max.png`; letters, digits, `._-` and `/` only, no Windows device names, at most 1 MiB; the file must stay inside the package after resolving links). Missing or invalid pictures fall back to an icon. The picker offers one nozzle button per `printer` preset of the model. |
 | `compatible` | (filament, process) a condition evaluated against the printer, e.g. `nozzle_diameter[0] == 0.4`. |
 | `settings` | Values of settings owned by this preset type. |
 | `overrides` | (filament) values of printer settings that this filament changes, e.g. `"z_hop": 0.4`. |

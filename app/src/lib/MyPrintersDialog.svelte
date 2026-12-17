@@ -8,10 +8,13 @@
   import PresetDialog from "./PresetDialog.svelte";
   import PrinterPicker from "./PrinterPicker.svelte";
   import { api } from "./api";
-  import type { CatalogVendor } from "./api";
+  import type { PresetSummary, PrinterCatalog } from "./api";
+  import { existingPrinters } from "./printerCatalog";
   import { t, tn } from "./i18n.svelte";
 
   interface Props {
+    /** Wszystkie presety – zapisywane są tylko istniejące drukarki. */
+    presets: PresetSummary[];
     /** Drukarki wybrane dotąd (z kreatora). */
     initial: string[];
     /** Bieżąca drukarka. */
@@ -20,29 +23,36 @@
     /** Po zapisaniu: nowa lista i drukarki dodane teraz. */
     onsave: (printers: string[], added: string[]) => void;
   }
-  let { initial, current, onclose, onsave }: Props = $props();
+  let { presets, initial, current, onclose, onsave }: Props = $props();
 
-  let catalog = $state.raw<CatalogVendor[] | null>(null);
+  let catalog = $state.raw<PrinterCatalog | null>(null);
   let error = $state("");
   let chosen = $state<string[]>((() => [...initial])());
   let saving = $state(false);
-  onMount(async () => {
+  async function load() {
+    error = "";
     try {
       catalog = await api.printerCatalog();
     } catch (e) {
       error = String(e);
     }
-  });
+  }
+  onMount(load);
 
-  const added = $derived(chosen.filter((id) => !initial.includes(id)));
-  const removed = $derived(initial.filter((id) => !chosen.includes(id)));
+  /** Tylko istniejące presety drukarek (usunięte znikają z listy przy zapisie). */
+  const valid = $derived(existingPrinters(chosen, presets));
+  const before = $derived(existingPrinters(initial, presets));
+  const added = $derived(valid.filter((id) => !before.includes(id)));
+  const removed = $derived(before.filter((id) => !valid.includes(id)));
+  /** Bieżąca drukarka usunięta z „Moich drukarek” zostaje na liście do zmiany drukarki. */
+  const keepsCurrent = $derived(!!current && before.includes(current) && !valid.includes(current));
 
   async function save() {
     saving = true;
     error = "";
     try {
-      await api.finishSetup(chosen);
-      onsave(chosen, added);
+      await api.finishSetup(valid);
+      onsave(valid, added);
     } catch (e) {
       error = String(e);
       saving = false;
@@ -53,14 +63,17 @@
 <PresetDialog title={t("My printers")} {onclose}>
   <div class="mine">
     <p class="lead">{t("Pick the printers you own – only these, plus your own and imported printers, appear in the printer list.")}</p>
-    <PrinterPicker {catalog} bind:chosen {current} {error} />
+    <PrinterPicker {catalog} bind:chosen {current} {error} onretry={load} />
+    {#if keepsCurrent}
+      <p class="hint"><Icon name="info" size={14} />{t("The current printer stays in the list until you switch to another printer.")}</p>
+    {/if}
   </div>
   {#snippet footer()}
     <span class="grow sub">
       {#if added.length || removed.length}
         {t("{added} to add, {removed} to remove", { added: added.length, removed: removed.length })}
       {:else}
-        {tn(chosen.length, "{n} printer selected|{n} printers selected")}
+        {tn(valid.length, "{n} printer selected|{n} printers selected")}
       {/if}
     </span>
     <button class="small" onclick={onclose}>{t("Cancel")}</button>
@@ -81,6 +94,14 @@
     margin: 0;
     color: var(--muted);
     line-height: 1.5;
+  }
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--warn);
+    font-size: 12px;
   }
   .grow {
     flex: 1;

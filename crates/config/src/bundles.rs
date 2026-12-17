@@ -336,16 +336,27 @@ pub fn read_vendor_meta(dir: &Path) -> Option<VendorMeta> {
 }
 
 /// Czyta zwykły plik (nie dowiązanie, nie katalog) o rozmiarze najwyżej `max` bajtów.
+/// Rodzaj i rozmiar sprawdzane także na otwartym uchwycie (plik podmieniony między
+/// sprawdzeniem ścieżki a otwarciem nie przejdzie).
 pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    let not_file = || i18n::tr!("{path}: not a regular file", path = path.display());
+    let too_large = || i18n::tr!("{path}: the file is too large", path = path.display());
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() {
-        return Err(i18n::tr!("{path}: not a regular file", path = path.display()));
+        return Err(not_file());
     }
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let handle = f.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !handle.is_file() {
+        return Err(not_file());
+    }
+    if handle.len() > max {
+        return Err(too_large());
+    }
     let mut data = Vec::new();
     f.take(max + 1).read_to_end(&mut data).map_err(|e| format!("{}: {e}", path.display()))?;
     if data.len() as u64 > max {
-        return Err(i18n::tr!("{path}: the file is too large", path = path.display()));
+        return Err(too_large());
     }
     Ok(data)
 }
@@ -570,7 +581,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Nazwa zarezerwowana w Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`),
 /// także z rozszerzeniem (`nul.json`).
-fn reserved_windows_name(part: &str) -> bool {
+pub fn reserved_windows_name(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ').to_ascii_uppercase();
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || ((stem.starts_with("COM") || stem.starts_with("LPT"))

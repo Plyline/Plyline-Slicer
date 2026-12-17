@@ -58,7 +58,8 @@ not open again by itself.
 The printer list on the *Printer* card shows only **your** printers – the ones chosen in the wizard,
 your own saved printer presets and imported printers (plus the currently selected one) – never the
 whole vendor library. Its last entry, **Add or remove printers…**, opens the same printer picker in a
-window: change the selection and press *Save*; a newly added printer becomes the selected one. The
+window: change the selection and press *Save*; a newly added printer becomes the selected one. A
+printer you remove while it is selected stays in the list until you switch to another one. The
 preset manager and the network printer dialog use the same list.
 
 ## Basic workflow

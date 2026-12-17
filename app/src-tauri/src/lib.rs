@@ -59,6 +59,9 @@ pub(crate) struct AppState {
     pub(crate) update_lock: tokio::sync::Mutex<()>,
     /// Katalog drukarek systemowych dla kreatora (liczony raz na wersję biblioteki).
     pub(crate) printer_catalog: printer_catalog::CatalogCache,
+    /// Wersja biblioteki systemowej: rośnie tylko przy jej ponownym wczytaniu (aktualizacje,
+    /// migawki) – klucz katalogu drukarek.
+    pub(crate) system_rev: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Serialize)]
@@ -868,6 +871,7 @@ pub(crate) fn reload_library(state: &AppState) -> CmdResult<()> {
     *state.library.write().map_err(|e| e.to_string())? = lib;
     *state.vendors.write().map_err(|e| e.to_string())? = vendors;
     *state.load_diagnostics.write().map_err(|e| e.to_string())? = diags;
+    state.system_rev.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     state.library_changed();
     Ok(())
 }
@@ -1002,6 +1006,7 @@ pub fn run() {
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
                 update_lock: tokio::sync::Mutex::new(()),
                 printer_catalog: Default::default(),
+                system_rev: Default::default(),
             });
             farm::start(app.handle().clone());
             Ok(())

@@ -6,15 +6,26 @@
 <script lang="ts" module>
   import { api } from "./api";
 
-  /** Obrazki modeli: id `printer_model` → adres blob (null – brak / błąd). Wspólne dla okien. */
+  /** Obrazki modeli: id `printer_model` → adres blob, dla wersji biblioteki systemowej
+   *  `coverRev` (nowa wersja zwalnia stare adresy). Wspólne dla okien. */
   const covers = new Map<string, Promise<string | null>>();
-  function coverUrl(model: string): Promise<string | null> {
+  let coverRev = -1;
+  function coverUrl(rev: number, model: string): Promise<string | null> {
+    if (rev !== coverRev) {
+      for (const p of covers.values()) p.then((url) => url && URL.revokeObjectURL(url));
+      covers.clear();
+      coverRev = rev;
+    }
     let p = covers.get(model);
     if (!p) {
       p = api
         .printerCover(model)
         .then((buf) => URL.createObjectURL(new Blob([buf])))
-        .catch(() => null);
+        .catch(() => {
+          // Błąd nie zostaje w pamięci – następne pokazanie karty spróbuje znowu.
+          if (coverRev === rev) covers.delete(model);
+          return null;
+        });
       covers.set(model, p);
     }
     return p;
@@ -23,7 +34,7 @@
 
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import type { CatalogVendor } from "./api";
+  import type { CatalogVendor, PrinterCatalog } from "./api";
   import {
     chosenCount,
     chosenOnly,
@@ -34,27 +45,31 @@
     queryWords,
     searchCatalog,
     toggleId,
+    vendorKey,
   } from "./printerCatalog";
   import { t, tn } from "./i18n.svelte";
 
   interface Props {
     /** Katalog drukarek systemowych (`null` – wczytywanie). */
-    catalog: CatalogVendor[] | null;
+    catalog: PrinterCatalog | null;
     /** Wybrane presety drukarek. */
     chosen: string[];
     /** Bieżąca drukarka – jej producent jest pokazany na start, gdy nic nie wybrano. */
     current: string;
     /** Błąd wczytywania katalogu. */
     error?: string;
+    /** Ponowne wczytanie katalogu po błędzie. */
+    onretry?: () => void;
   }
-  let { catalog, chosen = $bindable(), current, error = "" }: Props = $props();
+  let { catalog: cat, chosen = $bindable(), current, error = "", onretry }: Props = $props();
+  const catalog = $derived(cat?.vendors ?? null);
 
   const PAGE = 48;
-  /** Widok „Wybrane” w liście producentów. */
-  const MINE = "\u0000mine";
+  /** Widok „Wybrane” w liście producentów (klucze producentów to `v:…` albo „”). */
+  const MINE = "mine";
 
   let query = $state("");
-  /** Producent (albo MINE); przy wyszukiwaniu `null` – wszystkie wyniki. */
+  /** Klucz producenta (albo MINE); przy wyszukiwaniu `null` – wszystkie wyniki. */
   let sel = $state<string | null>(null);
   /** Ostatnio przeglądany producent (bez wyszukiwania). */
   let browse = $state<string | null>(null);
@@ -77,13 +92,19 @@
     if (!catalog) return [];
     if (sel === MINE) return chosenOnly(listed, chosenSet);
     if (searching && sel === null) return results;
-    return listed.filter((v) => v.name === sel);
+    return listed.filter((v) => vendorKey(v) === sel);
   });
   const page = $derived(limitModels(shown, limit));
+  const vendorName = (v: CatalogVendor) => v.name ?? t("Other");
+
+  // Widok „Wybrane” bez wybranych drukarek – powrót do producenta albo wyników.
+  $effect(() => {
+    if (sel === MINE && mineCount === 0) sel = searching ? null : browse;
+  });
 
   function onsearch() {
     limit = PAGE;
-    if (sel !== MINE) sel = query.trim() ? null : browse;
+    if (sel !== MINE) sel = searching ? null : browse;
   }
   function choose(v: string | null) {
     sel = v;
@@ -92,7 +113,7 @@
   }
   function searchKey(e: KeyboardEvent) {
     // Escape czyści wyszukiwanie zamiast zamykać okno.
-    if (e.key === "Escape" && query) {
+    if (e.key === "Escape" && query.trim()) {
       e.preventDefault();
       e.stopPropagation();
       query = "";
@@ -112,13 +133,13 @@
   }
 
   /** Obrazek modelu wczytywany dopiero, gdy karta pojawi się na ekranie. */
-  function cover(node: HTMLImageElement, model: string) {
+  function cover(node: HTMLImageElement, [rev, model]: [number, string]) {
     let done = false;
     const io = new IntersectionObserver((entries) => {
       if (done || !entries.some((e) => e.isIntersecting)) return;
       done = true;
       io.disconnect();
-      coverUrl(model).then((url) => {
+      coverUrl(rev, model).then((url) => {
         if (url) {
           node.src = url;
           node.classList.add("ok");
@@ -155,11 +176,12 @@
           <span class="vname">{t("All results")}</span><span class="count">{modelCount(results)}</span>
         </button>
       {/if}
-      {#each listed as v (v.name)}
+      {#each listed as v (vendorKey(v))}
         {@const picked = chosenCount(v, chosenSet)}
-        <button onkeydown={listKey} class="vendor-item" class:on={sel === v.name} aria-current={sel === v.name} onclick={() => choose(v.name)}>
-          <span class="vmark">{v.name.slice(0, 1)}</span>
-          <span class="vname" title={v.name}>{v.name}</span>
+        {@const key = vendorKey(v)}
+        <button onkeydown={listKey} class="vendor-item" class:on={sel === key} aria-current={sel === key} onclick={() => choose(key)}>
+          <span class="vmark">{vendorName(v).slice(0, 1)}</span>
+          <span class="vname" title={vendorName(v)}>{vendorName(v)}</span>
           {#if picked}<span class="badge" title={tn(picked, "{n} printer selected|{n} printers selected")}>{picked}</span>{/if}
           <span class="count" title={tn(v.models.length, "{n} model|{n} models")}>{v.models.length}</span>
         </button>
@@ -168,20 +190,23 @@
 
     <div class="models">
       {#if error}
-        <div class="sub empty">{error}</div>
+        <div class="sub empty">
+          <p>{error}</p>
+          {#if onretry}<button class="small" onclick={onretry}>{t("Try again")}</button>{/if}
+        </div>
       {:else if !catalog}
         <div class="sub empty">{t("Loading printers…")}</div>
       {:else}
-        {#each page.vendors as v (v.name)}
+        {#each page.vendors as v (vendorKey(v))}
           <section class="group">
-            <h3><span class="vmark">{v.name.slice(0, 1)}</span>{v.name}<span class="count">{v.models.length}</span></h3>
+            <h3><span class="vmark">{vendorName(v).slice(0, 1)}</span>{vendorName(v)}<span class="count">{v.models.length}</span></h3>
             <div class="grid">
               {#each v.models as m (m.id)}
                 {@const on = m.nozzles.some((n) => chosenSet.has(n.printer))}
                 <div class="card" class:on>
                   <span class="pic">
                     <Icon name="printer" size={22} stroke={1.5} />
-                    {#if m.cover}<img use:cover={m.id} alt="" />{/if}
+                    {#if m.cover && cat}<img use:cover={[cat.rev, m.id]} alt="" />{/if}
                   </span>
                   <span class="txt">
                     <b title={m.model}>{m.model}</b>

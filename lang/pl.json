@@ -1753,7 +1753,6 @@
   "The printer has an exhaust (air filtration) fan, e.g. Bambu Lab X1/P1S or Creality K1. With filaments that have [[activate_air_filtration]] it runs at [[during_print_exhaust_fan_speed]] after the start G-code and at [[complete_print_exhaust_fan_speed]] after the end G-code (the highest value of the filaments used), like OrcaSlicer; if it ran only during the print, it is switched off after the end G-code. Without filaments that use it, it is switched off after the start G-code (it may still be running after the previous print).": "Drukarka ma wentylator wyciągowy (filtrację powietrza), np. Bambu Lab X1/P1S albo Creality K1. Przy filamentach z [[activate_air_filtration]] pracuje z [[during_print_exhaust_fan_speed]] po G-code startowym i z [[complete_print_exhaust_fan_speed]] po G-code końcowym (najwyższa wartość z użytych filamentów), jak w OrcaSlicerze; jeśli pracował tylko w trakcie druku, po G-code końcowym jest wyłączany. Bez filamentów, które go używają, jest wyłączany po G-code startowym (mógł zostać włączony po poprzednim wydruku).",
   "{added} to add, {removed} to remove": "do dodania: {added}, do usunięcia: {removed}",
   "{n} model|{n} models": "{n} model|{n} modele|{n} modeli|{n} modelu",
-  "{path}: not a PNG, JPEG or WebP picture": "{path}: to nie jest obrazek PNG, JPEG ani WebP",
   "Add or remove printers…": "Dodaj lub usuń drukarki…",
   "All results": "Wszystkie wyniki",
   "Loading printers…": "Wczytywanie drukarek…",
@@ -1764,5 +1763,8 @@
   "Selected": "Wybrane",
   "Show {n} more model|Show {n} more models": "Pokaż jeszcze {n} model|Pokaż jeszcze {n} modele|Pokaż jeszcze {n} modeli|Pokaż jeszcze {n} modelu",
   "The printer model has no picture": "Model drukarki nie ma obrazka",
-  "Vendors": "Producenci"
+  "Vendors": "Producenci",
+  "The current printer stays in the list until you switch to another printer.": "Bieżąca drukarka zostaje na liście, dopóki nie przełączysz się na inną.",
+  "The picture of the printer model cannot be read": "Nie można odczytać obrazka modelu drukarki",
+  "The picture of the printer model is not a PNG, JPEG or WebP image": "Obrazek modelu drukarki nie jest plikiem PNG, JPEG ani WebP"
 }

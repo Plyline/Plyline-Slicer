@@ -84,8 +84,15 @@ export interface CatalogModel {
 }
 
 export interface CatalogVendor {
-  name: string;
+  /** Producent; `null` – drukarki bez producenta („Inne”, zawsze na końcu). */
+  name: string | null;
   models: CatalogModel[];
+}
+
+/** Katalog z wersją biblioteki systemowej (klucz pamięci obrazków modeli). */
+export interface PrinterCatalog {
+  rev: number;
+  vendors: CatalogVendor[];
 }
 
 export interface Diagnostic {
@@ -497,7 +504,7 @@ export const api = {
   gitRestore: (dir: string) => invoke<PresetImportResult>("git_restore", { dir }),
   setupState: () => invoke<SetupInfo>("setup_state"),
   finishSetup: (printers: string[]) => invoke<void>("finish_setup", { printers }),
-  printerCatalog: () => invoke<CatalogVendor[]>("printer_catalog"),
+  printerCatalog: () => invoke<PrinterCatalog>("printer_catalog"),
   /** Obrazek modelu drukarki (bajty PNG/JPEG/WebP). */
   printerCover: (model: string) => invoke<ArrayBuffer>("printer_cover", { model }),
   // ---------- import z innych slicerów ----------
