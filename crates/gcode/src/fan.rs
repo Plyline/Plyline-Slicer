@@ -77,19 +77,16 @@ impl Emitter<'_> {
         }
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
         let t = if d > 1e-9 { d / feed } else { de.abs() / feed };
+        // Punkt startu we współrzędnych G-code (jak wiersz, który będzie dzielony).
+        let from = self.gpos(self.st.x, self.st.y);
         match self.fan_moves.last_mut() {
             Some(m) if m.start == self.line_at => {
                 m.t += t;
                 m.single = false;
             }
-            _ if self.line_at >= self.fan_barrier => self.fan_moves.push(FanMove {
-                start: self.line_at,
-                end: self.out.len(),
-                t,
-                from: (self.st.x, self.st.y),
-                de,
-                single: true,
-            }),
+            _ if self.line_at >= self.fan_barrier => {
+                self.fan_moves.push(FanMove { start: self.line_at, end: self.out.len(), t, from, de, single: true })
+            }
             _ => {}
         }
     }
