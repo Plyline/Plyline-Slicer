@@ -29,10 +29,14 @@ The fan follows OrcaSlicer's cooling rules (`CoolingBuffer::apply_layer_cooldown
 
 - off for the first `disable_fan_first_layers` layers; with `full_fan_speed_layer` it then ramps up
   linearly and reaches full speed on that layer;
-- `fan_max_speed` on layers printing faster than `slow_down_layer_time`; between that and
-  `fan_cooling_layer_time` (default 60 s) the speed goes down linearly to `fan_min_speed`; on longer
-  layers `fan_min_speed` with `reduce_fan_stop_start_freq` (*keep fan always on*, default on),
-  otherwise off. Equal minimum and maximum give a constant fan, as before;
+- `fan_max_speed` on layers printing faster than the layer's minimum time (`slow_down_layer_time`,
+  the longest of the layer's filaments – the same value the slowdown uses); between that and
+  `fan_cooling_layer_time` the speed goes down linearly to `fan_min_speed`; on longer layers
+  `fan_min_speed` with `reduce_fan_stop_start_freq` (*keep fan always on*, default on), otherwise
+  off. `fan_cooling_layer_time` defaults to `slow_down_layer_time`, which keeps the previous
+  step (maximum on short layers, otherwise minimum) for existing presets; presets imported from
+  OrcaSlicer or PrusaSlicer get their value (60 s when not set there). The layer time is the time
+  before the slowdown (Orca compares the slowed-down time);
 - `overhang_fan_speed` (with `enable_overhang_bridge_fan`) on bridges and on walls overhanging at
   least `overhang_fan_threshold` of the line width (`95%` – the default – means walls fully in the
   air and short overhangs printed as bridges; `0%` every outer wall);
@@ -41,9 +45,13 @@ The fan follows OrcaSlicer's cooling rules (`CoolingBuffer::apply_layer_cooldown
 
 Short layers are slowed down to `slow_down_layer_time`, down to `slow_down_min_speed`;
 with `dont_slow_down_outer_wall` the outer walls keep their speed and the rest of the layer slows
-down more. `slow_down_layers` (process) raises the speed gradually from `initial_layer_speed` over
-that many layers. **Fan kick-start** (`fan_kickstart`, printer, seconds) runs the fan at 100% for that
-time of moves whenever it speeds up, then drops to the target speed. With `fan_speedup_overhangs`
+down more. `slow_down_layers` (process) raises the speed gradually from `initial_layer_speed`
+(walls) or `initial_layer_infill_speed` (other lines) over that many layers; the preview marks it as
+*gradual speed-up*. **Fan kick-start** (`fan_kickstart`, printer, seconds) runs the fan at 100%
+before dropping to the target speed, for `fan_kickstart` × the increase (as Orca's fan mover): on a
+normal fan change only when the speed rises by more than 10%, for an overhang fan moved earlier on
+every increase – counted from the earlier command, so a short kick-start can end inside the lead.
+A later overhang can still be moved earlier past the end of a kick-start. With `fan_speedup_overhangs`
 (default on) only the overhang fan is moved earlier by the speed-up time below; off – every fan
 increase inside a layer.
 
@@ -225,10 +233,13 @@ wipe is shorter and the remaining retraction is done in place. The wipe never mo
 wall stretch that hangs in the air (more than half of the line beyond the layer below, or a short
 overhang printed as a bridge): it stops where the overhang ends and the rest of the retraction is
 done in place. `retract_restart_extra` adds (or, negative, removes) filament after each
-deretraction. With **firmware retraction** (`use_firmware_retraction`) retractions are `G10` and
-`G11` (length and speed set in the firmware), without wipe or extra length. On printers with separate
-nozzles (not `single_extruder_multi_material`) the current nozzle is retracted to
-`retract_length_toolchange` (default 10 mm) before switching, and that length plus
+deretraction (counted in the filament used). With **firmware retraction** (`use_firmware_retraction`)
+retractions are `G10` and `G11` (length and speed set in the firmware), without wipe or extra length;
+as in Orca a retraction is made even when `retraction_length` (or a filament's override) is 0, and a
+`G10` before a filament change is always followed by `G11` before printing again. On printers with
+separate nozzles (not `single_extruder_multi_material`) the current nozzle is retracted to
+`retract_length_toolchange` (default: `retraction_length`, i.e. nothing extra; imported Orca and
+PrusaSlicer printers keep their value, usually 10 mm) before switching, and that length plus
 `retract_restart_extra_toolchange` is pushed back when the nozzle prints again; these three can be
 overridden by filaments (Orca `filament_retract_*`). With `ooze_prevention` an idle nozzle is kept
 at the filament's `idle_temperature` (0 = print temperature + `standby_temperature_delta`).
@@ -374,10 +385,12 @@ printer card (`curr_bed_type`: Cool Plate, Engineering Plate, Smooth High Temp P
 Plate, Textured Cool Plate, Cool Plate SuperTack). The bed temperature (first layer and the rest)
 then comes from the filament's setting for that plate – `cool_plate_temp`, `eng_plate_temp`,
 `textured_plate_temp`, `textured_cool_plate_temp`, `supertack_plate_temp` and their
-`_initial_layer` variants; the Smooth High Temp Plate uses `bed_temperature`. A filament with 0 for
-the plate does not support it: the slicer warns and uses `bed_temperature`. With several filaments
+`_initial_layer` variants; the Smooth High Temp Plate uses `bed_temperature`. When only one of the
+two is 0 the other is used for both; a filament with 0 for both does not support the plate: the
+slicer warns and uses `bed_temperature` (Orca reports any filament with 0 as unsupported). With several filaments
 `bed_temperature_formula` picks the first printed filament (`by_first_filament`) or the hottest
-filament on the first layer (`by_highest_temp`), as in Orca. Templates get Orca's `curr_bed_type`
+filament on the first layer (`by_highest_temp`, for the first and the other layers), as in Orca; the
+`.gcode.3mf` metadata uses the same temperature. Templates get Orca's `curr_bed_type`
 names and the per-plate `bed_temperature`, `bed_temperature_initial_layer` and
 `bed_temperature_initial_layer_single`; the `.gcode.3mf` package records the plate type.
 
@@ -385,8 +398,9 @@ names and the per-plate `bed_temperature`, `bed_temperature_initial_layer` and
 printer's: `required_nozzle_HRC` (0 = 40 HRC for a `filament_abrasive` filament) against
 `nozzle_hrc` or the hardness of `nozzle_type` (hardened steel 55, stainless steel 20, tungsten
 carbide 85, brass 2; `undefine` – not checked) – Orca's values. It also warns when the print
-temperature is outside `nozzle_temperature_range_low`–`_high` and, on a single nozzle, when two
-filaments' print temperatures are each outside the other's range. `temperature_vitrification` feeds the template variables (0 = by
+temperature is outside `nozzle_temperature_range_low`–`_high`, and – like Orca's
+`check_multi_filaments_compatibility` – when a filament's print temperature is outside another used
+filament's range (a range not set comes from Orca's table by filament type, e.g. PLA 180–240 °C). `temperature_vitrification` feeds the template variables (0 = by
 filament type).
 
 If the start G-code calls a `START_PRINT` / `PRINT_START` macro, the program adds no heating of its

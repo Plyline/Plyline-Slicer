@@ -564,6 +564,11 @@ pub(crate) fn filament(
             file.settings.insert(ours.into(), v);
         }
     }
+    // Próg wentylatora wg czasu warstwy: u nas brak = `slow_down_layer_time` (jak dotąd),
+    // w Orca i PrusaSlicerze domyślnie 60 s (`fan_cooling_layer_time` / `fan_below_layer_time`).
+    if !file.settings.contains_key("fan_cooling_layer_time") {
+        set(&mut file, "fan_cooling_layer_time", json!(60));
+    }
     // Kolor: filament_colour, a gdy pusty – domyślny.
     if file.settings.get("filament_colour").and_then(Value::as_str).is_none_or(str::is_empty) {
         let c = first_str(flat.get("default_filament_colour"));
@@ -1268,6 +1273,11 @@ mod tests {
         assert!(!f.overrides.contains_key("retract_restart_extra"));
         assert_eq!(f.overrides["retract_length_toolchange"].as_f64(), Some(5.0));
         assert!(!report.unmapped.contains_key("cool_plate_temp"), "{:?}", report.unmapped);
+        // Bez `fan_cooling_layer_time` – domyślne 60 s Orca/PrusaSlicera (u nas brak = stary próg).
+        let f = filament(schema, App::Orca, "PLA", &flat(json!({"fan_cooling_layer_time": ["100"]})), &mut report);
+        assert_eq!(f.settings["fan_cooling_layer_time"].as_f64(), Some(100.0));
+        let f = filament(schema, App::Orca, "PLA", &flat(json!({"nozzle_temperature": ["210"]})), &mut report);
+        assert_eq!(f.settings["fan_cooling_layer_time"].as_f64(), Some(60.0));
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 }

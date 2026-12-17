@@ -58,15 +58,20 @@ fn num(cfg: &ResolvedConfig, key: &str, e: usize) -> i64 {
 }
 
 /// Temperatura stołu filamentu `e` na wybranej płycie: (pozostałe warstwy, pierwsza warstwa).
-/// 0 na płycie z wyborem = filament nie nadaje się na tę płytę – wtedy `bed_temperature`
-/// (patrz [`unsupported`]).
+/// Na płycie z wyborem: jedna z dwóch równa 0 – druga dla obu; obie 0 = filament nie nadaje
+/// się na tę płytę – wtedy `bed_temperature` (patrz [`unsupported`]).
 pub fn filament_temps(cfg: &ResolvedConfig, e: usize) -> (i64, i64) {
     let (k, k0) = temp_keys(cfg);
     let (t, t0) = (num(cfg, k, e), num(cfg, k0, e));
-    if multi_plate(cfg) && (t <= 0 || t0 <= 0) {
-        return (num(cfg, "bed_temperature", e), num(cfg, "bed_temperature_initial_layer", e));
+    if !multi_plate(cfg) {
+        return (t, t0);
     }
-    (t, t0)
+    match (t > 0, t0 > 0) {
+        (true, true) => (t, t0),
+        (true, false) => (t, t),
+        (false, true) => (t0, t0),
+        (false, false) => (num(cfg, "bed_temperature", e), num(cfg, "bed_temperature_initial_layer", e)),
+    }
 }
 
 /// Temperatura stołu wydruku: (pozostałe warstwy, pierwsza warstwa). `first_layer` –
@@ -87,5 +92,5 @@ pub fn unsupported(cfg: &ResolvedConfig, used: &[usize]) -> Vec<usize> {
         return Vec::new();
     }
     let (k, k0) = temp_keys(cfg);
-    used.iter().copied().filter(|&e| num(cfg, k, e) <= 0 || num(cfg, k0, e) <= 0).collect()
+    used.iter().copied().filter(|&e| num(cfg, k, e) <= 0 && num(cfg, k0, e) <= 0).collect()
 }

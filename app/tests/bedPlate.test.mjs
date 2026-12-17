@@ -14,11 +14,13 @@ test("plate list matches the curr_bed_type values", () => {
 });
 
 test("bed temperature of the selected plate", () => {
-  const values = { bed_temperature: 60, cool_plate_temp: 35, cool_plate_temp_initial_layer: 35, eng_plate_temp: 0 };
+  const values = { bed_temperature: 60, cool_plate_temp: 35, cool_plate_temp_initial_layer: 35, eng_plate_temp: 0, supertack_plate_temp: 0, supertack_plate_temp_initial_layer: 45 };
   const value = (k) => values[k];
   assert.deepEqual(plateBedTemp(value, false, "cool_plate"), { temp: 60, supported: true });
   assert.deepEqual(plateBedTemp(value, true, "cool_plate"), { temp: 35, supported: true });
   assert.deepEqual(plateBedTemp(value, true, "engineering_plate"), { temp: 60, supported: false });
+  // Tylko jedna z temperatur 0 – druga dla obu.
+  assert.deepEqual(plateBedTemp(value, true, "supertack_plate"), { temp: 45, supported: true });
   // Brak wartości płyty – jak `bed_temperature` (formuła domyślna).
   assert.deepEqual(plateBedTemp(value, true, "textured_plate"), { temp: 60, supported: true });
 });

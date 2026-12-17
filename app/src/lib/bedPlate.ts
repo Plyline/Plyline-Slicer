@@ -2,7 +2,7 @@
 // Rodzaj płyty stołu (`curr_bed_type`, jak w OrcaSlicer): lista płyt i klucze temperatury stołu
 // wybranej płyty – te same reguły co `crates/gcode/src/bed.rs`. Bez zależności (testy: node --test).
 
-/** Płyta: wartość `curr_bed_type`, nazwa (angielska, do tłumaczenia) i klucze temperatury. */
+/** Płyta: wartość `curr_bed_type`, nazwa angielska (w interfejsie tłumaczona w `+page.svelte`) i klucze temperatury. */
 export interface BedPlate {
   id: string;
   name: string;
@@ -27,7 +27,8 @@ export function bedPlate(id: unknown): BedPlate {
 /**
  * Temperatura stołu (od drugiej warstwy) filamentu na wybranej płycie: bez wyboru płyty
  * (`support_multi_bed_types`) – `bed_temperature`; 0 na płycie = filament jej nie obsługuje
- * (`supported: false`, temperatura z `bed_temperature`, jak generator G-code).
+ * (`supported: false`, temperatura z `bed_temperature`, jak generator G-code); gdy 0 tylko
+ * jedna z dwóch (pierwsza warstwa / pozostałe) – używana druga.
  */
 export function plateBedTemp(value: (key: string) => unknown, multi: boolean, plate: unknown): { temp: number; supported: boolean } {
   const bed = Number(value("bed_temperature") ?? 0);
@@ -35,5 +36,8 @@ export function plateBedTemp(value: (key: string) => unknown, multi: boolean, pl
   const p = bedPlate(plate);
   const t = Number(value(p.temp) ?? bed);
   const t0 = Number(value(p.tempFirst) ?? t);
-  return t > 0 && t0 > 0 ? { temp: t, supported: true } : { temp: bed, supported: false };
+  // Jedna z temperatur 0 – druga dla obu; obie 0 – płyta nieobsługiwana (jak `bed.rs`).
+  if (t > 0) return { temp: t, supported: true };
+  if (t0 > 0) return { temp: t0, supported: true };
+  return { temp: bed, supported: false };
 }

@@ -114,6 +114,7 @@
       case REASON.overhang: return t("Overhangs");
       case REASON.smallPerimeter: return t("Small perimeters");
       case REASON.resonance: return t("Resonance avoidance");
+      case REASON.slowDownLayers: return t("Gradual speed-up");
       default: return "";
     }
   }
@@ -155,6 +156,10 @@
         return t("Wall loops no longer than a circle of radius {r} mm (holes, thin details) print at the small perimeter speed ({speed} mm/s).", {
           r: fmtValue(num(setting("small_perimeter_threshold")?.value)),
           speed: fmtValue(num(setting("small_perimeter_speed")?.value)),
+        });
+      case REASON.slowDownLayers:
+        return t("Speeds rise gradually from the first layer speeds to the normal ones over the first {count} layers, for better adhesion.", {
+          count: fmtValue(num(setting("slow_down_layers")?.value)),
         });
       case REASON.resonance:
         return t("Outer walls avoid the printer's resonance band {min}–{max} mm/s: speeds in its lower half drop to {min} mm/s.", {

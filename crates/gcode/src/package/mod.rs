@@ -190,9 +190,10 @@ impl PlateMeta {
             filament_diameters: per("filament_diameter"),
             nozzle_temperatures: per("nozzle_temperature"),
             nozzle_temperatures_initial: per("nozzle_temperature_initial_layer"),
-            // Temperatura stołu wybranej płyty (`curr_bed_type`) dla pierwszego filamentu.
-            bed_temperature: crate::bed::filament_temps(cfg, 0).0 as f64,
-            bed_temperature_initial: crate::bed::filament_temps(cfg, 0).1 as f64,
+            // Temperatura stołu wydruku (płyta `curr_bed_type`, `bed_temperature_formula`) – ta sama
+            // co w G-code.
+            bed_temperature: out.bed_temps.0 as f64,
+            bed_temperature_initial: out.bed_temps.1 as f64,
             bed_type: if crate::bed::multi_plate(cfg) { crate::bed::orca_name(cfg).to_string() } else { String::new() },
             objects: job.objects.iter().map(|o| o.name.clone()).collect(),
             support_used,

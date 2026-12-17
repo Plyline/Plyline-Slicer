@@ -122,6 +122,17 @@
   /** Drukarka z wyborem płyty stołu (`support_multi_bed_types`) i temperatura stołu wybranej płyty. */
   const multiPlate = $derived(value("support_multi_bed_types") === true);
   const plateBed = $derived(plateBedTemp(value, multiPlate, value("curr_bed_type")));
+  /** Nazwa płyty (`curr_bed_type`) – stałe klucze tłumaczeń. */
+  function plateLabel(id: string): string {
+    switch (id) {
+      case "cool_plate": return t("Cool Plate (smooth)");
+      case "engineering_plate": return t("Engineering Plate");
+      case "high_temp_plate": return t("Smooth High Temp Plate");
+      case "textured_cool_plate": return t("Textured Cool Plate");
+      case "supertack_plate": return t("Cool Plate SuperTack");
+      default: return t("Textured PEI Plate");
+    }
+  }
   const filaments = $derived(filament ? [filament, ...extra.map((e) => e.preset)] : []);
   const slotChanges = $derived(extra.map((e) => (e.colour ? { filament_colour: e.colour } : {})));
   /** Kolor każdego filamentu (#RRGGBB). */
@@ -1860,7 +1871,7 @@
               value={String(value("curr_bed_type") ?? "textured_plate")}
               onchange={(e) => setValue("curr_bed_type", e.currentTarget.value)}
             >
-              {#each BED_PLATES as p (p.id)}<option value={p.id}>{t(p.name)}</option>{/each}
+              {#each BED_PLATES as p (p.id)}<option value={p.id}>{plateLabel(p.id)}</option>{/each}
             </select>
           </label>
         {/if}
