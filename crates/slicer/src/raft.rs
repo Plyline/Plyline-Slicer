@@ -36,28 +36,30 @@ pub struct RaftLayer {
 }
 
 /// Obszary i wypełnienie warstw tratwy pod obiektami (`object` – pierwsza warstwa obiektów,
-/// `supports` – podpory na tej wysokości).
+/// `supports` – podpory stojące na tratwie, ich pierwsza warstwa).
+///
+/// Jak Orca `generate_raft_base`: styk (pierwsza warstwa obiektu poszerzona o `raft_expansion`,
+/// SupportMaterial.cpp, oraz styk podpór) poszerzony o 0,5 mm przy więcej niż jednej warstwie,
+/// do tego niepowiększone kolumny podstawy podpór; pierwsza warstwa jeszcze o
+/// `raft_first_layer_expansion` − 0,5 mm.
 pub fn layers(
     rp: &RaftParams,
     sp: &SupportParams,
     object: &[ExPolygon],
-    supports: &[ExPolygon],
+    supports: &crate::support::SupportLayer,
     height: f64,
 ) -> Vec<RaftLayer> {
     let n = rp.layers;
     if n == 0 || (object.is_empty() && supports.is_empty()) {
         return vec![RaftLayer::default(); n];
     }
-    // Orca: kolumny podpór i obszar styku powiększone o 0,5 mm dla stabilności (przy więcej niż
-    // jednej warstwie), obiekt o `raft_expansion`.
     let fine = if n > 1 { 0.5 } else { 0.0 };
-    let area = clip::union(
-        &[
-            clip::offset(object, scaled(rp.expansion + fine), Join::Miter),
-            clip::offset(supports, scaled(fine), Join::Miter),
-        ]
-        .concat(),
-    );
+    let mut contact = clip::offset(object, scaled(rp.expansion), Join::Miter);
+    contact.extend(supports.interface.iter().cloned());
+    contact.extend(supports.bottom.iter().cloned());
+    let mut all = clip::offset(&clip::union(&contact), scaled(fine), Join::Miter);
+    all.extend(supports.base.iter().cloned());
+    let area = clip::union(&all);
     let first_area = clip::offset(&area, scaled((rp.first_layer_expansion - fine).max(0.0)), Join::Round);
     let base_layers = rp.base_layers();
     let iface_layers = n - base_layers;
@@ -175,8 +177,7 @@ mod tests {
             expansion: 1.5,
             first_layer_density: 0.9,
             first_layer_expansion: 2.0,
-            base_layer_height: 0.3,
-            interface_layer_height: 0.3,
+            layer_height: 0.3,
         }
     }
 
@@ -194,7 +195,7 @@ mod tests {
     #[test]
     fn raft_area_expansion_and_roles() {
         let sp = SupportParams { width: 0.45, base_spacing: 2.5, interface_spacing: 0.5, ..Default::default() };
-        let l = layers(&rp(4), &sp, &rect(0.0, 0.0, 10.0, 10.0), &[], 0.3);
+        let l = layers(&rp(4), &sp, &rect(0.0, 0.0, 10.0, 10.0), &Default::default(), 0.3);
         assert_eq!(l.len(), 4);
         // Obiekt 10×10 + 2 × (1,5 + 0,5) = 14×14; pierwsza warstwa jeszcze + 2 × 1,5 = 17×17.
         let a = clip::area_mm2(&l[1].area);

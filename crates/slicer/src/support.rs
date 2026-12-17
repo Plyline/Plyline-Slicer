@@ -70,15 +70,29 @@ fn bbox_overlap(a: Option<(Point, Point)>, b: Option<(Point, Point)>) -> bool {
     }
 }
 
-/// Wyspa bez podparcia: nawis nie dotyka warstwy niżej (ostry „ogon”, Orca `sharp_tails`).
-fn sharp_tail(over: &ExPolygon, below: &[ExPolygon], fw: f64) -> bool {
-    let grown = clip::offset(std::slice::from_ref(over), scaled(0.5 * fw), Join::Miter);
-    clip::intersection(&grown, below).is_empty()
+/// Obszary warstwy niżej do rozpoznawania miejsc krytycznych (liczone raz na warstwę z nawisami).
+struct Below {
+    /// Warstwa niżej poszerzona o pół linii: nawis jej niedotykający to ostry „ogon” (wyspa
+    /// zaczynająca się w powietrzu, Orca `sharp_tails`).
+    tail: Vec<ExPolygon>,
+    /// Warstwa niżej poszerzona o 3 mm: nawis wychodzący poza nią to długi wysięg (Orca
+    /// `cantilevers`).
+    cantilever: Vec<ExPolygon>,
 }
 
-/// Długi wysięg: część nawisu dalej niż 3 mm od warstwy niżej (Orca `cantilevers`).
-fn cantilever(over: &ExPolygon, below: &[ExPolygon]) -> bool {
-    !clip::difference(std::slice::from_ref(over), &clip::offset(below, scaled(3.0), Join::Miter)).is_empty()
+impl Below {
+    fn new(below: &[ExPolygon], fw: f64) -> Self {
+        Below {
+            tail: clip::offset(below, scaled(0.5 * fw), Join::Miter),
+            cantilever: clip::offset(below, scaled(3.0), Join::Miter),
+        }
+    }
+
+    /// Czy nawis jest krytyczny (ostry ogon albo długi wysięg).
+    fn critical(&self, over: &ExPolygon) -> bool {
+        let one = std::slice::from_ref(over);
+        clip::intersection(one, &self.tail).is_empty() || !clip::difference(one, &self.cantilever).is_empty()
+    }
 }
 
 /// Bez podpór pod mostami: część nawisu między co najmniej dwoma oparciami na warstwie niżej
@@ -106,29 +120,58 @@ fn remove_bridges(over: Vec<ExPolygon>, below: &[ExPolygon], fw: f64) -> Vec<ExP
 
 /// Pomija drobne nawisy (Orca `support_remove_small_overhang`): nawisy kolejnych warstw, które
 /// się stykają (poszerzone o linię), tworzą grupę; grupa, której suma po zwężeniu o linię jest
-/// węższa niż dwie linie, nie dostaje podpór – chyba że to ostry ogon albo długi wysięg.
-fn remove_small(over: &mut [Vec<ExPolygon>], slices: &[Vec<ExPolygon>], fw: f64) {
+/// nigdzie nie szersza niż dwie linie (największe wpisane koło), nie dostaje podpór – chyba że
+/// to ostry ogon albo długi wysięg (`keep`). Orca sprawdza tu wymiary obwiedni osiowej; wpisana
+/// szerokość odrzuca też ukośne wąskie paski.
+fn remove_small(over: &mut [Vec<ExPolygon>], keep: &mut [Vec<bool>], fw: f64) {
     struct Comp {
         dil: Vec<ExPolygon>,
         bb: Option<(Point, Point)>,
         keep: bool,
     }
-    let mut comps: Vec<Comp> = Vec::new();
+    let per_layer: Vec<Vec<Comp>> = over
+        .par_iter()
+        .zip(keep.par_iter())
+        .map(|(layer, k)| {
+            layer
+                .iter()
+                .zip(k)
+                .map(|(e, &keep)| {
+                    let dil = clip::offset(std::slice::from_ref(e), scaled(fw), Join::Miter);
+                    Comp { bb: bbox(&dil), dil, keep }
+                })
+                .collect()
+        })
+        .collect();
     let mut first_of: Vec<usize> = Vec::with_capacity(over.len() + 1);
-    for (i, layer) in over.iter().enumerate() {
-        first_of.push(comps.len());
-        for e in layer {
-            let dil = clip::offset(std::slice::from_ref(e), scaled(fw), Join::Miter);
-            let below = if i > 0 { &slices[i - 1][..] } else { &[][..] };
-            let keep = sharp_tail(e, below, fw) || cantilever(e, below);
-            comps.push(Comp { bb: bbox(&dil), dil, keep });
-        }
+    let mut total = 0;
+    for l in &per_layer {
+        first_of.push(total);
+        total += l.len();
     }
-    first_of.push(comps.len());
-    if comps.is_empty() {
+    first_of.push(total);
+    if total == 0 {
         return;
     }
-    let mut parent: Vec<usize> = (0..comps.len()).collect();
+    let comps: Vec<Comp> = per_layer.into_iter().flatten().collect();
+    // Styki między sąsiednimi warstwami (równolegle), potem scalanie grup.
+    let links: Vec<(usize, usize)> = (1..over.len())
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let mut l = Vec::new();
+            for a in first_of[i]..first_of[i + 1] {
+                for b in first_of[i - 1]..first_of[i] {
+                    if bbox_overlap(comps[a].bb, comps[b].bb)
+                        && !clip::intersection(&comps[a].dil, &comps[b].dil).is_empty()
+                    {
+                        l.push((a, b));
+                    }
+                }
+            }
+            l
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..total).collect();
     fn find(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -136,47 +179,45 @@ fn remove_small(over: &mut [Vec<ExPolygon>], slices: &[Vec<ExPolygon>], fw: f64)
         }
         i
     }
-    for i in 1..over.len() {
-        for a in first_of[i]..first_of[i + 1] {
-            for b in first_of[i - 1]..first_of[i] {
-                if bbox_overlap(comps[a].bb, comps[b].bb)
-                    && !clip::intersection(&comps[a].dil, &comps[b].dil).is_empty()
-                {
-                    let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
-                    parent[ra] = rb;
-                }
-            }
-        }
+    for (a, b) in links {
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        parent[ra] = rb;
     }
     let mut groups: std::collections::HashMap<usize, Vec<usize>> = Default::default();
-    for i in 0..comps.len() {
+    for i in 0..total {
         let r = find(&mut parent, i);
         groups.entry(r).or_default().push(i);
     }
-    let w2 = scaled(2.0 * fw);
-    let mut removed = vec![false; comps.len()];
-    for members in groups.values() {
-        if members.iter().any(|&m| comps[m].keep) {
-            continue;
-        }
-        let all: Vec<ExPolygon> = members.iter().flat_map(|&m| comps[m].dil.iter().cloned()).collect();
-        let eroded = clip::offset(&clip::union(&all), -scaled(fw), Join::Miter);
-        let small = match bbox(&eroded) {
-            None => true,
-            Some((a, b)) => b.x - a.x < w2 || b.y - a.y < w2,
-        };
+    let groups: Vec<Vec<usize>> = groups.into_values().filter(|m| !m.iter().any(|&i| comps[i].keep)).collect();
+    let small: Vec<bool> = groups
+        .par_iter()
+        .map(|members| {
+            let all: Vec<ExPolygon> = members.iter().flat_map(|&m| comps[m].dil.iter().cloned()).collect();
+            // Zwężenie o linię (powrót do nawisu) i jeszcze o linię: nic nie zostaje, gdy
+            // nawis nigdzie nie ma dwóch linii szerokości.
+            clip::offset(&clip::union(&all), -scaled(2.0 * fw), Join::Miter).is_empty()
+        })
+        .collect();
+    let mut removed = vec![false; total];
+    for (members, small) in groups.iter().zip(small) {
         if small {
             for &m in members {
                 removed[m] = true;
             }
         }
     }
-    for (i, layer) in over.iter_mut().enumerate() {
+    for (i, (layer, k)) in over.iter_mut().zip(keep.iter_mut()).enumerate() {
         let first = first_of[i];
-        let mut k = 0;
+        let mut j = 0;
         layer.retain(|_| {
-            let keep = !removed[first + k];
-            k += 1;
+            let keep = !removed[first + j];
+            j += 1;
+            keep
+        });
+        let mut j = 0;
+        k.retain(|_| {
+            let keep = !removed[first + j];
+            j += 1;
             keep
         });
     }
@@ -198,36 +239,62 @@ pub fn overhangs(
     let sliver = scaled(0.02);
     let fw = if p.outer_wall_width > 0.0 { p.outer_wall_width } else { sp.width };
     if !sp.manual_only {
-        out.par_iter_mut().enumerate().skip(1).for_each(|(i, o)| {
-            let below = &slices[i - 1];
-            let allow = if i < sp.enforce_layers {
-                0
-            } else if angle > 0.0 {
-                scaled(specs[i].height / angle.to_radians().tan().max(1e-6))
-            } else {
-                // Próg z nakładania: wystarczy, że ta część szerokości linii leży na warstwie niżej.
-                scaled(fw * (1.0 - sp.overlap))
-            };
-            let grown = if allow > 0 { clip::offset(below, allow, Join::Miter) } else { below.clone() };
-            let mut over = clip::opening(&clip::difference(&slices[i], &grown), sliver);
-            if over.is_empty() {
-                return;
-            }
-            if sp.bridge_no_support {
-                over = remove_bridges(over, below, fw);
-            }
-            if sp.critical_only {
-                over.retain(|e| sharp_tail(e, below, fw) || cantilever(e, below));
-            }
-            if sp.expansion > 1e-6 {
-                over = clip::intersection(&clip::offset(&over, scaled(sp.expansion), Join::Miter), &slices[i]);
-            } else if sp.expansion < -1e-6 {
-                over = clip::offset(&over, scaled(sp.expansion), Join::Miter);
-            }
-            *o = over;
-        });
+        // Nawisy z flagą „krytyczny” (ostry ogon / długi wysięg); obszary warstwy niżej liczone
+        // tylko dla warstw z nawisami, równolegle.
+        let need_flags = sp.critical_only || sp.remove_small;
+        let mut found: Vec<(Vec<ExPolygon>, Vec<bool>)> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if i == 0 {
+                    return (Vec::new(), Vec::new());
+                }
+                let below = &slices[i - 1];
+                let allow = if i < sp.enforce_layers {
+                    0
+                } else if angle > 0.0 {
+                    scaled(specs[i].height / angle.to_radians().tan().max(1e-6))
+                } else {
+                    // Próg z nakładania: wystarczy, że ta część szerokości linii leży na warstwie niżej.
+                    scaled(fw * (1.0 - sp.overlap))
+                };
+                let grown = if allow > 0 { clip::offset(below, allow, Join::Miter) } else { below.clone() };
+                let mut over = clip::opening(&clip::difference(&slices[i], &grown), sliver);
+                if over.is_empty() {
+                    return (Vec::new(), Vec::new());
+                }
+                if sp.bridge_no_support {
+                    over = remove_bridges(over, below, fw);
+                }
+                let mut flags = if need_flags && !over.is_empty() {
+                    let b = Below::new(below, fw);
+                    over.iter().map(|e| b.critical(e)).collect()
+                } else {
+                    vec![false; over.len()]
+                };
+                if sp.critical_only {
+                    let mut k = flags.iter();
+                    over.retain(|_| *k.next().unwrap_or(&false));
+                    flags = vec![true; over.len()];
+                }
+                (over, flags)
+            })
+            .collect();
+        let (mut over, mut flags): (Vec<Vec<ExPolygon>>, Vec<Vec<bool>>) = found.drain(..).unzip();
         if sp.remove_small {
-            remove_small(&mut out, slices, fw);
+            remove_small(&mut over, &mut flags, fw);
+        }
+        out = over;
+        if sp.expansion.abs() > 1e-6 {
+            out.par_iter_mut().enumerate().for_each(|(i, o)| {
+                if o.is_empty() {
+                    return;
+                }
+                *o = if sp.expansion > 0.0 {
+                    clip::intersection(&clip::offset(o, scaled(sp.expansion), Join::Miter), &slices[i])
+                } else {
+                    clip::offset(o, scaled(sp.expansion), Join::Miter)
+                };
+            });
         }
     }
     for i in 1..n {
@@ -264,21 +331,41 @@ fn grid_snap(area: &[ExPolygon], cell: Coord, angle: f64) -> Vec<ExPolygon> {
         contour: Polygon::new(vec![Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]),
         holes: Vec::new(),
     };
-    let mut cells: Vec<ExPolygon> = Vec::new();
-    let mut y = lo.y.div_euclid(cell) * cell;
-    while y < hi.y {
-        let band = vec![rect(lo.x - cell, y, hi.x + cell, y + cell)];
-        for piece in clip::intersection(&local, &band) {
-            if let Some((a, b)) = bbox(std::slice::from_ref(&piece)) {
-                let x0 = a.x.div_euclid(cell) * cell;
-                let x1 = (b.x + cell - 1).div_euclid(cell) * cell;
-                cells.push(rect(x0, y, x1.max(x0 + cell), y + cell));
+    // Każdy pas tnie tylko wielokąty, których obwiednia go przecina (równolegle po pasach).
+    let boxes: Vec<Option<(Point, Point)>> = local.iter().map(|e| bbox(std::slice::from_ref(e))).collect();
+    let first_row = lo.y.div_euclid(cell);
+    let rows = ((hi.y - first_row * cell) + cell - 1).div_euclid(cell).max(0);
+    let cells: Vec<ExPolygon> = (0..rows)
+        .into_par_iter()
+        .flat_map_iter(|r| {
+            let y = (first_row + r) * cell;
+            let hit: Vec<ExPolygon> = local
+                .iter()
+                .zip(&boxes)
+                .filter(|(_, b)| b.is_some_and(|(a, b)| a.y < y + cell && b.y > y))
+                .map(|(e, _)| e.clone())
+                .collect();
+            let mut out = Vec::new();
+            if hit.is_empty() {
+                return out;
             }
-        }
-        y += cell;
-    }
+            let Some((hl, hh)) = bbox(&hit) else { return out };
+            let band = vec![rect(hl.x - cell, y, hh.x + cell, y + cell)];
+            for piece in clip::intersection(&hit, &band) {
+                if let Some((a, b)) = bbox(std::slice::from_ref(&piece)) {
+                    let x0 = a.x.div_euclid(cell) * cell;
+                    let x1 = (b.x + cell - 1).div_euclid(cell) * cell;
+                    out.push(rect(x0, y, x1.max(x0 + cell), y + cell));
+                }
+            }
+            out
+        })
+        .collect();
     clip::union(&cells).iter().map(|e| rot(e, angle)).collect()
 }
+
+/// Najmniejszy blok siatki stylu „grid” [mm].
+const GRID_MIN_CELL_MM: f64 = 1.0;
 
 pub fn generate(slices: &[Vec<ExPolygon>], specs: &[LayerSpec], p: &Params, paint: &[LayerPaint]) -> Vec<SupportLayer> {
     let n = slices.len();
@@ -356,7 +443,8 @@ pub(crate) fn normal(
         blocked_at[k] = blocked;
     }
     if sp.style == SupportStyle::Grid {
-        let cell = scaled(sp.base_spacing + spacing(sp.width, p.layer_height)).max(scaled(sp.width));
+        // Blok siatki: odstęp linii podstawy, nie mniej niż 1 mm (inaczej bardzo wiele pasów).
+        let cell = scaled(sp.base_spacing + spacing(sp.width, p.layer_height)).max(scaled(GRID_MIN_CELL_MM));
         let angle = sp.angle.to_radians();
         area.par_iter_mut().zip(blocked_at.par_iter()).for_each(|(a, blocked)| {
             if a.is_empty() {
@@ -767,7 +855,7 @@ mod tests {
         for (k, l) in sup.iter().enumerate() {
             assert!(clip::intersection(&l.footprint(), &slices[k]).is_empty());
         }
-        // Próg 0° (podpory wyłączone, tylko malowanie) daje te same podpory.
+        // Tylko malowanie (podpory wyłączone – `manual_only`) daje te same podpory.
         p.support = Some(SupportParams { manual_only: true, ..sp(false) });
         assert!(generate(&slices, &specs, &p, &[]).iter().all(|l| l.is_empty()));
         assert!(!generate(&slices, &specs, &p, &paint)[10].is_empty());
@@ -946,5 +1034,38 @@ mod tests {
         assert!(plan.free_lines.iter().any(|(r, _, l)| *r == Role::Ironing && !l.is_empty()));
         assert!(plan.loops.iter().any(|(r, _, _)| *r == Role::SupportInterface));
         assert_eq!(plan.ironing_flow, Some(1.0));
+    }
+
+    /// Ukośny wąski pasek nawisu (obwiednia osiowa duża) też jest drobny – liczy się wpisana
+    /// szerokość.
+    #[test]
+    fn slanted_sliver_is_small() {
+        let specs = layer_specs(0.2, 0.2, 12.0);
+        let p = |x: f64, y: f64| Point::new(scaled(x), scaled(y));
+        // Słupek 10×10 i na nim ten sam słupek z ukośną półką 0,6 mm wzdłuż przekątnej.
+        let ledge =
+            clip::union_polygons(&[Polygon::new(vec![p(45.0, 45.4), p(45.4, 45.0), p(55.6, 55.2), p(55.2, 55.6)])]);
+        let slices: Vec<Vec<ExPolygon>> = specs
+            .iter()
+            .map(|s| {
+                let base = square(50.0, 50.0, 5.0);
+                if s.z > 10.0 + 1e-9 { clip::union(&[base, ledge.clone()].concat()) } else { base }
+            })
+            .collect();
+        let cap = specs.iter().position(|s| s.z > 10.0 + 1e-9).unwrap();
+        let p0 = with(|_| {});
+        let raw = overhangs(&slices, &specs, &p0, p0.support.as_ref().unwrap(), &[]);
+        assert!(!raw[cap].is_empty());
+        let p1 = with(|s| s.remove_small = true);
+        assert!(overhangs(&slices, &specs, &p1, p1.support.as_ref().unwrap(), &[]).iter().all(|o| o.is_empty()));
+    }
+
+    #[test]
+    fn support_ironing_flow_is_relative_to_object_ironing() {
+        use crate::params::support_ironing_multiplier as m;
+        // G-code mnoży linie prasowania przez przepływ prasowania obiektu.
+        for (support, object) in [(10.0, 15.0), (10.0, 0.5), (20.0, 100.0)] {
+            assert!((m(support, object) * object - support).abs() < 1e-9);
+        }
     }
 }

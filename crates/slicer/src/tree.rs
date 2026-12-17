@@ -192,14 +192,14 @@ pub fn generate(
 ) -> Vec<SupportLayer> {
     let over = overhangs(slices, specs, p, sp, paint);
     if tp.style != TreeStyle::Hybrid {
-        return branches(slices, specs, p, sp, tp, &over);
+        return branches(slices, p, sp, tp, &over);
     }
     // Hybrydowe: duże płaskie nawisy na zwykłych podporach, reszta na gałęziach.
     let (big, small): (Vec<Vec<ExPolygon>>, Vec<Vec<ExPolygon>>) = over
         .into_iter()
         .map(|o| o.into_iter().partition(|e| clip::area_mm2(std::slice::from_ref(e)) > BIG_OVERHANG_MM2))
         .unzip();
-    let trees = branches(slices, specs, p, sp, tp, &small);
+    let trees = branches(slices, p, sp, tp, &small);
     if big.iter().all(|b| b.is_empty()) {
         return trees;
     }
@@ -219,13 +219,11 @@ pub fn generate(
 /// Gałęzie pod nawisami `over`.
 fn branches(
     slices: &[Vec<ExPolygon>],
-    specs: &[LayerSpec],
     p: &Params,
     sp: &SupportParams,
     tp: &TreeParams,
     over: &[Vec<ExPolygon>],
 ) -> Vec<SupportLayer> {
-    let _ = specs;
     let n = slices.len();
     let top_gap = gap_layers(sp.top_z, p.layer_height);
     let bottom_gap = gap_layers(sp.bottom_z, p.layer_height);

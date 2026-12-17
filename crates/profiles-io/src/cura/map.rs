@@ -710,9 +710,15 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
     }
     // Próg nawisu: Cura mierzy `support_angle` od pionu (0° – podpory pod każdym nawisem,
     // 90° – żadnych), `support_threshold_angle` – od poziomu jak PrusaSlicer (nawis o mniejszym
-    // nachyleniu dostaje podporę; 0° – bez podpór automatycznych, zob. `slicer::support`).
+    // nachyleniu dostaje podporę). U nas (jak w Orca) 0° to próg z nakładania linii, więc Cura
+    // 90° (bez podpór automatycznych) wyłącza podpory – zostają tylko malowane wymuszenia.
     if let Some(x) = m.num("support_angle") {
-        m.put_num("support_threshold_angle", (90.0 - x).clamp(0.0, 90.0));
+        if x >= 90.0 - 1e-9 {
+            m.put("enable_support", json!(false));
+            m.put_num("support_threshold_angle", 1.0);
+        } else {
+            m.put_num("support_threshold_angle", (90.0 - x).clamp(1.0, 90.0));
+        }
     }
     if let Some(v) = m.text("support_structure") {
         m.put("support_type", json!(if v == "tree" { "tree" } else { "normal" }));
@@ -922,12 +928,17 @@ mod tests {
 
     #[test]
     fn support_angle_is_converted_from_vertical() {
-        // Cura 50° od pionu = 40° od poziomu; 90° (bez podpór) → 0°; 0° (wszystko) → 90°.
-        for (cura, ours) in [("50", 40.0), ("90", 0.0), ("0", 90.0), ("30", 60.0)] {
+        // Cura 50° od pionu = 40° od poziomu; 0° (wszystko) → 90°; 89,5° → 1° (najmniejszy próg
+        // kątowy – 0° to u nas próg z nakładania); 90° (bez podpór) → podpory wyłączone.
+        for (cura, ours) in [("50", 40.0), ("89.5", 1.0), ("0", 90.0), ("30", 60.0)] {
             let m = mapped(&[("support_angle", cura)]);
             assert_eq!(m.values["support_threshold_angle"], json!(ours), "{cura}");
+            assert!(!m.values.contains_key("enable_support") || m.values["enable_support"] != json!(false));
             assert!(m.unmapped.is_empty());
         }
+        let m = mapped(&[("support_angle", "90"), ("support_enable", "True")]);
+        assert_eq!(m.values["enable_support"], json!(false));
+        assert_eq!(m.values["support_threshold_angle"], json!(1.0));
     }
 
     #[test]

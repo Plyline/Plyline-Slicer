@@ -617,7 +617,7 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 | Setting | Key | Notes |
 |---|---|---|
 | Skirt loops / Skirt distance | `skirt_loops`, `skirt_distance` | Outline around everything on the bed (models, their brim, supports, raft, prime tower) that primes the nozzle. 0 loops = no skirt. |
-| Skirt type | `skirt_type` | `combined` – one skirt around the convex hull of all of it (as OrcaSlicer); `perobject` – loops around each island (close ones merge). |
+| Skirt type | `skirt_type` | `combined` (default, as OrcaSlicer) – one skirt around the convex hull of all of it; `perobject` – loops around each island (close ones merge), which is how earlier Plyline versions always printed the skirt. Presets without this key now get the combined skirt. |
 | Skirt height | `skirt_height` | Number of layers with the skirt (1). |
 | Skirt minimum extrusion length | `min_skirt_length` | Loops are added until this much filament (mm) is extruded on the first layer. |
 | Skirt start point | `skirt_start_angle` | Each loop starts in this direction from the centre of the models (−135° = front left). |
@@ -627,6 +627,13 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 | Brim-object gap | `brim_object_gap` | Gap between the model and the first brim loop (PrusaSlicer `brim_separation`). |
 | Brim ears | `brim_ears_max_angle`, `brim_ears_detection_length` | Convex corners sharper than the angle (measured over the detection length on both sides) get a round "ear" of brim loops, radius = brim width − gap − one line. |
 | Brim follows compensated outline | `brim_use_efc_outline` | Off (default): the brim starts at the real model outline even with elephant-foot compensation; on: at the shrunk first layer. |
+
+The brim belongs to each object, as in OrcaSlicer: objects with their own `brim_type`, `brim_width`,
+`brim_object_gap` or ears settings get their own brim, cut where it would run onto another
+object or another object's brim. The inner brim also skips islands that lie inside a hole (e.g. a
+part standing inside a ring). Skirt, draft shield and raft are plate-wide; values set on an object
+are ignored with a warning. A brim, raft or first-layer support reaching beyond the bed is reported
+as a warning.
 
 A raft (`raft_layers` and related keys) is described in [Supports → Raft](supports.md#raft).
 

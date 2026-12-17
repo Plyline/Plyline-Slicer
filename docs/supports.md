@@ -22,6 +22,13 @@ comes from the line overlap instead, as in OrcaSlicer: a wall is supported where
 layer below by less than **Threshold overlap** (`support_threshold_overlap`, 50 %) of the outer wall
 line width. Tree supports use 30° instead of 0°, like OrcaSlicer.
 
+> **Changed behaviour of 0°.** In earlier Plyline versions an overhang threshold of 0° meant "no
+> automatic supports, only painted enforcers". It now means the OrcaSlicer / PrusaSlicer automatic
+> detection described above. Presets saved by older versions cannot be told apart, so a slice with
+> supports on and a 0° threshold shows a warning. To get supports only under painted enforcers,
+> turn **Generate support** off – enforcers still work then. Cura's support angle of 90° ("no
+> overhang support") is imported as supports off.
+
 The detected overhangs are then filtered (OrcaSlicer `SupportMaterial.cpp` semantics):
 
 - **Enforce support for first layers** (`enforce_support_layers`) – the bottom N layers get support
@@ -30,8 +37,11 @@ The detected overhangs are then filtered (OrcaSlicer `SupportMaterial.cpp` seman
   supported places on the layer below is printed as a bridge; only the parts sticking out beyond the
   convex hull of those supports keep their support.
 - **Ignore small overhangs** (`support_remove_small_overhang`, on) – overhangs that touch each other
-  across layers are grouped; a group narrower than two line widths gets no support, unless it starts
-  in the air (a "sharp tail") or reaches more than 3 mm beyond the layer below (a cantilever).
+  across layers are grouped; a group that is nowhere wider than two line widths (its largest
+  inscribed circle, measured after OrcaSlicer's dilate-by-one-line / erode-by-one-line step) gets no
+  support, unless it starts in the air (a "sharp tail") or reaches more than 3 mm beyond the layer
+  below (a cantilever). OrcaSlicer compares the axis-aligned bounding box instead, which keeps long
+  diagonal slivers; the inscribed width drops them in any direction.
 - **Tree: critical regions only** (`support_critical_regions_only`, tree supports) – only sharp tails
   and cantilevers are supported.
 - **Normal support expansion** (`support_expansion`) – grows the overhang area (staying inside the
@@ -135,6 +145,10 @@ Tree styles (`support_style`):
 - **tree_hybrid** – overhangs larger than 10 × 10 mm (OrcaSlicer's threshold) get normal supports,
   the rest branches.
 
+On the bed, the first support layer (flange and tree brims) is cut back where it would overlap
+the object's brim. (OrcaSlicer only keeps the support away from the object and its brim gap, and
+cuts the brim around the support instead.)
+
 Trunks standing on the bed get a brim: **Tree: automatic brim width** (`tree_support_auto_brim`, on)
 sizes it from the branch height (2–12 mm from the trunk axis, OrcaSlicer's formula); otherwise
 `tree_support_brim_width`. No tree brim is printed on a raft.
@@ -151,14 +165,19 @@ supports, following OrcaSlicer (`Slicing.cpp`, `SupportCommon.cpp`):
 - The first raft layer has the first-layer height, line width and temperature and is denser
   (`raft_first_layer_density`) and wider (`raft_first_layer_expansion`), with an outline. The other
   raft layers are `max(layer height, ¾ × nozzle diameter)` thick.
-- The raft covers the object's first layer grown by `raft_expansion` (1.5 mm) and the supports
-  standing on it (grown by 0.5 mm).
+- The raft covers, as in OrcaSlicer's `generate_raft_base`: the object's first layer grown by
+  `raft_expansion` (1.5 mm) together with the interface of supports standing on the raft, all grown
+  by another 0.5 mm when there is more than one raft layer, plus the support base columns as they
+  are.
 - The model starts **Raft contact Z distance** (`raft_contact_distance`, 0.1 mm) above the raft – 0
   when the support interface has no gap (top Z distance 0, e.g. a soluble interface). Its first layer
   has the normal layer height and is printed like any other layer (no elephant-foot compensation, no
   first-layer speed or width).
 - Supports stand on the raft; the prime tower and the skirt include it. No brim is printed with a
-  raft (as in OrcaSlicer).
+  raft (as in OrcaSlicer) – a slice with both shows a warning.
+- The raft is plate-wide: `raft_layers` set on a single object is ignored, with a warning.
+- When the raft, the first support layer (flange, tree brims) or the brim reach beyond the bed, the
+  slice shows a warning with their extent (rectangular and round beds).
 
 Cura's raft (`adhesion_type = raft`) is imported as `1 + raft_interface_layers +
 raft_surface_layers` layers, with `raft_airgap` → contact distance and `raft_margin` → expansion.

@@ -107,7 +107,8 @@ impl Default for Adhesion {
             draft_shield: false,
             single_loop: false,
             min_skirt_length: 0.0,
-            skirt_per_object: true,
+            // Orca: `skirt_type` = combined.
+            skirt_per_object: false,
             skirt_start_angle: -135.0,
             filament_area: PI * 0.875 * 0.875,
             brim_gap: 0.0,
@@ -132,8 +133,9 @@ pub struct RaftParams {
     /// Gęstość i dodatkowe poszerzenie pierwszej warstwy.
     pub first_layer_density: f64,
     pub first_layer_expansion: f64,
-    pub base_layer_height: f64,
-    pub interface_layer_height: f64,
+    /// Grubość warstw tratwy nad pierwszą: max(wysokość warstwy, ¾ średnicy dyszy) – Orca
+    /// liczy tak samo podstawę i styk.
+    pub layer_height: f64,
 }
 
 impl RaftParams {
@@ -147,18 +149,7 @@ impl RaftParams {
         if self.layers == 0 {
             return Vec::new();
         }
-        let base = self.base_layers();
-        (0..self.layers)
-            .map(|i| {
-                if i == 0 {
-                    first_layer_height
-                } else if i < base {
-                    self.base_layer_height
-                } else {
-                    self.interface_layer_height
-                }
-            })
-            .collect()
+        (0..self.layers).map(|i| if i == 0 { first_layer_height } else { self.layer_height }).collect()
     }
 }
 
@@ -1122,8 +1113,7 @@ fn adhesion(cfg: &ResolvedConfig) -> Adhesion {
             expansion: f("raft_expansion", 1.5).max(0.0),
             first_layer_density: sp.first_layer_density,
             first_layer_expansion: sp.first_layer_expansion,
-            base_layer_height: thick,
-            interface_layer_height: thick,
+            layer_height: thick,
         }
     });
     Adhesion {
@@ -1186,6 +1176,12 @@ pub fn soluble_support(cfg: &ResolvedConfig) -> (bool, bool) {
     let base = tools.support.is_some_and(|s| soluble(cfg, s));
     let interface = tools.support_interface.is_some_and(|s| soluble(cfg, s));
     (base, interface)
+}
+
+/// Mnożnik linii prasowania styku podpór względem przepływu prasowania obiektu (G-code mnoży
+/// linie prasowania przez `ironing_flow`), tak by wynik był `support_flow` [%] linii styku.
+pub(crate) fn support_ironing_multiplier(support_flow: f64, ironing_flow: f64) -> f64 {
+    support_flow.clamp(0.0, 100.0) / ironing_flow.max(1e-6)
 }
 
 fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
@@ -1268,9 +1264,12 @@ fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
         ironing: flag(cfg, "support_ironing").then(|| SupportIroning {
             spacing: cfg.f64("support_ironing_spacing").unwrap_or(0.1).max(0.02),
             // Względem przepływu prasowania obiektu (`ironing_flow`), którym G-code mnoży linie
-            // prasowania – wynik to `support_ironing_flow` przepływu linii styku.
-            flow: cfg.f64("support_ironing_flow").unwrap_or(10.0).clamp(0.0, 100.0)
-                / cfg.f64("ironing_flow").unwrap_or(10.0).max(1.0),
+            // prasowania – wynik to `support_ironing_flow` przepływu linii styku (dokładnie dla
+            // każdej dodatniej wartości `ironing_flow`, także poniżej 1%).
+            flow: support_ironing_multiplier(
+                cfg.f64("support_ironing_flow").unwrap_or(10.0),
+                cfg.f64("ironing_flow").unwrap_or(10.0),
+            ),
             concentric: text(cfg, "support_ironing_pattern") == "concentric",
         }),
         tree: is_tree.then(|| {

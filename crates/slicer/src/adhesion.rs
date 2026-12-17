@@ -15,7 +15,7 @@
 use crate::params::{Brim, Params, spacing};
 use crate::toolpath::{ExtrusionPath, Role};
 use core_geom::clip::{self, Join};
-use core_geom::{ExPolygon, Point, Polygon, Polyline, convex_hull, scaled};
+use core_geom::{ExPolygon, Point, Polygon, Polyline, SCALE, convex_hull, scaled};
 
 fn contours(ex: &[ExPolygon]) -> Vec<Polygon> {
     ex.iter().map(|e| e.contour.clone()).collect()
@@ -176,8 +176,33 @@ pub fn brim(islands: &[ExPolygon], p: &Params, height: f64) -> (Vec<ExtrusionPat
                 }
             }
         }
-        for poly in loops {
-            out.push(ExtrusionPath::new(Role::Brim, poly.points, true, w, height));
+        // Wyspy w otworach (np. inna część w środku pierścienia): pętle omijają je z odstępem.
+        let inside: Vec<ExPolygon> = {
+            let holes: Vec<ExPolygon> = base
+                .iter()
+                .flat_map(|e| e.holes.iter())
+                .map(|h| {
+                    let mut c = h.clone();
+                    if !c.is_ccw() {
+                        c.reverse();
+                    }
+                    ExPolygon { contour: c, holes: Vec::new() }
+                })
+                .collect();
+            clip::intersection(&base, &clip::union(&holes))
+        };
+        if inside.is_empty() {
+            for poly in loops {
+                out.push(ExtrusionPath::new(Role::Brim, poly.points, true, w, height));
+            }
+        } else {
+            let keep_out = clip::offset(&inside, scaled(gap + s / 2.0), Join::Round);
+            let all = clip::offset(&base, scaled(p.brim_width + s), Join::Miter);
+            let region = clip::difference(&all, &keep_out);
+            let lines: Vec<Polyline> = loops.iter().map(closed).collect();
+            for l in clip::clip_polylines(&lines, &region).into_iter().filter(|l| l.points.len() >= 2) {
+                out.push(ExtrusionPath::new(Role::Brim, l.points, false, w, height));
+            }
         }
     }
     if p.brim == Brim::Ears {
@@ -276,6 +301,99 @@ pub fn skirt_paths(loops: &[Polygon], p: &Params, li: usize, height: f64) -> Vec
         .collect()
 }
 
+/// Opis wyjścia obszaru `area` poza stół (`None` – mieści się; tolerancja 0,05 mm).
+pub fn outside_bed(area: &[ExPolygon], p: &Params) -> Option<String> {
+    let pts = || area.iter().flat_map(|e| e.contour.points.iter()).map(|q| (q.x as f64 / SCALE, q.y as f64 / SCALE));
+    let eps = 0.05;
+    if p.bed_circle {
+        let r = p.bed_x / 2.0;
+        let (cx, cy) = if p.bed_center_origin { (0.0, 0.0) } else { (r, r) };
+        let far = pts().map(|(x, y)| (x - cx).hypot(y - cy)).fold(0.0, f64::max);
+        return (far > r + eps).then(|| format!("r = {far:.1} > {r:.1} mm"));
+    }
+    let (x0, y0) = if p.bed_center_origin { (-p.bed_x / 2.0, -p.bed_y / 2.0) } else { (0.0, 0.0) };
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for (x, y) in pts() {
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    if lo.0 > hi.0 {
+        return None;
+    }
+    let out = lo.0 < x0 - eps || lo.1 < y0 - eps || hi.0 > x0 + p.bed_x + eps || hi.1 > y0 + p.bed_y + eps;
+    out.then(|| format!("X {:.1}…{:.1}, Y {:.1}…{:.1} mm", lo.0, hi.0, lo.1, hi.1))
+}
+
+/// Czy ustawienia obiektu zmieniają coś, co dotyczy całej płyty (skirt, osłona, tratwa) – te
+/// są brane z płyty, ustawienia obiektu są pomijane.
+pub fn plate_wide_differs(object: &Params, plate: &Params) -> bool {
+    let (a, b) = (&object.adhesion, &plate.adhesion);
+    object.skirt_loops != plate.skirt_loops
+        || (object.skirt_distance - plate.skirt_distance).abs() > 1e-9
+        || a.skirt_height != b.skirt_height
+        || a.draft_shield != b.draft_shield
+        || a.single_loop != b.single_loop
+        || (a.min_skirt_length - b.min_skirt_length).abs() > 1e-9
+        || a.skirt_per_object != b.skirt_per_object
+        || (a.skirt_start_angle - b.skirt_start_angle).abs() > 1e-9
+        || a.raft != b.raft
+}
+
+/// Czy dwa zestawy ustawień dają ten sam brim.
+pub fn same_brim(a: &Params, b: &Params) -> bool {
+    let (x, y) = (&a.adhesion, &b.adhesion);
+    a.brim == b.brim
+        && (a.brim_width - b.brim_width).abs() < 1e-9
+        && (a.elephant_foot - b.elephant_foot).abs() < 1e-9
+        && (a.first_layer_width - b.first_layer_width).abs() < 1e-9
+        && (x.brim_gap - y.brim_gap).abs() < 1e-9
+        && (x.ears_max_angle - y.ears_max_angle).abs() < 1e-9
+        && (x.ears_detection_length - y.ears_detection_length).abs() < 1e-9
+        && x.brim_efc_outline == y.brim_efc_outline
+}
+
+/// Brim obiektów o różnych ustawieniach brimu (jak Orca: brim należy do obiektu). `objects` –
+/// wyspy pierwszej warstwy z ustawieniami; brim obiektu nie wchodzi na inne obiekty ani na brim
+/// obiektów wcześniejszych (pętle przecięte w tym miejscu).
+pub fn brim_objects(objects: &[(Vec<ExPolygon>, &Params)], height: f64) -> (Vec<ExtrusionPath>, Vec<ExPolygon>) {
+    if let [(islands, q)] = objects {
+        return brim(islands, q, height);
+    }
+    let mut paths = Vec::new();
+    let mut taken: Vec<ExPolygon> = Vec::new();
+    for (i, (islands, q)) in objects.iter().enumerate() {
+        let (own, area) = brim(islands, q, height);
+        let mut others: Vec<ExPolygon> = taken.clone();
+        for (j, (o, _)) in objects.iter().enumerate() {
+            if j != i {
+                others.extend(o.iter().cloned());
+            }
+        }
+        let s = spacing(q.first_layer_width, height);
+        let others = clip::offset(&clip::union(&others), scaled(s / 2.0), Join::Miter);
+        if others.is_empty() || clip::intersection(&area, &others).is_empty() {
+            paths.extend(own);
+        } else {
+            let region = clip::difference(&clip::offset(&area, scaled(s), Join::Miter), &others);
+            for path in own {
+                let mut pts = path.points.clone();
+                if path.closed
+                    && let Some(&f) = pts.first()
+                {
+                    pts.push(f);
+                }
+                for l in clip::clip_polylines(&[Polyline::new(pts)], &region) {
+                    if l.points.len() >= 2 {
+                        paths.push(ExtrusionPath::new(Role::Brim, l.points, false, path.width, height));
+                    }
+                }
+            }
+        }
+        taken = clip::union(&[taken, area].concat());
+    }
+    (paths, taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +478,27 @@ mod tests {
         // Uszy tylko przy narożnikach – nic na środku boku.
         let mid = Point::new(scaled(10.0), scaled(-1.0));
         assert!(ears.iter().flat_map(|e| e.points.iter()).all(|q| q.distance_to(mid) > scaled(3.0) as f64));
+    }
+
+    /// Brim wewnętrzny omija wyspę leżącą w otworze.
+    #[test]
+    fn inner_brim_avoids_island_in_hole() {
+        let mut p = crate::regions::tests::params();
+        p.brim = Brim::Inner;
+        p.brim_width = 5.0;
+        let mut ring = rect(0.0, 0.0, 30.0, 30.0);
+        let mut hole = rect(5.0, 5.0, 25.0, 25.0).contour;
+        hole.reverse();
+        ring.holes.push(hole);
+        let islands = vec![ring, rect(13.0, 13.0, 17.0, 17.0)];
+        let (paths, _) = brim(&islands, &p, 0.2);
+        assert!(!paths.is_empty());
+        let near = |q: &Point| {
+            let (x, y) = (q.x as f64 / SCALE, q.y as f64 / SCALE);
+            let dx = (13.0 - x).max(x - 17.0).max(0.0);
+            let dy = (13.0 - y).max(y - 17.0).max(0.0);
+            dx.hypot(dy) < 0.2
+        };
+        assert!(paths.iter().flat_map(|e| e.points.iter()).all(|q| !near(q)), "brim na wyspie w otworze");
     }
 }

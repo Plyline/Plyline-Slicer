@@ -524,8 +524,9 @@ How the values are converted:
   `material_print_temperature(_layer_0)` → nozzle temperatures; `material_bed_temperature(_layer_0)`;
   `material_flow` → flow ratio; `cool_fan_speed_min/max`, `cool_min_layer_time`, `cool_min_speed`;
   `support_enable`, `support_structure` (normal/tree), `support_type` (build plate only),
-  `support_angle` (Cura measures it from vertical, so it becomes `90° − angle`; Cura's 90° = no
-  overhang support → 0°), support distances, interface layers (`support_roof_height ÷ layer height`) and
+  `support_angle` (Cura measures it from vertical, so it becomes `90° − angle`; at least 1°, because 0° means
+  the OrcaSlicer overlap rule here; Cura's 90° = no overhang support → supports off, painted
+  enforcers only), support distances, interface layers (`support_roof_height ÷ layer height`) and
   line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none, raft → `raft_layers` =
   1 + `raft_interface_layers` + `raft_surface_layers`, `raft_airgap`, `raft_margin`); `brim_gap`;
   `draft_shield_enabled`; `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
