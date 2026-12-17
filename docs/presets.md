@@ -491,9 +491,8 @@ What the importer handles:
   `enable_pressure_advance` off. From PrusaSlicer: `first_layer_infill_speed`,
   `solid_infill_extrusion_width`, `small_perimeter_speed` (a percentage of `perimeter_speed`; the
   threshold is set to PrusaSlicer's fixed 6.5 mm radius), `travel_speed_z` and the machine limits.
-  Not imported: Orca's extrusion rate smoothing (`max_volumetric_extrusion_rate_slope*`,
-  `extrusion_rate_smoothing_external_perimeter_only`) and the skin/skeleton infill line widths
-  (`skin_infill_line_width`, `skeleton_infill_line_width` – that infill pattern is not supported).
+  Extrusion rate smoothing and the skin/skeleton infill widths are described with their features
+  below.
 
 - build plates and cooling: Orca's `default_bed_type` (name or number) becomes `curr_bed_type` and
   Bambu Lab printers (`BBL` vendor) get `support_multi_bed_types`; filament plate temperatures,
