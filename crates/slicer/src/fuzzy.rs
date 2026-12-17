@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn deterministic_dense_and_bounded() {
-        let f = FuzzyParams { kind: FuzzyKind::External, thickness: 0.3, point_distance: 0.8 };
+        let f = FuzzyParams { kind: FuzzyKind::External, thickness: 0.3, point_distance: 0.8, first_layer: false };
         let a = fuzz(&square(), &f, seed(3, 1));
         assert_eq!(a, fuzz(&square(), &f, seed(3, 1)));
         assert_ne!(a, fuzz(&square(), &f, seed(4, 1)));
@@ -126,13 +126,13 @@ mod tests {
 
     #[test]
     fn zero_thickness_keeps_polygon() {
-        let f = FuzzyParams { kind: FuzzyKind::All, thickness: 0.0, point_distance: 0.8 };
+        let f = FuzzyParams { kind: FuzzyKind::All, thickness: 0.0, point_distance: 0.8, first_layer: false };
         assert_eq!(fuzz(&square(), &f, 1), square());
     }
 
     #[test]
     fn variable_width_loop_interpolates_widths() {
-        let f = FuzzyParams { kind: FuzzyKind::External, thickness: 0.3, point_distance: 0.8 };
+        let f = FuzzyParams { kind: FuzzyKind::External, thickness: 0.3, point_distance: 0.8, first_layer: false };
         let sq = square();
         let line = VarLine { points: sq.points.clone(), widths: vec![0.4, 0.6, 0.6, 0.4] };
         let out = fuzz_var(&line, &f, 7);

@@ -339,6 +339,16 @@ pub fn safe_file_name(raw: &str) -> String {
 struct S {
     flavor: String,
     relative_e: bool,
+    /// Przesunięcie wszystkich ruchów w Z [mm] (`z_offset`).
+    z_offset: f64,
+    /// Numery linii `N…` przed poleceniami (`gcode_add_line_number`).
+    line_numbers: bool,
+    /// Bez `M73 P… R…` (postęp i czas do końca, `disable_m73`).
+    no_m73: bool,
+    /// Tryb wazy: przepływ na początku warstwy przejściowej i na końcu ostatniej pętli
+    /// (`spiral_starting_flow_ratio`, `spiral_finishing_flow_ratio`).
+    spiral_start_flow: f64,
+    spiral_finish_flow: f64,
     t_bed: i64,
     t_bed0: i64,
     fan_min: f64,
@@ -734,6 +744,11 @@ impl S {
         S {
             flavor: s("gcode_flavor"),
             relative_e: b("use_relative_e"),
+            z_offset: f("z_offset"),
+            line_numbers: b("gcode_add_line_number"),
+            no_m73: b("disable_m73"),
+            spiral_start_flow: f("spiral_starting_flow_ratio").clamp(0.0, 1.0),
+            spiral_finish_flow: f("spiral_finishing_flow_ratio").clamp(0.0, 1.0),
             t_bed: i("bed_temperature"),
             t_bed0: i("bed_temperature_initial_layer"),
             fan_min: f("fan_min_speed"),
@@ -1079,6 +1094,8 @@ struct Emitter<'a> {
     line_at: usize,
     fan_moves: Vec<fan::FanMove>,
     fan_barrier: usize,
+    /// Warstwa przejściowa wazy (pierwsza spiralna) i ostatnia warstwa spiralna.
+    spiral_edge: (bool, bool),
 }
 
 /// Szablon G-code: (tekst, warstwa, z, zużyty filament [mm], dodatkowe zmienne).
@@ -1087,6 +1104,11 @@ type RenderTpl<'a> = dyn Fn(&str, usize, f64, f64, &[(&str, Value)]) -> String +
 impl Emitter<'_> {
     fn tool(&self) -> &Tool {
         &self.s.tools[self.st.tool.min(self.s.tools.len() - 1)]
+    }
+
+    /// Współrzędna Z w G-code z przesunięciem `z_offset`.
+    fn zw(&self, z: f64) -> String {
+        num(z + self.s.z_offset, 3)
     }
 
     /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`; `flush` – objętość [mm³],
@@ -1236,7 +1258,7 @@ impl Emitter<'_> {
         self.st.retract_speed = ov.retraction_speed.unwrap_or(next_tool.retract_speed);
         if self.st.z.is_finite() {
             let zz = self.st.z;
-            self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.z_speed() * 60.0, 0)));
+            self.line(&format!("G1 Z{} F{}", self.zw(zz), num(self.s.z_speed() * 60.0, 0)));
         }
         self.fan_barrier_here();
     }
@@ -1836,7 +1858,7 @@ impl Emitter<'_> {
     fn move_z(&mut self, z: f64) {
         let f = self.s.z_speed();
         let dz = if self.st.z.is_finite() { z - self.st.z } else { 0.0 };
-        self.line(&format!("G1 Z{} F{}", num(z, 3), num(f * 60.0, 0)));
+        self.line(&format!("G1 Z{} F{}", self.zw(z), num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, dz, 0.0, f, false);
         self.st.z = z;
@@ -1953,7 +1975,7 @@ impl Emitter<'_> {
             done += len;
             targets.push((b.0, b.1, z + hop * (done / ramp).min(1.0)));
             for (px, py, pz) in targets {
-                self.line(&format!("G1 X{} Y{} Z{} F{}", num(px, 3), num(py, 3), num(pz, 3), num(f * 60.0, 0)));
+                self.line(&format!("G1 X{} Y{} Z{} F{}", num(px, 3), num(py, 3), self.zw(pz), num(f * 60.0, 0)));
                 self.st.f = f;
                 self.push_block(px - self.st.x, py - self.st.y, pz - self.st.z, 0.0, f, false);
                 self.st.x = px;
@@ -1974,7 +1996,7 @@ impl Emitter<'_> {
         // Środek po prawej stronie kierunku (G2 – zgodnie z ruchem wskazówek zegara).
         let (i, j) = (uy * r, -ux * r);
         let f = self.travel_f();
-        self.line(&format!("G2 Z{} I{} J{} F{}", num(to_z, 3), num(i, 3), num(j, 3), num(f * 60.0, 0)));
+        self.line(&format!("G2 Z{} I{} J{} F{}", self.zw(to_z), num(i, 3), num(j, 3), num(f * 60.0, 0)));
         self.st.f = f;
         let c = 2.0 * PI * r;
         self.push_block(ux * c, uy * c, dz, 0.0, f, false);
@@ -2076,7 +2098,7 @@ impl Emitter<'_> {
         let e = self.e_word(de);
         self.st.filament_mm += de;
         self.st.tool_mm[self.st.tool] += de;
-        let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), num(z, 3));
+        let mut l = format!("G1 X{} Y{} Z{} E{e}", num(x, 3), num(y, 3), self.zw(z));
         if (speed - self.st.f).abs() > 1e-3 {
             let _ = write!(l, " F{}", num(speed * 60.0, 0));
             self.st.f = speed;
@@ -2234,15 +2256,11 @@ impl Emitter<'_> {
                 self.set_object(obj);
             }
             let via: Vec<(f64, f64)> = path.travel_via.iter().map(|p| (unscaled(p.x), unscaled(p.y))).collect();
-            self.travel_via(
-                &via,
-                unscaled(p0.x),
-                unscaled(p0.y),
-                path.retract,
-                path.travel_inside,
-                path.hop,
-                Some(path.role),
-            );
+            // Dojazd do szwu od środka (`wipe_before_external_loop`): przejazd kończy się obok
+            // szwu, tam powrót filamentu, dalej ruch bez wytłaczania na początek ściany.
+            let approach = path.approach.filter(|_| !spiral).map(|a| (unscaled(a.x), unscaled(a.y)));
+            let (tx, ty) = approach.unwrap_or((unscaled(p0.x), unscaled(p0.y)));
+            self.travel_via(&via, tx, ty, path.retract, path.travel_inside, path.hop, Some(path.role));
             if self.st.role != Some(path.role) {
                 let last = self.st.role;
                 self.line(&format!(";TYPE:{}", path.role.gcode_name()));
@@ -2264,8 +2282,6 @@ impl Emitter<'_> {
                 self.line(&format!(";WIDTH:{}", num(path.width, 3)));
                 self.st.width = path.width;
             }
-            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
-            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
             if fan_up {
                 // Boczny nadmuch: max(zwykły, podbicie na nawisach) – z tym samym wyprzedzeniem.
                 let aux = self.aux_base(li).max(self.tool().aux_overhang);
@@ -2273,6 +2289,15 @@ impl Emitter<'_> {
                 boosted = true;
             }
             self.st.hanging = wall && (path.bridge || path.overhang >= slicer::overhang::HANGING);
+            // Dojazd od środka: powrót filamentu obok szwu (na wysokości warstwy), potem ruch
+            // bez wytłaczania na początek ściany (Orca `wipe_before_external_loop`).
+            if approach.is_some() {
+                self.deretract();
+                self.travel_via(&[], unscaled(p0.x), unscaled(p0.y), false, true, false, Some(path.role));
+            }
+            // Przyspieszenie ściany dopiero po przejazdach (przejazd ustawia własne).
+            let accel = s.path_accel(path.role, if path.bridge { 5 } else { path.overhang }, li == 0);
+            self.set_accel_jerk(accel, s.path_jerk(path.role, li == 0));
             // Początek rampy szwu szalowego – zejście w dół po przejeździe.
             let start_z = layer.z + path.attrs.first().map_or(0.0, |a| a.dz);
             if !spiral && self.st.z.is_finite() && (self.st.z - start_z).abs() > 1e-6 {
@@ -2428,12 +2453,30 @@ impl Emitter<'_> {
                 let total = path.length_mm().max(1e-9);
                 let mut done = 0.0;
                 let (mut px, mut py) = (self.st.x, self.st.y);
-                for p in pts {
-                    let (x, y) = (unscaled(p.x), unscaled(p.y));
+                let pts: Vec<(f64, f64)> = pts.map(|p| (unscaled(p.x), unscaled(p.y))).collect();
+                // Warstwa przejściowa: przepływ rośnie od `spiral_starting_flow_ratio` do 100%
+                // (Orca `SpiralVase`, `transition_in`).
+                let (first_spiral, last_spiral) = self.spiral_edge;
+                let start_flow = s.spiral_start_flow;
+                for &(x, y) in &pts {
                     done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
                     (px, py) = (x, y);
-                    let z = spiral_from + (layer.z - spiral_from) * (done / total).min(1.0);
-                    self.extrude_to_z(x, y, z, mm_per_mm, speed);
+                    let t = (done / total).min(1.0);
+                    let z = spiral_from + (layer.z - spiral_from) * t;
+                    let k = if first_spiral { start_flow + t * (1.0 - start_flow) } else { 1.0 };
+                    self.extrude_to_z(x, y, z, mm_per_mm * k, speed);
+                }
+                // Ostatnia warstwa: płaska pętla na górze z przepływem malejącym od 100% do
+                // `spiral_finishing_flow_ratio` (Orca `transition_out`) – równa krawędź.
+                if last_spiral {
+                    let finish = s.spiral_finish_flow;
+                    let mut done = 0.0;
+                    for &(x, y) in &pts {
+                        done += ((x - px).powi(2) + (y - py).powi(2)).sqrt();
+                        (px, py) = (x, y);
+                        let t = (done / total).min(1.0);
+                        self.extrude_to(x, y, mm_per_mm * (finish + (1.0 - t) * (1.0 - finish)), speed);
+                    }
                 }
             } else if !path.attrs.is_empty() && path.attrs.len() == path.points.len() {
                 // Punkty z własnym Z i przepływem (szew szalowy).
@@ -2441,10 +2484,12 @@ impl Emitter<'_> {
                 for (k, p) in pts.enumerate() {
                     let a = path.attrs[(k + 1) % n];
                     let (x, y, z) = (unscaled(p.x), unscaled(p.y), layer.z + a.dz);
+                    // Rampa szwu szalowego: własna prędkość (`scarf_joint_speed`).
+                    let v = a.limit(speed);
                     if !spiral && (z - self.st.z).abs() > 1e-6 {
-                        self.extrude_to_z(x, y, z, mm_per_mm * a.flow, speed);
+                        self.extrude_to_z(x, y, z, mm_per_mm * a.flow, v);
                     } else {
-                        self.extrude_to(x, y, mm_per_mm * a.flow, speed);
+                        self.extrude_to(x, y, mm_per_mm * a.flow, v);
                     }
                 }
             } else if let Some(tol) = s.arc_tol {
@@ -2456,6 +2501,10 @@ impl Emitter<'_> {
                 }
             }
             self.note_purge(path, used_before);
+            // Ruch do środka po ścianie zewnętrznej (`wipe_on_loops`).
+            if let Some(q) = path.exit.filter(|_| !spiral) {
+                self.travel_via(&[], unscaled(q.x), unscaled(q.y), false, true, false, None);
+            }
         }
         if boosted {
             self.set_fan(layer_fan);
@@ -2845,6 +2894,15 @@ pub fn generate_with_progress(
 ) -> GcodeOutput {
     let s = S::new(cfg);
     let mut warnings = Vec::new();
+    // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
+    if let Some(first) = result.layers.first()
+        && first.z + s.z_offset <= 1e-6
+    {
+        warnings.push(i18n::tr!(
+            "Z offset {offset} mm puts the first layer at Z ≤ 0 – the nozzle would hit the bed",
+            offset = num(s.z_offset, 3)
+        ));
+    }
     let total_layers = result.layers.len();
     let labels: Vec<ObjectInfo> =
         if s.label_objects && s.flavor != "bambu" { objects::unique_names(&job.objects) } else { Vec::new() };
@@ -2936,6 +2994,7 @@ pub fn generate_with_progress(
         line_at: 0,
         fan_moves: Vec::new(),
         fan_barrier: 0,
+        spiral_edge: (false, false),
     };
 
     // Prusa: sprawdzenie modelu drukarki, dyszy i firmware (`M862.x`) na samym początku, jak
@@ -3083,6 +3142,9 @@ pub fn generate_with_progress(
     let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
     for (layer_no, layer) in result.layers.iter().enumerate() {
         progress(layer_no as f32 / total_layers.max(1) as f32);
+        let prev_spiral = layer_no > 0 && result.layers[layer_no - 1].spiral;
+        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral);
+        em.spiral_edge = (layer.spiral && !prev_spiral, layer.spiral && !next_spiral);
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
@@ -3105,6 +3167,7 @@ pub fn generate_with_progress(
             line_at: 0,
             fan_moves: Vec::new(),
             fan_barrier: 0,
+            spiral_edge: em.spiral_edge,
         };
         trial.layer(layer, 1.0, s.fan_min, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
@@ -3412,11 +3475,12 @@ pub fn generate_with_progress(
     warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
     warnings.dedup();
     let body = match s.flavor.as_str() {
-        "prusa" | "bambu" => {
-            insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu")
+        "prusa" | "bambu" if !(s.no_m73 && s.flavor == "prusa") => {
+            insert_progress(&em.out, end_at, &stats.layer_times, start_s, stats.time_s, s.flavor == "bambu", !s.no_m73)
         }
         _ => std::mem::take(&mut em.out),
     };
+    let body = if s.line_numbers { number_lines(&body) } else { body };
     GcodeOutput {
         text: header + &body + &footer,
         stats,
@@ -3436,7 +3500,15 @@ pub fn generate_with_progress(
 ///
 /// `start_s` – czas przed pierwszą warstwą (G-code startowy): postęp pierwszej warstwy już
 /// go uwzględnia, a `R` ostatniej warstwy to czas tej warstwy i końcówki wydruku.
-fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64, total: f64, bambu: bool) -> String {
+fn insert_progress(
+    body: &str,
+    end_at: usize,
+    layer_times: &[f64],
+    start_s: f64,
+    total: f64,
+    bambu: bool,
+    percent: bool,
+) -> String {
     const MARK: &str = ";BEFORE_LAYER_CHANGE\n";
     let mut out = String::with_capacity(body.len() + layer_times.len() * 32);
     let (mut last, mut layer, mut elapsed) = (0usize, 0usize, start_s.max(0.0));
@@ -3449,7 +3521,9 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
             continue;
         }
         out.push_str(&body[last..at]);
-        out.push_str(&progress(elapsed));
+        if percent {
+            out.push_str(&progress(elapsed));
+        }
         if bambu {
             out.push_str(&format!("M73 L{}\n", layer + 1));
         }
@@ -3459,8 +3533,28 @@ fn insert_progress(body: &str, end_at: usize, layer_times: &[f64], start_s: f64,
     }
     let end_at = end_at.clamp(last, body.len());
     out.push_str(&body[last..end_at]);
-    out.push_str("M73 P100 R0\n");
+    if percent {
+        out.push_str("M73 P100 R0\n");
+    }
     out.push_str(&body[end_at..]);
+    out
+}
+
+/// Numery linii `N1 …` przed każdym poleceniem (bez komentarzy i pustych linii), jak Orca
+/// `gcode_add_line_number`.
+fn number_lines(body: &str) -> String {
+    let mut out = String::with_capacity(body.len() + body.len() / 6);
+    let mut n = 0usize;
+    for line in body.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.trim_end().is_empty() || t.starts_with(';') {
+            out.push_str(line);
+            continue;
+        }
+        n += 1;
+        let _ = write!(out, "N{n} ");
+        out.push_str(t);
+    }
     out
 }
 
@@ -3574,11 +3668,25 @@ mod tests {
     }
 
     #[test]
+    fn line_numbers_skip_comments() {
+        let out = number_lines("G90\n; comment\n\nG1 X1 ; move\n");
+        assert_eq!(out, "N1 G90\n; comment\n\nN2 G1 X1 ; move\n");
+    }
+
+    #[test]
+    fn progress_without_percent_keeps_bambu_layers() {
+        let body = ";BEFORE_LAYER_CHANGE\nG1\n;BEFORE_LAYER_CHANGE\nG1\nEND\n";
+        let end_at = body.find("END").unwrap();
+        let out = insert_progress(body, end_at, &[60.0, 60.0], 0.0, 120.0, true, false);
+        assert!(!out.contains("M73 P") && out.contains("M73 L1") && out.contains("M73 L2"));
+    }
+
+    #[test]
     fn progress_counts_start_gcode_time() {
         // Start 120 s, warstwy 60 s i 180 s, koniec 30 s → razem 390 s.
         let body = ";BEFORE_LAYER_CHANGE\nG1 X1\n;BEFORE_LAYER_CHANGE\nG1 X2\nEND\n";
         let end_at = body.find("END").unwrap();
-        let out = insert_progress(body, end_at, &[60.0, 180.0], 120.0, 390.0, false);
+        let out = insert_progress(body, end_at, &[60.0, 180.0], 120.0, 390.0, false, true);
         let m73: Vec<&str> = out.lines().filter(|l| l.starts_with("M73")).collect();
         // Pierwsza warstwa: 120 s za nami (30%), zostało 270 s = 5 min (dawniej P0 R7).
         // Ostatnia: zostało 180 + 30 s = 3,5 min → R4 (dawniej R6).

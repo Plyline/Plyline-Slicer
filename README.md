@@ -22,14 +22,17 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **Slicing engine** – Arachne variable-width walls (the default; `wall_generator = classic` keeps
   the previous constant-width walls) with selectable order,
   variable-width thin walls and gap fill,
-  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
-  seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
+  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) with seam gap,
+  staggered inner seams and inward approach / exit moves, scarf joint seams (also conditional),
+  wall direction, one wall on the first layer, alternate extra wall, infill-first order, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, short overhangs printed as bridges, slowdown for curled
   perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, seven sparse
   infill patterns including gyroid, cubic and honeycomb, OrcaSlicer-style infill anchors, gradual
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
-  with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
+  with automatic direction and separate (thick) internal bridges over sparse infill, infill rotation templates,
+  extra solid layers, top / bottom surface density, seam painting, ironing (lines or concentric, angle, inset),
+  spiral vase mode with flow ramps, precise Z height, even-odd slicing, adaptive layer height, XY contour / hole
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)
 - **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,

@@ -111,7 +111,12 @@ pub fn volume(p: &IslandPlan, height: f64) -> f64 {
         v += loops.iter().map(|l| polyline_mm(&l.points, true)).sum::<f64>() * area(*w, h);
     }
     for g in &p.ordered_lines {
-        v += g.lines.iter().map(|l| l.length_mm()).sum::<f64>() * area(g.width, h);
+        // Mosty grube: linia okrągła o średnicy dyszy (wysokość = szerokość).
+        let gh = match (g.role, p.thick_bridge, p.thick_internal_bridge) {
+            (Role::BridgeInfill, Some(d), _) | (Role::InternalBridgeInfill, _, Some(d)) => d,
+            _ => h,
+        };
+        v += g.lines.iter().map(|l| l.length_mm()).sum::<f64>() * area(g.width, gh);
     }
     for (_, w, lines) in p.free_lines.iter().chain(&p.chains) {
         v += lines.iter().map(|l| l.length_mm()).sum::<f64>() * area(*w, h);

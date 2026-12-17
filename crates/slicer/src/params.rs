@@ -48,6 +48,162 @@ pub struct IroningParams {
     pub kind: Ironing,
     /// Odstęp linii prasowania [mm].
     pub spacing: f64,
+    /// Dodatkowe odsunięcie obszaru prasowania od krawędzi (`ironing_inset`) [mm].
+    pub inset: f64,
+    /// Kąt prasowania (`ironing_angle`) [°]: względem kierunku górnego wypełnienia warstwy,
+    /// a przy `fixed` (`ironing_angle_fixed`) – bezwzględny.
+    pub angle: f64,
+    pub fixed: bool,
+    /// Wzór `concentric` zamiast linii (`ironing_pattern`).
+    pub concentric: bool,
+}
+
+/// Sekwencja kątów wypełnienia kolejnych warstw (Orca `solid_infill_rotate_template`,
+/// `sparse_infill_rotate_template`): kąty bez znaku są bezwzględne, ze znakiem `+`/`-` dodają się
+/// do poprzedniego; lista powtarza się cyklicznie, jeden element na warstwę.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RotateTemplate {
+    /// (kąt [°], względny)
+    pub steps: Vec<(f64, bool)>,
+}
+
+impl RotateTemplate {
+    /// Szablon z tekstu (`None` – pusty albo z niezrozumiałym elementem).
+    pub fn parse(text: &str) -> Option<RotateTemplate> {
+        let mut steps = Vec::new();
+        for tok in text.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+            let relative = tok.starts_with('+') || tok.starts_with('-');
+            let (body, pct) = match tok.strip_suffix('%') {
+                Some(b) => (b, true),
+                None => (tok, false),
+            };
+            let v: f64 = body.parse().ok().filter(|v: &f64| v.is_finite())?;
+            steps.push((if pct { v * 3.6 } else { v }, relative));
+        }
+        (!steps.is_empty()).then_some(RotateTemplate { steps })
+    }
+
+    /// Kąt warstwy `li` [°] (pierwsza warstwa obiektu = 0).
+    pub fn angle(&self, li: usize) -> f64 {
+        let n = self.steps.len();
+        if self.steps.iter().all(|s| !s.1) {
+            return self.steps[li % n].0;
+        }
+        let mut a = 0.0;
+        for k in 0..=li {
+            let (v, rel) = self.steps[k % n];
+            a = if rel { a + v } else { v };
+        }
+        a
+    }
+}
+
+/// Filtr małych mostów wewnętrznych (Orca `dont_filter_internal_bridges`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BridgeFilter {
+    /// Tylko mosty szersze niż trzy linie i większe niż kilka ich kwadratów (`disabled`).
+    #[default]
+    Filter,
+    /// Słabszy filtr (`limited`).
+    Limited,
+    /// Bez filtra – każdy pas szerszy niż linia (`nofilter`).
+    None,
+}
+
+/// Dodatkowe pełne warstwy w rzadkim wypełnieniu (Orca `extra_solid_infills`): co `every`
+/// warstw `count` kolejnych albo warstwy z listy (numerowane od 1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExtraSolid {
+    Every { every: usize, count: usize },
+    Layers(Vec<usize>),
+}
+
+impl ExtraSolid {
+    pub fn parse(text: &str) -> Option<ExtraSolid> {
+        let t = text.trim();
+        if t.is_empty() {
+            return None;
+        }
+        if !t.contains(',') {
+            let (n, k) = match t.split_once('#') {
+                Some((n, k)) => (n.trim().parse().ok()?, k.trim().parse().ok()?),
+                None => (t.parse().ok()?, 1),
+            };
+            return (n >= 1 && k >= 1).then_some(ExtraSolid::Every { every: n, count: k });
+        }
+        let list: Option<Vec<usize>> = t.split(',').map(|x| x.trim().parse().ok()).collect();
+        list.filter(|l| !l.is_empty()).map(ExtraSolid::Layers)
+    }
+
+    /// Czy warstwa `li` (od 0) jest dodatkową pełną.
+    pub fn is_solid(&self, li: usize) -> bool {
+        let n = li + 1;
+        match self {
+            // N#K: K kolejnych pełnych warstw kończy każdy blok N warstw.
+            ExtraSolid::Every { every, count } => {
+                let r = n % every;
+                if r == 0 { true } else { r + count.min(every) > *every }
+            }
+            ExtraSolid::Layers(l) => l.contains(&n),
+        }
+    }
+}
+
+/// Tryb tworzenia konturów z przekrojów (Orca `slicing_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlicingMode {
+    #[default]
+    Regular,
+    /// Reguła parzysto-nieparzysta (np. modele 3DLabPrint z samoprzecinającymi się powłokami).
+    EvenOdd,
+    /// Wszystkie otwory zamknięte.
+    CloseHoles,
+}
+
+/// Szczegóły ścian, wypełnienia i cięcia z OrcaSlicera (`Default` = zachowanie bez nich).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Details {
+    /// Tylko jedna ściana na pierwszej warstwie (`only_one_wall_first_layer`).
+    pub one_wall_first_layer: bool,
+    /// Dodatkowa ściana co drugą warstwę (`alternate_extra_wall`).
+    pub alternate_extra_wall: bool,
+    /// Ściana zewnętrzna dokładnie na wymiarze (`precise_outer_wall`): odstęp do pierwszej
+    /// wewnętrznej z szerokości linii, nie z odstępu linii (tylko kolejność inner/outer).
+    pub precise_outer_wall: bool,
+    /// Wypełnienie przed ścianami (`is_infill_first`).
+    pub infill_first: bool,
+    /// Szwy ścian wewnętrznych przesunięte o głębokość ściany (`staggered_inner_seams`).
+    pub stagger_inner_seams: bool,
+    /// Ściana zewnętrzna zaczyna się dojazdem od środka (`wipe_before_external_loop`):
+    /// długość dojazdu [mm].
+    pub wipe_before_outer: Option<f64>,
+    /// Po ścianie zewnętrznej krótki ruch do środka (`wipe_on_loops`): średnica dyszy [mm].
+    pub wipe_on_loops: Option<f64>,
+    /// Linie wypełnienia szczelin krótsze niż to są pomijane (`filter_out_gap_fill`) [mm].
+    pub gap_fill_min_length: f64,
+    /// Kierunek pełnego wypełnienia (`solid_infill_direction`) [°]; `None` = `infill_direction`.
+    pub solid_angle: Option<f64>,
+    pub solid_template: Option<RotateTemplate>,
+    pub sparse_template: Option<RotateTemplate>,
+    /// Wzór wewnętrznego pełnego wypełnienia (`internal_solid_infill_pattern`); `None` = monotoniczny.
+    pub internal_solid_pattern: Option<SolidPattern>,
+    /// Zakładka górnych i dolnych powierzchni na ściany (`top_bottom_infill_wall_overlap`),
+    /// 0..1; `None` = `infill_wall_overlap`.
+    pub top_bottom_overlap: Option<f64>,
+    /// Gęstość górnej / dolnej powierzchni (`top_surface_density`, `bottom_surface_density`) 0..1.
+    pub top_density: Option<f64>,
+    pub bottom_density: Option<f64>,
+    /// Bez linii wzdłuż wąskich pasów pełnego wypełnienia (`detect_narrow_internal_solid_infill` = 0).
+    pub no_narrow_solid: bool,
+    pub bridge_filter: BridgeFilter,
+    pub extra_solid: Option<ExtraSolid>,
+    /// Promień domykania szczelin przekroju (`slice_closing_radius`) [mm].
+    pub closing_radius: f64,
+    pub slicing_mode: SlicingMode,
+    /// Ostatnie warstwy dopasowane do wysokości modelu (`precise_z_height`).
+    pub precise_z: bool,
+    /// Liczba warstw kompensacji stopy słonia (`elefant_foot_compensation_layers`); 0/1 = pierwsza.
+    pub elephant_foot_layers: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +314,8 @@ pub struct Params {
     pub infill_opts: InfillOpts,
     /// Szew szalowy, nawisy, jedna ściana na górze, fuzzy skin.
     pub walls_ext: WallFeatures,
+    /// Szczegóły ścian, wypełnienia i cięcia (kolejność, kierunki, gęstości powierzchni…).
+    pub details: Details,
     /// Ustawienia, których silnik jeszcze nie obsługuje (do ostrzeżeń).
     pub unsupported: Vec<String>,
 }
@@ -215,6 +373,10 @@ pub struct WallFeatures {
     pub fuzzy: Option<FuzzyParams>,
     /// Generator obwodów Arachne (`wall_generator = arachne`); `None` = klasyczny.
     pub arachne: Option<crate::arachne::ArachneParams>,
+    /// Przerwa w szwie pętli ścian (`seam_gap`) [mm]: koniec pętli skrócony o tyle.
+    pub seam_gap: f64,
+    /// Ściany zgodnie z ruchem wskazówek zegara (`wall_direction = cw`) – kontury są wtedy CW.
+    pub wall_cw: bool,
 }
 
 /// Rodzaj pętli z szwem szalowym.
@@ -239,6 +401,13 @@ pub struct ScarfParams {
     pub steps: usize,
     /// Także ściany wewnętrzne.
     pub inner_walls: bool,
+    /// Szew szalowy tylko na gładkich pętlach (`seam_slope_conditional`): (najmniejszy kąt
+    /// wierzchołka [rad], największy nawis w szwie [ułamek szerokości linii], 0 = bez progu).
+    pub conditional: Option<(f64, f64)>,
+    /// Prędkość rampy (`scarf_joint_speed`): (wartość, czy % prędkości ściany).
+    pub speed: (f64, bool),
+    /// Mnożnik przepływu rampy (`scarf_joint_flow_ratio`).
+    pub flow_ratio: f64,
 }
 
 /// Które ściany dostają fuzzy skin.
@@ -259,6 +428,8 @@ pub struct FuzzyParams {
     pub thickness: f64,
     /// Średni odstęp punktów [mm].
     pub point_distance: f64,
+    /// Także na pierwszej warstwie (`fuzzy_skin_first_layer`).
+    pub first_layer: bool,
 }
 
 impl WallFeatures {
@@ -275,6 +446,10 @@ impl WallFeatures {
             _ => None,
         };
         let inner_w = num(cfg, "inner_wall_line_width");
+        // Orca `detect_overhang_wall`: bez wykrywania nawisów ścian nie ma ich prędkości ani
+        // dodatkowych obwodów nad nimi (`PerimeterGenerator`).
+        let detect = flag_or(cfg, "detect_overhang_wall", true);
+        let nozzle = nozzle_of(cfg);
         WallFeatures {
             scarf: scarf_kind.map(|kind| ScarfParams {
                 kind,
@@ -283,12 +458,20 @@ impl WallFeatures {
                 length: num(cfg, "seam_slope_min_length").max(0.0),
                 steps: (num(cfg, "seam_slope_steps").round() as i64).max(1) as usize,
                 inner_walls: flag(cfg, "seam_slope_inner_walls"),
+                conditional: flag(cfg, "seam_slope_conditional").then(|| {
+                    (
+                        cfg.f64("scarf_angle_threshold").unwrap_or(155.0).clamp(0.0, 180.0).to_radians(),
+                        cfg.f64("scarf_overhang_threshold").unwrap_or(40.0).max(0.0) / 100.0,
+                    )
+                }),
+                speed: length_or_pct(cfg, "scarf_joint_speed").unwrap_or((100.0, true)),
+                flow_ratio: cfg.f64("scarf_joint_flow_ratio").unwrap_or(1.0).clamp(0.0, 2.0),
             }),
-            overhang_speed: flag(cfg, "enable_overhang_speed").then(|| {
+            overhang_speed: (detect && flag(cfg, "enable_overhang_speed")).then(|| {
                 ["overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "bridge_speed"]
                     .map(|k| num(cfg, k))
             }),
-            extra_perimeters_on_overhangs: flag(cfg, "extra_perimeters_on_overhangs"),
+            extra_perimeters_on_overhangs: detect && flag(cfg, "extra_perimeters_on_overhangs"),
             overhang_reverse: flag(cfg, "overhang_reverse")
                 .then(|| (num(cfg, "overhang_reverse_threshold") / 100.0).max(0.0)),
             printable_overhangs: flag(cfg, "make_overhang_printable").then(|| {
@@ -313,9 +496,125 @@ impl WallFeatures {
                 kind,
                 thickness: num(cfg, "fuzzy_skin_thickness").max(0.0),
                 point_distance: num(cfg, "fuzzy_skin_point_distance").max(0.05),
+                first_layer: flag(cfg, "fuzzy_skin_first_layer"),
             }),
             arachne: (text(cfg, "wall_generator") == "arachne").then(|| arachne_params(cfg)),
+            // Orca `seam_gap`: mm albo % średnicy dyszy (domyślnie 10%).
+            seam_gap: match length_or_pct(cfg, "seam_gap") {
+                Some((v, true)) => v / 100.0 * nozzle,
+                Some((v, false)) => v,
+                None => 0.0,
+            }
+            .max(0.0),
+            wall_cw: text(cfg, "wall_direction") == "cw",
         }
+    }
+}
+
+/// Średnica dyszy pierwszego filamentu [mm] (0,4, gdy nie ustawiona).
+fn nozzle_of(cfg: &ResolvedConfig) -> f64 {
+    Some(num(cfg, "nozzle_diameter")).filter(|d| *d > 0.0).unwrap_or(0.4)
+}
+
+/// Wartość „mm albo %” z tekstu (`None` – brak albo nie liczba): (wartość, czy procent).
+fn length_or_pct(cfg: &ResolvedConfig, key: &str) -> Option<(f64, bool)> {
+    let t = text(cfg, key);
+    if t.trim().is_empty() {
+        // Starsze presety mogą mieć liczbę zamiast tekstu.
+        return cfg.f64(key).map(|v| (v, false));
+    }
+    crate::anchor::parse_length(&t)
+}
+
+fn flag_or(cfg: &ResolvedConfig, key: &str, default: bool) -> bool {
+    cfg.get_for(key, 0).and_then(|r| r.value.as_bool()).unwrap_or(default)
+}
+
+impl Details {
+    pub fn from_config(cfg: &ResolvedConfig) -> (Details, Vec<String>) {
+        let mut unsupported = Vec::new();
+        let mut template = |key: &str| {
+            let t = text(cfg, key);
+            if t.trim().is_empty() {
+                return None;
+            }
+            let parsed = RotateTemplate::parse(&t);
+            if parsed.is_none() {
+                unsupported.push(i18n::tr!(
+                    "`{key}` = `{value}` – only lists of angles (absolute or +/− relative) are supported",
+                    key = key,
+                    value = t
+                ));
+            }
+            parsed
+        };
+        let solid_template = template("solid_infill_rotate_template");
+        let sparse_template = template("sparse_infill_rotate_template");
+        let nozzle = nozzle_of(cfg);
+        let pct = |key: &str| cfg.f64(key).map(|v| (v / 100.0).clamp(0.0, 1.0));
+        let extra_text = text(cfg, "extra_solid_infills");
+        let extra_solid = ExtraSolid::parse(&extra_text);
+        if extra_solid.is_none() && !extra_text.trim().is_empty() {
+            unsupported.push(i18n::tr!(
+                "`{key}` = `{value}` – use N, N#K or a list of layer numbers",
+                key = "extra_solid_infills",
+                value = extra_text
+            ));
+        }
+        if flag(cfg, "precise_outer_wall") && text(cfg, "wall_generator") != "classic" {
+            unsupported.push(i18n::tr!("precise outer wall is only used with the classic wall generator"));
+        }
+        let details = Details {
+            one_wall_first_layer: flag(cfg, "only_one_wall_first_layer") && num(cfg, "bottom_shell_layers") >= 1.0,
+            alternate_extra_wall: flag(cfg, "alternate_extra_wall"),
+            precise_outer_wall: flag(cfg, "precise_outer_wall"),
+            infill_first: flag(cfg, "is_infill_first"),
+            stagger_inner_seams: flag(cfg, "staggered_inner_seams"),
+            wipe_before_outer: flag(cfg, "wipe_before_external_loop").then_some(nozzle),
+            wipe_on_loops: flag(cfg, "wipe_on_loops").then_some(nozzle),
+            gap_fill_min_length: num(cfg, "filter_out_gap_fill").max(0.0),
+            // Brak klucza w presetach (dawne presety Plyline, PrusaSlicer, Cura) – jak dawniej:
+            // kierunek rzadkiego wypełnienia. Import z Orki zapisuje go zawsze.
+            solid_angle: cfg.f64("solid_infill_direction").filter(|_| !unset(cfg, "solid_infill_direction")),
+            solid_template,
+            sparse_template,
+            internal_solid_pattern: match text(cfg, "internal_solid_infill_pattern").as_str() {
+                "monotonic_lines" => Some(SolidPattern::MonotonicLines),
+                "rectilinear" => Some(SolidPattern::Rectilinear),
+                "concentric" => Some(SolidPattern::Concentric),
+                _ => None,
+            },
+            top_bottom_overlap: pct("top_bottom_infill_wall_overlap"),
+            top_density: pct("top_surface_density").filter(|d| *d < 1.0),
+            bottom_density: pct("bottom_surface_density").filter(|d| *d < 1.0).map(|d| d.max(0.1)),
+            no_narrow_solid: !flag_or(cfg, "detect_narrow_internal_solid_infill", true),
+            bridge_filter: match text(cfg, "dont_filter_internal_bridges").as_str() {
+                "limited" => BridgeFilter::Limited,
+                "nofilter" => BridgeFilter::None,
+                _ => BridgeFilter::Filter,
+            },
+            extra_solid,
+            closing_radius: num(cfg, "slice_closing_radius").max(0.0),
+            slicing_mode: match text(cfg, "slicing_mode").as_str() {
+                "even_odd" => SlicingMode::EvenOdd,
+                "close_holes" => SlicingMode::CloseHoles,
+                _ => SlicingMode::Regular,
+            },
+            precise_z: flag(cfg, "precise_z_height"),
+            elephant_foot_layers: (num(cfg, "elefant_foot_compensation_layers").round() as i64).max(0) as usize,
+        };
+        (details, unsupported)
+    }
+}
+
+/// Klucz nieustawiony w żadnym presecie ani zmianie (wartość domyślna schematu).
+fn unset(cfg: &ResolvedConfig, key: &str) -> bool {
+    match cfg.entries.get(key) {
+        Some(config::resolve::Entry::Global(r)) => r.source.layer == config::resolve::Layer::Default,
+        Some(config::resolve::Entry::PerExtruder(rs)) => {
+            rs.iter().all(|r| r.source.layer == config::resolve::Layer::Default)
+        }
+        None => true,
     }
 }
 
@@ -663,11 +962,25 @@ pub struct BridgeParams {
     pub density: f64,
     /// Gęstość linii mostu wewnętrznego (nad rzadkim wypełnieniem).
     pub internal_density: f64,
+    /// Stały kierunek mostów wewnętrznych (`internal_bridge_angle`) [°] (None = automatycznie).
+    pub internal_angle: Option<f64>,
+    /// Mosty zewnętrzne / wewnętrzne liniami okrągłymi o średnicy dyszy [mm] (None = linie
+    /// zwykłej szerokości i wysokości warstwy).
+    pub thick: Option<f64>,
+    pub thick_internal: Option<f64>,
 }
 
 impl Default for BridgeParams {
     fn default() -> Self {
-        BridgeParams { anchor: 2.0, angle: None, density: 1.0, internal_density: 1.0 }
+        BridgeParams {
+            anchor: 2.0,
+            angle: None,
+            density: 1.0,
+            internal_density: 1.0,
+            internal_angle: None,
+            thick: None,
+            thick_internal: None,
+        }
     }
 }
 
@@ -832,7 +1145,16 @@ impl Params {
             "all" => Some(Ironing::All),
             _ => None,
         }
-        .map(|kind| IroningParams { kind, spacing: num(cfg, "ironing_spacing").max(0.02) });
+        .map(|kind| IroningParams {
+            kind,
+            spacing: num(cfg, "ironing_spacing").max(0.02),
+            inset: num(cfg, "ironing_inset").max(0.0),
+            // Brak klucza w presetach – dawny kierunek (45° do linii górnej powierzchni, jak
+            // PrusaSlicer); import z Orki zapisuje go zawsze (Orca: 0).
+            angle: if unset(cfg, "ironing_angle") { 45.0 } else { num(cfg, "ironing_angle") },
+            fixed: flag(cfg, "ironing_angle_fixed"),
+            concentric: text(cfg, "ironing_pattern") == "concentric",
+        });
         if text(cfg, "print_sequence") == "by_object" {
             unsupported.push(i18n::tr!("sequential printing (object by object)"));
         }
@@ -843,6 +1165,10 @@ impl Params {
             angle: cfg.f64("bridge_angle").filter(|a| a.abs() > 1e-9),
             density: pct("bridge_density", 1.0),
             internal_density: pct("internal_bridge_density", 1.0),
+            internal_angle: cfg.f64("internal_bridge_angle").filter(|a| a.abs() > 1e-9),
+            // Mosty grubości średnicy dyszy (Orca `thick_bridges`, `thick_internal_bridges`).
+            thick: flag(cfg, "thick_bridges").then(|| nozzle_of(cfg)),
+            thick_internal: flag_or(cfg, "thick_internal_bridges", false).then(|| nozzle_of(cfg)),
         };
         // Kotwice rzadkiego wypełnienia: „mm” albo „%” odstępu linii (domyślne jak w Orce).
         let mut anchor_len = |key: &str, default: (f64, bool)| {
@@ -861,6 +1187,8 @@ impl Params {
         };
         let infill_anchor = anchor_len("infill_anchor", (400.0, true));
         let infill_anchor_max = anchor_len("infill_anchor_max", (20.0, false));
+        let (details, more) = Details::from_config(cfg);
+        unsupported.extend(more);
 
         Params {
             layer_height: num(cfg, "layer_height"),
@@ -987,6 +1315,7 @@ impl Params {
                 }
             },
             walls_ext: WallFeatures::from_config(cfg),
+            details,
             unsupported,
         }
     }
@@ -1082,5 +1411,35 @@ mod tests {
         assert_eq!(t.for_role_at(Role::SolidInfill, true), Some(5));
         assert_eq!(t.for_role_at(Role::SolidInfill, false), Some(2));
         assert_eq!(t.for_role(Role::BridgeInfill), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn rotate_template_absolute_and_relative() {
+        let t = RotateTemplate::parse("0,90").unwrap();
+        assert_eq!((t.angle(0), t.angle(1), t.angle(2)), (0.0, 90.0, 0.0));
+        // Względne kąty narastają: +30 co warstwę od 0.
+        let t = RotateTemplate::parse("0 +30 +30").unwrap();
+        assert_eq!((t.angle(0), t.angle(1), t.angle(2), t.angle(3)), (0.0, 30.0, 60.0, 0.0));
+        assert_eq!(RotateTemplate::parse("25%").unwrap().angle(5), 90.0);
+        assert!(RotateTemplate::parse("0,90#2").is_none());
+        assert!(RotateTemplate::parse(" ").is_none());
+    }
+
+    #[test]
+    fn extra_solid_layers() {
+        let every = ExtraSolid::parse("5").unwrap();
+        let solid: Vec<usize> = (0..12).filter(|&li| every.is_solid(li)).collect();
+        assert_eq!(solid, vec![4, 9]);
+        let blocks = ExtraSolid::parse("5#2").unwrap();
+        let solid: Vec<usize> = (0..12).filter(|&li| blocks.is_solid(li)).collect();
+        assert_eq!(solid, vec![3, 4, 8, 9]);
+        let list = ExtraSolid::parse("1, 3").unwrap();
+        assert!(list.is_solid(0) && !list.is_solid(1) && list.is_solid(2));
+        assert!(ExtraSolid::parse("x").is_none() && ExtraSolid::parse("0").is_none());
     }
 }
