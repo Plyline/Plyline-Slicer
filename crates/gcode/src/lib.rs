@@ -262,7 +262,7 @@ pub fn output_filename(
     let base = if base.trim().is_empty() { "plyline" } else { base };
     let tpl = cfg.get("filename_format").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let tpl = if tpl.trim().is_empty() { "{input_filename_base}.gcode".to_string() } else { tpl };
-    let mut extra = orca_variables(result, cfg);
+    let mut extra = orca_variables(result, cfg, zone_shift(cfg));
     let first = result.initial_extruder() as i64;
     let filament_name = cfg
         .get_for("filament_settings_id", result.initial_extruder())
@@ -549,6 +549,16 @@ struct S {
     /// Przesunięcie współrzędnych G-code każdego narzędzia [mm]: −`extruder_offset` (Orca
     /// `GCode::point_to_gcode`) i −środek strefy głównej przy strefach firmware IDEX.
     shift: Vec<(f64, f64)>,
+    /// Przesunięcie strefy IDEX (strefy firmware): środek strefy głównej → (0, 0); także dla
+    /// `EXCLUDE_OBJECT` i zmiennych obszaru pierwszej warstwy (Orca `translate_to_print_space`).
+    zone_shift: (f64, f64),
+    /// Fizyczna głowica (grzałka) każdego filamentu: `physical_extruder_map` na drukarkach IDEX
+    /// (Orca `imex_physical_heater_for`), inaczej ten sam numer. Polecenie `T` zostaje numerem
+    /// filamentu (Orca `GCodeWriter::toolchange`); `M104/M109 T`, PA trybu równoległego
+    /// i `extruder_offset` – numerem głowicy.
+    heads: Vec<usize>,
+    /// Ostrzeżenia z odczytu ustawień (np. nieczytelne `extruder_offset`).
+    notes: Vec<String>,
 }
 
 /// Tryb IDEX/IQEX wydruku.
@@ -948,20 +958,36 @@ impl Tool {
 impl S {
     fn new(cfg: &ResolvedConfig) -> S {
         let mut s = S::base(cfg);
-        s.imex = imex::Imex::from_config(cfg).map(|i| {
-            let mode = cfg.get("imex_parallel_mode").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-            let active = i.resolve(&mode);
-            let layout = if active.parallel() { imex::zone_layout(&i, &active.mode.tools, s.bed.0) } else { None };
-            ImexRun { imex: i, active, layout }
-        });
+        s.imex = imex_run(cfg, s.bed.0);
         let base = s.imex.as_ref().map(|r| imex::slice_offset(&r.imex, r.layout.as_ref())).unwrap_or((0.0, 0.0));
+        s.zone_shift = (-base.0, -base.1);
+        if s.imex.is_some() {
+            s.heads = (0..s.tools.len()).map(|e| imex::physical_head(cfg, e)).collect();
+        }
+        let mut bad = Vec::new();
         s.shift = (0..s.tools.len())
             .map(|e| {
-                let off = cfg.get_for("extruder_offset", e).and_then(|r| r.value.as_str().and_then(point));
-                let (ox, oy) = off.unwrap_or((0.0, 0.0));
+                let h = s.heads[e];
+                let text = cfg.get_for("extruder_offset", h).and_then(|r| r.value.as_str().map(str::to_string));
+                let text = text.unwrap_or_default();
+                let (ox, oy) = match point(&text) {
+                    Some(p) => p,
+                    None => {
+                        if !text.trim().is_empty() && !bad.contains(&h) {
+                            bad.push(h);
+                        }
+                        (0.0, 0.0)
+                    }
+                };
                 (-ox - base.0, -oy - base.1)
             })
             .collect();
+        for h in bad {
+            s.notes.push(i18n::tr!(
+                "The extruder offset of nozzle {n} (extruder_offset) is not in the form XxY – no offset is applied.",
+                n = h + 1
+            ));
+        }
         s
     }
 
@@ -1192,7 +1218,20 @@ impl S {
             imex: None,
             imex_heads: Vec::new(),
             shift: Vec::new(),
+            zone_shift: (0.0, 0.0),
+            heads: (0..cfg.extruders.max(1)).collect(),
+            notes: Vec::new(),
         }
+    }
+
+    /// Głowica (grzałka) filamentu `f`.
+    fn head(&self, f: usize) -> usize {
+        self.heads.get(f).copied().unwrap_or(f)
+    }
+
+    /// Tryb równoległy IDEX/IQEX (kopia, lustro…).
+    fn parallel(&self) -> bool {
+        self.imex.as_ref().is_some_and(|r| r.active.parallel())
     }
 
     /// Przesunięcie współrzędnych G-code narzędzia `tool`.
@@ -1330,6 +1369,9 @@ struct State {
     /// Adaptacyjny PA: typ linii, prędkość [mm/s] i przepływ [mm³/mm] linii, dla której ostatnio
     /// go wyliczono (None – wyliczyć przy następnej linii).
     apa_last: Option<(Role, bool, f64, f64)>,
+    /// Głowice pomocnicze IDEX (kolejność `S::imex_heads`): ostatnia temperatura i PA.
+    imex_t: Vec<Option<i64>>,
+    imex_pa: Vec<Option<f64>>,
     /// Prędkość ostatniej ekstruzji [mm/s] (wycieranie z prędkością linii).
     last_extrude_f: f64,
     role: Option<Role>,
@@ -1464,7 +1506,7 @@ impl Emitter<'_> {
         if let Some(delta) = self.s.ooze {
             let idle = self.tool().idle_temp;
             let standby = if idle > 0 { idle } else { (self.st.nozzle + delta).max(0) };
-            self.line(&format!("M104 T{prev} S{standby} ; standby (ooze prevention)"));
+            self.line(&format!("M104 T{} S{standby} ; standby (ooze prevention)", self.s.head(prev)));
         }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
@@ -1578,7 +1620,7 @@ impl Emitter<'_> {
                 self.line(&format!("M104 S{new_temp}"));
             } else if self.s.manual_change && !self.s.single_nozzle {
                 // Bez polecenia `T` aktywne narzędzie się nie zmienia – dysza wskazana jawnie.
-                self.line(&format!("M109 T{next} S{new_temp}"));
+                self.line(&format!("M109 T{} S{new_temp}", self.s.head(next)));
             } else {
                 self.line(&format!("M109 S{new_temp}"));
             }
@@ -2391,9 +2433,46 @@ impl Emitter<'_> {
         if self.st.pa.is_some_and(|c| (c - pa).abs() < 1e-6) {
             return;
         }
-        let cmd = pa_command(&self.s.flavor, pa, None);
+        // Tryb równoległy IDEX: PA z numerem głowicy (Orca `imex_pem_tool_for`).
+        let tool = self.s.parallel().then(|| self.s.head(self.st.tool));
+        let cmd = pa_command(&self.s.flavor, pa, tool);
         self.line(&cmd);
         self.st.pa = Some(pa);
+        self.sync_imex_pa();
+    }
+
+    /// PA głowic pomocniczych trybu równoległego: ich filament albo PA warstwy (zakres wysokości,
+    /// kalibracja) – jak głowica główna, bo drukują tę samą warstwę.
+    fn sync_imex_pa(&mut self) {
+        let s = self.s;
+        for (k, &(h, f)) in s.imex_heads.iter().enumerate() {
+            let pa = self.layer_ov.pressure_advance.unwrap_or(s.tools[f].pa);
+            let last = self.st.imex_pa.get(k).copied().flatten();
+            if last.is_some_and(|l| (l - pa).abs() < 1e-6) || (last.is_none() && pa <= 0.0 && !self.force_pa) {
+                continue;
+            }
+            self.line(&pa_command(&s.flavor, pa, Some(h)));
+            if let Some(v) = self.st.imex_pa.get_mut(k) {
+                *v = Some(pa);
+            }
+        }
+    }
+
+    /// Temperatura głowic pomocniczych od drugiej warstwy: ich filament albo temperatura warstwy
+    /// (zakres wysokości, wieża temperatur), przy każdej zmianie (Orca: przejście do drugiej
+    /// warstwy, `set IMEX tool temperature`).
+    fn sync_imex_temps(&mut self, li: usize) {
+        let s = self.s;
+        for (k, &(h, f)) in s.imex_heads.iter().enumerate() {
+            let t = self.layer_ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(s.tools[f].t_nozzle);
+            let last = self.st.imex_t.get(k).copied().flatten();
+            if li == 1 || last != Some(t) {
+                self.line(&format!("M104 T{h} S{t} ; set IMEX tool temperature"));
+                if let Some(v) = self.st.imex_t.get_mut(k) {
+                    *v = Some(t);
+                }
+            }
+        }
     }
 
     fn move_z(&mut self, z: f64) {
@@ -2707,14 +2786,8 @@ impl Emitter<'_> {
                 self.line(&format!("M104 S{target}"));
                 self.st.nozzle = target;
             }
-            // IDEX/IQEX: głowice pomocnicze nie dostają zmian narzędzia – temperatura od drugiej
-            // warstwy jawnie (Orca: `set IMEX tool temperature`).
-            if li == 1 {
-                for &(h, f) in &s.imex_heads {
-                    let t = ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(s.tools[f].t_nozzle);
-                    self.line(&format!("M104 T{h} S{t} ; set IMEX tool temperature"));
-                }
-            }
+            // IDEX/IQEX: głowice pomocnicze nie dostają zmian narzędzia – temperatura jawnie.
+            self.sync_imex_temps(li);
             if li == 1 && s.t_bed != s.t_bed0 {
                 self.line(&format!("M140 S{}", s.t_bed));
             }
@@ -2733,6 +2806,8 @@ impl Emitter<'_> {
             }
             self.st.apa_last = None;
         }
+        // Głowice pomocnicze IDEX: PA warstwy także przy adaptacyjnym PA głowicy głównej.
+        self.sync_imex_pa();
         // Marlin: odchylenie złącza na początku pierwszej warstwy (Orca `default_junction_deviation`,
         // nie większe niż limit maszyny – zapisywany tylko z limitami maszyny).
         if li == 0
@@ -3284,8 +3359,6 @@ fn needs(start: &str, codes: &[&str]) -> bool {
     !codes.iter().any(|c| upper.contains(c))
 }
 
-/// Zmienne szablonów znane z PrusaSlicer/OrcaSlicer, liczone z wyniku cięcia
-/// (obrys pierwszej warstwy do siatki poziomowania, typ płyty, prędkość objętościowa).
 /// Zużycie filamentu w podziale na kolory przy zmianach koloru `marks` (filament, kolor,
 /// warstwa, zużycie w chwili zmiany); `total` – zużycie każdego filamentu na końcu.
 fn color_stats(cfg: &ResolvedConfig, s: &S, marks: &[(usize, String, usize, f64)], total: &[f64]) -> Vec<ColorStat> {
@@ -3345,11 +3418,15 @@ fn action_gcode(cfg: &ResolvedConfig, key: &str) -> String {
     }
 }
 
-fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig) -> HashMap<String, Value> {
+/// Zmienne szablonów znane z PrusaSlicer/OrcaSlicer, liczone z wyniku cięcia
+/// (obrys pierwszej warstwy do siatki poziomowania, typ płyty, prędkość objętościowa).
+/// `shift` – przesunięcie układu G-code (strefy IDEX zarządzane przez firmware): obszar pierwszej
+/// warstwy i siatka stołu w tym samym układzie co ruchy (Orca `translate_to_print_space`).
+fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig, shift: (f64, f64)) -> HashMap<String, Value> {
     let mut v = HashMap::new();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for p in result.layers.first().iter().flat_map(|l| &l.paths).flat_map(|p| &p.points) {
-        let (x, y) = (unscaled(p.x), unscaled(p.y));
+        let (x, y) = (unscaled(p.x) + shift.0, unscaled(p.y) + shift.1);
         x0 = x0.min(x);
         y0 = y0.min(y);
         x1 = x1.max(x);
@@ -3596,7 +3673,7 @@ pub fn generate_with_progress(
     let tpl_errors = std::cell::RefCell::new(Vec::<String>::new());
     // Zmienne `global` z makr PrusaSlicera, wspólne dla wszystkich szablonów tego G-code.
     let tpl_globals = std::cell::RefCell::new(std::collections::HashMap::new());
-    let mut base_extra = orca_variables(result, cfg);
+    let mut base_extra = orca_variables(result, cfg, s.zone_shift);
     let force_pa = result.layers.iter().any(|l| l.overrides.pressure_advance.is_some());
     let first_tool = result.initial_extruder().min(s.tools.len() - 1);
     let used = result.used_extruders();
@@ -3607,30 +3684,40 @@ pub fn generate_with_progress(
     // IDEX/IQEX (Orca `GCode::_do_export`): tryb wydruku, głowice pomocnicze, zmienne szablonów
     // i ostrzeżenia (modele poza strefą głównej głowicy, wielokolorowość).
     if let Some(run) = &s.imex {
+        // Głowica główna trybu drukuje pierwszy filament (sprawdza `validate`), pozostałe są
+        // pomocnicze; ich ustawienia – z filamentu przypisanego głowicy, inaczej pierwszego.
+        let primary = s.head(first_tool);
         s.imex_heads = run
             .active
             .secondaries()
             .into_iter()
+            .filter(|&(h, _)| h != primary)
             .map(|(h, _)| (h, imex::filament_for_head(cfg, h, first_tool).min(s.tools.len() - 1)))
             .collect();
-        warnings.extend(imex_warnings(run, cfg, result, job, &used));
+        warnings.extend(run.active.warning.clone());
     }
+    warnings.append(&mut s.notes);
+    warnings.extend(offset_warnings(&s, result));
     for (k, v) in imex::template_vars(s.imex.as_ref().map(|r| &r.imex), s.imex.as_ref().map(|r| &r.active)) {
         base_extra.insert(k.to_string(), v);
     }
     // Orca: głowice pomocnicze trybu równoległego są „używane” (rozgrzewanie w G-code startowym).
+    // Tablica jest indeksowana filamentem: głowica → pierwszy filament do niej prowadzony
+    // (Orca `imex_secondary_logical_slots`), z dopełnieniem do numeru głowicy.
     if let Some(Value::List(flags)) = base_extra.get_mut("is_extruder_used") {
         for &(h, _) in &s.imex_heads {
-            if let Some(v) = flags.get_mut(h) {
-                *v = Value::Bool(true);
+            let slot = imex::first_filament_for_head(cfg, h);
+            if flags.len() <= slot {
+                flags.resize(slot + 1, Value::Bool(false));
             }
+            flags[slot] = Value::Bool(true);
         }
     }
     base_extra.insert(
         "physical_extruder_map".into(),
         Value::List((0..cfg.extruders.max(1)).map(|e| Value::Int(imex::physical_head(cfg, e) as i64)).collect()),
     );
-    warnings.extend(extruder_area_warnings(cfg, result, s.single_nozzle));
+    warnings.extend(extruder_area_warnings(cfg, result, s.single_nozzle, &s.heads));
     let s = s;
     let t0 = s.tools[first_tool].clone();
     let render_tpl = |tpl: &str, layer: usize, z: f64, filament_mm: f64, vars: &[(&str, Value)]| -> String {
@@ -3676,6 +3763,8 @@ pub fn generate_with_progress(
             accel: -1.0,
             jerk: -1.0,
             apa_last: None,
+            imex_t: vec![None; s.imex_heads.len()],
+            imex_pa: vec![None; s.imex_heads.len()],
             last_extrude_f: 0.0,
             role: None,
             width: 0.0,
@@ -3747,7 +3836,12 @@ pub fn generate_with_progress(
         match s.flavor.as_str() {
             "klipper" => {
                 for o in &labels {
-                    em.line(&objects::exclude_define(o));
+                    let (dx, dy) = s.zone_shift;
+                    let moved = ObjectInfo {
+                        name: o.name.clone(),
+                        polygon: o.polygon.iter().map(|p| [p[0] + dx, p[1] + dy]).collect(),
+                    };
+                    em.line(&objects::exclude_define(&moved));
                 }
             }
             "prusa" => {
@@ -3777,11 +3871,12 @@ pub fn generate_with_progress(
             // Osobne dysze: rozgrzewamy wszystkie używane.
             if !s.single_nozzle {
                 for &e in used.iter().filter(|&&e| e != first_tool && e < s.tools.len()) {
-                    em.line(&format!("M104 T{e} S{}", s.tools[e].t_nozzle0));
+                    em.line(&format!("M104 T{} S{}", s.head(e), s.tools[e].t_nozzle0));
                 }
             }
             // IDEX/IQEX: głowice pomocnicze trybu równoległego (bez zmiany narzędzia).
-            for &(h, f) in s.imex_heads.iter().filter(|(h, _)| !used.contains(h)) {
+            let used_heads: Vec<usize> = used.iter().map(|&e| s.head(e)).collect();
+            for &(h, f) in s.imex_heads.iter().filter(|(h, _)| !used_heads.contains(h)) {
                 em.line(&format!("M104 T{h} S{}", s.tools[f].t_nozzle0));
             }
         }
@@ -3847,11 +3942,7 @@ pub fn generate_with_progress(
     }
     // IDEX/IQEX: PA głowic pomocniczych – nie dostają zmian narzędzia (Orca: po wyborze
     // pierwszego narzędzia, `set_pressure_advance(pa, tool)`).
-    for &(h, f) in &s.imex_heads {
-        if s.tools[f].pa > 0.0 {
-            em.line(&pa_command(&s.flavor, s.tools[f].pa, Some(h)));
-        }
-    }
+    em.sync_imex_pa();
     if s.flavor == "klipper" {
         for l in &limits {
             em.line(l);
@@ -3982,6 +4073,11 @@ pub fn generate_with_progress(
     }
     let end = render_tpl(&s.end, total_layers, em.st.z, em.st.filament_mm, &[]);
     em.line(end.trim_end());
+    // IDEX/IQEX: głowice pomocnicze nie dostają `M104 S0` G-code końcowego (dotyczy aktywnego
+    // narzędzia) – wyłączane jawnie.
+    for &(h, _) in &s.imex_heads {
+        em.line(&format!("M104 T{h} S0 ; turn off IMEX tool"));
+    }
     // Wentylator wyciągowy po wydruku (Orca `complete_print_exhaust_fan_speed`) – po G-code
     // końcowym; włączony tylko w trakcie – wyłączony.
     if let Some(cmd) = &s.exhaust {
@@ -4376,27 +4472,47 @@ fn paths_extent(result: &SliceResult, keep: impl Fn(&ExtrusionPath) -> bool) -> 
     (r[0] <= r[2]).then_some(r)
 }
 
-/// Ostrzeżenia trybu IDEX/IQEX (Orca: `GCode::_do_export`, `Print::validate`, `PartPlate::check_outside`):
-/// tryb zastąpiony głównym, wielokolorowość w trybie równoległym i modele (albo skirt, brim,
-/// wieża) w strefie drugiej głowicy lub w pasie kolizji karetek.
-fn imex_warnings(
-    run: &ImexRun,
-    cfg: &ResolvedConfig,
-    result: &SliceResult,
-    job: &JobInfo,
-    used: &[usize],
-) -> Vec<String> {
-    let mut w = Vec::new();
-    if let Some(m) = &run.active.warning {
-        w.push(m.clone());
+/// Obszar stołu [x0, y0, x1, y1] z ustawień.
+fn bed_rect(cfg: &ResolvedConfig) -> imex::Rect {
+    let f = |k: &str| cfg.f64(k).unwrap_or(0.0);
+    let (bx, by) = (f("bed_size_x"), f("bed_size_y"));
+    let centered = cfg.get("bed_origin").and_then(|v| v.as_str().map(|s| s == "center")).unwrap_or(false);
+    let (ox, oy) = if centered { (-bx / 2.0, -by / 2.0) } else { (0.0, 0.0) };
+    [ox, oy, ox + bx, oy + by]
+}
+
+/// Tryb IDEX/IQEX wydruku i strefy stołu `bed` (None = zwykła drukarka).
+fn imex_run(cfg: &ResolvedConfig, bed: imex::Rect) -> Option<ImexRun> {
+    imex::Imex::from_config(cfg).map(|i| {
+        let mode = cfg.get("imex_parallel_mode").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let active = i.resolve(&mode);
+        let layout = if active.parallel() { imex::zone_layout(&i, &active.mode.tools, bed) } else { None };
+        ImexRun { imex: i, active, layout }
+    })
+}
+
+/// Przesunięcie układu G-code przy strefach IDEX zarządzanych przez firmware.
+fn zone_shift(cfg: &ResolvedConfig) -> (f64, f64) {
+    let o = imex_run(cfg, bed_rect(cfg)).map(|r| imex::slice_offset(&r.imex, r.layout.as_ref())).unwrap_or((0.0, 0.0));
+    (-o.0, -o.1)
+}
+
+/// Sprawdzenie wydruku przed zapisem G-code (Orca `Print::validate` / `PartPlate::check_outside`
+/// dla IDEX/IQEX): w trybie kopii / lustra błąd, gdy modele, skirt, brim albo wieża wchodzą
+/// w strefę innej głowicy lub pas kolizji karetek, gdy filament drukuje głowica, której tryb nie
+/// prowadzi (wielokolorowość bez narzędzia S, MMU na jednej głowicy). Druga karetka powtarza
+/// ruchy głównej, więc taki G-code mógłby zderzyć karetki – cięcie jest przerywane.
+pub fn validate(result: &SliceResult, cfg: &ResolvedConfig, job: &JobInfo) -> Result<(), String> {
+    let Some(run) = imex_run(cfg, bed_rect(cfg)) else { return Ok(()) };
+    if !run.active.parallel() {
+        return Ok(());
     }
-    let mut heads: Vec<usize> = used.iter().map(|&e| imex::physical_head(cfg, e)).collect();
-    heads.sort_unstable();
-    heads.dedup();
-    if let Some(r) = imex::multicolor_block_reason(&run.active, run.imex.tools_per_gantry, &heads) {
-        w.push(r);
+    let used: Vec<(usize, usize)> =
+        result.used_extruders().into_iter().map(|e| (e, imex::physical_head(cfg, e))).collect();
+    if let Some(r) = imex::block_reason(&run.active, run.imex.tools_per_gantry, &used) {
+        return Err(r);
     }
-    let Some(layout) = &run.layout else { return w };
+    let Some(layout) = &run.layout else { return Ok(()) };
     let rect_of = |pts: &[[f64; 2]]| -> imex::Rect {
         pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, p| {
             [r[0].min(p[0]), r[1].min(p[1]), r[2].max(p[0]), r[3].max(p[1])]
@@ -4411,18 +4527,52 @@ fn imex_warnings(
     let z = layout.primary_zone;
     let zone = format!("X {}–{} mm, Y {}–{} mm", num(z[0], 1), num(z[2], 1), num(z[1], 1), num(z[3], 1));
     if !bad.is_empty() {
-        w.push(i18n::tr!(
+        return Err(i18n::tr!(
             "IDEX/IQEX mode “{mode}”: {objects} reach into the zone of the other toolhead or the carriage collision strip – place the models in the primary zone ({zone}) away from the strip.",
             mode = run.active.mode.name,
             objects = bad.join(", "),
             zone = zone
         ));
-    } else if paths_extent(result, |_| true).is_some_and(|r| imex::violates(layout, r)) {
-        w.push(i18n::tr!(
+    }
+    // Ścieżki (skirt, brim, wieża i same modele, gdy brak obrysów obiektów).
+    let paths_bad = result.layers.iter().flat_map(|l| &l.paths).filter(|p| p.points.len() >= 2).any(|p| {
+        p.points.iter().any(|q| imex::violates(layout, [unscaled(q.x), unscaled(q.y), unscaled(q.x), unscaled(q.y)]))
+    });
+    if paths_bad {
+        return Err(i18n::tr!(
             "IDEX/IQEX mode “{mode}”: the skirt, brim or prime tower reaches into the zone of the other toolhead or the carriage collision strip – keep the print in the primary zone ({zone}).",
             mode = run.active.mode.name,
             zone = zone
         ));
+    }
+    Ok(())
+}
+
+/// Ruchy po przesunięciu ekstrudera (`extruder_offset`) poza stołem: głowica nie dojedzie.
+/// Przy strefach zarządzanych przez firmware układ G-code jest inny – bez sprawdzania.
+fn offset_warnings(s: &S, result: &SliceResult) -> Vec<String> {
+    let mut w = Vec::new();
+    if s.zone_shift != (0.0, 0.0) {
+        return w;
+    }
+    let b = s.bed.0;
+    for e in result.used_extruders() {
+        let (dx, dy) = s.shift.get(e).copied().unwrap_or((0.0, 0.0));
+        if dx == 0.0 && dy == 0.0 {
+            continue;
+        }
+        if let Some(r) = paths_extent(result, |p| p.extruder == e)
+            && (r[0] + dx < b[0] - 1e-3
+                || r[1] + dy < b[1] - 1e-3
+                || r[2] + dx > b[2] + 1e-3
+                || r[3] + dy > b[3] + 1e-3)
+        {
+            w.push(i18n::tr!(
+                "With the extruder offset of nozzle {n} (extruder_offset) filament {f} is printed outside the bed – move the parts printed with it.",
+                n = s.head(e) + 1,
+                f = e + 1
+            ));
+        }
     }
     w
 }
@@ -4452,21 +4602,45 @@ fn in_polygon(poly: &[(f64, f64)], p: (f64, f64), eps: f64) -> bool {
     inside
 }
 
+/// Czy odcinek a–b przecina właściwie którąś krawędź wielokąta (wychodzi poza niego).
+fn crosses_polygon(poly: &[(f64, f64)], a: (f64, f64), b: (f64, f64)) -> bool {
+    let cross = |o: (f64, f64), p: (f64, f64), q: (f64, f64)| (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0);
+    const EPS: f64 = 1e-6;
+    (0..poly.len()).any(|i| {
+        let (c, d) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (d1, d2) = (cross(c, d, a), cross(c, d, b));
+        let (d3, d4) = (cross(a, b, c), cross(a, b, d));
+        ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS)) && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS))
+    })
+}
+
 /// Zasięg ekstruderów drukarek z kilkoma głowicami (Orca/Bambu `extruder_printable_area`,
 /// `extruder_printable_height`, `GCodeProcessor::check_multi_extruder_gcode_valid`): ścieżki
 /// filamentu muszą leżeć w obszarze i wysokości dostępnej dla jego ekstrudera.
-fn extruder_area_warnings(cfg: &ResolvedConfig, result: &SliceResult, single_nozzle: bool) -> Vec<String> {
+fn extruder_area_warnings(
+    cfg: &ResolvedConfig,
+    result: &SliceResult,
+    single_nozzle: bool,
+    heads: &[usize],
+) -> Vec<String> {
     let mut w = Vec::new();
     if single_nozzle || cfg.extruders < 2 {
         return w;
     }
     for e in result.used_extruders() {
+        // Zasięg fizycznej dyszy filamentu (`physical_extruder_map` na drukarkach IDEX).
+        let h = heads.get(e).copied().unwrap_or(e);
         let area =
-            cfg.get_for("extruder_printable_area", e).and_then(|r| r.value.as_str().map(polygon)).unwrap_or_default();
-        if area.len() >= 3
-            && let Some(r) = paths_extent(result, |p| p.extruder == e)
-            && ![(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].iter().all(|&c| in_polygon(&area, c, 0.01))
-        {
+            cfg.get_for("extruder_printable_area", h).and_then(|r| r.value.as_str().map(polygon)).unwrap_or_default();
+        // Punkt poza obszarem albo odcinek przecinający jego krawędź (obszar wklęsły).
+        let outside = || {
+            result.layers.iter().flat_map(|l| &l.paths).filter(|p| p.extruder == e).any(|p| {
+                let pts: Vec<(f64, f64)> = p.points.iter().map(|q| (unscaled(q.x), unscaled(q.y))).collect();
+                pts.iter().any(|&q| !in_polygon(&area, q, 0.01))
+                    || pts.windows(2).any(|w| crosses_polygon(&area, w[0], w[1]))
+            })
+        };
+        if area.len() >= 3 && outside() {
             let (x0, x1) = area.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
             let (y0, y1) = area.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
             w.push(i18n::tr!(
@@ -4478,7 +4652,7 @@ fn extruder_area_warnings(cfg: &ResolvedConfig, result: &SliceResult, single_noz
                 y1 = num(y1, 1)
             ));
         }
-        let height = cfg.get_for("extruder_printable_height", e).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
+        let height = cfg.get_for("extruder_printable_height", h).and_then(|r| r.value.as_f64()).unwrap_or(0.0);
         let top =
             result.layers.iter().filter(|l| l.paths.iter().any(|p| p.extruder == e)).map(|l| l.z).fold(0.0, f64::max);
         if height > 0.0 && top > height + 1e-6 {

@@ -678,6 +678,8 @@ async fn slice_model(
                 .collect();
             let result = slicer::slice_plate(&objs, &cfg, &actions, &|stage, f| progress.stage(stage, f))
                 .map_err(|e| e.to_string())?;
+            // Wydruk, którego drukarka nie może bezpiecznie wykonać (strefy / głowice IDEX) – błąd.
+            gcode::validate(&result, &cfg, &job)?;
             let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
             let (file_name, name_errors) = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);

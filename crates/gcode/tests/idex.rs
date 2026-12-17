@@ -24,13 +24,28 @@ fn library() -> PresetLibrary {
             "bed_size_x": 400, "bed_size_y": 300,
             "start_gcode": "G28 ; start {imex_mode} {imex_mode_index} {if is_extruder_used[1]}T1 used{endif}",
             "is_imex": true, "imex_nozzle_clearance_x": 40,
-            "imex_mode_names": "primary\ncopy\nmirror",
-            "imex_mode_active_tools": "0:P\n0:P,1:C\n0:P,1:M",
-            "imex_mode_gcodes": "SET_PRINT_MODE MODE=PRIMARY\nSET_PRINT_MODE MODE=COPY ; {imex_mode_index}\nSET_PRINT_MODE MODE=MIRROR\\nM400"
+            "imex_mode_names": "primary\ncopy\nmirror\nswap",
+            "imex_mode_active_tools": "0:P\n0:P,1:C\n0:P,1:M\n1:P,0:C",
+            "imex_mode_gcodes": "SET_PRINT_MODE MODE=PRIMARY\nSET_PRINT_MODE MODE=COPY ; {imex_mode_index}\nSET_PRINT_MODE MODE=MIRROR\\nM400\nSET_PRINT_MODE MODE=SWAP"
         }
     }))
     .unwrap();
     lib.add(idex, None).unwrap();
+    // IQEX 2 × 2 (tył: T0, T1) z trybem wielokolorowym: T1 – narzędzie S na suwnicy głównej.
+    let iqex: PresetFile = serde_json::from_value(json!({
+        "schema": 1, "id": "test.iqex", "type": "printer", "name": "Test IQEX",
+        "inherits": "creality.k1.0.4",
+        "settings": {
+            "extruder_count": 2, "single_extruder_multi_material": false,
+            "bed_size_x": 400, "bed_size_y": 340,
+            "is_imex": true, "imex_gantry_count": 2, "imex_tool_layout": "rear-left",
+            "imex_mode_names": "primary\nmc",
+            "imex_mode_active_tools": "0:P\n0:P,1:S,2:M,3:M",
+            "imex_mode_gcodes": "SET_PRINT_MODE MODE=PRIMARY\nSET_PRINT_MODE MODE=MC"
+        }
+    }))
+    .unwrap();
+    lib.add(iqex, None).unwrap();
     // Dwie głowice o różnym zasięgu (jak Bambu Lab H2D).
     let dual: PresetFile = serde_json::from_value(json!({
         "schema": 1, "id": "test.dual", "type": "printer", "name": "Test dual",
@@ -75,14 +90,28 @@ fn job(objects: &[(&str, &TriangleMesh)]) -> gcode::JobInfo {
     }
 }
 
-/// G-code jednej kostki 20 mm w punkcie `at` na drukarce IDEX w trybie `mode`.
-fn idex(mode: &str, at: (f64, f64), set: &[(&str, Value)]) -> gcode::GcodeOutput {
+/// Kostka 20 mm w punkcie `at` na drukarce IDEX w trybie `mode`: sprawdzenie i G-code.
+fn idex_run(
+    mode: &str,
+    at: (f64, f64),
+    set: &[(&str, Value)],
+    edit: impl Fn(&mut slicer::SliceResult),
+) -> (Result<(), String>, gcode::GcodeOutput) {
     let mut set = set.to_vec();
     set.push(("imex_parallel_mode", json!(mode)));
     let cfg = config("test.idex", &["generic.filament.pla"], &set);
     let mesh = cube(at, 4.0);
-    let result = slicer::slice(&mesh, &cfg).unwrap();
-    gcode::generate(&result, &cfg, &job(&[("cube", &mesh)]))
+    let mut result = slicer::slice(&mesh, &cfg).unwrap();
+    edit(&mut result);
+    let job = job(&[("cube", &mesh)]);
+    (gcode::validate(&result, &cfg, &job), gcode::generate(&result, &cfg, &job))
+}
+
+/// G-code jednej kostki (wydruk dozwolony).
+fn idex(mode: &str, at: (f64, f64), set: &[(&str, Value)]) -> gcode::GcodeOutput {
+    let (ok, out) = idex_run(mode, at, set, |_| {});
+    assert_eq!(ok, Ok(()));
+    out
 }
 
 /// Wiersz G-code zaczynający się od `prefix` (bez komentarzy, np. zapisu konfiguracji).
@@ -122,6 +151,51 @@ fn copy_mode_emits_mode_gcode_and_drives_the_second_carriage() {
     assert!(g.lines().any(|l| l.starts_with("M104 T1 S") && l.ends_with("; set IMEX tool temperature")));
     // Bez polecenia wyboru narzędzia (wybiera je tryb).
     assert!(!g.lines().any(|l| l.trim() == "T0" || l.trim() == "T1"));
+    // PA głowicy głównej z numerem głowicy; na końcu druga głowica wyłączona.
+    assert!(g.contains("SET_PRESSURE_ADVANCE ADVANCE=0.04 EXTRUDER=extruder\n"));
+    let end = g.find("M104 T1 S0 ; turn off IMEX tool").expect("T1 off");
+    assert!(end > g.rfind("; set IMEX tool temperature").unwrap());
+}
+
+#[test]
+fn secondary_head_follows_layer_temperature_and_pressure_advance() {
+    let (ok, out) = idex_run("copy", (60.0, 100.0), &[("pressure_advance", json!(0.04))], |r| {
+        for l in &mut r.layers[3..] {
+            l.overrides.nozzle_temperature = Some(222.0);
+            l.overrides.pressure_advance = Some(0.07);
+        }
+    });
+    assert_eq!(ok, Ok(()));
+    let g = &out.text;
+    assert!(g.contains("M104 T1 S222 ; set IMEX tool temperature"), "temperature tower");
+    assert!(g.contains("SET_PRESSURE_ADVANCE ADVANCE=0.07 EXTRUDER=extruder1"));
+    assert!(g.contains("SET_PRESSURE_ADVANCE ADVANCE=0.07 EXTRUDER=extruder\n"));
+}
+
+#[test]
+fn physical_extruder_map_names_heads_in_heater_pa_and_offset() {
+    // Filament 1 prowadzony do T1 (`physical_extruder_map` [1, 0]), tryb z główną T1.
+    let set = [
+        ("physical_extruder_map", json!([1, 0])),
+        ("extruder_offset", json!(["0x0", "2x0"])),
+        ("pressure_advance", json!(0.04)),
+    ];
+    let (ok, out) = idex_run("swap", (260.0, 100.0), &set, |_| {});
+    assert_eq!(ok, Ok(()));
+    let g = &out.text;
+    // Głowica główna T1: PA z jej numerem; pomocnicza T0 – grzanie, czekanie, PA, wyłączenie.
+    assert!(g.contains("SET_PRESSURE_ADVANCE ADVANCE=0.04 EXTRUDER=extruder1"));
+    for l in ["M104 T0 S", "M109 T0 S", "SET_PRESSURE_ADVANCE ADVANCE=0.04 EXTRUDER=extruder\n", "M104 T0 S0"] {
+        assert!(g.contains(l), "{l}");
+    }
+    // Przesunięcie głowicy T1 (2 mm), nie filamentu 1.
+    let (plain_ok, plain) = idex_run("swap", (260.0, 100.0), &set[..1], |_| {});
+    assert_eq!(plain_ok, Ok(()));
+    let (a, b) = (extrude_x_range(&plain.text), extrude_x_range(g));
+    assert!((b.0 - (a.0 - 2.0)).abs() < 0.002, "{a:?} {b:?}");
+    // Bez mapy filament 1 drukuje T0, a tryb prowadzi T1 – błąd.
+    let (err, _) = idex_run("swap", (260.0, 100.0), &[], |_| {});
+    assert!(err.unwrap_err().contains("T1"));
 }
 
 #[test]
@@ -146,11 +220,16 @@ fn unknown_mode_falls_back_to_primary_with_warning() {
 #[test]
 fn models_must_stay_in_the_primary_zone() {
     // Kopia: lewa połowa stołu (0–200 mm) – kostka na granicy wchodzi w strefę drugiej głowicy.
-    let out = idex("copy", (190.0, 100.0), &[]);
-    assert!(out.warnings.iter().any(|w| w.contains("cube") && w.contains("X 0–200 mm")), "{:?}", out.warnings);
+    let (err, _) = idex_run("copy", (190.0, 100.0), &[], |_| {});
+    let err = err.unwrap_err();
+    assert!(err.contains("cube") && err.contains("X 0–200 mm"), "{err}");
     // Lustro: dodatkowo pas kolizji karetek 40 mm przy środku stołu (160–200 mm).
-    let out = idex("mirror", (150.0, 100.0), &[]);
-    assert!(out.warnings.iter().any(|w| w.contains("cube")), "{:?}", out.warnings);
+    let (err, _) = idex_run("mirror", (150.0, 100.0), &[], |_| {});
+    assert!(err.unwrap_err().contains("cube"));
+    // Brim wchodzący w pas (sam model poza nim) – też błąd.
+    let brim = [("brim_type", json!("outer")), ("brim_width", json!(8)), ("skirt_loops", json!(0))];
+    let (err, _) = idex_run("mirror", (134.0, 100.0), &brim, |_| {});
+    assert!(err.unwrap_err().contains("brim"));
     let out = idex("mirror", (100.0, 100.0), &[]);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     // Wieloliniowy G-code trybu (`\n` w wierszu tabeli).
@@ -166,8 +245,26 @@ fn multicolor_is_refused_in_parallel_modes() {
     );
     let mesh = cube((60.0, 100.0), 4.0);
     let result = slicer::slice(&mesh, &cfg).unwrap();
-    let out = gcode::generate(&result, &cfg, &job(&[("cube", &mesh)]));
-    assert!(out.warnings.iter().any(|w| w.contains("Multi-colour")), "{:?}", out.warnings);
+    let err = gcode::validate(&result, &cfg, &job(&[("cube", &mesh)])).unwrap_err();
+    assert!(err.contains("Multi-colour"), "{err}");
+}
+
+#[test]
+fn multicolor_with_span_tool_changes_tools_like_orca() {
+    let cfg = config(
+        "test.iqex",
+        &["generic.filament.pla", "generic.filament.petg"],
+        &[("imex_parallel_mode", json!("mc")), ("wall_filament", json!(2))],
+    );
+    let mesh = cube((60.0, 250.0), 4.0);
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let job = job(&[("cube", &mesh)]);
+    assert_eq!(gcode::validate(&result, &cfg, &job), Ok(()));
+    let g = gcode::generate(&result, &cfg, &job).text;
+    // Zmiany narzędzia T0 ↔ T1 na suwnicy głównej; druga suwnica (T2, T3) bez zmian narzędzia.
+    assert!(g.lines().any(|l| l.trim() == "T1"));
+    assert!(!g.lines().any(|l| l.trim() == "T2" || l.trim() == "T3"));
+    assert!(g.contains("M104 T2 S") && g.contains("M104 T3 S"));
 }
 
 #[test]
@@ -177,6 +274,8 @@ fn firmware_managed_zones_center_the_primary_zone_on_origin() {
     let (a, b) = (extrude_x_range(&plain.text), extrude_x_range(&fw.text));
     // Strefa główna 0–200 mm: środek X = 100 mm trafia w 0.
     assert!((b.0 - (a.0 - 100.0)).abs() < 0.01 && (b.1 - (a.1 - 100.0)).abs() < 0.01, "{a:?} {b:?}");
+    // EXCLUDE_OBJECT i obszar pierwszej warstwy w tym samym układzie (kostka 60–80 mm → −40…−20).
+    assert!(fw.text.contains("EXCLUDE_OBJECT_DEFINE NAME=cube CENTER=-30.000,"), "exclude object");
     // W trybie głównym bez przesunięcia.
     let p1 = idex("primary", (60.0, 100.0), &[]);
     let p2 = idex("primary", (60.0, 100.0), &[("imex_firmware_managed_zones", json!(true))]);
@@ -208,6 +307,22 @@ fn extruder_offset_shifts_gcode_coordinates() {
 }
 
 #[test]
+fn bad_or_out_of_bed_extruder_offset_warns() {
+    let run = |offset: &str, at: (f64, f64)| {
+        let cfg = config("creality.k1.0.4", &["generic.filament.pla"], &[("extruder_offset", json!(offset))]);
+        let mesh = cube(at, 2.0);
+        let result = slicer::slice(&mesh, &cfg).unwrap();
+        gcode::generate(&result, &cfg, &job(&[])).warnings
+    };
+    let w = run("abc", (100.0, 100.0));
+    assert!(w.iter().any(|w| w.contains("XxY")), "{w:?}");
+    // Kostka przy prawej krawędzi stołu 220 mm, przesunięcie −10 mm w X → poza stołem.
+    let w = run("-10x0", (195.0, 100.0));
+    assert!(w.iter().any(|w| w.contains("outside the bed")), "{w:?}");
+    assert!(run("-10x0", (100.0, 100.0)).is_empty());
+}
+
+#[test]
 fn filaments_must_stay_within_their_extruder_reach() {
     let run = |at: (f64, f64), h: f64| {
         let cfg = config(
@@ -226,4 +341,20 @@ fn filaments_must_stay_within_their_extruder_reach() {
     // … ani powyżej 8 mm.
     let w = run((150.0, 100.0), 12.0);
     assert!(w.iter().any(|w| w.contains("Filament 2") && w.contains("8 mm")), "{w:?}");
+}
+
+#[test]
+fn concave_reach_area_is_checked_along_the_paths() {
+    // Obszar z wcięciem od tyłu do Y = 150 mm między X 150 i 200: narożniki obrysu kostki
+    // (165–185, 200–220) leżą w obszarze, środek kostki – we wcięciu.
+    let area = "0x0,350x0,350x320,200x320,175x150,150x320,0x320";
+    let cfg = config(
+        "test.dual",
+        &["generic.filament.pla"],
+        &[("extruder_printable_area", json!([area, area])), ("skirt_loops", json!(0)), ("brim_type", json!("none"))],
+    );
+    let mesh = cuboid(Vec3::new(165.0, 200.0, 0.0), Vec3::new(20.0, 20.0, 2.0));
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let w = gcode::generate(&result, &cfg, &job(&[])).warnings;
+    assert!(w.iter().any(|w| w.contains("Filament 1")), "{w:?}");
 }

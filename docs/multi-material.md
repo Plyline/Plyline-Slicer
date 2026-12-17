@@ -233,8 +233,10 @@ preview stays in model coordinates. Leave it at `0x0` when the firmware applies 
 
 **Nozzle reach** (Bambu Lab H2D and similar): `extruder_printable_area` (polygon `XxY,XxY,…` per
 nozzle, empty = whole bed) and `extruder_printable_height` (mm, 0 = printer height). After slicing,
-a filament whose toolpaths leave the area of its nozzle, or go higher than its height, gives a
-warning – the same check as OrcaSlicer's G-code processor. Filament *N* is printed by extruder *N*;
+a filament whose toolpaths (every point and every segment) leave the area of its nozzle, or go
+higher than its height, gives a warning – the same check as OrcaSlicer's G-code processor. A
+non-zero offset that moves a filament's toolpaths off the bed, or an offset not written as `XxY`,
+also gives a warning. Filament *N* is printed by extruder *N*;
 `physical_extruder_map` (template variable of the same name) tells which physical nozzle that is.
 
 ### IDEX / IQEX copy and mirror modes
@@ -261,22 +263,35 @@ the **IDEX mode** list under the printer. In a copy or mirror mode:
 - the bed is split into zones (two toolheads: the half of the bed on T0's side); the primary zone is
   outlined, the other toolheads' zones are shaded and the collision strip of a mirror mode is red.
   Models must stay inside the primary zone and outside the strip – otherwise the object list marks
-  them and the plate is not sliced (as OrcaSlicer's plate check). The G-code also warns when the
-  skirt, brim or prime tower leaves the zone;
+  them and the plate is not sliced (as OrcaSlicer's plate check). Slicing also stops with an error
+  when the skirt, brim or prime tower leaves the zone, because the other carriage repeats every move;
 - the preview shows the copy / mirror image printed by the other toolheads;
 - the mode G-code (`imex_mode_gcode`, e.g. `SET_PRINT_MODE MODE=COPY` or `M605 S2`) is written just
   before the start G-code; the start G-code sees `imex_mode` and `imex_mode_index`;
 - no first `T` command is written (the mode selects the tools); the secondary toolheads are heated
   and waited for when the start G-code does not heat itself, get their own pressure advance
-  (`SET_PRESSURE_ADVANCE … EXTRUDER=extruder1`, `M572 D1`, `M900 … T1`) and the second-layer
-  temperature (`M104 T1 S… ; set IMEX tool temperature`). Each secondary toolhead uses the filament
-  assigned to it (`physical_extruder_map`), or the primary filament when none is;
-- a multi-colour print is refused (warning) unless the mode has a span tool (`S`) on the primary
-  gantry and the filaments use only those toolheads;
+  (`SET_PRESSURE_ADVANCE … EXTRUDER=extruder1`, `M572 D1`, `M900 … T1`) and temperature from the
+  second layer (`M104 T1 S… ; set IMEX tool temperature`), and follow later changes of the layer
+  temperature or pressure advance (height ranges, temperature tower). After the end G-code they are
+  turned off (`M104 T1 S0`). Each secondary toolhead uses the filament assigned to it
+  (`physical_extruder_map`), or the primary filament when none is;
+- the filament must be printed by the mode's primary toolhead (through `physical_extruder_map`);
+  a multi-colour print is refused (slicing error) unless the mode has a span tool (`S`) on the
+  primary gantry, every filament has its own toolhead and only the primary and span toolheads are
+  used – then tool changes are written normally, as in OrcaSlicer;
 - an unknown mode, or a mode without tools, prints in the primary mode with a warning.
 
+Tool numbers: as in OrcaSlicer, the `T` command names the filament, while heater commands
+(`M104/M109 T`), pressure advance in copy / mirror modes and `extruder_offset` name the physical
+toolhead from `physical_extruder_map`. With firmware-managed zones the object outlines
+(`EXCLUDE_OBJECT_DEFINE`) and the first-layer area variables (`first_layer_print_min/max`, adaptive
+bed mesh) use the same shifted frame as the moves; `print_bed_min/max` stay in bed coordinates.
+
 Differences from OrcaSlicer: the mode is a print setting (one for the whole project) rather than a
-setting of each plate, there is no manual per-plate filament map (`imex_head_filament_map`) and the
+setting of each plate; a single-filament print whose filament is mapped to a toolhead other than the
+mode's primary is refused (OrcaSlicer prints with that toolhead as primary); sequential (by-object)
+printing is not checked against the zones – it would need the per-object travel and gantry
+clearance checks to use the primary zone; there is no manual per-plate filament map (`imex_head_filament_map`) and the
 zone colours are fixed (`imex_viz_theme` is ignored).
 
 ### Manual filament change
