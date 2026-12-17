@@ -81,8 +81,10 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
     let layers_n = result.layers.len();
     let out = gcode::generate(&result, &cfg, &job);
     if check {
+        // Najdłuższa retrakcja: zwykła i przy zmianie narzędzia (osobne dysze).
         let retract = (0..cfg.extruders.max(1))
-            .filter_map(|i| cfg.get_for("retraction_length", i).and_then(|e| e.value.as_f64()))
+            .flat_map(|i| ["retraction_length", "retract_length_toolchange"].map(|k| (k, i)))
+            .filter_map(|(k, i)| cfg.get_for(k, i).and_then(|e| e.value.as_f64()))
             .fold(0.0, f64::max);
         if let Ok(d) = std::env::var("PLYLINE_DUMP_DIR") {
             std::fs::write(Path::new(&d).join(format!("{printer}.gcode")), &out.text).unwrap();

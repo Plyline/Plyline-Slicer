@@ -95,6 +95,9 @@ const FILAMENT_OVERRIDES: &[(&str, &str)] = &[
     ("filament_retract_lift_above", "retract_lift_above"),
     ("filament_retract_lift_below", "retract_lift_below"),
     ("filament_retract_lift_enforce", "retract_lift_enforce"),
+    ("filament_retract_restart_extra", "retract_restart_extra"),
+    ("filament_retract_length_toolchange", "retract_length_toolchange"),
+    ("filament_retract_restart_extra_toolchange", "retract_restart_extra_toolchange"),
     ("filament_long_retractions_when_cut", "long_retractions_when_cut"),
     ("filament_retraction_distances_when_cut", "retraction_distances_when_cut"),
 ];
@@ -109,8 +112,7 @@ const HANDLED: &[&str] = &[
     "compatible_printers_condition",
     "compatible_prints",
     "compatible_prints_condition",
-    "textured_plate_temp",
-    "textured_plate_temp_initial_layer",
+    "default_bed_type",
     "default_filament_colour",
     "inherits",
     "printer_model",
@@ -129,7 +131,6 @@ const HANDLED: &[&str] = &[
     // Orca – przeliczane w `filament()` / `printer()`
     "enable_pressure_advance",
     "slow_down_for_layer_cooling",
-    "required_nozzle_HRC",
     "thumbnails_format",
     // PrusaSlicer
     "ironing",
@@ -267,6 +268,25 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("retract_lift_enforce", "Top and Bottom") => "top_and_bottom",
         _ => return None,
     })
+}
+
+/// Rodzaj płyty (`curr_bed_type`) z Orca `default_bed_type`: nazwa (`s_keys_map_BedType`)
+/// albo numer `BedType` (1 Cool, 2 Engineering, 3 High Temp, 4 Textured PEI, 5 Textured Cool,
+/// 6 SuperTack – `PrintConfig.hpp`).
+fn plate_from_orca(v: &str) -> Option<&'static str> {
+    const PLATES: [(&str, &str); 6] = [
+        ("Cool Plate", "cool_plate"),
+        ("Engineering Plate", "engineering_plate"),
+        ("High Temp Plate", "high_temp_plate"),
+        ("Textured PEI Plate", "textured_plate"),
+        ("Textured Cool Plate", "textured_cool_plate"),
+        ("Supertack Plate", "supertack_plate"),
+    ];
+    let v = v.trim();
+    match v.parse::<usize>() {
+        Ok(i) => PLATES.get(i.checked_sub(1)?).map(|p| p.1),
+        Err(_) => PLATES.iter().find(|p| p.0.eq_ignore_ascii_case(v)).map(|p| p.1),
+    }
 }
 
 /// Wartości wyliczeń o tych samych nazwach w Orca i u nas.
@@ -552,6 +572,14 @@ pub(crate) fn printer(
     if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
         set(&mut file, "extruder_count", json!(n.len().max(1)));
     }
+    // Rodzaj płyty: Orca `default_bed_type` (nazwa albo numer `BedType`); drukarki Bambu Lab
+    // mają wybór płyty zawsze (Orca `is_BBL_printer() || support_multi_bed_types`).
+    if let Some(plate) = plate_from_orca(&first_str(flat.get("default_bed_type"))) {
+        set(&mut file, "curr_bed_type", json!(plate));
+    }
+    if vendor.eq_ignore_ascii_case("BBL") && !flat.contains_key("support_multi_bed_types") {
+        set(&mut file, "support_multi_bed_types", json!(true));
+    }
     // Orca: format miniatur osobno (`thumbnails = 300x300`, `thumbnails_format = PNG`).
     let fmt = first_str(flat.get("thumbnails_format"));
     if let Some(Value::String(t)) = file.settings.get("thumbnails").cloned()
@@ -611,6 +639,11 @@ pub(crate) fn filament(
         {
             file.settings.insert(ours.into(), v);
         }
+    }
+    // Próg wentylatora wg czasu warstwy: u nas brak = `slow_down_layer_time` (jak dotąd),
+    // w Orca i PrusaSlicerze domyślnie 60 s (`fan_cooling_layer_time` / `fan_below_layer_time`).
+    if !file.settings.contains_key("fan_cooling_layer_time") {
+        set(&mut file, "fan_cooling_layer_time", json!(60));
     }
     // Kolor: filament_colour, a gdy pusty – domyślny.
     if file.settings.get("filament_colour").and_then(Value::as_str).is_none_or(str::is_empty) {
@@ -1405,6 +1438,103 @@ mod tests {
         );
         assert_eq!(mm.settings.get("max_travel_detour_distance").and_then(Value::as_f64), Some(12.0));
         assert!(!mm.settings.contains_key("max_travel_detour_percent"));
+    }
+
+    #[test]
+    fn plates_cooling_retraction_and_nozzle() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        // Bambu: wybór płyty zawsze, rodzaj płyty z `default_bed_type` (numer `BedType`).
+        let p = printer(
+            schema,
+            App::Orca,
+            "X1C",
+            "BBL",
+            &flat(json!({
+                "default_bed_type": "4", "bed_temperature_formula": "by_highest_temp",
+                "nozzle_type": ["hardened_steel"], "nozzle_hrc": "0", "fan_kickstart": "0.5",
+                "fan_speedup_overhangs": "0", "retract_restart_extra": ["0.2"],
+                "retract_length_toolchange": ["2"], "use_firmware_retraction": "1",
+                "printable_area": ["0x0", "256x0", "256x256", "0x256"]
+            })),
+            &mut report,
+        );
+        assert_eq!(p.settings["support_multi_bed_types"], json!(true));
+        assert_eq!(p.settings["curr_bed_type"], json!("textured_plate"));
+        assert_eq!(p.settings["bed_temperature_formula"], json!("by_highest_temp"));
+        assert_eq!(p.settings["nozzle_type"], json!("hardened_steel"));
+        assert_eq!(p.settings["fan_kickstart"].as_f64(), Some(0.5));
+        assert_eq!(p.settings["fan_speedup_overhangs"], json!(false));
+        assert_eq!(p.settings["retract_restart_extra"].as_f64(), Some(0.2));
+        assert_eq!(p.settings["retract_length_toolchange"].as_f64(), Some(2.0));
+        assert_eq!(p.settings["use_firmware_retraction"], json!(true));
+        // Inny producent: nazwa płyty, bez wyboru płyty, gdy go nie ma w presecie.
+        let p = printer(
+            schema,
+            App::Orca,
+            "Other",
+            "Acme",
+            &flat(
+                json!({"default_bed_type": "Engineering Plate", "printable_area": ["0x0", "200x0", "200x200", "0x200"]}),
+            ),
+            &mut report,
+        );
+        assert_eq!(p.settings["curr_bed_type"], json!("engineering_plate"));
+        assert!(!p.settings.contains_key("support_multi_bed_types"));
+        assert_eq!(plate_from_orca("6"), Some("supertack_plate"));
+        assert_eq!(plate_from_orca("0"), None);
+        assert_eq!(plate_from_orca("Default Plate"), None);
+        // Filament: temperatury płyt, chłodzenie, zakresy, nadpisania retrakcji („NaN” = brak).
+        let f = filament(
+            schema,
+            App::Orca,
+            "PETG",
+            &flat(json!({
+                "hot_plate_temp": ["70"], "cool_plate_temp": ["0"], "eng_plate_temp": ["70"],
+                "textured_plate_temp": ["75"], "textured_plate_temp_initial_layer": ["75"],
+                "supertack_plate_temp_initial_layer": ["70"],
+                "fan_cooling_layer_time": ["30"], "full_fan_speed_layer": ["3"],
+                "reduce_fan_stop_start_freq": ["0"], "overhang_fan_threshold": ["25%"],
+                "internal_bridge_fan_speed": ["60"], "support_material_interface_fan_speed": ["-1"],
+                "dont_slow_down_outer_wall": ["1"], "enable_overhang_bridge_fan": ["1"],
+                "nozzle_temperature_range_low": ["220"], "nozzle_temperature_range_high": ["260"],
+                "temperature_vitrification": ["70"], "idle_temperature": ["150"], "required_nozzle_HRC": ["40"],
+                "filament_retract_restart_extra": ["NaN"], "filament_retract_length_toolchange": ["5"]
+            })),
+            &mut report,
+        );
+        for (k, v) in [
+            ("bed_temperature", 70.0),
+            ("cool_plate_temp", 0.0),
+            ("eng_plate_temp", 70.0),
+            ("textured_plate_temp", 75.0),
+            ("textured_plate_temp_initial_layer", 75.0),
+            ("supertack_plate_temp_initial_layer", 70.0),
+            ("fan_cooling_layer_time", 30.0),
+            ("full_fan_speed_layer", 3.0),
+            ("internal_bridge_fan_speed", 60.0),
+            ("support_material_interface_fan_speed", -1.0),
+            ("nozzle_temperature_range_low", 220.0),
+            ("nozzle_temperature_range_high", 260.0),
+            ("temperature_vitrification", 70.0),
+            ("idle_temperature", 150.0),
+            ("required_nozzle_HRC", 40.0),
+        ] {
+            assert_eq!(f.settings[k].as_f64(), Some(v), "{k}");
+        }
+        assert_eq!(f.settings["reduce_fan_stop_start_freq"], json!(false));
+        assert_eq!(f.settings["overhang_fan_threshold"], json!("25%"));
+        assert_eq!(f.settings["dont_slow_down_outer_wall"], json!(true));
+        assert_eq!(f.settings["filament_abrasive"], json!(true));
+        assert!(!f.overrides.contains_key("retract_restart_extra"));
+        assert_eq!(f.overrides["retract_length_toolchange"].as_f64(), Some(5.0));
+        assert!(!report.unmapped.contains_key("cool_plate_temp"), "{:?}", report.unmapped);
+        // Bez `fan_cooling_layer_time` – domyślne 60 s Orca/PrusaSlicera (u nas brak = stary próg).
+        let f = filament(schema, App::Orca, "PLA", &flat(json!({"fan_cooling_layer_time": ["100"]})), &mut report);
+        assert_eq!(f.settings["fan_cooling_layer_time"].as_f64(), Some(100.0));
+        let f = filament(schema, App::Orca, "PLA", &flat(json!({"nozzle_temperature": ["210"]})), &mut report);
+        assert_eq!(f.settings["fan_cooling_layer_time"].as_f64(), Some(60.0));
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 
     #[test]

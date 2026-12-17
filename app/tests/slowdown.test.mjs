@@ -2,7 +2,7 @@
 // Testy przyczyn spowolnień w podglądzie (node --test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REASON, REASON_KEYS, layerReason, lineArea, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
+import { REASON, REASONS, REASON_COLOR, REASON_KEYS, layerReason, lineArea, stripAlpha, stripGradient } from "../src/lib/slowdown.ts";
 
 const line = (len) => [0, 0, len, 0];
 
@@ -109,4 +109,11 @@ test("small perimeters and resonance avoidance match the engine's reason codes a
     ],
   });
   assert.equal(r.reason, REASON.smallPerimeter);
+});
+
+test("gradual speed-up of the first layers is its own reason (gcode::SlowReason::SlowDownLayers = 7)", () => {
+  assert.equal(REASON.slowDownLayers, 7);
+  assert.ok(REASONS.includes(REASON.slowDownLayers));
+  assert.ok(REASON_COLOR[REASON.slowDownLayers]);
+  assert.ok(REASON_KEYS[REASON.slowDownLayers].includes("slow_down_layers"));
 });

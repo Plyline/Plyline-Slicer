@@ -22,6 +22,7 @@
   import LimitsDialog from "$lib/LimitsDialog.svelte";
   import FlushDialog from "$lib/FlushDialog.svelte";
   import { formatMatrix, parseMatrix, removeFromMatrix, resizeMatrix } from "$lib/flush";
+  import { BED_PLATES, plateBedTemp } from "$lib/bedPlate";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
   import { AUTO, systemLanguageName, i18n, label, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import type { SettingInfo } from "$lib/slowdown";
@@ -120,6 +121,20 @@
     process: () => process,
   };
   const value = (key: string) => first(config?.entries[key])?.value;
+  /** Drukarka z wyborem płyty stołu (`support_multi_bed_types`) i temperatura stołu wybranej płyty. */
+  const multiPlate = $derived(value("support_multi_bed_types") === true);
+  const plateBed = $derived(plateBedTemp(value, multiPlate, value("curr_bed_type")));
+  /** Nazwa płyty (`curr_bed_type`) – stałe klucze tłumaczeń. */
+  function plateLabel(id: string): string {
+    switch (id) {
+      case "cool_plate": return t("Cool Plate (smooth)");
+      case "engineering_plate": return t("Engineering Plate");
+      case "high_temp_plate": return t("Smooth High Temp Plate");
+      case "textured_cool_plate": return t("Textured Cool Plate");
+      case "supertack_plate": return t("Cool Plate SuperTack");
+      default: return t("Textured PEI Plate");
+    }
+  }
   const filaments = $derived(filament ? [filament, ...extra.map((e) => e.preset)] : []);
   const slotChanges = $derived(extra.map((e) => (e.colour ? { filament_colour: e.colour } : {})));
   /** Kolor każdego filamentu (#RRGGBB). */
@@ -1873,6 +1888,18 @@
         <div class="sub">
           {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · {t("nozzle {size} mm", { size: String(value("nozzle_diameter") ?? "") })}
         </div>
+        {#if multiPlate}
+          <label class="plate-type">
+            <span class="sub">{t("Build plate")}</span>
+            <select
+              title={t("Build plate type: the bed temperature comes from the filament's setting for this plate")}
+              value={String(value("curr_bed_type") ?? "textured_plate")}
+              onchange={(e) => setValue("curr_bed_type", e.currentTarget.value)}
+            >
+              {#each BED_PLATES as p (p.id)}<option value={p.id}>{plateLabel(p.id)}</option>{/each}
+            </select>
+          </label>
+        {/if}
       </section>
 
       <section class="card rise" style:animation-delay="60ms">
@@ -1904,7 +1931,7 @@
           </div>
         {/each}
         <div class="sub fil-sub">
-          <span>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(value("bed_temperature") ?? "") })} · {String(value("filament_type") ?? "")}</span>
+          <span class:bad={!plateBed.supported} title={plateBed.supported ? undefined : t("The filament does not support this build plate (bed temperature 0)")}>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(plateBed.temp) })} · {String(value("filament_type") ?? "")}</span>
           {#if filaments.length > 1}
             <button class="link" title={t("Purge volume after each filament change (from → to), in mm³ or mm of filament")} onclick={() => (flushOpen = true)}>{t("Purge volumes…")}</button>
           {/if}
@@ -2776,6 +2803,19 @@
     inset: 0;
     opacity: 0;
     cursor: pointer;
+  }
+  .plate-type {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .plate-type select {
+    flex: 1;
+    min-width: 0;
+  }
+  .fil-sub .bad {
+    color: var(--warn, #e0a040);
   }
   .fil-sub {
     display: flex;
