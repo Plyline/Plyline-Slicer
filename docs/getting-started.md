@@ -160,8 +160,14 @@ Each setting shows where its value comes from – *default*, *printer*, *filamen
 value from the preset. Values starting with `=` are formulas (marked ƒ), e.g. `=nozzle_diameter * 1.125`;
 typing a plain number replaces the formula.
 
+Settings are grouped in sections that start collapsed; click a section header to open it. The
+app remembers which sections you opened. Large categories are split into smaller sections – the
+**Quality** tab has *Layers*, *Line widths*, *Seam*, *Scarf seam*, *Dimensional accuracy and holes*,
+*Bridges*, *Overhangs*, *Fuzzy skin* and *Precision and contours*. A dot next to a section name
+marks unsaved changes inside it.
+
 The **Simple / Advanced / Expert** list hides less-used options; the search field always searches
-all settings. The **?** next to a setting, or **F1** while a setting field has focus, opens its
+all settings and opens every section with a match. The **?** next to a setting, or **F1** while a setting field has focus, opens its
 description in the built-in help, which also has topic pages with illustrations.
 
 Unsaved changes apply immediately to slicing. To keep them, save them as a new preset

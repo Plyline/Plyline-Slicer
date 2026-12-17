@@ -5,7 +5,8 @@
   import { label, t } from "./i18n.svelte";
   import type { Changes, Diagnostic, Entry, Layer, Level, PresetType, Resolved, SettingDef } from "./api";
   import { first } from "./api";
-  import { CATEGORY, SETTING_HELP } from "./help";
+  import { CATEGORY, SETTING_HELP, SUBGROUP } from "./help";
+  import { categoryOf, loadOpen, saveOpen, sectionOf, sectionRank } from "./settingGroups";
   import Icon from "./Icon.svelte";
   import { tick, untrack } from "svelte";
 
@@ -65,8 +66,22 @@
 
   let level = $state<Level>("advanced");
   let query = $state("");
-  /** Zwinięte grupy (kategorie); przy wyszukiwaniu wszystkie są rozwinięte. */
-  let collapsed = $state<Record<string, boolean>>({});
+  /** Rozwinięte sekcje (domyślnie wszystkie zwinięte, zapamiętane między uruchomieniami);
+   *  przy wyszukiwaniu wszystkie są rozwinięte. */
+  let opened = $state<Set<string>>(loadOpen());
+  function toggle(section: string) {
+    const next = new Set(opened);
+    if (!next.delete(section)) next.add(section);
+    opened = next;
+    saveOpen(next);
+  }
+  /** Nazwa sekcji: podsekcja (z kategorią, gdy panel pokazuje kilka kategorii) albo kategoria. */
+  function sectionName(section: string): string {
+    const sub = SUBGROUP[section];
+    const cat = CATEGORY[categoryOf(section)] ?? categoryOf(section);
+    if (!sub) return cat;
+    return categories && categories.length === 1 ? sub : `${cat} › ${sub}`;
+  }
   let groupsEl = $state<HTMLElement | null>(null);
 
   // Ustawienie wskazane z zewnątrz: odsłonięte (poziom, grupa), przewinięte, z fokusem i błyskiem.
@@ -78,7 +93,8 @@
       if (!def) return;
       query = "";
       if (LEVELS.indexOf(def.level) > LEVELS.indexOf(level)) level = def.level;
-      collapsed[def.category] = false;
+      const sec = sectionOf(def.category, def.key);
+      if (!opened.has(sec)) opened = new Set([...opened, sec]);
       tick().then(() => {
         const row = groupsEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(def.key)}"]`);
         if (!row) return;
@@ -102,11 +118,18 @@
       if (q) {
         if (!`${label(def.label)} ${label(def.label)} ${def.label.en} ${def.key}`.toLowerCase().includes(q)) continue;
       } else if (LEVELS.indexOf(def.level) > maxLevel || !shown(def.key)) continue;
-      const list = out.get(def.category) ?? [];
+      const sec = sectionOf(def.category, def.key);
+      const list = out.get(sec) ?? [];
       list.push(def);
-      out.set(def.category, list);
+      out.set(sec, list);
     }
-    return [...out.entries()];
+    // Podsekcje w kolejności z `settingGroups`, kategorie w kolejności ze schematu.
+    const order = [...out.keys()];
+    return [...out.entries()].sort(
+      ([a], [b]) =>
+        order.findIndex((s) => categoryOf(s) === categoryOf(a)) - order.findIndex((s) => categoryOf(s) === categoryOf(b)) ||
+        sectionRank(a) - sectionRank(b),
+    );
   });
 
   const issues = $derived.by(() => {
@@ -160,13 +183,13 @@
 
 <div class="groups" bind:this={groupsEl}>
   {#each groups as [category, defs], gi (category)}
-    {@const isOpen = searching || !collapsed[category]}
+    {@const isOpen = searching || opened.has(category)}
     {@const modified = defs.some((d) => d.key in changes)}
     <section style:--gi={Math.min(gi, 8)}>
       <h3>
-        <button class="group-head" aria-expanded={isOpen} disabled={searching} onclick={() => (collapsed[category] = !collapsed[category])}>
+        <button class="group-head" aria-expanded={isOpen} disabled={searching} onclick={() => toggle(category)}>
           <span class="chev" class:open={isOpen}><Icon name="chevron" size={13} stroke={2} /></span>
-          <span class="group-name">{CATEGORY[category] ?? category}</span>
+          <span class="group-name">{sectionName(category)}</span>
           {#if modified}<span class="mod-dot"></span>{/if}
           <span class="count">{defs.length}</span>
         </button>

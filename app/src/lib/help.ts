@@ -31,6 +31,20 @@ export const CATEGORY: Record<string, string> = {
   get "process.multimaterial"() { return t("Multi-material"); },
 };
 
+/** Sekcje panelu ustawień w dużych kategoriach (`settingGroups.ts`). */
+export const SUBGROUP: Record<string, string> = {
+  get "process.quality/layers"() { return t("Layers"); },
+  get "process.quality/line_width"() { return t("Line widths"); },
+  get "process.quality/seam"() { return t("Seam"); },
+  get "process.quality/scarf"() { return t("Scarf seam"); },
+  get "process.quality/accuracy"() { return t("Dimensional accuracy and holes"); },
+  get "process.quality/bridges"() { return t("Bridges"); },
+  get "process.quality/overhangs"() { return t("Overhangs"); },
+  get "process.quality/fuzzy"() { return t("Fuzzy skin"); },
+  get "process.quality/precision"() { return t("Precision and contours"); },
+  get "process.quality/other"() { return t("Other"); },
+};
+
 export interface HelpTopic {
   id: string;
   title: string;

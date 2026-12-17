@@ -2261,5 +2261,11 @@
   "Also limits the volumetric speed by a formula fitted to layer height and line width ([[volumetric_speed_coefficients]]); the lower of it and [[filament_max_volumetric_speed]] applies. From Bambu Studio / OrcaSlicer profiles.": "Dodatkowo ogranicza prędkość objętościową wzorem dopasowanym do wysokości warstwy i szerokości linii ([[volumetric_speed_coefficients]]); obowiązuje mniejsza z niej i [[filament_max_volumetric_speed]]. Z profili Bambu Studio / OrcaSlicera.",
   "For [[filament_adaptive_volumetric_speed]]: six numbers a b c d e f; the limit is a·h² + b·w² + c·h·w + d·h + e·w + f mm³/s (h – layer height, w – line width, in mm). All zeros = no limit.": "Dla [[filament_adaptive_volumetric_speed]]: sześć liczb a b c d e f; limit to a·h² + b·w² + c·h·w + d·h + e·w + f mm³/s (h – wysokość warstwy, w – szerokość linii, w mm). Same zera = bez limitu.",
   "Arc fitting is off while extrusion rate smoothing is on": "Dopasowanie łuków jest wyłączone, gdy włączone jest wygładzanie przepływu",
-  "max_volumetric_extrusion_rate_slope_negative: only the decrease is limited – extrusion rate smoothing has one slope for both directions, so it stays off": "max_volumetric_extrusion_rate_slope_negative: ograniczony jest tylko spadek – wygładzanie przepływu ma jedno nachylenie dla obu kierunków, więc zostaje wyłączone"
+  "max_volumetric_extrusion_rate_slope_negative: only the decrease is limited – extrusion rate smoothing has one slope for both directions, so it stays off": "max_volumetric_extrusion_rate_slope_negative: ograniczony jest tylko spadek – wygładzanie przepływu ma jedno nachylenie dla obu kierunków, więc zostaje wyłączone",
+  "Line widths": "Szerokość linii",
+  "Scarf seam": "Szew szalowy",
+  "Dimensional accuracy and holes": "Dokładność wymiarów i otwory",
+  "Bridges": "Mosty",
+  "Fuzzy skin": "Fuzzy skin",
+  "Precision and contours": "Precyzja i kontury"
 }
