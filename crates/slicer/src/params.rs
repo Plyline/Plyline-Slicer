@@ -991,7 +991,9 @@ impl PurgeParams {
         let in_tower = cfg.get_for("purge_in_prime_tower", 0).and_then(|r| r.value.as_bool()).unwrap_or(true);
         // Wieża typu 1 (Bambu, drukarki z obcinaczem): płucze drukarka (`flush_length`), wieża
         // tylko napełnia dyszę; `purge_in_prime_tower` nie ma znaczenia (Orca `Print::
-        // _make_wipe_tower` – gałąź `!is_wipe_tower_type2`).
+        // _make_wipe_tower` – gałąź `!is_wipe_tower_type2`, Print.cpp:5646; dotyczy też drukarek
+        // innych niż Bambu, gdy `wipe_tower_type` = type1 – `Print::wipe_tower_type` wymusza typ 1
+        // tylko dla BBL, a dla pozostałych bierze ustawienie).
         let type1 = tower_type1(cfg);
         let mode = if text(cfg, "gcode_flavor") == "bambu" || (type1 && flag(cfg, "single_extruder_multi_material")) {
             PurgeMode::Bambu
@@ -1020,7 +1022,20 @@ impl PurgeParams {
             matrix_bad,
             // Jedna dysza dla wszystkich filamentów – wartość pierwszego ekstrudera (dyszy).
             grab: vec![f("grab_length", 0).max(0.0); n],
-            prime: if type1 { (0..n).map(|e| f("filament_prime_volume", e).max(0.0)).collect() } else { Vec::new() },
+            // Bez ustawionego `filament_prime_volume` (domyślna wartość schematu, np. starsze presety
+            // Bambu) – `prime_volume`, jak dotąd.
+            prime: if type1 {
+                (0..n)
+                    .map(|e| match cfg.get_for("filament_prime_volume", e) {
+                        Some(r) if r.source.layer != config::resolve::Layer::Default => {
+                            r.value.as_f64().unwrap_or(0.0).max(0.0)
+                        }
+                        _ => num(cfg, "prime_volume").max(0.0),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             support: (0..n)
                 .map(|e| cfg.get_for("filament_is_support", e).and_then(|r| r.value.as_bool()).unwrap_or(false))
                 .collect(),

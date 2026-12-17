@@ -396,7 +396,13 @@ impl Tower {
         let pts: Vec<P2> = ex.iter().flat_map(|e| from_poly(&e.contour)).map(|q| t.rotate(q)).collect();
         let lo = |f: fn(&P2) -> f64| pts.iter().map(f).fold(f64::MAX, f64::min);
         let hi = |f: fn(&P2) -> f64| pts.iter().map(f).fold(f64::MIN, f64::max);
-        t.ext = [lo(|q| q.0), lo(|q| q.1), hi(|q| q.0), hi(|q| q.1)];
+        t.ext = if pts.is_empty() {
+            // Pusty obrys (zdegenerowana wieża) – prostokąt z brimem, żeby wyszukiwanie miejsca
+            // zawsze się kończyło.
+            [-grow, -grow, w + grow, depth + grow]
+        } else {
+            [lo(|q| q.0), lo(|q| q.1), hi(|q| q.0), hi(|q| q.1)]
+        };
         t
     }
 

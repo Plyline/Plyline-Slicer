@@ -135,13 +135,13 @@ the same names.
 | Setting | Key | Notes |
 |---|---|---|
 | Prime tower type | `wipe_tower_type` | Printer setting. `type2` (default, PrusaSlicer-style) purges the matrix volume on the tower. `type1` (Bambu Lab, always used with the `bambu` flavor) leaves the flush volume to the printer (`flush_length` in the tool change G-code) and only primes `filament_prime_volume` of the new filament on the tower; `purge_in_prime_tower` is ignored, and line spacing comes from `prime_tower_infill_gap` (%) instead of `wipe_tower_extra_spacing` / `wipe_tower_extra_flow`. |
-| Wall type | `wipe_tower_wall_type` | `rectangle` (default in Plyline; OrcaSlicer's default is `rib`), `cone` – a stabilization cone, radius tan(`wipe_tower_cone_angle` / 2) × tower height at the bottom, shrinking to the top and filled on the first layer, `rib` – diagonal ribs `wipe_tower_rib_width` wide reaching `wipe_tower_extra_rib_length` past the corners at the bottom; the tower becomes square with the same area and the rib corners are rounded (`wipe_tower_fillet_wall`, 2 mm). |
+| Wall type | `wipe_tower_wall_type` | `rectangle` (default in Plyline; OrcaSlicer's default is `rib`), `cone` – a stabilization cone, radius tan(`wipe_tower_cone_angle` / 2) × tower height at the bottom, shrinking to the top and filled on the first layer (when the cone doesn't fit on the bed the tower is printed without it, with a warning), `rib` – diagonal ribs `wipe_tower_rib_width` wide reaching `wipe_tower_extra_rib_length` past the corners at the bottom; the tower becomes square with the same area and the rib corners are rounded (`wipe_tower_fillet_wall`, 2 mm). |
 | Rotation | `wipe_tower_rotation_angle` | Degrees around the tower's front-left corner; placement and the skirt use the rotated outline. |
 | Gaps at entry points | `prime_tower_skip_points` | On by default: the wall has a 2.5-line gap where each change enters the tower (not with the cone wall). |
-| No sparse layers | `wipe_tower_no_sparse_layers` | The tower is printed only on layers with a change, each tower layer directly on the previous one – the nozzle moves down to it (slicing warns). |
+| No sparse layers | `wipe_tower_no_sparse_layers` | The tower is printed only on layers with a change, each tower layer directly on the previous one – the nozzle moves down to it (slicing warns). It retracts before rising from the tower and the tool change G-code runs at the layer height. Not used in IDEX copy / mirror modes. |
 | Tower wall filament | `wipe_tower_filament` | 1, 2, … – the change to this filament also prints the wall, brim and sparse part; 0 = the first change to a non-soluble, non-support filament. PrusaSlicer's `wipe_tower_extruder` is imported as this. |
-| Material interface | `enable_tower_interface_features` | On layers with a change the new filament purges at `filament_tower_interface_print_temp` (−1 = top of the filament's range, `M109`), `filament_tower_interface_purge_volume` mm longer, after a pre-extrusion of `filament_tower_interface_pre_extrusion_length` mm over `…_dist` mm at F600; then `M104` back to the print temperature (immediately with `enable_tower_interface_cooldown_during_tower`). The next tower layer prints at most 20 mm/s. |
-| Priming all filaments | `single_extruder_multi_material_priming` | Type 2 only: before the first layer every used filament is primed in a short zigzag on the front edge of the bed (sections min(0.9 × bed width / filaments, 60 mm) wide), ending with the first filament of the print; a warning if the lines overlap the objects or the tower. |
+| Material interface | `enable_tower_interface_features` | Tower type 2: on every layer with a change (OrcaSlicer `WipeTower2`); type 1: when the new filament's type (`filament_type`) was not printed on the layer below (OrcaSlicer `Contact` layers). There the new filament purges at `filament_tower_interface_print_temp` (−1 = top of the filament's range, `M109`), `filament_tower_interface_purge_volume` mm longer, after a pre-extrusion of `filament_tower_interface_pre_extrusion_length` mm over `…_dist` mm at F600; then back to the print temperature – `M104`, or `M109` when the interface temperature is lower (immediately with `enable_tower_interface_cooldown_during_tower`). The interface temperature is capped at `nozzle_temperature_range_high`; the pre-extrusion runs along the first purge line, inside the tower. The next tower layer prints at most 20 mm/s. |
+| Priming all filaments | `single_extruder_multi_material_priming` | Type 2 only: before the first layer every used filament is primed in a short zigzag on the front edge of the bed (sections min(0.9 × bed width / filaments, 60 mm) wide), ending with the first filament of the print. Skipped with a warning when the lines would overlap the objects (with skirt, brim and margin) or the tower, or don't fit on the bed, and in IDEX copy / mirror modes. When the printer purges (`purge_in_prime_tower` off) the last filament only primes and the flush goes to the tool change G-code. |
 | Change order | `toolchange_ordering` | `cyclic`: every layer except the first starts with filament 1 – the same order on every layer at the cost of extra changes. |
 | Interface shells | `interface_shells` | Solid top / bottom shells where painted regions or modifier regions of different filaments meet inside the object. |
 | Support filament | `filament_is_support` | Never purged into infill or objects and avoided for the tower wall and "any filament" parts. |
@@ -245,7 +245,8 @@ only gets `prime_volume` and nothing is purged into infill or objects (as in Orc
 print changes filament but neither the tool change G-code (`toolchange_gcode`) nor the filament start
 / end G-code uses `flush_length`, slicing warns that colours may mix. With `wipe_tower_type` = `type1`
 the printer always purges this way (OrcaSlicer ignores `purge_in_prime_tower` for type 1) and the
-tower gets `filament_prime_volume` of each new filament.
+tower gets `filament_prime_volume` of each new filament (`prime_volume` when the filament doesn't set it). This
+also applies to non-Bambu printers set to `type1`, as in OrcaSlicer (`Print::_make_wipe_tower`).
 
 ### Printers with separate nozzles
 
@@ -380,7 +381,7 @@ On printers with **separate nozzles** the old filament can be rammed on the towe
 parked: with tower type 2 `filament_multitool_ramming` (`filament_multitool_ramming_volume` at
 `filament_multitool_ramming_flow`, double-width line, OrcaSlicer `WipeTower2::set_extruder`), with
 type 1 `filament_change_length` mm at `filament_ramming_volumetric_speed` (−1 = max volumetric speed),
-cooling to `filament_pre_cooling_temperature` during the ramming and travelling back for
+cooling to `filament_pre_cooling_temperature` during the ramming (the nozzle is always reheated with `M109` when it is used again) and travelling back for
 `filament_ramming_travel_time` seconds. There is no unload to a cooling tube – just the normal
 tool change retraction.
 

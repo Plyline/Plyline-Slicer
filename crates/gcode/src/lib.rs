@@ -975,6 +975,10 @@ impl Tool {
             }),
             // Orca `WipeTower2::set_extruder`: −1 = `nozzle_temperature_range_high`.
             interface_temp: match f("filament_tower_interface_print_temp").round() as i64 {
+                // Nie wyżej niż górna temperatura filamentu (gdy podana).
+                t if t >= 0 && f("nozzle_temperature_range_high") > 0.0 => {
+                    t.min(f("nozzle_temperature_range_high").round() as i64)
+                }
                 t if t >= 0 => t,
                 _ if f("nozzle_temperature_range_high") > 0.0 => f("nozzle_temperature_range_high").round() as i64,
                 _ => f("nozzle_temperature").round() as i64,
@@ -1442,6 +1446,12 @@ struct State {
     /// Po rammingu: zakres X pasa rammingu na wieży (wyładowanie i ładowanie filamentu
     /// z ruchem wzdłuż pasa).
     rammed: Option<(f64, f64)>,
+    /// Dysze ostudzone w czasie rammingu (`filament_pre_cooling_temperature`): temperatura sprzed
+    /// studzenia – przy powrocie do tej dyszy zawsze `M109`.
+    precooled: Vec<Option<i64>>,
+    /// Ostatnia ścieżka była wieżą obniżoną poniżej warstwy (`wipe_tower_no_sparse_layers`) –
+    /// przed podniesieniem dyszy retrakcja.
+    low_tower: bool,
     /// Liczba rammingów uciętych, bo pas na wieży był za krótki.
     ram_cut: usize,
     /// Rozruch wentylatora w toku: docelowy poziom (0–255) i pozostały czas na 100% [s].
@@ -1593,6 +1603,12 @@ impl Emitter<'_> {
             }
             None => self.retract(),
         }
+        // Wieża bez rzadkich warstw leży niżej niż warstwa – G-code zmiany zaczyna się
+        // na wysokości warstwy (po retrakcji / wyładowaniu), nie przy wieży.
+        if self.st.z.is_finite() && self.st.z < layer_z - 1e-6 {
+            self.move_z(layer_z);
+        }
+        self.st.low_tower = false;
         self.set_object(None);
         // Druk po obiekcie: G-code zmiany przesuwa głowicę (np. do zsypu) – najpierw nad obiekty.
         self.seq_lift(layer_z);
@@ -1600,7 +1616,14 @@ impl Emitter<'_> {
         // dogrzewana po zmianie. `idle_temperature` > 0 – ta temperatura (jak Orca).
         if let Some(delta) = self.s.ooze {
             let idle = self.tool().idle_temp;
-            let standby = if idle > 0 { idle } else { (self.st.nozzle + delta).max(0) };
+            // Ostudzona w czasie rammingu: czuwanie liczone od temperatury druku, nie wyższe niż
+            // obecna (studzenie zostaje).
+            let slot = prev.min(self.s.tools.len() - 1);
+            let base = self.st.precooled[slot].unwrap_or(self.st.nozzle);
+            let mut standby = if idle > 0 { idle } else { (base + delta).max(0) };
+            if self.st.precooled[slot].is_some() {
+                standby = standby.min(self.st.nozzle);
+            }
             self.line(&format!("M104 T{} S{standby} ; standby (ooze prevention)", self.s.head(prev)));
         }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
@@ -1722,9 +1745,13 @@ impl Emitter<'_> {
             self.line("G92 E0");
             self.st.e = 0.0;
         }
-        if new_temp != self.st.nozzle || self.s.ooze.is_some() {
+        // Dysza ostudzona przy poprzedniej zmianie z niej (`filament_pre_cooling_temperature`) –
+        // zawsze dogrzanie z czekaniem.
+        let next_slot = next.min(self.s.tools.len() - 1);
+        let cooled = self.st.precooled[next_slot].take().is_some();
+        if new_temp != self.st.nozzle || self.s.ooze.is_some() || cooled {
             // Zapobieganie wyciekom: nowa dysza czekała w niższej temperaturze – zawsze M109.
-            if self.s.single_nozzle && new_temp < self.st.nozzle {
+            if self.s.single_nozzle && new_temp < self.st.nozzle && !cooled {
                 self.line(&format!("M104 S{new_temp}"));
             } else if self.s.manual_change && !self.s.single_nozzle {
                 // Bez polecenia `T` aktywne narzędzie się nie zmienia – dysza wskazana jawnie.
@@ -2006,6 +2033,8 @@ impl Emitter<'_> {
         // już w czasie rammingu.
         if profile.pre_cool > 0 && profile.pre_cool < self.st.nozzle {
             self.line(&format!("M104 S{}", profile.pre_cool));
+            let slot = self.st.tool.min(self.s.tools.len() - 1);
+            self.st.precooled[slot] = Some(self.st.nozzle);
             self.st.nozzle = profile.pre_cool;
         }
         let mut next = 1;
@@ -2113,7 +2142,7 @@ impl Emitter<'_> {
     /// `M109` do temperatury styku, przy chłodzeniu w trakcie wieży od razu `M104` zwykłej,
     /// wstępne wytłoczenie `filament_tower_interface_pre_extrusion_length` mm na drodze
     /// `…_dist` mm (F600). Zwraca temperaturę do przywrócenia po pasie (None = nic).
-    fn tower_interface_start(&mut self) -> Option<i64> {
+    fn tower_interface_start(&mut self, toward: (f64, f64)) -> Option<i64> {
         let (temp, pre_dist, pre_len) = (self.tool().interface_temp, self.tool().pre_dist, self.tool().pre_len);
         let base = self.st.nozzle;
         let mut restore = None;
@@ -2127,13 +2156,19 @@ impl Emitter<'_> {
                 restore = Some(base);
             }
         }
-        if pre_dist > 0.0 && pre_len > 0.0 && self.st.known_xy {
-            let x = self.st.x + pre_dist;
+        // Orca: `target_x = x + pre_dist` przycięte do pola płukania – tu wzdłuż pierwszego
+        // odcinka pasa (oś wieży, także obróconej), najwyżej do jego końca.
+        let (dx, dy) = (toward.0 - self.st.x, toward.1 - self.st.y);
+        let len = dx.hypot(dy);
+        if pre_dist > 0.0 && pre_len > 0.0 && self.st.known_xy && len > 1e-6 {
+            let d = pre_dist.min(len);
+            let (x, y) = (self.st.x + dx / len * d, self.st.y + dy / len * d);
             let e = self.e_word(pre_len);
-            self.line(&format!("G1 X{} E{e} F600", num(self.gpos(x, 0.0).0, 3)));
+            self.line(&format!("G1 {} E{e} F600", self.xyw(x, y)));
             self.st.f = 10.0;
-            self.push_block(pre_dist, 0.0, 0.0, pre_len, 10.0, false);
+            self.push_block(x - self.st.x, y - self.st.y, 0.0, pre_len, 10.0, false);
             self.st.x = x;
+            self.st.y = y;
             self.st.filament_mm += pre_len;
         }
         restore
@@ -3207,7 +3242,16 @@ impl Emitter<'_> {
             let moves = !self.st.known_xy
                 || (unscaled(p0.x) - self.st.x).abs() > 1e-4
                 || (unscaled(p0.y) - self.st.y).abs() > 1e-4;
-            if !spiral && moves && self.st.z.is_finite() && self.st.z < layer.z - 1e-6 {
+            // Między ścieżkami obniżonej wieży przejazd na jej wysokości (jak ciągły G-code wieży).
+            let tower_z = (self.st.low_tower && path.role == Role::WipeTower)
+                .then(|| path.attrs.first().map(|a| layer.z + a.dz))
+                .flatten()
+                .filter(|z| (z - self.st.z).abs() < 1e-6);
+            if !spiral && moves && tower_z.is_none() && self.st.z.is_finite() && self.st.z < layer.z - 1e-6 {
+                // Zjazd z obniżonej wieży: najpierw retrakcja, żeby dysza nie ciekła w czasie podnoszenia.
+                if self.st.low_tower && path.retract {
+                    self.retract();
+                }
                 self.move_z(layer.z);
             }
             if !self.objects.is_empty() {
@@ -3276,7 +3320,10 @@ impl Emitter<'_> {
             // Orca `enable_tower_interface_features` (`WipeTower2::tool_change`): płukanie na
             // styku materiałów w temperaturze styku, z wstępnym wytłoczeniem; potem powrót do
             // zwykłej temperatury (od razu przy `enable_tower_interface_cooldown_during_tower`).
-            let interface_base = if path.tower_interface { self.tower_interface_start() } else { None };
+            let interface_base = match path.points.get(1) {
+                Some(q) if path.tower_interface => self.tower_interface_start((unscaled(q.x), unscaled(q.y))),
+                _ => None,
+            };
             let used_before = self.st.filament_mm;
             if path.ramming {
                 self.path_speeds.push(0.0);
@@ -3489,9 +3536,12 @@ impl Emitter<'_> {
             if let Some(base) = interface_base
                 && base != self.st.nozzle
             {
-                self.line(&format!("M104 S{base}"));
+                // Temperatura styku niższa niż druku – dalej drukujemy dopiero po dogrzaniu.
+                let cmd = if base > self.st.nozzle { "M109" } else { "M104" };
+                self.line(&format!("{cmd} S{base}"));
                 self.st.nozzle = base;
             }
+            self.st.low_tower = path.role == Role::WipeTower && path.attrs.first().is_some_and(|a| a.dz < -1e-6);
             // Ruch do środka po ścianie zewnętrznej (`wipe_on_loops`).
             if let Some(q) = path.exit.filter(|_| !spiral) {
                 self.travel_via(&[], unscaled(q.x), unscaled(q.y), false, true, false, None);
@@ -4130,6 +4180,8 @@ pub fn generate_with_progress(
             wipe_len: 0.0,
             hanging: false,
             rammed: None,
+            precooled: vec![None; s.tools.len()],
+            low_tower: false,
             ram_cut: 0,
             kick: None,
             kick_line: None,

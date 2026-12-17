@@ -29,6 +29,11 @@ fn cube(size: f64, at: (f64, f64)) -> TriangleMesh {
 }
 
 fn config(set: &[(&str, Value)]) -> ResolvedConfig {
+    config2(set, &[])
+}
+
+/// Jak [`config`], z ustawieniami tylko filamentu 2 (`second`).
+fn config2(set: &[(&str, Value)], second: &[(&str, Value)]) -> ResolvedConfig {
     let mut lib = PresetLibrary::new();
     for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
         assert!(lib.load_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), Origin::System).is_empty());
@@ -43,6 +48,13 @@ fn config(set: &[(&str, Value)]) -> ResolvedConfig {
         values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
         extruder: None,
     });
+    if !second.is_empty() {
+        sel.user_layers.push(UserLayer {
+            label: "second".into(),
+            values: second.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            extruder: Some(1),
+        });
+    }
     let cfg = resolve(&lib, Schema::builtin(), &sel).unwrap();
     assert!(!cfg.has_errors(), "{:?}", cfg.diagnostics);
     cfg
@@ -384,4 +396,261 @@ fn rotated_rib_and_cone_towers_stay_on_the_bed() {
         let out = gcode::generate(&r, &cfg, &job());
         assert!(out.stats.tool_changes > 0);
     }
+}
+
+/// Linie G-code z bieżącym Z i Z warstwy (z komentarza `;Z:`).
+fn with_z(t: &str) -> Vec<(&str, f64, f64)> {
+    let (mut z, mut layer) = (0.0, 0.0);
+    t.lines()
+        .map(|l| {
+            if let Some(v) = l.strip_prefix(";Z:").and_then(|v| v.trim().parse().ok()) {
+                layer = v;
+            }
+            if l.starts_with("G1") || l.starts_with("G0") {
+                if let Some(v) = word(l, 'Z') {
+                    z = v;
+                }
+            }
+            (l, z, layer)
+        })
+        .collect()
+}
+
+#[test]
+fn pre_cooled_nozzle_is_reheated_when_used_again() {
+    // Ramming z `filament_pre_cooling_temperature` studzi dyszę; przy powrocie do niej M109 do
+    // temperatury druku, nawet gdy druga dysza ma tę samą temperaturę.
+    let set = [
+        ("wipe_tower_type", json!("type1")),
+        ("filament_change_length", json!(5.0)),
+        ("filament_pre_cooling_temperature", json!(170)),
+    ];
+    let cfg = multi_tool(&set);
+    let (m, paint) = side_painted();
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    let t = &out.text;
+    let n = out.stats.tool_changes;
+    assert!(n >= 3);
+    // Po każdej zmianie (linia `T` po starcie) czekanie na temperaturę druku przed drukiem.
+    let body = &t[t.find(";LAYER_CHANGE").unwrap()..];
+    let lines: Vec<&str> = body.lines().collect();
+    let mut changes = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if !(l.starts_with('T') && l[1..].trim().parse::<usize>().is_ok()) {
+            continue;
+        }
+        changes += 1;
+        let head: Vec<&&str> = lines[i + 1..]
+            .iter()
+            .take_while(|l| !(l.starts_with("G1 X") && word(l, 'E').is_some_and(|e| e > 0.0)))
+            .collect();
+        assert!(head.iter().any(|l| l.starts_with("M109") && l.contains("S215")), "{l}: {head:?}");
+    }
+    assert_eq!(changes, n);
+    // Zapobieganie wyciekom: czuwanie nie wyższe niż temperatura po studzeniu.
+    let mut ooze = set.to_vec();
+    ooze.push(("ooze_prevention", json!(true)));
+    let cfg = multi_tool(&ooze);
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    for l in out.text.lines().filter(|l| l.contains("standby (ooze prevention)")) {
+        assert!(word(l, 'S').unwrap() <= 170.0, "{l}");
+    }
+}
+
+#[test]
+fn interface_temperature_restore_waits_and_is_clamped() {
+    let (m, paint) = side_painted();
+    // Temperatura styku niższa niż druku – powrót z czekaniem (M109).
+    let cfg = config(&[
+        ("enable_tower_interface_features", json!(true)),
+        ("filament_tower_interface_print_temp", json!(200)),
+    ]);
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    let n = out.stats.tool_changes;
+    assert_eq!(out.text.matches("M109 S200 ; tower interface").count(), n);
+    for block in out.text.split("M109 S200 ; tower interface").skip(1) {
+        let rest = &block[..block.find("\nT").unwrap_or(block.len())];
+        assert!(rest.contains("M109 S215"), "{rest}");
+    }
+    // Przycięta do górnej temperatury filamentu.
+    let cfg = config(&[
+        ("enable_tower_interface_features", json!(true)),
+        ("filament_tower_interface_print_temp", json!(300)),
+        ("nozzle_temperature_range_high", json!(240)),
+    ]);
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    assert!(out.text.contains("M109 S240 ; tower interface") && !out.text.contains("S300"));
+}
+
+#[test]
+fn interface_pre_extrusion_follows_the_rotated_tower() {
+    // Wstępne wytłoczenie wzdłuż pierwszego odcinka pasa (oś wieży), przycięte do niego.
+    let cfg = config(&[
+        ("enable_tower_interface_features", json!(true)),
+        ("filament_tower_interface_pre_extrusion_dist", json!(1000.0)),
+        ("filament_tower_interface_pre_extrusion_length", json!(2.0)),
+        ("filament_tower_interface_print_temp", json!(230)),
+        ("wipe_tower_rotation_angle", json!(90.0)),
+    ]);
+    let (m, paint) = side_painted();
+    let r = slice(&m, &paint, &cfg);
+    let tower: Vec<(f64, f64)> = r
+        .layers
+        .iter()
+        .flat_map(|l| &l.paths)
+        .filter(|p| p.role == Role::WipeTower)
+        .flat_map(|p| &p.points)
+        .map(|q| (unscaled(q.x), unscaled(q.y)))
+        .collect();
+    let lo = |f: fn(&(f64, f64)) -> f64| tower.iter().map(f).fold(f64::MAX, f64::min);
+    let hi = |f: fn(&(f64, f64)) -> f64| tower.iter().map(f).fold(f64::MIN, f64::max);
+    let (x0, y0, x1, y1) = (lo(|q| q.0), lo(|q| q.1), hi(|q| q.0), hi(|q| q.1));
+    let out = gcode::generate(&r, &cfg, &job());
+    let lines: Vec<&str> = out.text.lines().collect();
+    let mut seen = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if !l.starts_with("M109") || !l.ends_with("; tower interface") {
+            continue;
+        }
+        let pre = lines[i + 1];
+        assert!(pre.ends_with(" F600"), "{pre}");
+        let (x, y) = (word(pre, 'X').unwrap(), word(pre, 'Y').unwrap());
+        assert!(x >= x0 - 1e-3 && x <= x1 + 1e-3 && y >= y0 - 1e-3 && y <= y1 + 1e-3, "{pre} vs {x0} {y0} {x1} {y1}");
+        // Obrót o 90°: linie pasa biegną wzdłuż Y – X się nie zmienia.
+        let prev_x = lines[..i].iter().rev().find_map(|l| word(l, 'X')).unwrap();
+        assert!((x - prev_x).abs() < 1e-3, "{pre}");
+        seen += 1;
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn type1_interface_only_where_a_material_appears() {
+    // Orca `WipeTower` (typ 1): styk (`WipeTowerLayerType::Contact`) tylko na warstwie, na której
+    // pojawia się rodzaj filamentu nieobecny na poprzedniej – tu PETG na pomalowanej górze.
+    let set = [
+        ("wipe_tower_type", json!("type1")),
+        ("enable_tower_interface_features", json!(true)),
+        ("filament_tower_interface_print_temp", json!(250)),
+    ];
+    // Oba rodzaje na każdej warstwie – styk tylko na pierwszej warstwie (przed nią nic nie było).
+    let (m, paint) = side_painted();
+    let cfg = config2(&set, &[("filament_type", json!("PETG"))]);
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    assert!(out.stats.tool_changes >= 3, "{}", out.stats.tool_changes);
+    assert!(out.text.matches("; tower interface").count() <= 1);
+    // Typ 2: każda warstwa ze zmianami.
+    let cfg = config2(&set[1..], &[("filament_type", json!("PETG"))]);
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    assert_eq!(out.text.matches("; tower interface").count(), out.stats.tool_changes);
+}
+
+#[test]
+fn lowered_tower_retracts_and_rises_before_leaving_and_changing() {
+    // Bez rzadkich warstw: G-code zmiany na wysokości warstwy, przed podniesieniem z wieży retrakcja.
+    let cfg = config(&[("wipe_tower_no_sparse_layers", json!(true))]);
+    let (m, paint) = painted(|t| t.iter().all(|v| v.z.abs() < 1e-9) || t.iter().all(|v| (v.z - 20.0).abs() < 1e-9));
+    let out = gcode::generate(&slice(&m, &paint, &cfg), &cfg, &job());
+    let lines = with_z(&out.text);
+    let mut lowered = 0;
+    for (i, &(l, z, layer)) in lines.iter().enumerate() {
+        if l.starts_with('T') && l[1..].trim().parse::<usize>().is_ok() {
+            assert!(z >= layer - 1e-6, "{l} at Z{z} below layer {layer}");
+        }
+        // Podniesienie z obniżonej wieży: wcześniej retrakcja (ostatni ruch E ujemny).
+        if i > 0 && l.starts_with("G1 Z") && lines[i - 1].1 > 0.0 && lines[i - 1].1 < layer - 0.1 && z >= layer - 1e-6 {
+            lowered += 1;
+            let last_e = lines[..i].iter().rev().find_map(|(l, _, _)| {
+                (l.starts_with("G1") && l.contains(" E") || l.starts_with("G1 E")).then(|| word(l, 'E')).flatten()
+            });
+            assert!(last_e.is_some_and(|e| e < 0.0), "line {i}: {l} after {:?}", &lines[i.saturating_sub(3)..i]);
+        }
+    }
+    assert!(lowered > 0);
+}
+
+#[test]
+fn cone_that_does_not_fit_falls_back_to_a_plain_tower() {
+    // Stożek tan(45°) × 40 mm = 40 mm promienia (80 mm w Y) nie mieści się w pasie 60 mm przed
+    // prostopadłościanem zajmującym resztę stołu (zwykła wieża – tak).
+    let p = |x: f64, y: f64, z: f64| Vec3::new(5.0 + x * 210.0, 60.0 + y * 155.0, z * 40.0);
+    let v = [
+        p(0., 0., 0.),
+        p(1., 0., 0.),
+        p(1., 1., 0.),
+        p(0., 1., 0.),
+        p(0., 0., 1.),
+        p(1., 0., 1.),
+        p(1., 1., 1.),
+        p(0., 1., 1.),
+    ];
+    let quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+    let m = TriangleMesh::from_triangle_soup(
+        quads.iter().flat_map(|q| [[v[q[0]], v[q[1]], v[q[2]]], [v[q[0]], v[q[2]], v[q[3]]]]),
+    );
+    let mut paint = FacetPaint::default();
+    for i in 0..m.triangles.len() {
+        if m.triangle(i).iter().all(|v| (v.x - 215.0).abs() < 1e-9) {
+            FacetPaint::set(&mut paint.color, i, 2);
+        }
+    }
+    let cfg = config(&[
+        ("wipe_tower_wall_type", json!("cone")),
+        ("wipe_tower_cone_angle", json!(90.0)),
+        ("layer_height", json!(0.3)),
+    ]);
+    let r = slice(&m, &paint, &cfg);
+    assert!(r.warnings.iter().any(|w| w.contains("stabilization cone")), "{:?}", r.warnings);
+    assert!(r.layers.iter().any(|l| l.paths.iter().any(|p| p.role == Role::WipeTower)));
+}
+
+#[test]
+fn priming_is_skipped_near_objects_and_flushes_in_printer_mode() {
+    // Kostka przy przedniej krawędzi: linie napełniania weszłyby w skirt / brim – pominięte.
+    let m = cube(20.0, (20.0, 6.0));
+    let mut paint = FacetPaint::default();
+    for i in 0..m.triangles.len() {
+        if m.triangle(i).iter().all(|v| (v.x - 40.0).abs() < 1e-9) {
+            FacetPaint::set(&mut paint.color, i, 2);
+        }
+    }
+    let cfg = config(&[("single_extruder_multi_material_priming", json!(true))]);
+    let r = slice(&m, &paint, &cfg);
+    assert!(r.warnings.iter().any(|w| w.contains("priming of all extruders skipped")), "{:?}", r.warnings);
+    assert!(r.layers[0].paths.iter().all(|p| p.points.iter().any(|q| unscaled(q.y) > 3.0)));
+    // Płukanie w drukarce (`purge_in_prime_tower` wyłączone): ostatnie pole napełnia, resztę
+    // płucze G-code zmiany.
+    let (m, paint) = side_painted();
+    let cfg =
+        config(&[("single_extruder_multi_material_priming", json!(true)), ("purge_in_prime_tower", json!(false))]);
+    let r = slice(&m, &paint, &cfg);
+    let prime: Vec<_> = r.layers[0].paths.iter().take(2).collect();
+    assert!(prime.iter().all(|p| p.points.iter().all(|q| unscaled(q.y) < 30.0)));
+    assert!(prime[1].flush > 0.0, "{}", prime[1].flush);
+    // IDEX kopia / lustro – bez napełniania.
+    let cfg = config(&[("single_extruder_multi_material_priming", json!(true)), ("imex_parallel_mode", json!("copy"))]);
+    let r = slice(&m, &paint, &cfg);
+    assert!(r.warnings.iter().any(|w| w.contains("IDEX/IQEX")), "{:?}", r.warnings);
+    assert!(r.layers[0].paths.iter().all(|p| p.points.iter().any(|q| unscaled(q.y) > 30.0)));
+}
+
+#[test]
+fn type1_on_a_non_bambu_single_nozzle_printer_flushes_in_the_printer() {
+    // Orca `Print::_make_wipe_tower` (Print.cpp:5646): typ 1 także poza Bambu – płukanie
+    // `flush_length` w G-code zmiany, na wieży `filament_prime_volume` (bez ustawienia –
+    // `prime_volume`).
+    let cfg = config(&[
+        ("wipe_tower_type", json!("type1")),
+        ("toolchange_gcode", json!("; flush {flush_length}\nT[next_extruder]")),
+    ]);
+    let (m, paint) = side_painted();
+    let r = slice(&m, &paint, &cfg);
+    assert!(r.layers.iter().flat_map(|l| &l.paths).any(|p| p.flush > 0.0));
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(out.text.lines().any(|l| l.starts_with("; flush ") && word(&l[2..], 'f').is_none() && !l.ends_with(" 0")));
+    let p = slicer::params::PurgeParams::from_config(&cfg);
+    assert_eq!(p.mode, slicer::params::PurgeMode::Bambu);
+    assert_eq!(p.prime_for(1), p.prime_volume);
+    let cfg = config(&[("wipe_tower_type", json!("type1")), ("filament_prime_volume", json!(30.0))]);
+    assert_eq!(slicer::params::PurgeParams::from_config(&cfg).prime_for(1), 30.0);
 }
