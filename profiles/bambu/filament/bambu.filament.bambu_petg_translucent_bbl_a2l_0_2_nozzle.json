@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l') && has_tag('nozzle:0.2')",
   "settings": {
+    "fan_cooling_layer_time": 80,
     "fan_max_speed": 50,
     "fan_min_speed": 30,
     "filament_max_volumetric_speed": 1,
@@ -15,6 +16,8 @@
     "slow_down_min_speed": 40
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.3,
     "wipe": true,
     "wipe_distance": 1,

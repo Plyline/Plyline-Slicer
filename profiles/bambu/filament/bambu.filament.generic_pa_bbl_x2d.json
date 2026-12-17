@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pa_bbl_x2d",
+  "type": "filament",
+  "name": "Generic PA",
+  "inherits": "bambu.filament.generic_pa_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x2d')",
+  "settings": {
+    "filament_flow_ratio": 1,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_max_volumetric_speed": 12,
+    "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 3
+  },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PA @BBL X2D"
+}

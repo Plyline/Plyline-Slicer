@@ -7,11 +7,16 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.x1')",
   "settings": {
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 12,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 8,
     "slow_down_min_speed": 20
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

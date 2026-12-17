@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:tiertime.up400pro')",
   "settings": {
     "gap_fill_speed": 150,
+    "initial_layer_infill_speed": 105,
     "inner_wall_speed": 200,
     "outer_wall_speed": 150,
     "solid_infill_speed": 250,

@@ -9,12 +9,22 @@
   "settings": {
     "bed_temperature": 60,
     "bed_temperature_initial_layer": 60,
+    "cool_plate_temp": 60,
+    "cool_plate_temp_initial_layer": 60,
+    "eng_plate_temp": 60,
+    "eng_plate_temp_initial_layer": 60,
     "fan_min_speed": 75,
     "filament_density": 1.25,
     "filament_diameter": 2.85,
     "filament_max_volumetric_speed": 8,
     "nozzle_temperature": 205,
-    "nozzle_temperature_initial_layer": 210
+    "nozzle_temperature_initial_layer": 210,
+    "supertack_plate_temp": 60,
+    "supertack_plate_temp_initial_layer": 60,
+    "textured_cool_plate_temp": 60,
+    "textured_cool_plate_temp_initial_layer": 60,
+    "textured_plate_temp": 60,
+    "textured_plate_temp_initial_layer": 60
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Lulzbot 2.4.0.6: Generic PLA @Lulzbot Mini 1"
 }

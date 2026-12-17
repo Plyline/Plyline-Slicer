@@ -9,6 +9,7 @@
   "settings": {
     "bridge_flow": 1,
     "brim_width": 0,
+    "initial_layer_infill_speed": 105,
     "initial_layer_speed": 50,
     "inner_wall_speed": 230,
     "ironing_flow": 15,
@@ -19,7 +20,10 @@
     "skirt_loops": 2,
     "solid_infill_speed": 230,
     "sparse_infill_speed": 230,
+    "support_base_pattern": "rectilinear",
+    "support_interface_bottom_layers": -1,
     "support_interface_layers": 3,
+    "support_style": "grid",
     "support_top_z_distance": 0.25,
     "support_type": "normal",
     "top_shell_layers": 4,

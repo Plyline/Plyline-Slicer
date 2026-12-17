@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:elegoo.neptune4max')",
   "settings": {
     "default_acceleration": 3000,
+    "filename_format": "EN4Max_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "min_width_top_surface": 0.2,
     "outer_wall_acceleration": 1500,
     "reduce_crossing_wall": true,

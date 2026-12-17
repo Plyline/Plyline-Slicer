@@ -8,7 +8,9 @@
   "compatible": "has_tag('model:elegoo.neptune3max')",
   "settings": {
     "default_acceleration": 700,
+    "filename_format": "EN3Max_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "gap_fill_speed": 30,
+    "initial_layer_infill_speed": 50,
     "initial_layer_speed": 30,
     "inner_wall_speed": 60,
     "outer_wall_acceleration": 500,
@@ -16,6 +18,7 @@
     "overhang_2_4_speed": 30,
     "overhang_3_4_speed": 20,
     "reduce_crossing_wall": true,
+    "skirt_speed": 30,
     "solid_infill_speed": 60,
     "sparse_infill_speed": 60,
     "support_interface_speed": 30,

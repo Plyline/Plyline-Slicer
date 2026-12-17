@@ -14,6 +14,7 @@
     "filament_density": 1.42,
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 24.5,
+    "full_fan_speed_layer": 3,
     "nozzle_temperature": 200,
     "nozzle_temperature_initial_layer": 200,
     "pressure_advance": 0.016,

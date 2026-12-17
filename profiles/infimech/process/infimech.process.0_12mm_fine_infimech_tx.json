@@ -22,7 +22,8 @@
     "sparse_infill_speed": 180,
     "top_shell_layers": 5,
     "top_shell_thickness": 0.6,
-    "top_surface_speed": 150
+    "top_surface_speed": 150,
+    "tree_support_wall_count": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile InfiMech 2.4.0.7: 0.12mm Fine @InfiMech TX"
 }

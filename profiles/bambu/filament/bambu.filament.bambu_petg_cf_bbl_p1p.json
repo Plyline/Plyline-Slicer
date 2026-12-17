@@ -7,16 +7,23 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.p1p') || has_tag('model:bambu.p1s') || has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon') || has_tag('model:bambu.x1e')",
   "settings": {
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 5,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 11.5,
+    "long_retractions_when_ec": false,
     "nozzle_temperature": 255,
     "nozzle_temperature_initial_layer": 255,
     "overhang_fan_speed": 100,
+    "retraction_distances_when_ec": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 18,
     "wipe": true
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PETG-CF @BBL P1P"

@@ -9,7 +9,10 @@
   "settings": {
     "bed_temperature": 30,
     "bed_temperature_initial_layer": 30,
-    "filament_density": 1.22
+    "filament_density": 1.22,
+    "nozzle_temperature_range_high": 250,
+    "textured_plate_temp": 30,
+    "textured_plate_temp_initial_layer": 30
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu TPU 90A @BBL A1M"
 }

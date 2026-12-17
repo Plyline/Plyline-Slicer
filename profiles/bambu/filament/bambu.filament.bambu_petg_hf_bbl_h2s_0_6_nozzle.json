@@ -7,17 +7,25 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.h2s') && (has_tag('nozzle:0.6') || has_tag('nozzle:0.8'))",
   "settings": {
+    "fan_cooling_layer_time": 20,
     "fan_max_speed": 50,
     "fan_min_speed": 20,
     "filament_end_gcode": "; filament end gcode \n",
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 30,
     "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": false,
     "nozzle_temperature_initial_layer": 245,
     "overhang_fan_speed": 100,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 10,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "supertack_plate_temp": 60,
+    "supertack_plate_temp_initial_layer": 60
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.4,
     "wipe": true,

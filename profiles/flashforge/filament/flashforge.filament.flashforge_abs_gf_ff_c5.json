@@ -11,6 +11,8 @@
     "bed_temperature_initial_layer": 110,
     "complete_print_exhaust_fan_speed": 40,
     "during_print_exhaust_fan_speed": 40,
+    "eng_plate_temp": 110,
+    "eng_plate_temp_initial_layer": 110,
     "fan_max_speed": 40,
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 10,
@@ -19,7 +21,11 @@
     "filament_vendor": "Flashforge",
     "nozzle_temperature_initial_layer": 265,
     "slow_down_layer_time": 8,
-    "slow_down_min_speed": 15
+    "slow_down_min_speed": 15,
+    "textured_cool_plate_temp": 0,
+    "textured_cool_plate_temp_initial_layer": 0,
+    "textured_plate_temp": 110,
+    "textured_plate_temp_initial_layer": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge ABS-GF @FF C5"
 }

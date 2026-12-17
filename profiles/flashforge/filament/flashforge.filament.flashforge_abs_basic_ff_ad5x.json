@@ -9,6 +9,8 @@
   "settings": {
     "bed_temperature": 100,
     "bed_temperature_initial_layer": 100,
+    "eng_plate_temp": 100,
+    "eng_plate_temp_initial_layer": 100,
     "filament_diameter": 1.75,
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 0.96,
@@ -17,7 +19,13 @@
     "filament_vendor": "Flashforge",
     "nozzle_temperature": 260,
     "pressure_advance": 0.04,
-    "slow_down_layer_time": 8
+    "slow_down_layer_time": 8,
+    "support_material_interface_fan_speed": 80,
+    "temperature_vitrification": 100,
+    "textured_cool_plate_temp": 0,
+    "textured_cool_plate_temp_initial_layer": 0,
+    "textured_plate_temp": 100,
+    "textured_plate_temp_initial_layer": 100
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge ABS Basic @FF AD5X"
 }

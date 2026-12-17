@@ -10,12 +10,18 @@
     "chamber_temperature": 60,
     "filament_end_gcode": "; filament end gcode \n",
     "filament_flow_ratio": 0.95,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 2,
     "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": true,
     "overhang_fan_speed": 100,
+    "retraction_distances_when_ec": 10,
     "slow_down_layer_time": 12
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

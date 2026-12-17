@@ -6,5 +6,8 @@
   "inherits": "fdm.filament.common",
   "instantiable": false,
   "origin": "system",
+  "settings": {
+    "fan_cooling_layer_time": 60
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: fdm_filament_common"
 }

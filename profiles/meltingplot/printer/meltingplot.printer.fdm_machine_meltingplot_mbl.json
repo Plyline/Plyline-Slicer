@@ -8,9 +8,11 @@
   "origin": "system",
   "settings": {
     "deretraction_speed": 0,
+    "fan_kickstart": 0.5,
     "fan_speedup_time": 0.5,
     "machine_max_acceleration_e": 2500,
     "machine_max_acceleration_extruding": 800,
+    "machine_max_acceleration_retracting": 1250,
     "machine_max_acceleration_travel": 1500,
     "machine_max_acceleration_x": 1500,
     "machine_max_acceleration_y": 1500,

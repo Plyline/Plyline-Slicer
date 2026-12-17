@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "fan_cooling_layer_time": 12,
     "fan_max_speed": 30,
     "filament_cost": 26.99,
     "filament_density": 1.08,
@@ -15,6 +16,7 @@
     "filament_type": "OTHER",
     "filament_vendor": "Bambu Lab",
     "overhang_fan_speed": 30,
+    "overhang_fan_threshold": "10%",
     "slow_down_layer_time": 4
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu ABS-GF @base"

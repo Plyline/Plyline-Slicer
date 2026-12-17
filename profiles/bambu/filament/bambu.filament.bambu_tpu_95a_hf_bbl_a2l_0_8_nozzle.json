@@ -7,6 +7,8 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l') && has_tag('nozzle:0.8')",
   "settings": {
+    "eng_plate_temp": 35,
+    "eng_plate_temp_initial_layer": 35,
     "filament_start_gcode": "",
     "slow_down_min_speed": 50
   },

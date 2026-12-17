@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:bambu.a1mini') && has_tag('nozzle:0.2')",
   "settings": {
     "default_acceleration": 6000,
+    "initial_layer_infill_speed": 28,
     "initial_layer_speed": 16,
     "sparse_infill_acceleration": 6000,
     "travel_speed": 700

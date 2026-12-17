@@ -12,7 +12,8 @@
     "filament_vendor": "Generic",
     "nozzle_temperature": 310,
     "nozzle_temperature_initial_layer": 310,
-    "pressure_advance": 0.01
+    "pressure_advance": 0.01,
+    "required_nozzle_HRC": 3
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: Generic PA @Qidi"
 }

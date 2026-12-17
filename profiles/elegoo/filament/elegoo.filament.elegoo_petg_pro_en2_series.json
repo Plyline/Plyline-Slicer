@@ -2,10 +2,10 @@
   "schema": 1,
   "id": "elegoo.filament.elegoo_petg_pro_en2_series",
   "type": "filament",
-  "name": "Elegoo PETG PRO @EN2 Series",
+  "name": "Elegoo PETG PRO",
   "inherits": "elegoo.filament.elegoo_petg_pro_base",
   "origin": "system",
-  "compatible": "has_tag('model:elegoo.neptune') || has_tag('model:elegoo.neptune2') || has_tag('model:elegoo.neptune2d') || has_tag('model:elegoo.neptune2s') || has_tag('model:elegoo.neptune3') || has_tag('model:elegoo.neptune3max') || has_tag('model:elegoo.neptune3plus') || has_tag('model:elegoo.neptune3pro') || has_tag('model:elegoo.neptunex')",
+  "compatible": "has_tag('model:elegoo.neptune') || has_tag('model:elegoo.neptune2') || has_tag('model:elegoo.neptune2d') || has_tag('model:elegoo.neptune2s') || has_tag('model:elegoo.neptune3') || has_tag('model:elegoo.neptunex')",
   "settings": {
     "fan_max_speed": 100,
     "fan_min_speed": 50,

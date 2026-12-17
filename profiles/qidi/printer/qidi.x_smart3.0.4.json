@@ -16,6 +16,7 @@
     "min_layer_height": 0.07,
     "nozzle_diameter": 0.4,
     "retract_before_travel": 1,
+    "retract_length_toolchange": 2,
     "retraction_length": 0.8
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: Qidi X-Smart 3 0.4 nozzle"

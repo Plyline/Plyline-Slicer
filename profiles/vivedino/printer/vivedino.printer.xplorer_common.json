@@ -7,16 +7,32 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "adaptive_bed_mesh_margin": 0,
+    "bed_exclude_area": "-10x0,8x0,8x28,-10x28",
+    "bed_mesh_max": "99999x99999",
+    "bed_mesh_min": "-99999x-99999",
+    "bed_mesh_probe_distance": "50x50",
     "bed_size_x": 400,
     "bed_size_y": 400,
+    "disable_m73": false,
     "end_gcode": "end_print",
+    "fan_kickstart": 0,
+    "fan_speedup_overhangs": true,
     "fan_speedup_time": 0,
+    "max_resonance_avoidance_speed": 120,
+    "min_resonance_avoidance_speed": 70,
+    "nozzle_hrc": 0,
     "nozzle_volume": 0,
+    "purge_in_prime_tower": true,
+    "resonance_avoidance": false,
     "single_extruder_multi_material": false,
     "support_air_filtration": true,
     "support_chamber_temp_control": true,
+    "support_multi_bed_types": false,
     "thumbnails": "48x48/PNG, 300x300/PNG",
-    "use_relative_e": true
+    "use_firmware_retraction": false,
+    "use_relative_e": true,
+    "z_offset": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Vivedino 2.4.0.13: Xplorer common"
 }

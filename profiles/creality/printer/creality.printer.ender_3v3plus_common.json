@@ -17,6 +17,7 @@
     "gcode_flavor": "klipper",
     "kinematics": "cartesian",
     "machine_max_acceleration_extruding": 20000,
+    "machine_max_acceleration_retracting": 5000,
     "machine_max_acceleration_travel": 20000,
     "machine_max_acceleration_x": 20000,
     "machine_max_acceleration_y": 20000,
@@ -25,7 +26,9 @@
     "machine_max_speed_e": 100,
     "max_print_height": 330,
     "printer_model": "Creality Ender-3 V3 Plus",
+    "retract_length_toolchange": 1,
     "support_air_filtration": false,
+    "support_multi_bed_types": true,
     "toolchange_gcode": "PAUSE",
     "wipe_distance": 2
   },

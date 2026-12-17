@@ -13,7 +13,9 @@
     "filament_max_volumetric_speed": 12,
     "filament_vendor": "CoLiDo",
     "nozzle_temperature": 245,
-    "nozzle_temperature_initial_layer": 245
+    "nozzle_temperature_initial_layer": 245,
+    "nozzle_temperature_range_high": 260,
+    "nozzle_temperature_range_low": 230
   },
   "source": "OrcaSlicer 2.5.0 vendor profile CoLiDo 2.4.0.7: CoLiDo ABS @CoLiDo SR1"
 }

@@ -9,7 +9,9 @@
   "settings": {
     "bed_temperature": 30,
     "bed_temperature_initial_layer": 30,
-    "filament_start_gcode": ""
+    "filament_start_gcode": "",
+    "textured_plate_temp": 30,
+    "textured_plate_temp_initial_layer": 30
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic TPU @BBL A2L"
 }

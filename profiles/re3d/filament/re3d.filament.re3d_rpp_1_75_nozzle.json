@@ -18,6 +18,8 @@
     "filament_vendor": "re3D",
     "nozzle_temperature": 185,
     "nozzle_temperature_initial_layer": 185,
+    "nozzle_temperature_range_high": 280,
+    "nozzle_temperature_range_low": 180,
     "slow_down_layer_time": 50,
     "slow_down_min_speed": 3
   },

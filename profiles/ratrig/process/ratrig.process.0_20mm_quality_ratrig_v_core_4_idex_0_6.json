@@ -16,6 +16,7 @@
     "infill_wall_overlap": 18,
     "initial_layer_line_width": 0.8,
     "inner_wall_line_width": 0.6,
+    "internal_solid_infill_line_width": 0.6,
     "line_width": 0.65,
     "outer_wall_line_width": 0.58,
     "resolution": 0.0125,

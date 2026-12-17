@@ -5,19 +5,29 @@
   "name": "Bambu PETG-CF",
   "inherits": "bambu.filament.bambu_petg_cf_base",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro') || has_tag('model:bambu.h2s')",
+  "compatible": "has_tag('model:bambu.h2c')",
   "settings": {
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 5,
     "filament_end_gcode": "; filament end gcode \n",
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 11.5,
     "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": true,
     "nozzle_temperature": 255,
     "nozzle_temperature_initial_layer": 255,
     "overhang_fan_speed": 100,
-    "slow_down_min_speed": 10
+    "retraction_distances_when_ec": 10,
+    "slow_down_min_speed": 10,
+    "supertack_plate_temp": 60,
+    "supertack_plate_temp_initial_layer": 60,
+    "temperature_vitrification": 55
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

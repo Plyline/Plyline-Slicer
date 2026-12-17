@@ -20,11 +20,14 @@
     "filament_vendor": "Snapmaker",
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
+    "nozzle_temperature_range_high": 240,
     "overhang_fan_speed": 100,
     "slow_down_layer_time": 14
   },
   "overrides": {
     "deretraction_speed": 20,
+    "long_retractions_when_cut": true,
+    "retract_length_toolchange": 4,
     "retract_on_layer_change": true,
     "retraction_length": 1.2,
     "retraction_speed": 20,

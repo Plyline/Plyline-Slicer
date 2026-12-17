@@ -5,14 +5,21 @@
   "name": "Generic HIPS @BBL H2C 0.2 nozzle",
   "inherits": "bambu.filament.generic_hips_base",
   "origin": "system",
-  "compatible": "(has_tag('model:bambu.h2c') || has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')) && has_tag('nozzle:0.2')",
+  "compatible": "has_tag('model:bambu.h2c') && has_tag('nozzle:0.2')",
   "settings": {
     "filament_end_gcode": "; filament end gcode \n",
     "filament_flow_ratio": 1,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 0.5,
-    "filament_start_gcode": "; filament start gcode\n"
+    "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 10,
+    "temperature_vitrification": 75
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

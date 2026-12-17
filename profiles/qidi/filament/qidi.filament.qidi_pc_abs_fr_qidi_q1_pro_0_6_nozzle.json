@@ -17,6 +17,7 @@
     "filament_type": "OTHER",
     "nozzle_temperature": 250,
     "overhang_fan_speed": 90,
+    "overhang_fan_threshold": "75%",
     "pressure_advance": 0.028,
     "slow_down_layer_time": 4
   },

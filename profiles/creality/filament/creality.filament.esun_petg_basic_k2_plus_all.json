@@ -7,6 +7,8 @@
   "origin": "system",
   "compatible": "has_tag('model:creality.k2plus') && has_tag('nozzle:0.4')",
   "settings": {
+    "cool_plate_temp": 70,
+    "cool_plate_temp_initial_layer": 70,
     "fan_max_speed": 80,
     "filament_cost": 22,
     "filament_flow_ratio": 0.98,
@@ -15,7 +17,9 @@
     "filament_vendor": "eSUN",
     "nozzle_temperature": 250,
     "nozzle_temperature_initial_layer": 250,
-    "pressure_advance": 0.1
+    "pressure_advance": 0.1,
+    "textured_plate_temp": 70,
+    "textured_plate_temp_initial_layer": 70
   },
   "overrides": {
     "retract_before_wipe": 70

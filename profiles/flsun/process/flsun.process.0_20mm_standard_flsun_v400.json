@@ -8,8 +8,10 @@
   "compatible": "has_tag('model:flsun.v400')",
   "settings": {
     "default_acceleration": 5000,
+    "default_jerk": 9,
     "gap_fill_speed": 200,
     "initial_layer_acceleration": 1000,
+    "initial_layer_infill_speed": 100,
     "initial_layer_speed": 50,
     "inner_wall_acceleration": 5000,
     "inner_wall_speed": 200,

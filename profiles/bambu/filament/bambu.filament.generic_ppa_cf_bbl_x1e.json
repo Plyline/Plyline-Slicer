@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_ppa_cf_bbl_x1e",
+  "type": "filament",
+  "name": "Generic PPA-CF",
+  "inherits": "bambu.filament.generic_ppa_cf_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x1e')",
+  "settings": {
+    "chamber_temperature": 60,
+    "fan_max_speed": 35,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_max_volumetric_speed": 6.5,
+    "long_retractions_when_ec": false,
+    "overhang_fan_threshold": "25%",
+    "retraction_distances_when_ec": 0
+  },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PPA-CF @BBL X1E"
+}

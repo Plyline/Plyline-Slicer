@@ -7,6 +7,8 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "additional_fan_full_speed_layer": 2,
+    "fan_cooling_layer_time": 5,
     "fan_max_speed": 30,
     "fan_min_speed": 10,
     "filament_cost": 91.99,
@@ -14,7 +16,10 @@
     "filament_flow_ratio": 0.96,
     "filament_type": "PA-CF",
     "filament_vendor": "Bambu Lab",
-    "overhang_fan_speed": 40
+    "full_fan_speed_layer": 2,
+    "overhang_fan_speed": 40,
+    "overhang_fan_threshold": "0%",
+    "temperature_vitrification": 180
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PAHT-CF @base"
 }

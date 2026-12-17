@@ -15,6 +15,7 @@
     "max_layer_height": 0.18,
     "min_layer_height": 0.05,
     "nozzle_diameter": 0.25,
+    "nozzle_type": "brass",
     "support_air_filtration": true
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Anycubic 2.4.0.10: Anycubic Kobra S1 Max 0.25 nozzle"

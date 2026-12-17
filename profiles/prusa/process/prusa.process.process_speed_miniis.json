@@ -14,6 +14,7 @@
     "outer_wall_acceleration": 2000,
     "outer_wall_speed": 140,
     "overhang_1_4_speed": 60,
+    "small_perimeter_speed": 140,
     "sparse_infill_speed": 140
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: process_speed_miniis"

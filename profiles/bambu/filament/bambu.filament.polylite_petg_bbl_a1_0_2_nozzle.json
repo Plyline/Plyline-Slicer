@@ -9,7 +9,10 @@
   "settings": {
     "bed_temperature": 80,
     "bed_temperature_initial_layer": 80,
-    "filament_max_volumetric_speed": 1
+    "filament_max_volumetric_speed": 1,
+    "nozzle_temperature_range_high": 270,
+    "textured_plate_temp": 80,
+    "textured_plate_temp_initial_layer": 80
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: PolyLite PETG @BBL A1 0.2 nozzle"
 }

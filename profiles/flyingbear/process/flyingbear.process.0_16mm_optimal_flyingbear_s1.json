@@ -17,6 +17,8 @@
     "overhang_1_4_speed": 50,
     "overhang_2_4_speed": 50,
     "overhang_3_4_speed": 30,
+    "print_flow_ratio": 0.95,
+    "small_perimeter_speed": 60,
     "solid_infill_speed": 300,
     "sparse_infill_speed": 330,
     "top_shell_layers": 6,

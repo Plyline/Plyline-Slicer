@@ -15,7 +15,8 @@
     "max_layer_height": 0.32,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
-    "retract_before_travel": 1
+    "retract_before_travel": 1,
+    "retract_length_toolchange": 2
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Qidi 2.4.0.20: Qidi X-Max 3 0.4 nozzle"
 }

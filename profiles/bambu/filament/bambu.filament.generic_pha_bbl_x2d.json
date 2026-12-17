@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "bambu.filament.generic_pha_bbl_x2d",
+  "type": "filament",
+  "name": "Generic PHA",
+  "inherits": "bambu.filament.generic_pha_base",
+  "origin": "system",
+  "compatible": "has_tag('model:bambu.x2d')",
+  "settings": {
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
+    "filament_flow_ratio": 1,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 40,
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 3
+  },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retract_on_layer_change": true,
+    "wipe": true
+  },
+  "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Generic PHA @BBL X2D"
+}

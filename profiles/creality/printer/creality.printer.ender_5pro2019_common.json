@@ -12,6 +12,7 @@
     "bed_size_x": 220,
     "bed_size_y": 220,
     "extruder_count": 1,
+    "machine_max_junction_deviation": 0.08,
     "max_print_height": 300,
     "printer_model": "Creality Ender-5 Pro (2019)"
   },

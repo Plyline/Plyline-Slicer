@@ -13,6 +13,7 @@
     "bed_size_y": 232,
     "machine_max_acceleration_e": 7500,
     "machine_max_acceleration_extruding": 35000,
+    "machine_max_acceleration_retracting": 35000,
     "machine_max_acceleration_travel": 10000,
     "machine_max_acceleration_x": 35000,
     "machine_max_acceleration_y": 35000,
@@ -26,6 +27,7 @@
     "printer_notes": "Design by RH3D",
     "retract_before_travel": 1.5,
     "retract_before_wipe": 80,
+    "retract_length_toolchange": 0,
     "retract_lift_below": 230,
     "travel_slope": 1
   },

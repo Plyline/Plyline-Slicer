@@ -13,6 +13,7 @@
     "deretraction_speed": 120,
     "extruder_count": 2,
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
+    "machine_max_acceleration_retracting": 20000,
     "machine_max_acceleration_travel": 20000,
     "machine_max_acceleration_z": 200,
     "machine_max_jerk_e": 5,
@@ -23,6 +24,7 @@
     "machine_max_speed_x": 500,
     "machine_max_speed_y": 500,
     "machine_max_speed_z": 200,
+    "manual_filament_change": false,
     "max_print_height": 500,
     "printer_model": "RatRig V-Core 4 IDEX 500",
     "retract_before_wipe": 70,
@@ -30,6 +32,7 @@
     "single_extruder_multi_material": false,
     "start_gcode": "START_PRINT EXTRUDER_TEMP={first_layer_temperature[0]},{first_layer_temperature[1]} EXTRUDER_OTHER_LAYER_TEMP={temperature[0]},{temperature[1]} BED_TEMP={first_layer_bed_temperature} INITIAL_TOOL={initial_tool} TOTAL_LAYER_COUNT={total_layer_count} X0={first_layer_print_min[0]} Y0={first_layer_print_min[1]} X1={first_layer_print_max[0]} Y1={first_layer_print_max[1]}",
     "thumbnails": "64x64/PNG, 100x100/PNG, 400x300/PNG",
+    "time_lapse_gcode": "TIMELAPSE_TAKE_FRAME",
     "wipe": true,
     "z_hop": 0.2
   },

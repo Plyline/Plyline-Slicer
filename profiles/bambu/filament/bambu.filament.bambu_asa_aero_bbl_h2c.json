@@ -9,9 +9,16 @@
   "settings": {
     "chamber_temperature": 60,
     "filament_end_gcode": "; filament end gcode \n",
-    "filament_start_gcode": "; filament start gcode\n"
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 10,
+    "temperature_vitrification": 70
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true,
     "z_hop": 0

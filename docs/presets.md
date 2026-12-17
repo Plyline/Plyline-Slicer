@@ -123,7 +123,7 @@ layer-change and tool-change G-code works as written in OrcaSlicer, including Pr
 
 ```sh
 plyline-cli presets build-library --orca "C:/Program Files/OrcaSlicer/resources/profiles" \
-    --package-version 2.0.1 --source-name "OrcaSlicer 2.5.0" -o profiles
+    --package-version 2.1.0 --source-name "OrcaSlicer 2.5.0" -o profiles
 ```
 
 `--vendor <name>` limits the build to some vendors, `--prusa <dir>` adds PrusaSlicer's vendor bundles

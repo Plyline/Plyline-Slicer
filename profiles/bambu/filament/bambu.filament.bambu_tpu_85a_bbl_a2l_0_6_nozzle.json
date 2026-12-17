@@ -8,11 +8,16 @@
   "compatible": "has_tag('model:bambu.a2l') && has_tag('nozzle:0.6')",
   "settings": {
     "additional_cooling_fan_speed": 100,
+    "eng_plate_temp": 35,
+    "eng_plate_temp_initial_layer": 35,
     "filament_density": 1.22,
     "filament_end_gcode": "; filament end gcode \n",
     "filament_start_gcode": "",
+    "long_retractions_when_ec": true,
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
+    "nozzle_temperature_range_high": 250,
+    "retraction_distances_when_ec": 10,
     "slow_down_min_speed": 20
   },
   "overrides": {

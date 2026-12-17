@@ -17,6 +17,7 @@
     "filament_max_volumetric_speed": 21,
     "filament_start_gcode": "; filament start gcode\nSET_FAN_SPEED FAN=filter_fan SPEED=1",
     "filament_type": "PETG",
+    "full_fan_speed_layer": 2,
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 245,
     "slow_down_layer_time": 4,

@@ -11,7 +11,9 @@
     "bed_temperature_initial_layer": 110,
     "fan_min_speed": 25,
     "filament_max_volumetric_speed": 20,
-    "nozzle_temperature": 260
+    "nozzle_temperature": 260,
+    "textured_plate_temp": 110,
+    "textured_plate_temp_initial_layer": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Z-Bolt 2.4.0.4: Generic ABS @Z-Bolt Base"
 }

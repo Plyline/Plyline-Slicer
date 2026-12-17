@@ -7,7 +7,12 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a1mini')",
   "settings": {
-    "filament_max_volumetric_speed": 9
+    "filament_max_volumetric_speed": 9,
+    "textured_plate_temp_initial_layer": 65
+  },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PETG-CF @BBL A1M"
 }

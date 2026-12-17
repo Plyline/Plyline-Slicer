@@ -9,14 +9,18 @@
   "settings": {
     "bridge_speed": 50,
     "default_acceleration": 3000,
+    "filename_format": "EOGiga1_{nozzle_diameter[0]}_{input_filename_base}_{filament_name}_{layer_height}_{print_time}.gcode",
     "initial_layer_acceleration": 1000,
+    "initial_layer_infill_speed": 80,
     "initial_layer_speed": 55,
     "layer_height": 0.36,
     "make_overhang_printable_angle": 90,
     "outer_wall_acceleration": 2000,
+    "print_flow_ratio": 1,
     "resolution": 0.05,
     "solid_infill_speed": 200,
     "sparse_infill_speed": 250,
+    "thick_internal_bridges": false,
     "top_shell_layers": 4,
     "travel_speed": 300
   },

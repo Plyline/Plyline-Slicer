@@ -9,6 +9,7 @@
   "settings": {
     "filament_flow_ratio": 0.95,
     "overhang_fan_speed": 100,
+    "overhang_fan_threshold": "10%",
     "pressure_advance": 0.034,
     "slow_down_layer_time": 12,
     "slow_down_min_speed": 20

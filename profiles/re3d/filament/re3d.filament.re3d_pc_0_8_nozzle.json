@@ -9,7 +9,13 @@
   "settings": {
     "bed_temperature": 115,
     "bed_temperature_initial_layer": 113,
+    "cool_plate_temp": 115,
+    "cool_plate_temp_initial_layer": 113,
     "disable_fan_first_layers": 2,
+    "enable_overhang_bridge_fan": true,
+    "eng_plate_temp": 115,
+    "eng_plate_temp_initial_layer": 113,
+    "fan_cooling_layer_time": 20,
     "fan_max_speed": 80,
     "fan_min_speed": 30,
     "filament_cooling_final_speed": 0,
@@ -29,10 +35,17 @@
     "filament_vendor": "re3D",
     "nozzle_temperature": 265,
     "nozzle_temperature_initial_layer": 265,
+    "nozzle_temperature_range_high": 270,
+    "nozzle_temperature_range_low": 250,
     "overhang_fan_speed": 40,
+    "overhang_fan_threshold": "50%",
     "pressure_advance": 0.096,
+    "reduce_fan_stop_start_freq": false,
     "slow_down_layer_time": 30,
-    "slow_down_min_speed": 30
+    "slow_down_min_speed": 30,
+    "support_material_interface_fan_speed": 100,
+    "textured_plate_temp": 115,
+    "textured_plate_temp_initial_layer": 113
   },
   "overrides": {
     "retraction_length": 0.8

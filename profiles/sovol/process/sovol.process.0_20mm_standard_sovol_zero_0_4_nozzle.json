@@ -17,6 +17,7 @@
     "initial_layer_line_width": 0.6,
     "inner_wall_acceleration": 12000,
     "inner_wall_line_width": 0.44,
+    "internal_solid_infill_line_width": 0.44,
     "ironing_speed": 100,
     "layer_height": 0.2,
     "line_width": 0.44,

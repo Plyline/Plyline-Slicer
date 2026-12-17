@@ -9,6 +9,7 @@
   "settings": {
     "bed_temperature": 70,
     "bed_temperature_initial_layer": 70,
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 90,
     "fan_min_speed": 40,
     "filament_cost": 30,
@@ -18,9 +19,14 @@
     "filament_type": "PETG",
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 255,
+    "nozzle_temperature_range_high": 270,
+    "nozzle_temperature_range_low": 220,
     "overhang_fan_speed": 90,
+    "overhang_fan_threshold": "25%",
     "pressure_advance": 0.03,
-    "slow_down_min_speed": 20
+    "reduce_fan_stop_start_freq": true,
+    "slow_down_min_speed": 20,
+    "temperature_vitrification": 160
   },
   "overrides": {
     "retract_before_travel": 0,

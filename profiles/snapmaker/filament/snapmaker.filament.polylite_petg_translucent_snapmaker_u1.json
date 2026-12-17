@@ -8,7 +8,9 @@
   "compatible": "has_tag('printer:snapmaker.u1.0.4')",
   "settings": {
     "filament_minimal_purge_on_wipe_tower": 15,
-    "pressure_advance": 0.05
+    "pressure_advance": 0.05,
+    "supertack_plate_temp": 70,
+    "supertack_plate_temp_initial_layer": 70
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: PolyLite PETG Translucent @Snapmaker U1"
 }

@@ -9,7 +9,11 @@
   "settings": {
     "bed_temperature": 100,
     "bed_temperature_initial_layer": 100,
+    "cool_plate_temp": 100,
+    "cool_plate_temp_initial_layer": 100,
     "disable_fan_first_layers": 3,
+    "eng_plate_temp": 100,
+    "eng_plate_temp_initial_layer": 100,
     "fan_max_speed": 0,
     "fan_min_speed": 0,
     "filament_diameter": 1.75,
@@ -18,10 +22,15 @@
     "filament_minimal_purge_on_wipe_tower": 15,
     "filament_soluble": false,
     "filament_start_gcode": "; Filament gcode\n",
+    "full_fan_speed_layer": 0,
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 245,
+    "nozzle_temperature_range_high": 245,
     "overhang_fan_speed": 30,
-    "slow_down_min_speed": 10
+    "slow_down_min_speed": 10,
+    "temperature_vitrification": 110,
+    "textured_plate_temp": 100,
+    "textured_plate_temp_initial_layer": 100
   },
   "overrides": {
     "retract_on_layer_change": true,

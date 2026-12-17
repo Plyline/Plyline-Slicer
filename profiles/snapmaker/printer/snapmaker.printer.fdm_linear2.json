@@ -9,6 +9,7 @@
   "settings": {
     "machine_max_acceleration_e": 3000,
     "machine_max_acceleration_extruding": 1100,
+    "machine_max_acceleration_retracting": 1100,
     "machine_max_acceleration_travel": 1100,
     "machine_max_acceleration_x": 1100,
     "machine_max_acceleration_y": 1000,
@@ -21,6 +22,7 @@
     "machine_max_speed_x": 150,
     "machine_max_speed_y": 150,
     "machine_max_speed_z": 40,
+    "retract_length_toolchange": 2,
     "thumbnails": "300x150/PNG",
     "wipe": true,
     "wipe_distance": 2,
