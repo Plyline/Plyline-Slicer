@@ -74,6 +74,12 @@ pub fn union_polygons(polys: &[Polygon]) -> Vec<ExPolygon> {
     build(&polygons_to_paths(polys), &c::Paths64::new(), c::ClipType::Union, FillRule::NonZero)
 }
 
+/// Suma pętli z regułą parzysto-nieparzystą: obszar leżący wewnątrz parzystej liczby pętli jest
+/// pusty niezależnie od ich orientacji.
+pub fn union_polygons_even_odd(polys: &[Polygon]) -> Vec<ExPolygon> {
+    build(&polygons_to_paths(polys), &c::Paths64::new(), c::ClipType::Union, FillRule::EvenOdd)
+}
+
 pub fn union(a: &[ExPolygon]) -> Vec<ExPolygon> {
     build(&to_paths(a), &c::Paths64::new(), c::ClipType::Union, FillRule::NonZero)
 }

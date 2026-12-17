@@ -125,6 +125,8 @@ const HANDLED: &[&str] = &[
     "printer_technology",
     "support_material_auto",
     "infill_every_layers",
+    // Komentarze opisowe w G-code – Plyline zawsze zapisuje komentarze potrzebne podglądowi.
+    "gcode_comments",
 ];
 
 /// Ustawienia pomijane mimo odpowiednika: w presetach procesu zwykle „1”, co nadpisywałoby
@@ -167,12 +169,23 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("sparse_infill_pattern", "honeycomb" | "3dhoneycomb") => "honeycomb",
         ("sparse_infill_pattern", "gyroid") => "gyroid",
         ("sparse_infill_pattern", "concentric") => "concentric",
-        ("top_surface_pattern" | "bottom_surface_pattern", "monotonic") => "monotonic",
-        ("top_surface_pattern" | "bottom_surface_pattern", "monotonicline" | "monotoniclines") => "monotonic_lines",
-        ("top_surface_pattern" | "bottom_surface_pattern", "rectilinear" | "alignedrectilinear" | "zig-zag") => {
-            "rectilinear"
+        ("top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern", "monotonic") => {
+            "monotonic"
         }
-        ("top_surface_pattern" | "bottom_surface_pattern", "concentric") => "concentric",
+        (
+            "top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern",
+            "monotonicline" | "monotoniclines",
+        ) => "monotonic_lines",
+        (
+            "top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern",
+            "rectilinear" | "alignedrectilinear" | "zig-zag",
+        ) => "rectilinear",
+        ("top_surface_pattern" | "bottom_surface_pattern" | "internal_solid_infill_pattern", "concentric") => {
+            "concentric"
+        }
+        // Orca `auto` – kierunek domyślny (kontury przeciwnie do ruchu wskazówek zegara).
+        ("wall_direction", "auto" | "ccw") => "ccw",
+        ("wall_direction", "cw") => "cw",
         ("seam_position", "back" | "rear") => "rear",
         ("seam_position", "aligned" | "aligned_back") => "aligned",
         ("seam_position", "nearest") => "nearest",
@@ -355,10 +368,14 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             if def.kind == VKind::Int { json!(x.round() as i64) } else { json!(x) }
         }
         // Długość „mm albo %” (kotwice wypełnienia): zostaje tekst, np. „400%” albo „20”.
-        VKind::String if matches!(def.key.as_str(), "infill_anchor" | "infill_anchor_max") => match number(&text) {
-            Some((x, pct)) if x >= 0.0 => json!(if pct { format!("{x}%") } else { format!("{x}") }),
-            _ => return Err(i18n::tr!("`{text}` is not a length in mm or %", text = text)),
-        },
+        VKind::String
+            if matches!(def.key.as_str(), "infill_anchor" | "infill_anchor_max" | "seam_gap" | "scarf_joint_speed") =>
+        {
+            match number(&text) {
+                Some((x, pct)) if x >= 0.0 => json!(if pct { format!("{x}%") } else { format!("{x}") }),
+                _ => return Err(i18n::tr!("`{text}` is not a length in mm or %", text = text)),
+            }
+        }
         VKind::String => json!(text),
         // Polecenia systemu, nie G-code – bez zamiany zmiennych.
         VKind::Gcode if def.key == "post_process" => json!(text),
@@ -956,6 +973,59 @@ mod tests {
         let bad = process(schema, App::Orca, "b", &flat(&[("infill_anchor", "abc")]), 0.4, &mut report);
         assert!(!bad.settings.contains_key("infill_anchor"));
         assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn seam_wall_and_infill_details_import() {
+        let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {
+            pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+        };
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let orca = process(
+            schema,
+            App::Orca,
+            "o",
+            &flat(&[
+                ("seam_gap", "15%"),
+                ("scarf_joint_speed", "35"),
+                ("scarf_overhang_threshold", "40%"),
+                ("staggered_inner_seams", "1"),
+                ("wall_direction", "auto"),
+                ("internal_solid_infill_pattern", "monotonicline"),
+                ("top_bottom_infill_wall_overlap", "5%"),
+                ("top_surface_density", "90%"),
+                ("dont_filter_internal_bridges", "limited"),
+                ("solid_infill_rotate_template", "0,90"),
+                ("ironing_pattern", "concentric"),
+                ("slicing_mode", "close_holes"),
+                ("elefant_foot_compensation_layers", "3"),
+                ("spiral_starting_flow_ratio", "0.5"),
+                ("gcode_comments", "0"),
+            ]),
+            0.4,
+            &mut report,
+        );
+        let s = &orca.settings;
+        assert_eq!(s["seam_gap"], json!("15%"));
+        assert_eq!(s["scarf_joint_speed"], json!("35"));
+        assert_eq!(s["scarf_overhang_threshold"], json!(40.0));
+        assert_eq!(s["staggered_inner_seams"], json!(true));
+        assert_eq!(s["wall_direction"], json!("ccw"));
+        assert_eq!(s["internal_solid_infill_pattern"], json!("monotonic_lines"));
+        assert_eq!(s["top_bottom_infill_wall_overlap"], json!(5.0));
+        assert_eq!(s["top_surface_density"], json!(90.0));
+        assert_eq!(s["dont_filter_internal_bridges"], json!("limited"));
+        assert_eq!(s["solid_infill_rotate_template"], json!("0,90"));
+        assert_eq!(s["ironing_pattern"], json!("concentric"));
+        assert_eq!(s["slicing_mode"], json!("close_holes"));
+        assert_eq!(s["elefant_foot_compensation_layers"], json!(3));
+        assert_eq!(s["spiral_starting_flow_ratio"], json!(0.5));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+        let printer =
+            printer(schema, App::Orca, "p", "v", &flat(&[("z_offset", "-0.05"), ("disable_m73", "1")]), &mut report);
+        assert_eq!(printer.settings["z_offset"], json!(-0.05));
+        assert_eq!(printer.settings["disable_m73"], json!(true));
     }
 
     #[test]

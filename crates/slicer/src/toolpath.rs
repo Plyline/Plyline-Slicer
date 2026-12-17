@@ -102,6 +102,12 @@ pub struct ExtrusionPath {
     /// Objętość [mm³], którą drukarka sama wypłukuje w G-code zmiany filamentu przed tą ścieżką
     /// (Bambu `flush_length`); czytana tylko przy zmianie filamentu przed ścieżką.
     pub flush: f64,
+    /// Dojazd do początku od środka (Orca `wipe_before_external_loop`): przejazd kończy się
+    /// w tym punkcie, tam powrót filamentu po retrakcji, dalej ruch bez wytłaczania na początek.
+    pub approach: Option<Point>,
+    /// Ruch bez wytłaczania do tego punktu po końcu ścieżki (Orca `wipe_on_loops`: „move
+    /// inwards before travel”).
+    pub exit: Option<Point>,
 }
 
 /// Atrybut punktu ścieżki.
@@ -111,11 +117,27 @@ pub struct PointAttr {
     pub dz: f64,
     /// Mnożnik przepływu odcinka kończącego się w tym punkcie.
     pub flow: f64,
+    /// Ograniczenie prędkości odcinka (rampa szwu szalowego, Orca `scarf_joint_speed`): 0 = bez,
+    /// dodatnie – mm/s, ujemne – ułamek prędkości ścieżki (np. −0,5 = 50%).
+    pub speed: f64,
 }
 
 impl Default for PointAttr {
     fn default() -> Self {
-        PointAttr { dz: 0.0, flow: 1.0 }
+        PointAttr { dz: 0.0, flow: 1.0, speed: 0.0 }
+    }
+}
+
+impl PointAttr {
+    /// Prędkość odcinka przy prędkości ścieżki `v` [mm/s].
+    pub fn limit(&self, v: f64) -> f64 {
+        if self.speed > 0.0 {
+            v.min(self.speed)
+        } else if self.speed < 0.0 {
+            v.min(v * -self.speed)
+        } else {
+            v
+        }
     }
 }
 
@@ -143,6 +165,8 @@ impl ExtrusionPath {
             ramming: false,
             purge: false,
             flush: 0.0,
+            approach: None,
+            exit: None,
         }
     }
 
@@ -229,6 +253,10 @@ pub fn split_var_widths(paths: Vec<ExtrusionPath>, tolerance: f64) -> Vec<Extrus
                 part.travel_via.clear();
                 part.travel_inside = false;
                 part.retract = false;
+                part.approach = None;
+            }
+            if k + 1 < runs.len() {
+                part.exit = None;
             }
             out.push(part);
         }
@@ -367,7 +395,7 @@ mod tests {
     #[test]
     fn attributes_follow_their_points() {
         let mut p = square(&[0.6, 0.6, 0.4, 0.4]);
-        p.attrs = (0..4).map(|i| PointAttr { dz: -0.01 * i as f64, flow: 1.0 }).collect();
+        p.attrs = (0..4).map(|i| PointAttr { dz: -0.01 * i as f64, ..Default::default() }).collect();
         let out = split_var_widths(vec![p], 0.025);
         let attrs: Vec<f64> = out.iter().flat_map(|q| q.attrs.iter().map(|a| a.dz)).collect();
         // Punkty 0,1 | 1,2,3 | 3,0 (styki powtórzone).

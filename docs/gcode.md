@@ -207,6 +207,16 @@ With the `prusa` and `bambu` flavors `M73 P<percent> R<minutes left>` is written
 (from the time estimate) and `M73 P100 R0` before the end G-code, so the printer display shows the
 progress and remaining time. Bambu also gets `M73 L<layer>` and a `; HEADER_BLOCK_START … ;
 HEADER_BLOCK_END` block with the print time, layer count, filament usage and maximum height.
+**Disable M73** (`disable_m73`, printer setting) leaves out the `M73 P… R…` lines (Bambu layer
+numbers stay).
+
+### Z offset and line numbers
+
+**Z offset** (`z_offset`, printer setting) is added to every Z coordinate written to the G-code
+(layer changes, Z-hops, scarf ramps, spiral vase); the preview, time estimate and `;Z:` comments use
+the sliced heights. It is also available to custom G-code as `{z_offset}`. **Add line numbers**
+(`gcode_add_line_number`) prefixes every command (not comments) with `N<number> `, like OrcaSlicer –
+without checksums.
 
 ### Bambu Lab .gcode.3mf
 

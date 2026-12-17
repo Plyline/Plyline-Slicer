@@ -54,6 +54,7 @@ const KEYS: &[(&str, &str)] = &[
     ("infill_acceleration", "sparse_infill_acceleration"),
     ("solid_infill_acceleration", "internal_solid_infill_acceleration"),
     ("skirts", "skirt_loops"),
+    ("infill_first", "is_infill_first"),
     ("support_material", "enable_support"),
     ("support_material_style", "support_type"),
     ("support_material_threshold", "support_threshold_angle"),

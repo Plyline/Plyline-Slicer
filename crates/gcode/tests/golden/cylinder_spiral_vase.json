@@ -64,23 +64,23 @@
   ],
   "roles": {
     "External perimeter": {
-      "filament_mm": 188.888,
-      "path_mm": 5568.333
+      "filament_mm": 188.883,
+      "path_mm": 5660.298
     },
     "Perimeter": {
-      "filament_mm": 9.487,
-      "path_mm": 269.385
+      "filament_mm": 9.483,
+      "path_mm": 269.265
     },
     "Skirt/Brim": {
       "filament_mm": 4.316,
       "path_mm": 113.579
     },
     "Solid infill": {
-      "filament_mm": 157.374,
-      "path_mm": 4480.611
+      "filament_mm": 157.68,
+      "path_mm": 4488.673
     }
   },
-  "travel_mm": 154.63,
+  "travel_mm": 155.09,
   "retractions": 4,
   "tool_changes": 0,
   "extrusion_bbox": {
@@ -95,8 +95,8 @@
       12.0
     ]
   },
-  "time_s": 554.4,
-  "filament_mm": 360.04,
-  "filament_g": 1.074,
+  "time_s": 554.8,
+  "filament_mm": 360.34,
+  "filament_g": 1.075,
   "slice_warnings": 0
 }
