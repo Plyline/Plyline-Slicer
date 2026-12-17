@@ -323,10 +323,7 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
     Some(match (key, v) {
         ("sparse_infill_pattern", "line") => "lines",
         ("sparse_infill_pattern", "zig-zag" | "alignedrectilinear" | "rectilinear") => "rectilinear",
-        // Lightning nie jest obsługiwany: najbliższe lekkie wypełnienie to grid.
-        ("sparse_infill_pattern", "grid" | "triangles" | "tri-hexagon" | "stars" | "crosshatch" | "lightning") => {
-            "grid"
-        }
+        ("sparse_infill_pattern", "grid" | "triangles" | "tri-hexagon" | "stars" | "crosshatch") => "grid",
         ("sparse_infill_pattern", "cubic" | "adaptivecubic" | "quartercubic" | "supportcubic") => "cubic",
         ("sparse_infill_pattern", "honeycomb" | "3dhoneycomb") => "honeycomb",
         ("sparse_infill_pattern", "gyroid") => "gyroid",
@@ -370,8 +367,6 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("brim_type", "auto_brim" | "outer_only" | "painted") => "outer",
         ("brim_type", "brim_ears") => "ears",
         ("support_style", "organic") => "tree_organic",
-        // Lightning nie jest obsługiwany – linie.
-        ("support_base_pattern", "lightning") => "rectilinear",
         ("support_ironing_pattern", "zig-zag" | "rectilinear") => "rectilinear",
         // PrusaSlicer „limited” = osłona tylko do wysokości skirtu, czyli zwykły skirt.
         ("draft_shield", "limited") => "disabled",
@@ -1629,7 +1624,7 @@ mod tests {
         assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
         let get = |k: &str| f.settings.get(k).cloned().unwrap_or(Value::Null);
         assert_eq!(get("support_style"), json!("snug"));
-        assert_eq!(get("support_base_pattern"), json!("rectilinear"));
+        assert_eq!(get("support_base_pattern"), json!("lightning"));
         assert_eq!(get("support_interface_pattern"), json!("rectilinear_interlaced"));
         assert_eq!(get("support_interface_bottom_layers"), json!(-1));
         assert_eq!(get("support_threshold_overlap"), json!(50.0));
@@ -2255,5 +2250,60 @@ mod tests {
         assert_eq!(pr.settings["imex_parallel_mode"], json!("mirror"));
         // Tylko ostrzeżenia o obszarze stołu (stół Orki od X = 10, drukarka bez stołu).
         assert!(report.warnings.iter().all(|w| w.contains("print area")), "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn infill_pattern_keys_import() {
+        let flat: IndexMap<String, Value> = [
+            ("sparse_infill_pattern", "lockedzag"),
+            ("fill_multiline", "3"),
+            ("infill_shift_step", "0.5"),
+            ("symmetric_infill_y_axis", "1"),
+            ("align_infill_direction_to_model", "1"),
+            ("skin_infill_density", "30%"),
+            ("skeleton_infill_density", "12%"),
+            ("skin_infill_depth", "2.5"),
+            ("infill_lock_depth", "1.5"),
+            ("skin_infill_line_width", "110%"),
+            ("skeleton_infill_line_width", "0.45"),
+            ("lateral_lattice_angle_1", "-30"),
+            ("lateral_lattice_angle_2", "30"),
+            ("infill_overhang_angle", "50"),
+            ("lightning_overhang_angle", "40"),
+            ("lightning_prune_angle", "35"),
+            ("lightning_straightening_angle", "30"),
+            ("min_length_factor", "0.8"),
+            ("support_base_pattern", "lightning"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect();
+        let mut report = ImportReport::default();
+        let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
+        let get = |k: &str| f.settings.get(k).cloned().unwrap_or(Value::Null);
+        assert_eq!(get("sparse_infill_pattern"), json!("lockedzag"));
+        assert_eq!(get("fill_multiline"), json!(3));
+        assert_eq!(get("infill_shift_step"), json!(0.5));
+        assert_eq!(get("symmetric_infill_y_axis"), json!(true));
+        assert_eq!(get("align_infill_direction_to_model"), json!(true));
+        assert_eq!(get("skin_infill_density"), json!(30.0));
+        assert_eq!(get("skeleton_infill_density"), json!(12.0));
+        assert_eq!(get("skin_infill_depth"), json!(2.5));
+        assert_eq!(get("infill_lock_depth"), json!(1.5));
+        assert!((get("skin_infill_line_width").as_f64().unwrap() - 0.44).abs() < 1e-9);
+        assert_eq!(get("skeleton_infill_line_width"), json!(0.45));
+        assert_eq!(get("lateral_lattice_angle_1"), json!(-30.0));
+        assert_eq!(get("infill_overhang_angle"), json!(50.0));
+        assert_eq!(get("lightning_straightening_angle"), json!(30.0));
+        assert_eq!(get("min_length_factor"), json!(0.8));
+        assert_eq!(get("support_base_pattern"), json!("lightning"));
+        for p in ["zigzag", "crosszag", "lateral-lattice", "lateral-honeycomb", "lightning"] {
+            let flat: IndexMap<String, Value> = [("sparse_infill_pattern".to_string(), json!(p))].into_iter().collect();
+            let mut report = ImportReport::default();
+            let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+            assert_eq!(f.settings.get("sparse_infill_pattern"), Some(&json!(p)), "{:?}", report);
+        }
     }
 }

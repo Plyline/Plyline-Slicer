@@ -30,6 +30,72 @@ pub enum SparsePattern {
     Cubic,
     Gyroid,
     Honeycomb,
+    /// Linie jak `Lines`, siatka linii stała w całym obiekcie (Orca `zigzag`).
+    ZigZag,
+    /// Zygzak przesuwany co warstwę o `infill_shift_step` (Orca `crosszag`).
+    CrossZag,
+    /// Skóra (crosszag) przy ścianach i szkielet (zygzak) w środku (Orca `lockedzag`).
+    LockedZag,
+    /// Dwie rodziny linii jednego kierunku, przesuwane z wysokością pod kątami
+    /// `lateral_lattice_angle_1/2` (Orca `lateral-lattice`).
+    LateralLattice,
+    /// Plaster miodu w przekroju pionowym, ściany pod kątem `infill_overhang_angle`
+    /// (Orca `lateral-honeycomb`).
+    LateralHoneycomb,
+    /// Drzewka podpierające tylko górne powierzchnie (Orca / Cura `lightning`).
+    Lightning,
+}
+
+/// Skóra i szkielet wzoru `lockedzag` (Orca `skin_infill_*`, `skeleton_infill_*`,
+/// `infill_lock_depth`); szerokości [mm], gęstości 0..1, głębokości [mm].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LockedZag {
+    pub skin_width: f64,
+    pub skeleton_width: f64,
+    pub skin_density: f64,
+    pub skeleton_density: f64,
+    pub skin_depth: f64,
+    pub lock_depth: f64,
+}
+
+/// Ustawienia rzadkiego wypełnienia z OrcaSlicera (wzory zygzak, boczne, błyskawica).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PatternOpts {
+    /// Liczba równoległych linii zamiast jednej (`fill_multiline`), co najmniej 1.
+    pub multiline: usize,
+    /// Przesunięcie linii crosszag / skóry lockedzag na każdą parę warstw (`infill_shift_step`) [mm].
+    pub shift_step: f64,
+    /// Wzór lustrzany względem osi Y przez środek obiektu (`symmetric_infill_y_axis`).
+    pub symmetric_y: bool,
+    pub locked: LockedZag,
+    /// Kąty rodzin linii `lateral-lattice` od pionu (`lateral_lattice_angle_1/2`) [°].
+    pub lateral_angles: (f64, f64),
+    /// Kąt pochylonych ścian `lateral-honeycomb` (`infill_overhang_angle`) [°].
+    pub overhang_angle: f64,
+    /// Błyskawica: kąty nawisu, przycinania i prostowania gałęzi (`lightning_*_angle`) [°].
+    pub lightning_angles: (f64, f64, f64),
+}
+
+impl Default for PatternOpts {
+    /// Domyślne wartości Orki.
+    fn default() -> Self {
+        PatternOpts {
+            multiline: 1,
+            shift_step: 0.4,
+            symmetric_y: false,
+            locked: LockedZag {
+                skin_width: 0.4,
+                skeleton_width: 0.4,
+                skin_density: 0.25,
+                skeleton_density: 0.25,
+                skin_depth: 2.0,
+                lock_depth: 1.0,
+            },
+            lateral_angles: (-45.0, 45.0),
+            overhang_angle: 60.0,
+            lightning_angles: (45.0, 45.0, 45.0),
+        }
+    }
 }
 
 /// Prasowanie górnych powierzchni.
@@ -207,6 +273,8 @@ pub struct Details {
     /// Pełne powłoki na granicach regionów filamentów (Orca / PrusaSlicer `interface_shells`):
     /// góra i dół pomalowanych regionów z ich własnego obrysu, nie całego obiektu.
     pub interface_shells: bool,
+    /// Wzory rzadkiego wypełnienia z OrcaSlicera (wielolinia, zygzaki, boczne, błyskawica).
+    pub infill: PatternOpts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +398,8 @@ pub enum SupportBasePattern {
     Honeycomb,
     /// Same ściany, bez wypełnienia.
     Hollow,
+    /// Ściany i drzewka błyskawicy w środku (Orca: tylko drzewa slim / strong / hybrid).
+    Lightning,
 }
 
 /// Wzór warstw styku (Orca `support_interface_pattern`, `auto` rozstrzygnięty).
@@ -748,9 +818,127 @@ impl Details {
             precise_z: flag(cfg, "precise_z_height"),
             elephant_foot_layers: (num(cfg, "elefant_foot_compensation_layers").round() as i64).max(0) as usize,
             interface_shells: flag(cfg, "interface_shells"),
+            infill: pattern_opts(cfg, nozzle),
         };
         (details, unsupported)
     }
+}
+
+/// Ustawienia wzorów rzadkiego wypełnienia z Orki (brak klucza = domyślna Orki).
+fn pattern_opts(cfg: &ResolvedConfig, nozzle: f64) -> PatternOpts {
+    let d = PatternOpts::default();
+    let or = |key: &str, v: f64| cfg.f64(key).filter(|x| x.is_finite()).unwrap_or(v);
+    let frac = |key: &str, v: f64| (or(key, v * 100.0) / 100.0).clamp(0.0, 1.0);
+    // Szerokość 0 = automatyczna (średnica dyszy, jak domyślne 100% w Orce).
+    let width = |key: &str| Some(or(key, nozzle)).filter(|w| *w > 0.0).unwrap_or(nozzle);
+    PatternOpts {
+        multiline: (or("fill_multiline", 1.0).round() as i64).clamp(1, 10) as usize,
+        shift_step: or("infill_shift_step", d.shift_step).max(0.0),
+        symmetric_y: flag(cfg, "symmetric_infill_y_axis"),
+        locked: LockedZag {
+            skin_width: width("skin_infill_line_width"),
+            skeleton_width: width("skeleton_infill_line_width"),
+            skin_density: frac("skin_infill_density", d.locked.skin_density),
+            skeleton_density: frac("skeleton_infill_density", d.locked.skeleton_density),
+            skin_depth: or("skin_infill_depth", d.locked.skin_depth).max(0.0),
+            lock_depth: or("infill_lock_depth", d.locked.lock_depth).max(0.0),
+        },
+        lateral_angles: (
+            or("lateral_lattice_angle_1", d.lateral_angles.0).clamp(-75.0, 75.0),
+            or("lateral_lattice_angle_2", d.lateral_angles.1).clamp(-75.0, 75.0),
+        ),
+        overhang_angle: or("infill_overhang_angle", d.overhang_angle).clamp(15.0, 75.0),
+        lightning_angles: (
+            or("lightning_overhang_angle", 45.0).clamp(5.0, 85.0),
+            or("lightning_prune_angle", 45.0).clamp(5.0, 85.0),
+            or("lightning_straightening_angle", 45.0).clamp(5.0, 85.0),
+        ),
+    }
+}
+
+/// Obrót obiektu wokół osi Z [°] z macierzy umieszczenia (4 × 4, kolumnami), zaokrąglony do
+/// 0,01°: kąt odchylenia (yaw) z rozkładu Eulera Z-Y-X jak Orca (`atan2(m10, m00)`), po usunięciu
+/// skali; odbicie lustrzane (ujemny wyznacznik) traktowane jak odbicie osi X obiektu, a przy osi X
+/// obiektu skierowanej pionowo (blokada przegubu) kąt z osi Y.
+pub fn model_z_rotation(m: &[f64; 16]) -> f64 {
+    let col = |c: usize| [m[4 * c], m[4 * c + 1], m[4 * c + 2]];
+    let norm = |v: [f64; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if l > 0.0 { [v[0] / l, v[1] / l, v[2] / l] } else { v }
+    };
+    let (mut x, y, z) = (norm(col(0)), norm(col(1)), norm(col(2)));
+    let det =
+        x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]);
+    if det < 0.0 {
+        x = [-x[0], -x[1], -x[2]];
+    }
+    let yaw = if x[2].abs() < 1.0 - 1e-9 { x[1].atan2(x[0]) } else { (-y[0]).atan2(y[1]) };
+    let deg = (yaw.to_degrees() * 100.0).round() / 100.0;
+    if deg.abs() < 1e-9 { 0.0 } else { deg }
+}
+
+/// Kierunki obrócone razem z modelem (Orca `align_infill_direction_to_model`): zmiany ustawień
+/// obiektu obróconego na stole o `rotation_deg` (obrót wokół osi Z, `atan2(m10, m00)`).
+/// Orca dodaje obrót do kąta wypełnienia rzadkiego i pełnego, mostów o stałym kierunku i
+/// prasowania o stałym kącie; tu – do odpowiednich ustawień (kąty bezwzględne szablonów obrotu
+/// też, względne bez zmian). Pusto, gdy opcja wyłączona albo obiekt nieobrócony.
+pub fn model_aligned_directions(cfg: &ResolvedConfig, rotation_deg: f64) -> Vec<(String, serde_json::Value)> {
+    let rot = rotation_deg.rem_euclid(360.0);
+    if !flag(cfg, "align_infill_direction_to_model") || rot.min(360.0 - rot) < 1e-6 {
+        return Vec::new();
+    }
+    // Zakres ustawień 0..360°; dla mostów 0 = automatyczny, więc kierunek 0° zapisany jako 360°.
+    let turn = |a: f64| {
+        let r = (((a + rot).rem_euclid(360.0)) * 1e6).round() / 1e6;
+        if r <= 0.0 || r >= 360.0 { 360.0 } else { r }
+    };
+    let mut out = Vec::new();
+    // Kierunek rzadkiego wypełnienia zawsze (domyślny też jest kątem); pełnego – tylko ustawiony,
+    // bo nieustawiony idzie za `infill_direction` (jak w [`Details`]).
+    if let Some(a) = cfg.f64("infill_direction") {
+        out.push(("infill_direction".to_string(), serde_json::json!(turn(a))));
+    }
+    if !unset(cfg, "solid_infill_direction")
+        && let Some(a) = cfg.f64("solid_infill_direction")
+    {
+        out.push(("solid_infill_direction".to_string(), serde_json::json!(turn(a))));
+    }
+    for key in ["bridge_angle", "internal_bridge_angle"] {
+        if let Some(a) = cfg.f64(key).filter(|a| *a > 0.0) {
+            out.push((key.to_string(), serde_json::json!(turn(a))));
+        }
+    }
+    // Prasowanie względne obraca się z kierunkiem pełnego wypełnienia; stałe – samo.
+    if flag(cfg, "ironing_angle_fixed") {
+        // Nieustawiony kąt prasowania = 45° (jak w `IroningParams`).
+        let base = if unset(cfg, "ironing_angle") { 45.0 } else { num(cfg, "ironing_angle") };
+        let a = base + rot;
+        let a = if a > 360.0 { a - 360.0 } else { a };
+        out.push(("ironing_angle".to_string(), serde_json::json!((a * 1e6).round() / 1e6)));
+    }
+    for key in ["sparse_infill_rotate_template", "solid_infill_rotate_template"] {
+        let t = text(cfg, key);
+        if RotateTemplate::parse(&t).is_none() {
+            continue;
+        }
+        let shifted: Vec<String> = t
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|x| !x.is_empty())
+            .map(|tok| {
+                if tok.starts_with('+') || tok.starts_with('-') {
+                    return tok.to_string();
+                }
+                let deg = match tok.strip_suffix('%') {
+                    Some(b) => b.parse::<f64>().unwrap_or(0.0) * 3.6,
+                    None => tok.parse::<f64>().unwrap_or(0.0),
+                };
+                let r = ((deg + rot).rem_euclid(360.0) * 1e6).round() / 1e6;
+                format!("{r}")
+            })
+            .collect();
+        out.push((key.to_string(), serde_json::json!(shifted.join(","))));
+    }
+    out
 }
 
 /// Klucz nieustawiony w żadnym presecie ani zmianie (wartość domyślna schematu).
@@ -777,6 +965,7 @@ fn arachne_params(cfg: &ResolvedConfig) -> crate::arachne::ArachneParams {
         min_bead_width: pct("min_bead_width", 85.0).max(0.05 * nozzle),
         min_feature_size: pct("min_feature_size", 25.0),
         first_layer_min_bead_width: pct("initial_layer_min_bead_width", 85.0).max(0.05 * nozzle),
+        min_length_factor: cfg.f64("min_length_factor").unwrap_or(0.5).clamp(0.0, 25.0),
     }
 }
 
@@ -1468,6 +1657,12 @@ impl Params {
             "cubic" => SparsePattern::Cubic,
             "gyroid" => SparsePattern::Gyroid,
             "honeycomb" => SparsePattern::Honeycomb,
+            "zigzag" => SparsePattern::ZigZag,
+            "crosszag" => SparsePattern::CrossZag,
+            "lockedzag" => SparsePattern::LockedZag,
+            "lateral-lattice" => SparsePattern::LateralLattice,
+            "lateral-honeycomb" => SparsePattern::LateralHoneycomb,
+            "lightning" => SparsePattern::Lightning,
             other => {
                 unsupported.push(i18n::tr!("infill pattern `{pattern}` (`grid` used)", pattern = other));
                 SparsePattern::Grid
@@ -1826,9 +2021,10 @@ fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
         "rectilinear-grid" => SupportBasePattern::RectilinearGrid,
         "honeycomb" => SupportBasePattern::Honeycomb,
         "hollow" => SupportBasePattern::Hollow,
+        // Orca: błyskawica tylko w drzewach slim / strong / hybrid, w pozostałych linie.
+        "lightning" if is_tree && tree_style != TreeStyle::Organic => SupportBasePattern::Lightning,
         // Domyślny: drzewa puste w środku (poza hybrydowymi), zwykłe – linie (Orca).
         "default" | "" if is_tree && tree_style != TreeStyle::Hybrid => SupportBasePattern::Hollow,
-        // Lightning nie jest obsługiwany – linie (jak Orca dla zwykłych podpór).
         _ => SupportBasePattern::Rectilinear,
     };
     let interface_pattern = match text(cfg, "support_interface_pattern").as_str() {
@@ -1977,6 +2173,85 @@ mod detail_tests {
         assert_eq!(RotateTemplate::parse("25%").unwrap().angle(5), 90.0);
         assert!(RotateTemplate::parse("0,90#2").is_none());
         assert!(RotateTemplate::parse(" ").is_none());
+    }
+
+    #[test]
+    fn z_rotation_from_placement() {
+        // Macierz kolumnami: obrót o `a` wokół Z, skala `k`, przesunięcie.
+        let rz = |a: f64, k: f64| {
+            let (s, c) = a.to_radians().sin_cos();
+            [k * c, k * s, 0.0, 0.0, -k * s, k * c, 0.0, 0.0, 0.0, 0.0, k, 0.0, 10.0, 20.0, 0.0, 1.0]
+        };
+        assert_eq!(model_z_rotation(&rz(30.0, 1.0)), 30.0);
+        assert_eq!(model_z_rotation(&rz(-120.0, 2.5)), -120.0);
+        assert_eq!(model_z_rotation(&rz(0.004, 1.0)), 0.0);
+        // Odbicie osi X przy obrocie 30°: kąt jak bez odbicia (nie 30° ± 180°).
+        let mut m = rz(30.0, 1.0);
+        for v in &mut m[0..3] {
+            *v = -*v;
+        }
+        assert_eq!(model_z_rotation(&m), 30.0);
+        // Pochylenie o 20° wokół X po obrocie o 45° wokół Z: kąt Z bez zmian.
+        let (s, c) = 20f64.to_radians().sin_cos();
+        let (sz, cz) = 45f64.to_radians().sin_cos();
+        // R = Rz(45) · Rx(20), kolumny.
+        let r = [cz, sz, 0.0, 0.0, -sz * c, cz * c, s, 0.0, sz * s, -cz * s, c, 0.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(model_z_rotation(&r), 45.0);
+        // Oś X obiektu pionowo (obrót o 90° wokół Y, potem 60° wokół Z): kąt z osi Y.
+        let (s6, c6) = 60f64.to_radians().sin_cos();
+        // R = Rz(60) · Ry(-90): X → (0,0,1), Y → (−sin60, cos60, 0).
+        let r = [0.0, 0.0, 1.0, 0.0, -s6, c6, 0.0, 0.0, -c6, -s6, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(model_z_rotation(&r), 60.0);
+    }
+
+    #[test]
+    fn directions_follow_model_rotation() {
+        use config::{Entry, Layer, Resolved, Source, Value};
+        // Wartości ustawione w presecie procesu; `defaults` – klucze z wartością domyślną schematu.
+        let make = |align: bool, defaults: &[&str]| ResolvedConfig {
+            extruders: 1,
+            entries: [
+                ("align_infill_direction_to_model", Value::Bool(align)),
+                ("infill_direction", Value::Float(45.0)),
+                ("solid_infill_direction", Value::Float(330.0)),
+                ("bridge_angle", Value::Float(0.0)),
+                ("internal_bridge_angle", Value::Float(10.0)),
+                ("ironing_angle_fixed", Value::Bool(true)),
+                ("ironing_angle", Value::Float(15.0)),
+                ("sparse_infill_rotate_template", Value::Str("0,+90,25%".into())),
+            ]
+            .into_iter()
+            .map(|(k, value)| {
+                let layer = if defaults.contains(&k) { Layer::Default } else { Layer::Process };
+                let source = Source { layer, preset: None };
+                (k.to_string(), Entry::Global(Resolved { value, source, formula: None }))
+            })
+            .collect(),
+            diagnostics: Vec::new(),
+        };
+        let cfg = |align: bool| make(align, &[]);
+        // Nieustawione: pełne wypełnienie idzie za `infill_direction`, prasowanie stałe = 45°.
+        let got: std::collections::HashMap<String, serde_json::Value> =
+            model_aligned_directions(&make(true, &["solid_infill_direction", "ironing_angle"]), 30.0)
+                .into_iter()
+                .collect();
+        assert!(!got.contains_key("solid_infill_direction"));
+        assert_eq!(got["ironing_angle"], serde_json::json!(75.0));
+        assert!(model_aligned_directions(&cfg(false), 30.0).is_empty());
+        assert!(model_aligned_directions(&cfg(true), 0.0).is_empty());
+        let got: std::collections::HashMap<String, serde_json::Value> =
+            model_aligned_directions(&cfg(true), 30.0).into_iter().collect();
+        assert_eq!(got["infill_direction"], serde_json::json!(75.0));
+        assert_eq!(got["solid_infill_direction"], serde_json::json!(360.0));
+        // Automatyczny kierunek mostu (0) zostaje automatyczny.
+        assert!(!got.contains_key("bridge_angle"));
+        assert_eq!(got["internal_bridge_angle"], serde_json::json!(40.0));
+        assert_eq!(got["ironing_angle"], serde_json::json!(45.0));
+        assert_eq!(got["sparse_infill_rotate_template"], serde_json::json!("30,+90,120"));
+        // Obrót ujemny (−90°) = 270°.
+        let got: std::collections::HashMap<String, serde_json::Value> =
+            model_aligned_directions(&cfg(true), -90.0).into_iter().collect();
+        assert_eq!(got["infill_direction"], serde_json::json!(315.0));
     }
 
     #[test]

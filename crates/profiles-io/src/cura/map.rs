@@ -82,6 +82,10 @@ const FORMULAS: &[(&str, &str)] = &[
     ("top_bottom_pattern_0", "top_bottom_pattern"),
     ("roofing_pattern", "top_bottom_pattern"),
     ("infill_sparse_thickness", "resolveOrValue('layer_height')"),
+    // Kąty błyskawicy: domyślnie z kąta podparcia (`lightning_infill_support_angle`).
+    ("lightning_infill_overhang_angle", "lightning_infill_support_angle"),
+    ("lightning_infill_prune_angle", "lightning_infill_support_angle"),
+    ("lightning_infill_straightening_angle", "lightning_infill_support_angle"),
 ];
 
 /// Wartości domyślne `fdmprinter.def.json` (pole `default_value`) ustawień, do których
@@ -102,6 +106,7 @@ fn default(key: &str) -> Option<Val> {
         "cool_fan_enabled" | "retraction_enable" | "roofing_monotonic" => Val::Bool(true),
         "wall_thickness" | "top_bottom_thickness" => n(0.8),
         "speed_print" => n(60.0),
+        "lightning_infill_support_angle" => n(40.0),
         "acceleration_print" => n(3000.0),
         "cool_min_speed" => n(10.0),
         "support_z_distance" => n(0.1),
@@ -234,6 +239,11 @@ const DIRECT: &[(&str, &str, f64)] = &[
     ("top_layers", "top_shell_layers", 1.0),
     ("bottom_layers", "bottom_shell_layers", 1.0),
     ("infill_sparse_density", "sparse_infill_density", 1.0),
+    // Cura „Infill Line Multiplier” = Orca `fill_multiline`; kąty wypełnienia błyskawicą.
+    ("infill_multiplier", "fill_multiline", 1.0),
+    ("lightning_infill_overhang_angle", "lightning_overhang_angle", 1.0),
+    ("lightning_infill_prune_angle", "lightning_prune_angle", 1.0),
+    ("lightning_infill_straightening_angle", "lightning_straightening_angle", 1.0),
     ("infill_overlap", "infill_wall_overlap", 1.0),
     ("gradual_infill_steps", "gradual_infill_steps", 1.0),
     ("gradual_infill_step_height", "gradual_infill_step_height", 1.0),
@@ -392,6 +402,7 @@ const COMPOSITE: &[&str] = &[
     "top_thickness",
     "bottom_thickness",
     "speed_print",
+    "lightning_infill_support_angle",
     "speed_wall",
     "speed_layer_0",
     "acceleration_wall",
@@ -482,9 +493,10 @@ impl Mapper<'_, '_> {
 
 fn infill_pattern(v: &str) -> Option<&'static str> {
     Some(match v {
-        "grid" | "triangles" | "trihexagon" | "cross" | "cross_3d" | "octagon" | "lightning" => "grid",
+        "grid" | "triangles" | "trihexagon" | "cross" | "cross_3d" | "octagon" => "grid",
+        "lightning" => "lightning",
         "lines" => "lines",
-        "zigzag" => "rectilinear",
+        "zigzag" => "zigzag",
         "cubic" | "cubicsubdiv" | "tetrahedral" | "quarter_cubic" => "cubic",
         "gyroid" => "gyroid",
         "honeycomb" => "honeycomb",
@@ -697,6 +709,19 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
             None => _ = m.out.failed.insert("infill_pattern".into(), format!("value `{v}` has no equivalent")),
         }
     }
+    let pattern = m.any("infill_pattern").map(|v| v.text()).unwrap_or_default();
+    // Cura: wielokrotność linii wyłączona przy zygzaku (`infill_multiplier.enabled`).
+    if pattern == "zigzag" {
+        m.out.values.shift_remove("fill_multiline");
+    }
+    // Błyskawica: Cura – promień podparcia = rozstaw linii / 2 = szerokość / (2 · gęstość),
+    // Orca (i my) – szerokość / gęstość; ta sama gęstość drzew przy gęstości × 2.
+    if pattern == "lightning"
+        && (m.touched("infill_pattern") || m.touched("infill_sparse_density"))
+        && let Some(d) = m.any("infill_sparse_density").and_then(|v| v.as_f64())
+    {
+        m.put_num("sparse_infill_density", (2.0 * d).min(100.0));
+    }
     for (pattern, mono, ours) in [
         ("roofing_pattern", "roofing_monotonic", "top_surface_pattern"),
         ("top_bottom_pattern_0", "skin_monotonic", "bottom_surface_pattern"),
@@ -870,6 +895,38 @@ mod tests {
         // Nieruszone ustawienia nie trafiają do presetu.
         assert!(!v.contains_key("layer_height") && !v.contains_key("travel_speed"));
         assert!(m.unmapped.is_empty() && m.failed.is_empty(), "{m:?}");
+    }
+
+    #[test]
+    fn infill_patterns_and_lightning() {
+        let m = mapped(&[
+            ("infill_pattern", "lightning"),
+            ("infill_sparse_density", "15"),
+            ("infill_multiplier", "2"),
+            ("lightning_infill_overhang_angle", "40"),
+            ("lightning_infill_prune_angle", "35"),
+            ("lightning_infill_straightening_angle", "30"),
+        ]);
+        let v = &m.values;
+        assert_eq!(v["sparse_infill_pattern"], json!("lightning"));
+        // Gęstość błyskawicy Cury × 2 (promień podparcia: rozstaw linii / 2).
+        assert_eq!(v["sparse_infill_density"], json!(30.0));
+        assert_eq!(v["fill_multiline"], json!(2.0));
+        assert_eq!(v["lightning_overhang_angle"], json!(40.0));
+        assert_eq!(v["lightning_prune_angle"], json!(35.0));
+        assert_eq!(v["lightning_straightening_angle"], json!(30.0));
+        assert!(m.unmapped.is_empty() && m.failed.is_empty(), "{m:?}");
+        // Sam kąt podparcia ustawia wszystkie trzy kąty (formuły fdmprinter).
+        let m = mapped(&[("infill_pattern", "lightning"), ("lightning_infill_support_angle", "50")]);
+        for k in ["lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle"] {
+            assert_eq!(m.values[k], json!(50.0), "{k}");
+        }
+        assert!(m.unmapped.is_empty() && m.failed.is_empty(), "{m:?}");
+        // Zygzak: Cura nie używa wielokrotności linii.
+        let m = mapped(&[("infill_pattern", "zigzag"), ("infill_multiplier", "3"), ("infill_sparse_density", "20")]);
+        assert_eq!(m.values["sparse_infill_pattern"], json!("zigzag"));
+        assert_eq!(m.values["sparse_infill_density"], json!(20.0));
+        assert!(!m.values.contains_key("fill_multiline"));
     }
 
     #[test]
