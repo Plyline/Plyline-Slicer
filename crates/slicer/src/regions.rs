@@ -231,8 +231,16 @@ fn loops_only(
         return (out, levels);
     }
     let mut last_s = outer_s;
+    // Orca `precise_outer_wall` (tylko kolejność inner/outer): odstęp ściany zewnętrznej od
+    // pierwszej wewnętrznej z szerokości linii, nie z odstępu – wewnętrzna nie wypycha
+    // zewnętrznej poza wymiar (`PerimeterGenerator`, `ext_perimeter_spacing2`).
+    let first_step = if p.details.precise_outer_wall && p.wall_sequence == crate::params::WallSequence::InnerOuter {
+        outer_w / 2.0 + inner_w / 2.0
+    } else {
+        outer_s / 2.0 + inner_s / 2.0
+    };
     for k in 1..n {
-        let step = if k == 1 { outer_s / 2.0 + inner_s / 2.0 } else { inner_s };
+        let step = if k == 1 { first_step } else { inner_s };
         let next = clip::offset(&cur, -scaled(step), Join::Miter);
         if next.is_empty() {
             break;
@@ -493,7 +501,7 @@ pub fn classify_layers_in(
                     let internal_bridge = if over_sparse.is_empty() || solid.is_empty() {
                         Vec::new()
                     } else {
-                        internal_bridges(&clip::intersection(&solid, &over_sparse), s_mm)
+                        internal_bridges(&clip::intersection(&solid, &over_sparse), s_mm, p.details.bridge_filter)
                     };
                     let solid =
                         if internal_bridge.is_empty() { solid } else { clip::difference(&solid, &internal_bridge) };
@@ -510,9 +518,17 @@ pub fn classify_layers_in(
 /// Wąskie pasy (np. przesuwająca się z każdą warstwą granica powłoki na skosie) są oparte
 /// z boku na pełnym wypełnieniu warstwy niżej i drukują się jako zwykłe pełne – inaczej
 /// dawały co warstwę pas krótkich linii mostu z nawrotami co 0,4 mm.
-fn internal_bridges(candidate: &[ExPolygon], s_mm: f64) -> Vec<ExPolygon> {
-    let mut out = clip::opening(candidate, scaled(1.5 * s_mm));
-    let min_area = 16.0 * s_mm * s_mm;
+/// Filtr ustawia Orca `dont_filter_internal_bridges`: `limited` – słabszy (szersze niż półtorej
+/// linii, większe niż cztery kwadraty), `nofilter` – każdy pas szerszy niż linia.
+fn internal_bridges(candidate: &[ExPolygon], s_mm: f64, filter: crate::params::BridgeFilter) -> Vec<ExPolygon> {
+    use crate::params::BridgeFilter;
+    let (half_width, squares) = match filter {
+        BridgeFilter::Filter => (1.5, 16.0),
+        BridgeFilter::Limited => (0.75, 4.0),
+        BridgeFilter::None => (0.5, 0.0),
+    };
+    let mut out = clip::opening(candidate, scaled(half_width * s_mm));
+    let min_area = squares * s_mm * s_mm;
     out.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= min_area);
     out
 }
@@ -523,6 +539,19 @@ pub fn refine_infill(surfaces: &mut [Vec<IslandSurfaces>], specs: &[LayerSpec], 
     let o = p.infill_opts;
     if p.sparse_density <= 0.0 || surfaces.len() != specs.len() {
         return;
+    }
+    // Dodatkowe pełne warstwy (Orca `extra_solid_infills`): rzadkie wypełnienie tych warstw
+    // staje się pełnym.
+    if let Some(extra) = &p.details.extra_solid {
+        for (li, layer) in surfaces.iter_mut().enumerate() {
+            if !extra.is_solid(li) {
+                continue;
+            }
+            for s in layer.iter_mut().filter(|s| !s.sparse.is_empty()) {
+                let sparse = std::mem::take(&mut s.sparse);
+                s.solid = clip::union(&[std::mem::take(&mut s.solid), sparse].concat());
+            }
+        }
     }
     if o.gradual_steps > 0 && o.gradual_step_height > 0.0 {
         gradual(surfaces, specs, p);
@@ -699,6 +728,7 @@ pub(crate) mod tests {
             bed_y: 220.0,
             bed_center_origin: false,
             bed_circle: false,
+            bed_exclude: Vec::new(),
             max_height: 250.0,
             support: None,
             bridge: BridgeParams::default(),
@@ -719,6 +749,7 @@ pub(crate) mod tests {
             mmu: Default::default(),
             infill_opts: Default::default(),
             walls_ext: Default::default(),
+            details: Default::default(),
             unsupported: vec![],
         }
     }

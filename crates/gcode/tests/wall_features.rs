@@ -98,7 +98,8 @@ fn fully_hanging_walls_use_bridge_speed_by_default() {
 
 #[test]
 fn scarf_seam_ramps_z_and_flow() {
-    let set = [("seam_slope_type", json!("external")), ("seam_slope_min_length", json!(10))];
+    // Bez przerwy w szwie (`seam_gap`) – pętle zamknięte, rampa pełnej długości.
+    let set = [("seam_slope_type", json!("external")), ("seam_slope_min_length", json!(10)), ("seam_gap", json!("0"))];
     let (r, out) = slice("creality.k1.0.4", &set, &cube());
     let li = 10;
     let outer = walls(&r, li, Role::OuterWall);
@@ -157,6 +158,7 @@ fn overhang_walls_reversed_on_even_layers() {
         ("enable_overhang_speed", json!(false)),
         ("short_overhang_bridge", json!(false)),
         ("slowdown_for_curled_perimeters", json!(false)),
+        ("seam_gap", json!("0")),
     ];
     let (r, _) = slice("creality.k1.0.4", &set, &mesh);
     let ccw = |r: &SliceResult, li: usize| {
@@ -236,7 +238,7 @@ fn outer_chain(r: &SliceResult, li: usize) -> Vec<&slicer::ExtrusionPath> {
 #[test]
 fn variable_width_arachne_loop_keeps_scarf_and_fuzzy_skin() {
     let li = 10;
-    let set = [("wall_generator", json!("arachne")), ("wall_loops", json!(2))];
+    let set = [("wall_generator", json!("arachne")), ("wall_loops", json!(2)), ("seam_gap", json!("0"))];
     let (plain, _) = slice("creality.k1.0.4", &set, &tapered_plate());
     let outer = outer_chain(&plain, li);
     let mut widths: Vec<f64> = outer.iter().map(|p| p.width).collect();

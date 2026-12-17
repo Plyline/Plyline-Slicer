@@ -56,6 +56,8 @@ const KEYS: &[(&str, &str)] = &[
     ("infill_acceleration", "sparse_infill_acceleration"),
     ("solid_infill_acceleration", "internal_solid_infill_acceleration"),
     ("skirts", "skirt_loops"),
+    ("infill_first", "is_infill_first"),
+    ("seam_gap_distance", "seam_gap"),
     ("support_material", "enable_support"),
     ("support_material_style", "support_type"),
     ("support_material_threshold", "support_threshold_angle"),
@@ -72,6 +74,7 @@ const KEYS: &[(&str, &str)] = &[
     ("support_tree_branch_diameter", "tree_support_branch_diameter"),
     ("support_tree_branch_diameter_angle", "tree_support_branch_diameter_angle"),
     // wiele filamentów
+    ("output_filename_format", "filename_format"),
     ("wipe_tower", "enable_prime_tower"),
     ("wipe_tower_width", "prime_tower_width"),
     ("wipe_tower_brim_width", "prime_tower_brim_width"),

@@ -22,14 +22,17 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **Slicing engine** – Arachne variable-width walls (the default; `wall_generator = classic` keeps
   the previous constant-width walls) with selectable order,
   variable-width thin walls and gap fill,
-  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) and scarf joint
-  seams, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
+  *brick layers* (staggered perimeters), seams (aligned, nearest, rear, random) with seam gap,
+  staggered inner seams and inward approach / exit moves, scarf joint seams (also conditional),
+  wall direction, one wall on the first layer, alternate extra wall, infill-first order, overhang slowdown by degree, overhang wall reversal, extra perimeters on overhangs,
   "make overhangs printable" cones, short overhangs printed as bridges, slowdown for curled
   perimeters, seams kept off overhangs, teardrop ceilings for small cavities, one wall on top surfaces, fuzzy skin, seven sparse
   infill patterns including gyroid, cubic and honeycomb, OrcaSlicer-style infill anchors, gradual
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
-  with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
+  with automatic direction and separate (thick) internal bridges over sparse infill, infill rotation templates,
+  extra solid layers, top / bottom surface density, seam painting, ironing (lines or concentric, angle, inset),
+  spiral vase mode with flow ramps, precise Z height, even-odd slicing, adaptive layer height, XY contour / hole
   compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
   → [Slicing](docs/slicing.md)
 - **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,
@@ -43,10 +46,13 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   the profile is exchanged with PrusaSlicer / OrcaSlicer 3MF files. → [Slicing](docs/slicing.md#variable-layer-height-manual)
 - **Multi-material** – several filaments on one nozzle (AMS, CFS, MMU) or separate nozzles with a
   prime tower, purge volumes per filament pair (matrix in mm³ or mm, calculated from colours),
-  purging into infill, supports or sacrificial objects, Bambu `flush_length`, ooze prevention,
-  soluble supports (interface only or whole) without a gap, filaments per object and per feature,
+  purging into infill, supports or sacrificial objects, Bambu `flush_length` (or purging by the
+  printer outside the tower, grab length, long retraction before the cut), ooze prevention,
+  soluble supports (interface only or whole) without a gap, filaments per object and per feature
+  (outer / inner walls, infill, solid infill, top and bottom surfaces, painted colour depth),
   colour painting on the model (brush or smart fill, PrusaSlicer / Orca compatible 3MF), ramming
-  before filament changes on MMU printers, optional interlocking structure between touching
+  before filament changes on MMU printers (with optional high extruder current), manual filament
+  changes, prime tower line flow / spacing / speed and bed exclude areas, optional interlocking structure between touching
   materials. → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
   line width, layer height, layer time, nozzle temperature or filament, time and filament per feature;
@@ -56,7 +62,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 - **Accurate time estimates** – a motion planner with accelerations, Marlin-style jerk or Klipper's
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
-  compatible start/end G-code templates (`{if}`, expressions, variables); PNG/QOI thumbnails;
+  compatible start/end G-code templates (`{if}`, expressions, variables) and OrcaSlicer hooks
+  (file start, time-lapse and extrusion role change G-code, adaptive bed mesh variables); a
+  **file name template** for saving and sending (`filename_format`); PNG/QOI thumbnails;
   PrusaSlicer-style metadata; **Bambu Lab `.gcode.3mf`** packages (thumbnails, slice info, AMS
   mapping when sent over LAN); Prusa **`M862` printer checks**, `M73` progress and **binary
   `.bgcode`**; object labels for Klipper `EXCLUDE_OBJECT` (KAMP) and `M486`; arc

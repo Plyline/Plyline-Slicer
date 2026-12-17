@@ -120,8 +120,9 @@ fn point_at(pts: &[Point], attrs: &[PointAttr], cum: &[f64], s: f64) -> (Point, 
     let p = Point::new(a.x + ((b.x - a.x) as f64 * t).round() as i64, a.y + ((b.y - a.y) as f64 * t).round() as i64);
     let attr = (!attrs.is_empty()).then(|| PointAttr {
         dz: attrs[i - 1].dz + (attrs[i].dz - attrs[i - 1].dz) * t,
-        // Odcinek przecięty w środku zachowuje przepływ.
+        // Odcinek przecięty w środku zachowuje przepływ i prędkość.
         flow: attrs[i].flow,
+        speed: attrs[i].speed,
     });
     (p, attr, i)
 }
@@ -192,6 +193,15 @@ fn continuation(part: &mut ExtrusionPath) {
     part.travel_inside = false;
     part.retract = false;
     part.hop = false;
+    part.approach = None;
+}
+
+/// Ruch po końcu ścieżki zostaje tylko przy ostatniej części.
+fn keep_exit_on_last(parts: &mut [ExtrusionPath]) {
+    let n = parts.len();
+    for p in parts.iter_mut().take(n.saturating_sub(1)) {
+        p.exit = None;
+    }
 }
 
 fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<ExtrusionPath>> {
@@ -256,6 +266,7 @@ fn split_one(path: &ExtrusionPath, map: &mut OverhangMap) -> Option<Vec<Extrusio
         }
         parts.push(part);
     }
+    keep_exit_on_last(&mut parts);
     Some(parts)
 }
 
@@ -299,7 +310,7 @@ pub fn post_process_walls(
     // Podział według stopnia nawisu potrzebny do prędkości nawisów, krótkich mostów
     // i szacowania podwiniętych krawędzi.
     let split = |f: &WallFeatures| f.overhang_speed.is_some() || f.short_bridge.is_some() || f.curled_slowdown;
-    let active = |f: &WallFeatures| f.scarf.is_some() || f.overhang_reverse.is_some() || split(f);
+    let active = |f: &WallFeatures| f.scarf.is_some() || f.overhang_reverse.is_some() || f.seam_gap > 0.0 || split(f);
     if layer == 0 || !features.iter().any(|f| active(f)) {
         return paths;
     }
@@ -332,20 +343,39 @@ pub fn post_process_walls(
         };
         // Kontur czy otwór – z orientacji przed ewentualnym odwróceniem (kontury CCW).
         // Liczone tylko przy szwie scarf (kopia punktów dla każdej ścieżki niepotrzebna).
-        let is_contour = f.scarf.is_some() && (!path.closed || Polygon::new(path.points.clone()).is_ccw());
+        // Przy ścianach zgodnie z ruchem wskazówek zegara (`wall_direction = cw`) kontury są CW.
+        let is_contour = f.scarf.is_some() && (!path.closed || Polygon::new(path.points.clone()).is_ccw() != f.wall_cw);
         if let Some(t) = f.overhang_reverse
             && layer % 2 == 1
         {
             reverse_overhanging(std::slice::from_mut(&mut path), &maps[g], t);
         }
+        let mut scarfed = false;
         if let Some(sc) = f.scarf {
             let wall = path.role == Role::OuterWall || (sc.inner_walls && path.role == Role::InnerWall);
-            if wall && path.closed && (sc.kind == ScarfKind::All || is_contour) {
+            if wall
+                && path.closed
+                && (sc.kind == ScarfKind::All || is_contour)
+                && sc.conditional.is_none_or(|c| scarf_allowed(&path, below, c))
+            {
                 crate::scarf::apply(&mut path, height, &sc);
+                scarfed = !path.closed;
             }
         }
+        // Przerwa w szwie (Orca `seam_gap`; przy szwie szalowym `clip_slope`) – po podziale na
+        // odcinki nawisów, żeby pętla była dzielona jak zamknięta (nawis przez szew).
+        let gap = if f.seam_gap > 0.0
+            && (scarfed || (path.closed && matches!(path.role, Role::OuterWall | Role::InnerWall)))
+        {
+            f.seam_gap
+        } else {
+            0.0
+        };
         if !split(f) || (path.role == Role::GapFill && f.short_bridge.is_none()) {
             flush(&mut out, &mut chain, &mut maps);
+            if gap > 0.0 {
+                clip_loop_end(&mut path, gap);
+            }
             out.push(path);
             continue;
         }
@@ -366,9 +396,155 @@ pub fn post_process_walls(
         let first = out.len();
         out.extend(split_by_overhang(vec![path], &mut maps[g]));
         finish_parts(&mut out[first..], f, closed);
+        if gap > 0.0 {
+            clip_parts_end(&mut out, first, gap);
+        }
     }
     flush(&mut out, &mut chain, &mut maps);
     out
+}
+
+/// Szew szalowy warunkowy (Orca `seam_slope_conditional`): tylko na pętli bez ostrych
+/// wierzchołków (każdy kąt między ramionami długości średnicy dyszy ≥ `min_angle`,
+/// `ExtrusionLoop::is_smooth`) i z szwem nie dalej poza warstwą poniżej niż `max_overhang`
+/// szerokości linii (`scarf_overhang_threshold`; 0 = bez progu).
+fn scarf_allowed(path: &ExtrusionPath, below: &[ExPolygon], (min_angle, max_overhang): (f64, f64)) -> bool {
+    // Ramię jak w Orce – średnica dyszy (tu szerokość linii, zbliżona do niej).
+    if !loop_is_smooth(&path.points, min_angle, scaled(path.width) as f64) {
+        return false;
+    }
+    if max_overhang <= 0.0 || below.is_empty() {
+        return true;
+    }
+    let seam = path.points[0];
+    if below.iter().any(|e| e.contains(seam)) {
+        return true;
+    }
+    let mut d = f64::INFINITY;
+    for e in below {
+        for poly in std::iter::once(&e.contour).chain(&e.holes) {
+            let n = poly.points.len();
+            for k in 0..n {
+                d = d.min(crate::plan::seg_dist(seam, poly.points[k], poly.points[(k + 1) % n]));
+            }
+        }
+    }
+    d < max_overhang * scaled(path.width) as f64
+}
+
+/// Czy w każdym wierzchołku pętli kąt między ramionami długości `arm` (wzdłuż pętli) jest
+/// co najmniej `min_angle` [rad] (180° = prosta).
+pub fn loop_is_smooth(pts: &[Point], min_angle: f64, arm: f64) -> bool {
+    let n = pts.len();
+    if n < 3 {
+        return true;
+    }
+    let len: Vec<f64> = (0..n).map(|k| pts[k].distance_to(pts[(k + 1) % n])).collect();
+    let total: f64 = len.iter().sum();
+    if total <= 2.0 * arm {
+        return true;
+    }
+    // Punkt w odległości `d` od wierzchołka `i` do przodu / wstecz.
+    let walk = |i: usize, d: f64, fwd: bool| -> Point {
+        let mut left = d;
+        let mut k = i;
+        loop {
+            let (seg, a, b) = if fwd {
+                (len[k], pts[k], pts[(k + 1) % n])
+            } else {
+                let j = (k + n - 1) % n;
+                (len[j], pts[k], pts[j])
+            };
+            if seg >= left && seg > 0.0 {
+                let t = left / seg;
+                return Point::new(
+                    a.x + ((b.x - a.x) as f64 * t).round() as i64,
+                    a.y + ((b.y - a.y) as f64 * t).round() as i64,
+                );
+            }
+            left -= seg;
+            k = if fwd { (k + 1) % n } else { (k + n - 1) % n };
+        }
+    };
+    (0..n).all(|i| {
+        let (p, a, b) = (pts[i], walk(i, arm, false), walk(i, arm, true));
+        let (ux, uy) = ((a.x - p.x) as f64, (a.y - p.y) as f64);
+        let (vx, vy) = ((b.x - p.x) as f64, (b.y - p.y) as f64);
+        (ux * vy - uy * vx).atan2(ux * vx + uy * vy).abs() >= min_angle - 1e-9
+    })
+}
+
+/// Przerwa w szwie dla pętli podzielonej na części `out[first..]` (drukowane jedna po drugiej):
+/// skraca koniec ostatnich części o `gap` [mm]; pojedyncza część zamknięta – jak
+/// [`clip_loop_end`].
+fn clip_parts_end(out: &mut Vec<ExtrusionPath>, first: usize, gap: f64) {
+    if out.len() == first + 1 {
+        clip_loop_end(&mut out[first], gap);
+        return;
+    }
+    let total: f64 = out[first..].iter().map(ExtrusionPath::length_mm).sum();
+    if total <= 2.0 * gap {
+        return;
+    }
+    let mut left = gap;
+    while left > 1e-9 && out.len() > first + 1 {
+        let last = out.last_mut().unwrap();
+        let len = last.length_mm();
+        if len <= left + 1e-6 {
+            // Cała część w przerwie – ruch po końcu ścieżki przechodzi na poprzednią.
+            let exit = last.exit;
+            left -= len;
+            out.pop();
+            if let Some(prev) = out.last_mut() {
+                prev.exit = exit;
+            }
+            continue;
+        }
+        let (mut pts, mut attrs, mut widths) = open_points(last);
+        let cum = cumulative(&pts);
+        let (q, attr, i) = point_at(&pts, &attrs, &cum, cum[cum.len() - 1] - scaled(left) as f64);
+        pts.truncate(i);
+        pts.push(q);
+        if !attrs.is_empty() {
+            attrs.truncate(i);
+            attrs.push(attr.unwrap_or_default());
+        }
+        if !widths.is_empty() {
+            let w = widths[i];
+            widths.truncate(i);
+            widths.push(w);
+        }
+        (last.points, last.attrs, last.widths, last.closed) = (pts, attrs, widths, false);
+        left = 0.0;
+    }
+}
+
+/// Skraca koniec pętli o `gap` [mm] (szew z przerwą, Orca `seam_gap` / `clip_end`): pętla
+/// zamknięta staje się ścieżką otwartą kończącą się przed szwem. Zbyt krótka – bez zmian.
+pub fn clip_loop_end(path: &mut ExtrusionPath, gap: f64) {
+    let (mut pts, mut attrs, mut widths) = open_points(path);
+    let cum = cumulative(&pts);
+    let total = *cum.last().unwrap_or(&0.0);
+    let cut = scaled(gap) as f64;
+    if pts.len() < 2 || total <= 2.0 * cut || cut <= 0.0 {
+        return;
+    }
+    let (q, attr, i) = point_at(&pts, &attrs, &cum, total - cut);
+    pts.truncate(i);
+    pts.push(q);
+    if !attrs.is_empty() {
+        attrs.truncate(i);
+        attrs.push(attr.unwrap_or_default());
+    }
+    if !widths.is_empty() {
+        let w = widths[i];
+        widths.truncate(i);
+        widths.push(w);
+    }
+    path.points = pts;
+    path.attrs = attrs;
+    path.widths = widths;
+    path.closed = false;
 }
 
 /// Krótkie nawisy jako mosty i prędkości nawisów części jednej podzielonej ściany albo linii.
@@ -606,6 +782,7 @@ fn split_by_region(path: &ExtrusionPath, region: &[ExPolygon]) -> Option<Vec<Ext
         }
         parts.push(part);
     }
+    keep_exit_on_last(&mut parts);
     Some(parts)
 }
 
@@ -777,6 +954,48 @@ mod tests {
 
     fn line(pts: &[(f64, f64)]) -> ExtrusionPath {
         ExtrusionPath::new(Role::InnerWall, pts.iter().map(|&(x, y)| Point::from_mm(x, y)).collect(), false, 0.4, 0.2)
+    }
+
+    #[test]
+    fn seam_gap_clips_the_loop_end() {
+        let pts = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let mut p = ExtrusionPath::new(
+            Role::OuterWall,
+            pts.iter().map(|&(x, y)| Point::from_mm(x, y)).collect(),
+            true,
+            0.4,
+            0.2,
+        );
+        clip_loop_end(&mut p, 0.5);
+        assert!(!p.closed);
+        assert_eq!(*p.points.last().unwrap(), Point::from_mm(0.0, 0.5));
+        assert!((p.length_mm() - 39.5).abs() < 1e-6);
+        // Pętla krótsza niż dwie przerwy – bez zmian.
+        let mut tiny = ExtrusionPath::new(
+            Role::OuterWall,
+            vec![Point::from_mm(0.0, 0.0), Point::from_mm(0.2, 0.0), Point::from_mm(0.2, 0.2)],
+            true,
+            0.4,
+            0.2,
+        );
+        clip_loop_end(&mut tiny, 0.5);
+        assert!(tiny.closed);
+    }
+
+    #[test]
+    fn smooth_loop_detection() {
+        let square: Vec<Point> =
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].iter().map(|&(x, y)| Point::from_mm(x, y)).collect();
+        // Kąty proste: gładkie dla progu 80°, nie dla 155°.
+        assert!(loop_is_smooth(&square, 80f64.to_radians(), scaled(0.4) as f64));
+        assert!(!loop_is_smooth(&square, 155f64.to_radians(), scaled(0.4) as f64));
+        let circle: Vec<Point> = (0..72)
+            .map(|i| {
+                let a = i as f64 * std::f64::consts::TAU / 72.0;
+                Point::from_mm(10.0 * a.cos(), 10.0 * a.sin())
+            })
+            .collect();
+        assert!(loop_is_smooth(&circle, 155f64.to_radians(), scaled(0.4) as f64));
     }
 
     #[test]

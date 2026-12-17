@@ -34,6 +34,11 @@ pub struct MmuParams {
     /// Co druga warstwa pas płytszy o tyle [mm] (0 = wyłączone; ignorowane, gdy `max_width` = 0
     /// albo zazębienie nie jest mniejsze od `max_width`).
     pub interlocking_depth: f64,
+    /// Liczba warstw (z powierzchnią) barwionych kolorem pomalowanej góry / spodu
+    /// (Orca `top_color_penetration_layers`, `bottom_color_penetration_layers`); 0 = grubość
+    /// powłoki górnej / dolnej.
+    pub top_layers: usize,
+    pub bottom_layers: usize,
 }
 
 /// Dane segmentacji jednego obiektu.
@@ -760,7 +765,7 @@ mod tests {
             paint,
             specs: &specs,
             slices: &slices,
-            params: MmuParams { max_width, interlocking_depth: 0.0 },
+            params: MmuParams { max_width, interlocking_depth: 0.0, ..Default::default() },
             tolerance: 0.05,
             top_depth: 0.8,
             bottom_depth: 0.8,
@@ -824,7 +829,7 @@ mod tests {
             paint: &paint,
             specs: &specs,
             slices: &slices,
-            params: MmuParams { max_width: 3.0, interlocking_depth: 1.0 },
+            params: MmuParams { max_width: 3.0, interlocking_depth: 1.0, ..Default::default() },
             tolerance: 0.05,
             top_depth: 0.8,
             bottom_depth: 0.8,
@@ -871,7 +876,7 @@ mod tests {
             paint,
             specs: &specs,
             slices: &slices,
-            params: MmuParams { max_width, interlocking_depth: 0.0 },
+            params: MmuParams { max_width, interlocking_depth: 0.0, ..Default::default() },
             tolerance: 0.05,
             top_depth: 0.8,
             bottom_depth: 0.8,
@@ -1029,7 +1034,7 @@ mod tests {
             paint: &paint,
             specs: &specs,
             slices: &slices,
-            params: MmuParams { max_width: 3.0, interlocking_depth: 0.0 },
+            params: MmuParams { max_width: 3.0, interlocking_depth: 0.0, ..Default::default() },
             tolerance: 0.075,
             top_depth: 0.8,
             bottom_depth: 0.8,
