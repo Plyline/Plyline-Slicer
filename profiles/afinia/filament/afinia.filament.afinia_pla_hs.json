@@ -13,5 +13,9 @@
     "filament_max_volumetric_speed": 21,
     "filament_vendor": "Afinia"
   },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile Afinia 2.4.0.6: Afinia PLA@HS"
 }

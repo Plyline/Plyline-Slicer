@@ -12,6 +12,7 @@
   ],
   "printer_model": "kingroon.model.kp3sprov2",
   "settings": {
+    "bed_exclude_area": "0x0",
     "bed_size_x": 205,
     "bed_size_y": 205,
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\nG92 E0\n",
@@ -20,6 +21,7 @@
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_e": 10000,
     "machine_max_acceleration_extruding": 10000,
+    "machine_max_acceleration_retracting": 10000,
     "machine_max_acceleration_x": 10000,
     "machine_max_acceleration_y": 10000,
     "machine_max_acceleration_z": 10000,
@@ -31,6 +33,7 @@
     "printer_model": "Kingroon KP3S PRO V2",
     "retraction_speed": 45,
     "start_gcode": "START_PRINT EXTRUDER_TEMP={first_layer_temperature} BED_TEMP={first_layer_bed_temperature}\nCANCEL_POWEROFF\nG90 ; use absolute coordinates\nM83 ; extruder relative mode\nG92 E0",
+    "use_firmware_retraction": true,
     "wipe": false,
     "z_hop": 0
   },

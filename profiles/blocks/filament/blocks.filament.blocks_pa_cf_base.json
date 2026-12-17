@@ -13,6 +13,7 @@
     "complete_print_exhaust_fan_speed": 100,
     "disable_fan_first_layers": 3,
     "during_print_exhaust_fan_speed": 80,
+    "enable_overhang_bridge_fan": true,
     "filament_density": 1.25,
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 10,
@@ -20,7 +21,11 @@
     "filament_vendor": "Blocks",
     "nozzle_temperature": 250,
     "nozzle_temperature_initial_layer": 255,
+    "nozzle_temperature_range_high": 290,
+    "nozzle_temperature_range_low": 240,
     "overhang_fan_speed": 80,
+    "overhang_fan_threshold": "95%",
+    "reduce_fan_stop_start_freq": false,
     "slow_down_min_speed": 10
   },
   "overrides": {

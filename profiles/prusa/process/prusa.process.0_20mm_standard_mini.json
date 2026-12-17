@@ -8,8 +8,10 @@
   "compatible": "has_tag('model:prusa.mini')",
   "settings": {
     "bridge_speed": 25,
+    "default_jerk": 8,
     "gap_fill_speed": 40,
     "initial_layer_acceleration": 700,
+    "initial_layer_infill_speed": 25,
     "initial_layer_speed": 20,
     "inner_wall_speed": 50,
     "outer_wall_speed": 40,

@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "bed_exclude_area": "0x315,320x315,320x350,0x350",
     "max_print_height": 270,
     "printer_notes": "PRINTER_MODEL_SNAPMAKER_A350_DUAL\nPRINTER_MODEL_SNAPMAKER_A350_DUAL_QUICKSWAPKIT\n"
   },

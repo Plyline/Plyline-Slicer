@@ -5,7 +5,7 @@
   "name": "Qidi TPU 95A-HF",
   "inherits": "qidi.filament.fdm_filament_tpu",
   "origin": "system",
-  "compatible": "has_tag('model:qidi.q1pro') || has_tag('model:qidi.x_cfpro') || has_tag('model:qidi.x_max') || has_tag('model:qidi.x_max3') || has_tag('model:qidi.x_plus') || has_tag('model:qidi.x_plus3') || has_tag('model:qidi.x_plus4') || has_tag('model:qidi.x_smart3')",
+  "compatible": "has_tag('model:qidi.x_cfpro') || has_tag('model:qidi.x_max') || has_tag('model:qidi.x_max3') || has_tag('model:qidi.x_plus') || has_tag('model:qidi.x_plus3') || has_tag('model:qidi.x_smart3') || (has_tag('model:qidi.q1pro') || has_tag('model:qidi.x_plus4')) && has_tag('nozzle:0.6')",
   "settings": {
     "filament_max_volumetric_speed": 4,
     "nozzle_temperature": 230,

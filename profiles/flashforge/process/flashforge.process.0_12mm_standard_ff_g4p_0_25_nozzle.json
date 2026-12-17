@@ -13,6 +13,7 @@
     "brim_type": "outer",
     "brim_width": 3,
     "elephant_foot_compensation": 0.1,
+    "filter_out_gap_fill": 0.1,
     "gap_fill": true,
     "gap_fill_speed": 150,
     "infill_line_width": 0.3,
@@ -22,6 +23,7 @@
     "initial_layer_line_width": 0.3,
     "inner_wall_line_width": 0.3,
     "inner_wall_speed": 150,
+    "internal_solid_infill_line_width": 0.3,
     "layer_height": 0.12,
     "line_width": 0.25,
     "outer_wall_line_width": 0.25,
@@ -30,8 +32,10 @@
     "prime_tower_brim_width": 5,
     "prime_tower_width": 30,
     "prime_volume": 15,
+    "seam_gap": "5%",
     "skirt_loops": 0,
     "slowdown_for_curled_perimeters": false,
+    "small_perimeter_speed": 10,
     "solid_infill_speed": 150,
     "sparse_infill_speed": 100,
     "support_bottom_z_distance": 0.12,
@@ -47,7 +51,8 @@
     "top_surface_speed": 150,
     "travel_acceleration": 30000,
     "tree_support_tip_diameter": 1.2,
-    "wipe_speed": 80
+    "wipe_speed": 80,
+    "wipe_tower_extra_spacing": 110
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: 0.12mm Standard @FF G4P 0.25 nozzle"
 }

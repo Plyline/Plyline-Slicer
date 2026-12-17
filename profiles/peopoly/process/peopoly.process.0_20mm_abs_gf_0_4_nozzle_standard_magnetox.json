@@ -10,6 +10,7 @@
     "bottom_shell_layers": 5,
     "brim_type": "none",
     "gap_fill_speed": 200,
+    "initial_layer_infill_speed": 140,
     "inner_wall_speed": 200,
     "outer_wall_speed": 160,
     "skirt_loops": 2,

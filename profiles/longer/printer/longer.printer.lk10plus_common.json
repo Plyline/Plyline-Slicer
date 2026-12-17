@@ -13,6 +13,8 @@
     "bed_size_y": 320,
     "extruder_count": 1,
     "max_print_height": 400,
+    "nozzle_hrc": 0,
+    "nozzle_type": "brass",
     "nozzle_volume": 0,
     "printer_model": "LONGER LK10 Plus",
     "printer_notes": "",

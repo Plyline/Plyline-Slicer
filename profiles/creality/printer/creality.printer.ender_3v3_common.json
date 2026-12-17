@@ -23,10 +23,13 @@
     "machine_max_speed_x": 600,
     "machine_max_speed_y": 600,
     "machine_max_speed_z": 500,
+    "nozzle_type": "hardened_steel",
     "printer_model": "Creality Ender-3 V3",
     "retract_before_travel": 1,
+    "retract_length_toolchange": 1,
     "retraction_speed": 40,
     "support_air_filtration": false,
+    "support_multi_bed_types": true,
     "thumbnails": "96x96/PNG, 300x300/PNG",
     "wipe_distance": 2,
     "z_hop_types": "auto"

@@ -9,6 +9,7 @@
   "settings": {
     "bridge_flow": 1,
     "gap_fill_speed": 250,
+    "initial_layer_infill_speed": 105,
     "initial_layer_speed": 50,
     "inner_wall_speed": 300,
     "outer_wall_speed": 200,

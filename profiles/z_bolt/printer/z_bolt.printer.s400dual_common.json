@@ -15,6 +15,7 @@
     "extruder_count": 2,
     "kinematics": "corexy",
     "machine_max_acceleration_z": 50,
+    "manual_filament_change": false,
     "max_print_height": 700,
     "printer_model": "Z-Bolt S400 Dual",
     "single_extruder_multi_material": false,

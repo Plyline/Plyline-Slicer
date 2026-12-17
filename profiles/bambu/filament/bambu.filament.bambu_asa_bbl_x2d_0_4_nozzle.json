@@ -8,11 +8,18 @@
   "compatible": "has_tag('model:bambu.x2d')",
   "settings": {
     "chamber_temperature": 65,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 18,
-    "filament_start_gcode": "; filament start gcode\n"
+    "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": true,
+    "retraction_distances_when_ec": 3,
+    "temperature_vitrification": 100
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 10,
     "retraction_length": 0.4,
     "wipe": true,
     "wipe_distance": 1,

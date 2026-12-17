@@ -7,6 +7,10 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "adaptive_bed_mesh_margin": 10,
+    "bed_exclude_area": "-1.5x-7",
+    "bed_mesh_max": "211x211",
+    "bed_mesh_min": "1.5x7",
     "bed_origin": "corner",
     "bed_shape": "rectangle",
     "bed_size_x": 233.5,

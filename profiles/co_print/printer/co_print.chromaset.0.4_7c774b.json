@@ -17,6 +17,7 @@
     "bed_size_y": 283,
     "machine_max_acceleration_e": 2500,
     "machine_max_acceleration_extruding": 5000,
+    "machine_max_acceleration_retracting": 2500,
     "machine_max_acceleration_x": 5000,
     "machine_max_acceleration_y": 5000,
     "machine_max_acceleration_z": 100,

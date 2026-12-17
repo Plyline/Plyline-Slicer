@@ -10,7 +10,11 @@
     "activate_air_filtration": true,
     "additional_cooling_fan_speed": 40,
     "complete_print_exhaust_fan_speed": 40,
+    "cool_plate_temp": 35,
+    "cool_plate_temp_initial_layer": 35,
     "during_print_exhaust_fan_speed": 40,
+    "eng_plate_temp": 35,
+    "eng_plate_temp_initial_layer": 35,
     "fan_max_speed": 70,
     "fan_min_speed": 70,
     "filament_flow_ratio": 1.02,
@@ -18,9 +22,14 @@
     "filament_type": "OTHER",
     "nozzle_temperature": 230,
     "nozzle_temperature_initial_layer": 230,
+    "overhang_fan_threshold": "50%",
     "pressure_advance": 0.0225,
     "slow_down_layer_time": 10,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "supertack_plate_temp": 35,
+    "supertack_plate_temp_initial_layer": 35,
+    "textured_cool_plate_temp": 35,
+    "textured_cool_plate_temp_initial_layer": 35
   },
   "overrides": {
     "retraction_length": 1.2

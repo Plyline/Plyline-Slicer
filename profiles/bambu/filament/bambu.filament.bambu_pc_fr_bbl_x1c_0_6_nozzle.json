@@ -8,13 +8,18 @@
   "compatible": "(has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon')) && (has_tag('nozzle:0.6') || has_tag('nozzle:0.8'))",
   "settings": {
     "fan_max_speed": 40,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 18,
+    "long_retractions_when_ec": false,
     "nozzle_temperature": 260,
     "nozzle_temperature_initial_layer": 270,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 12,
     "slow_down_min_speed": 20
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

@@ -7,8 +7,11 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a1')",
   "settings": {
+    "additional_fan_full_speed_layer": 2,
+    "fan_cooling_layer_time": 5,
     "fan_max_speed": 30,
-    "fan_min_speed": 10
+    "fan_min_speed": 10,
+    "full_fan_speed_layer": 2
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PA-CF @BBL A1"
 }

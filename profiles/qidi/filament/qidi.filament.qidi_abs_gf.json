@@ -9,6 +9,7 @@
   "settings": {
     "chamber_temperature": 55,
     "during_print_exhaust_fan_speed": 0,
+    "fan_cooling_layer_time": 60,
     "fan_max_speed": 20,
     "fan_min_speed": 20,
     "filament_density": 1.15,

@@ -12,7 +12,9 @@
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 12,
     "filament_type": "PLA-CF",
-    "slow_down_layer_time": 7
+    "required_nozzle_HRC": 40,
+    "slow_down_layer_time": 7,
+    "temperature_vitrification": 150
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker PLA-CF @base"
 }

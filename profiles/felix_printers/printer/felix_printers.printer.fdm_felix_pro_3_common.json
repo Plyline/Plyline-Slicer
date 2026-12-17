@@ -15,7 +15,8 @@
     "machine_max_speed_e": 60,
     "machine_max_speed_z": 20,
     "max_print_height": 235,
-    "start_gcode": "; FELIX {printer_model} - OrcaSlicer Start G-code - V1.00\nM107\nM190 S{bed_temperature_initial_layer_single}\n{if is_extruder_used[0]}M104 T0 S{nozzle_temperature_initial_layer[0]}\n{endif}{if is_extruder_used[1]}M104 T1 S{nozzle_temperature_initial_layer[1]}\n{endif}{if is_extruder_used[0]}M109 T0 S{nozzle_temperature_initial_layer[0]}\n{endif}{if is_extruder_used[1]}M109 T1 S{nozzle_temperature_initial_layer[1]}\n{endif}G28\nG90\nT{initial_tool}\n"
+    "start_gcode": "; FELIX {printer_model} - OrcaSlicer Start G-code - V1.00\nM107\nM190 S{bed_temperature_initial_layer_single}\n{if is_extruder_used[0]}M104 T0 S{nozzle_temperature_initial_layer[0]}\n{endif}{if is_extruder_used[1]}M104 T1 S{nozzle_temperature_initial_layer[1]}\n{endif}{if is_extruder_used[0]}M109 T0 S{nozzle_temperature_initial_layer[0]}\n{endif}{if is_extruder_used[1]}M109 T1 S{nozzle_temperature_initial_layer[1]}\n{endif}G28\nG90\nT{initial_tool}\n",
+    "z_offset": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile FELIX Printers 1.0.0.0: fdm_felix_pro_3_common"
 }

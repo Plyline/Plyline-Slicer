@@ -10,7 +10,11 @@
     "activate_air_filtration": true,
     "additional_cooling_fan_speed": 40,
     "complete_print_exhaust_fan_speed": 40,
+    "cool_plate_temp": 40,
+    "cool_plate_temp_initial_layer": 40,
     "during_print_exhaust_fan_speed": 40,
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
     "fan_max_speed": 70,
     "fan_min_speed": 70,
     "filament_max_volumetric_speed": 18,
@@ -19,7 +23,9 @@
     "nozzle_temperature": 210,
     "pressure_advance": 0.025,
     "slow_down_layer_time": 8,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "supertack_plate_temp": 40,
+    "supertack_plate_temp_initial_layer": 40
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Flashforge 2.4.0.13: Flashforge PLA Pro @FF C5P"
 }

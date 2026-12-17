@@ -7,12 +7,18 @@
   "origin": "system",
   "compatible": "(has_tag('model:bambu.p1p') || has_tag('model:bambu.p1s') || has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon') || has_tag('model:bambu.x1e')) && has_tag('nozzle:0.2')",
   "settings": {
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 1,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 8,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.3,
     "wipe": true
   },

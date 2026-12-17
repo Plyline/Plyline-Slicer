@@ -29,6 +29,7 @@
     "machine_max_speed_y": 180,
     "machine_unload_filament_time": 16,
     "max_print_height": 180,
+    "nozzle_type": "hardened_steel",
     "pause_gcode": "M601",
     "printer_model": "MINI",
     "printer_notes": "Don't remove the following keywords! These keywords are used in the \"compatible printer\" condition of the print and filament profiles to link the particular print and filament profiles to this printer profile.\nPRINTER_VENDOR_PRUSA3D\nPRINTER_MODEL_MINI\n",

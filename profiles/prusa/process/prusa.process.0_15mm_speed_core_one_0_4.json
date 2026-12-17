@@ -9,6 +9,7 @@
   "settings": {
     "bridge_speed": 45,
     "default_acceleration": 3000,
+    "initial_layer_infill_speed": 100,
     "initial_layer_speed": 45,
     "inner_wall_acceleration": 6000,
     "internal_solid_infill_acceleration": 6000,

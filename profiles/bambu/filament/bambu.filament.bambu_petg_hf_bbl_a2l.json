@@ -7,16 +7,22 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l')",
   "settings": {
+    "fan_cooling_layer_time": 15,
     "fan_max_speed": 50,
     "fan_min_speed": 30,
     "filament_flow_ratio": 0.94,
+    "filament_flush_temp": 0,
     "filament_max_volumetric_speed": 18,
     "filament_start_gcode": "",
     "nozzle_temperature": 240,
     "overhang_fan_speed": 50,
-    "slow_down_layer_time": 7
+    "slow_down_layer_time": 7,
+    "supertack_plate_temp": 65,
+    "supertack_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.4,
     "wipe": true,
     "wipe_distance": 1,

@@ -11,6 +11,7 @@
     "filament_flow_ratio": 1.05,
     "filament_max_volumetric_speed": 21,
     "filament_vendor": "CoLiDo",
+    "nozzle_temperature_range_high": 250,
     "slow_down_layer_time": 8
   },
   "overrides": {

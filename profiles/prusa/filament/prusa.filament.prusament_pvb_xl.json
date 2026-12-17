@@ -20,6 +20,7 @@
     "filament_unloading_speed": 100,
     "filament_unloading_speed_start": 100,
     "filament_vendor": "Prusa Polymers",
+    "full_fan_speed_layer": 3,
     "nozzle_temperature": 215,
     "nozzle_temperature_initial_layer": 215,
     "slow_down_layer_time": 10,

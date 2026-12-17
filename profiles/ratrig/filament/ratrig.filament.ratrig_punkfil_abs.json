@@ -10,6 +10,7 @@
     "bed_temperature": 110,
     "bed_temperature_initial_layer": 110,
     "disable_fan_first_layers": 2,
+    "fan_cooling_layer_time": 7,
     "fan_max_speed": 60,
     "fan_min_speed": 30,
     "filament_cost": 25.5,

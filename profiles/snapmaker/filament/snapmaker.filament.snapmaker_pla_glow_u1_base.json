@@ -15,7 +15,8 @@
     "filament_loading_speed_start": 35,
     "filament_unloading_speed": 35,
     "filament_unloading_speed_start": 35,
-    "nozzle_temperature": 220
+    "nozzle_temperature": 220,
+    "temperature_vitrification": 45
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker PLA Glow @U1 base"
 }

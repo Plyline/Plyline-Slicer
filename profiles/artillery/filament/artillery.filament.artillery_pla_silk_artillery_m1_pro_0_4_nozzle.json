@@ -11,7 +11,10 @@
     "bed_temperature": 50,
     "bed_temperature_initial_layer": 50,
     "complete_print_exhaust_fan_speed": 0,
+    "cool_plate_temp": 50,
+    "cool_plate_temp_initial_layer": 50,
     "during_print_exhaust_fan_speed": 60,
+    "fan_cooling_layer_time": 100,
     "fan_max_speed": 100,
     "fan_min_speed": 100,
     "filament_flow_ratio": 0.98,
@@ -23,7 +26,10 @@
     "nozzle_temperature_initial_layer": 220,
     "pressure_advance": 0.05,
     "slow_down_layer_time": 6,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "temperature_vitrification": 60,
+    "textured_plate_temp": 55,
+    "textured_plate_temp_initial_layer": 55
   },
   "overrides": {
     "deretraction_speed": 20,

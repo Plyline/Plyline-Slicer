@@ -8,10 +8,13 @@
   "compatible": "has_tag('printer:snapmaker.u1.0.6')",
   "settings": {
     "filament_flow_ratio": 0.97,
-    "pressure_advance": 0
+    "pressure_advance": 0,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
     "deretraction_speed": 30,
+    "retract_length_toolchange": 5,
     "retraction_length": 1.6,
     "retraction_speed": 30,
     "z_hop_types": "slope"

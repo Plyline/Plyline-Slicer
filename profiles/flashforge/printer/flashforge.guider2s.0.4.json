@@ -22,6 +22,7 @@
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_e": 200,
     "machine_max_acceleration_extruding": 200,
+    "machine_max_acceleration_retracting": 200,
     "machine_max_acceleration_travel": 200,
     "machine_max_acceleration_x": 200,
     "machine_max_acceleration_y": 200,

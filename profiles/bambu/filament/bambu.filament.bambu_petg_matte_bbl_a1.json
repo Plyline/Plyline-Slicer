@@ -17,6 +17,8 @@
     "overhang_fan_speed": 50
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18,
     "retraction_length": 0.8,
     "wipe": true,
     "wipe_distance": 1,

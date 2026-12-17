@@ -9,6 +9,7 @@
   "settings": {
     "bridge_acceleration": 1500,
     "bridge_speed": 50,
+    "brim_object_gap": 0.1,
     "default_acceleration": 2500,
     "gap_fill_speed": 65,
     "infill_wall_overlap": 15,
@@ -22,7 +23,10 @@
     "overhang_1_4_speed": 40.5,
     "overhang_2_4_speed": 30,
     "overhang_3_4_speed": 25,
+    "raft_contact_distance": 0.15,
+    "raft_first_layer_expansion": 3.5,
     "resolution": 0.008,
+    "small_perimeter_speed": 45,
     "sparse_infill_acceleration": 4000,
     "sparse_infill_speed": 120,
     "support_bottom_z_distance": 0.2,

@@ -16,6 +16,7 @@
     "max_layer_height": 0.2,
     "min_layer_height": 0.04,
     "nozzle_diameter": 0.2,
+    "nozzle_type": "hardened_steel",
     "retraction_length": 1.8
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Sovol 2.4.0.10: Sovol Zero 0.2 Hardened Steel nozzle"

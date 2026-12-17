@@ -13,6 +13,8 @@
     "initial_layer_line_width": 0.62,
     "initial_layer_speed": 40,
     "inner_wall_line_width": 0.62,
+    "internal_solid_infill_line_width": 0.62,
+    "ironing_inset": 0.31,
     "line_width": 0.62,
     "outer_wall_line_width": 0.62,
     "overhang_3_4_speed": 15,

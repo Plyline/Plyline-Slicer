@@ -7,11 +7,13 @@
   "origin": "system",
   "compatible": "has_tag('model:goofoo.gp1')",
   "settings": {
+    "accel_to_decel_enable": false,
     "bridge_acceleration": 5000,
     "bridge_speed": 100,
     "brim_type": "none",
     "gap_fill_speed": 250,
     "initial_layer_acceleration": 1000,
+    "initial_layer_infill_speed": 100,
     "initial_layer_speed": 70,
     "inner_wall_speed": 250,
     "outer_wall_acceleration": 5000,

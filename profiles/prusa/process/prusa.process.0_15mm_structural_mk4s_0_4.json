@@ -18,6 +18,7 @@
     "outer_wall_acceleration": 1500,
     "outer_wall_speed": 45,
     "overhang_1_4_speed": 36,
+    "small_perimeter_speed": 45,
     "solid_infill_speed": 140,
     "sparse_infill_speed": 110,
     "support_interface_speed": 50,

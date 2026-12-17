@@ -11,6 +11,7 @@
     "filament_max_volumetric_speed": 18,
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
+    "nozzle_temperature_range_high": 220,
     "pressure_advance": 0.024,
     "slow_down_layer_time": 4
   },

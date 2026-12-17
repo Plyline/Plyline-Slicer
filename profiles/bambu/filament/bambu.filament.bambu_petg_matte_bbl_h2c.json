@@ -11,14 +11,21 @@
     "filament_density": 1.37,
     "filament_end_gcode": "; filament end gcode \n",
     "filament_flow_ratio": 0.96,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 15,
     "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": true,
     "nozzle_temperature": 245,
     "nozzle_temperature_initial_layer": 245,
     "overhang_fan_speed": 40,
-    "slow_down_min_speed": 10
+    "retraction_distances_when_ec": 10,
+    "slow_down_min_speed": 10,
+    "supertack_plate_temp": 60,
+    "supertack_plate_temp_initial_layer": 60
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.6,
     "wipe": true,

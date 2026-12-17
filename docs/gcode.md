@@ -492,7 +492,7 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
 
 - **File start G-code** (`file_start_gcode`) is written at the very top of the file, before the
   header and thumbnails. Print statistics are available as in OrcaSlicer: `print_time` (e.g.
-  `1h23m`), `used_filament` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
+  `1h23m`), `print_time_day`/`_hour`/`_minute`/`_sec`, `print_time_total_sec`, `used_filament` and `used_filament_length` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
   `total_toolchanges`, `total_layer_count`.
 - **Time-lapse G-code** (`time_lapse_gcode`) is inserted on every layer. On printers with a moving
   bed (`kinematics` = cartesian, imported from Orca's `printer_structure` = `i3`) it comes at the

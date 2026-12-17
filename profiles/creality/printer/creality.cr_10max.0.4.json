@@ -18,6 +18,7 @@
     "bed_size_y": 450,
     "extruder_count": 1,
     "kinematics": "cartesian",
+    "machine_max_junction_deviation": 0.013,
     "max_print_height": 470,
     "nozzle_diameter": 0.4,
     "printer_model": "Creality CR-10 Max"

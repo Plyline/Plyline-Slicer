@@ -9,6 +9,11 @@
   "settings": {
     "bed_temperature": 70,
     "bed_temperature_initial_layer": 70,
+    "cool_plate_temp": 0,
+    "cool_plate_temp_initial_layer": 0,
+    "eng_plate_temp": 70,
+    "eng_plate_temp_initial_layer": 70,
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 10,
     "filament_density": 1.25,
@@ -16,9 +21,15 @@
     "filament_max_volumetric_speed": 9,
     "filament_start_gcode": "; filament start gcode\n",
     "filament_vendor": "Generic",
+    "nozzle_temperature_range_high": 270,
+    "nozzle_temperature_range_low": 230,
     "overhang_fan_speed": 90,
+    "overhang_fan_threshold": "10%",
+    "reduce_fan_stop_start_freq": true,
     "slow_down_layer_time": 12,
-    "slow_down_min_speed": 10
+    "slow_down_min_speed": 10,
+    "textured_plate_temp": 70,
+    "textured_plate_temp_initial_layer": 70
   },
   "source": "OrcaSlicer 2.5.0 vendor profile CoLiDo 2.4.0.7: Generic PETG @CoLiDo DIY 4.0"
 }

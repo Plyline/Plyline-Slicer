@@ -18,6 +18,7 @@
     "end_gcode": "; === IdeaFormer IR3 V2 Belt Printer End ===\nM400 ; wait for moves to finish\nM104 S0 ; heater off\nM140 S0 ; bed off\nG92 E0 ; zero extruder\nG1 E-5 F300 ; retract 5mm\nG4 P5000 ; wait for ooze\nG91 ; relative mode - keep every end move relative on a belt\nG1 Y20 F1000 ; raise gantry 20mm for clearance over the part\nG1 Z676 F3000 ; advance belt one full machine-depth to eject the part and clean the belt\nG90 ; back to absolute\nG28 X ; home X only - NEVER 'G28' all: that homes Z/belt and reverses the whole print back into the gantry\nFMS_off ; filament motion sensor off\nBED_MESH_CLEAR\nM84 ; disable motors\n",
     "layer_change_gcode": "G92 E0 ; belt: reset extruder at layer change (relative E)",
     "machine_max_acceleration_extruding": 5000,
+    "machine_max_acceleration_retracting": 1000,
     "machine_max_acceleration_x": 5000,
     "machine_max_acceleration_y": 5000,
     "machine_max_acceleration_z": 100,

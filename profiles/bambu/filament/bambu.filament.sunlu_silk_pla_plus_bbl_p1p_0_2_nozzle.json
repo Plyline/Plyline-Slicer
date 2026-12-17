@@ -9,8 +9,14 @@
   "settings": {
     "bed_temperature": 65,
     "bed_temperature_initial_layer": 65,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 2,
-    "slow_down_min_speed": 20
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
+    "slow_down_min_speed": 20,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
     "retract_on_layer_change": true,

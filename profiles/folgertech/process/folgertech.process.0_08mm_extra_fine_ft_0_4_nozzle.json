@@ -11,6 +11,7 @@
     "bridge_flow": 1,
     "elephant_foot_compensation": 0.15,
     "gap_fill_speed": 150,
+    "initial_layer_infill_speed": 60,
     "initial_layer_speed": 30,
     "inner_wall_speed": 100,
     "ironing_flow": 8,

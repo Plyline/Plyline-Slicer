@@ -26,6 +26,8 @@
   },
   "overrides": {
     "deretraction_speed": 15,
+    "long_retractions_when_cut": true,
+    "retract_length_toolchange": 2,
     "retract_on_layer_change": true,
     "retraction_length": 1.2,
     "retraction_speed": 15

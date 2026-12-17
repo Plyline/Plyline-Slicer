@@ -14,6 +14,7 @@
     "end_gcode": "END_PRINT T_BED={bed_temperature} T_CHAMBER={chamber_temperature} COOLDOWN_TIME=120",
     "kinematics": "corexy",
     "machine_max_acceleration_z": 100,
+    "manual_filament_change": false,
     "max_print_height": 350,
     "printer_model": "Z-Bolt S300",
     "single_extruder_multi_material": false,
