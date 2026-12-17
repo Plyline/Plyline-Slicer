@@ -616,8 +616,19 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 
 | Setting | Key | Notes |
 |---|---|---|
-| Skirt loops / Skirt distance | `skirt_loops`, `skirt_distance` | Outline around all models that primes the nozzle. 0 loops = no skirt. |
-| Brim / Brim width | `brim_type`, `brim_width` | `none`, `outer`, `inner` (inside holes), `both`. |
+| Skirt loops / Skirt distance | `skirt_loops`, `skirt_distance` | Outline around everything on the bed (models, their brim, supports, raft, prime tower) that primes the nozzle. 0 loops = no skirt. |
+| Skirt type | `skirt_type` | `combined` – one skirt around the convex hull of all of it (as OrcaSlicer); `perobject` – loops around each island (close ones merge). |
+| Skirt height | `skirt_height` | Number of layers with the skirt (1). |
+| Skirt minimum extrusion length | `min_skirt_length` | Loops are added until this much filament (mm) is extruded on the first layer. |
+| Skirt start point | `skirt_start_angle` | Each loop starts in this direction from the centre of the models (−135° = front left). |
+| Draft shield | `draft_shield` | `enabled` – the skirt is printed on every layer up to the top, a wall against drafts. PrusaSlicer's `limited` is imported as `disabled`. |
+| Single loop after first layer | `single_loop_draft_shield` | Above the first layer only the innermost skirt loop is printed. |
+| Brim / Brim width | `brim_type`, `brim_width` | `none`, `outer`, `inner` (inside holes), `both`, `ears` (only at sharp corners). No brim with a raft. |
+| Brim-object gap | `brim_object_gap` | Gap between the model and the first brim loop (PrusaSlicer `brim_separation`). |
+| Brim ears | `brim_ears_max_angle`, `brim_ears_detection_length` | Convex corners sharper than the angle (measured over the detection length on both sides) get a round "ear" of brim loops, radius = brim width − gap − one line. |
+| Brim follows compensated outline | `brim_use_efc_outline` | Off (default): the brim starts at the real model outline even with elephant-foot compensation; on: at the shrunk first layer. |
+
+A raft (`raft_layers` and related keys) is described in [Supports → Raft](supports.md#raft).
 
 ## Speeds, flow and cooling
 

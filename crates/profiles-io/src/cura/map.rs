@@ -107,6 +107,11 @@ fn default(key: &str) -> Option<Val> {
         "support_z_distance" => n(0.1),
         "support_interface_height" => n(1.0),
         "support_angle" => n(50.0),
+        // Tratwa (fdmprinter.def.json).
+        "raft_airgap" => n(0.3),
+        "raft_margin" => n(15.0),
+        "raft_interface_layers" => n(1.0),
+        "raft_surface_layers" => n(2.0),
         "support_interface_density" => n(100.0),
         "support_roof_extruder_nr" | "support_infill_extruder_nr" | "support_extruder_nr" | "extruder_nr" => n(0.0),
         "retraction_speed" => n(25.0),
@@ -252,6 +257,7 @@ const DIRECT: &[(&str, &str, f64)] = &[
     ("skirt_line_count", "skirt_loops", 1.0),
     ("skirt_gap", "skirt_distance", 1.0),
     ("brim_width", "brim_width", 1.0),
+    ("brim_gap", "brim_object_gap", 1.0),
     ("xy_offset", "xy_contour_compensation", 1.0),
     ("hole_xy_offset", "xy_hole_compensation", 1.0),
     ("meshfix_maximum_deviation", "resolution", 1.0),
@@ -322,6 +328,11 @@ const BOOLS: &[(&str, &str)] = &[
 /// Ustawienia czytane w regułach złożonych (poza tabelami powyżej).
 const COMPOSITE: &[&str] = &[
     "adhesion_type",
+    "raft_airgap",
+    "raft_margin",
+    "raft_interface_layers",
+    "raft_surface_layers",
+    "draft_shield_enabled",
     "brim_location",
     "brim_outside_only",
     "ironing_enabled",
@@ -590,7 +601,7 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
         }
     }
 
-    // Przyczepność: brim / skirt / brak (tratwy nie mamy).
+    // Przyczepność: brim / skirt / tratwa / brak.
     if m.touched("adhesion_type") || m.touched("brim_location") {
         let adhesion = m.any("adhesion_type").map(|v| v.text()).unwrap_or_default();
         match adhesion.as_str() {
@@ -614,11 +625,24 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
                 m.put("brim_type", json!("none"));
             }
             "raft" => {
+                // Cura: warstwa podstawy + środkowe + wierzchnie; odstęp nad tratwą i margines.
                 m.put("brim_type", json!("none"));
-                m.out.failed.insert("adhesion_type".into(), "raft is not supported".into());
+                let count = |m: &mut Mapper, k: &str| m.any(k).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+                let layers = 1.0 + count(&mut m, "raft_interface_layers") + count(&mut m, "raft_surface_layers");
+                m.put("raft_layers", json!(layers.round() as i64));
+                if let Some(gap) = m.any("raft_airgap").and_then(|v| v.as_f64()) {
+                    m.put_num("raft_contact_distance", gap.clamp(0.0, 2.0));
+                }
+                if let Some(margin) = m.any("raft_margin").and_then(|v| v.as_f64()) {
+                    m.put_num("raft_expansion", margin.clamp(0.0, 50.0));
+                }
             }
             _ => {}
         }
+    }
+    // Osłona: Cura – ściana do pełnej wysokości (ograniczenie wysokości – pomijane).
+    if let Some(v) = m.val("draft_shield_enabled") {
+        m.put("draft_shield", json!(if v.truthy() { "enabled" } else { "disabled" }));
     }
     if m.touched("ironing_enabled") || m.touched("ironing_only_highest_layer") {
         let on = m.any("ironing_enabled").is_some_and(|v| v.truthy());

@@ -74,8 +74,8 @@
       "path_mm": 2741.36
     },
     "Skirt/Brim": {
-      "filament_mm": 3.73,
-      "path_mm": 98.152
+      "filament_mm": 3.765,
+      "path_mm": 99.076
     },
     "Solid infill": {
       "filament_mm": 104.505,
@@ -86,8 +86,8 @@
       "path_mm": 621.48
     }
   },
-  "travel_mm": 1880.84,
-  "retractions": 93,
+  "travel_mm": 1855.13,
+  "retractions": 92,
   "tool_changes": 0,
   "extrusion_bbox": {
     "min": [
@@ -101,8 +101,8 @@
       10.0
     ]
   },
-  "time_s": 394.7,
-  "filament_mm": 409.44,
+  "time_s": 394.0,
+  "filament_mm": 409.48,
   "filament_g": 1.221,
   "slice_warnings": 0
 }

@@ -30,10 +30,13 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   and combined infill, vertical
   shells on slopes, solid infill for small regions, monotonic top surfaces, anchored bridges
   with automatic direction and separate internal bridges over sparse infill, seam painting, ironing, spiral vase mode, adaptive layer height, XY contour / hole
-  compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage.
+  compensation, polyholes, small area flow compensation, horizontal-hole sag compensation, elephant-foot compensation and filament shrinkage; skirt (combined or per object, several
+  layers, minimum length, draft shield) and brim (outer, inner, ears, object gap).
   → [Slicing](docs/slicing.md)
-- **Supports** – normal (grid-like) supports and tree supports, with interface layers, Z/XY gaps,
-  a "from build plate only" option and support enforcers / blockers painted on the model
+- **Supports** – normal supports (grid or snug style) and tree supports (organic, slim, strong,
+  hybrid), base / interface patterns, top and bottom interface layers, interface ironing, Z/XY gaps,
+  bridge / small-overhang / critical-region filters, a **raft**, a "from build plate only" option
+  and support enforcers / blockers painted on the model
   (precise brush that splits triangles under its edge, undo / redo, PrusaSlicer / Orca compatible 3MF).
   → [Supports](docs/supports.md)
 - **Per-object settings and height ranges** – different walls, infill, layer height, scarf seam or

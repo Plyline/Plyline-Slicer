@@ -512,8 +512,9 @@ How the values are converted:
   `support_enable`, `support_structure` (normal/tree), `support_type` (build plate only),
   `support_angle` (Cura measures it from vertical, so it becomes `90° − angle`; Cura's 90° = no
   overhang support → 0°), support distances, interface layers (`support_roof_height ÷ layer height`) and
-  line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none; a raft is not
-  supported); `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
+  line spacing; `adhesion_type` (brim → brim type from `brim_location`, skirt, none, raft → `raft_layers` =
+  1 + `raft_interface_layers` + `raft_surface_layers`, `raft_airgap`, `raft_margin`); `brim_gap`;
+  `draft_shield_enabled`; `z_seam_type` (back → rear, shortest → nearest, sharpest corner → aligned);
   `ironing_*`; `inset_direction`; `zig_zaggify_infill` (*Connect Infill Lines*, only when set in the
   profile: on → `infill_anchor_max` = `1000`, off → `0`); `xy_offset` and `xy_offset_layer_0` (→ elephant-foot compensation);
   `magic_spiralize`; `print_sequence`; prime tower. Retraction (`retraction_amount`, speeds, z-hop,

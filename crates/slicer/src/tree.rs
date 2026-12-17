@@ -13,14 +13,19 @@
 //!
 //! Obszar podpór warstwy to suma kół węzłów minus model z odstępem XY.
 
-use crate::params::{Params, SupportParams, TreeParams};
+use crate::params::{Params, SupportParams, TreeParams, TreeStyle};
 use crate::slice::LayerSpec;
 use crate::support::{SupportLayer, gap_layers, overhangs};
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, SCALE, scaled};
+use rayon::prelude::*;
 
 /// Nawis węższy niż to (mm) nie dostaje interfejsu – podpierają go same czubki.
 const WIDE_MM: f64 = 2.0;
+
+/// Styl hybrydowy: nawisy o większym polu [mm²] dostają zwykłe podpory (Orca
+/// `thresh_big_overhang` = (10 mm)²).
+const BIG_OVERHANG_MM2: f64 = 100.0;
 
 #[derive(Debug, Clone)]
 struct Node {
@@ -185,17 +190,55 @@ pub fn generate(
     tp: &TreeParams,
     paint: &[crate::paint::LayerPaint],
 ) -> Vec<SupportLayer> {
+    let over = overhangs(slices, specs, p, sp, paint);
+    if tp.style != TreeStyle::Hybrid {
+        return branches(slices, specs, p, sp, tp, &over);
+    }
+    // Hybrydowe: duże płaskie nawisy na zwykłych podporach, reszta na gałęziach.
+    let (big, small): (Vec<Vec<ExPolygon>>, Vec<Vec<ExPolygon>>) = over
+        .into_iter()
+        .map(|o| o.into_iter().partition(|e| clip::area_mm2(std::slice::from_ref(e)) > BIG_OVERHANG_MM2))
+        .unzip();
+    let trees = branches(slices, specs, p, sp, tp, &small);
+    if big.iter().all(|b| b.is_empty()) {
+        return trees;
+    }
+    let normal = crate::support::normal(slices, p, sp, &big);
+    trees
+        .into_par_iter()
+        .zip(normal)
+        .map(|(t, n)| {
+            let u = |a: Vec<ExPolygon>, b: Vec<ExPolygon>| if b.is_empty() { a } else { clip::union(&[a, b].concat()) };
+            let interface = u(t.interface, n.interface);
+            let base = clip::difference(&u(t.base, n.base), &interface);
+            SupportLayer { base, interface, contact: u(t.contact, n.contact), bottom: Vec::new() }
+        })
+        .collect()
+}
+
+/// Gałęzie pod nawisami `over`.
+fn branches(
+    slices: &[Vec<ExPolygon>],
+    specs: &[LayerSpec],
+    p: &Params,
+    sp: &SupportParams,
+    tp: &TreeParams,
+    over: &[Vec<ExPolygon>],
+) -> Vec<SupportLayer> {
+    let _ = specs;
     let n = slices.len();
-    let over = overhangs(slices, specs, sp, paint);
     let top_gap = gap_layers(sp.top_z, p.layer_height);
     let bottom_gap = gap_layers(sp.bottom_z, p.layer_height);
     let xy = sp.xy_distance;
-    let max_move = p.layer_height * tp.branch_angle.clamp(0.0, 80.0).to_radians().tan();
+    // Organiczne: łączenie gałęzi pod preferowanym (łagodniejszym) kątem.
+    let angle = if tp.angle_slow > 0.0 { tp.angle_slow.min(tp.branch_angle) } else { tp.branch_angle };
+    let max_move = p.layer_height * angle.clamp(0.0, 80.0).to_radians().tan();
     let tip_r = (tp.tip_diameter / 2.0).max(sp.width / 2.0);
     let max_r = (tp.max_diameter / 2.0).max(tip_r);
     let grow = p.layer_height * tp.diameter_angle.clamp(0.0, 45.0).to_radians().tan();
     let radius = |nd: &Node| (tip_r + nd.depth * grow).min(max_r);
-    let influence = 3.0 * tp.tip_distance;
+    // „Strong”: gałęzie przyciągają się z mniejszej odległości – mniej łączenia, więcej pni.
+    let influence = if tp.style == TreeStyle::Strong { 1.5 } else { 3.0 } * tp.tip_distance;
     let obstacles: Vec<Obstacle> = slices.iter().map(|s| Obstacle::new(s)).collect();
 
     // Interfejs tylko pod szerokimi (płaskimi) nawisami; wąskie paski na skosach
@@ -335,7 +378,8 @@ pub fn generate(
     let clean = scaled(sp.width / 4.0);
     (0..n)
         .map(|k| {
-            let keep_out = clip::offset(&slices[k], scaled(xy), Join::Miter);
+            let gap = if k == 0 { sp.first_layer_gap.unwrap_or(xy) } else { xy };
+            let keep_out = clip::offset(&slices[k], scaled(gap), Join::Miter);
             let mut blocked = keep_out.clone();
             for j in 1..=bottom_gap.min(k) {
                 blocked.extend(slices[k - j].iter().cloned());
@@ -358,12 +402,34 @@ pub fn generate(
                 let c = clip::offset(&clip::union(&contact), scaled(sp.width / 2.0), Join::Miter);
                 clip::opening(&clip::difference(&c, &blocked), clean)
             };
+            let contact = match wide.get(k + 1 + top_gap) {
+                Some(o) if !o.is_empty() && !interface.is_empty() => {
+                    clip::intersection(&interface, &clip::offset(o, scaled(sp.width / 2.0), Join::Miter))
+                }
+                _ => Vec::new(),
+            };
 
+            // Brim pod pniami na stole (Orca `tree_support_brim_width`, automatycznie: szerszy
+            // pod wyższymi gałęziami, 2–12 mm od osi).
+            let brim = |nd: &Node| -> f64 {
+                if k > 0 || p.adhesion.raft.is_some() {
+                    return 0.0;
+                }
+                let r = radius(nd);
+                match tp.brim_width {
+                    Some(w) => w,
+                    None => {
+                        let branch_r = (tp.max_diameter / 2.0).max(0.1);
+                        let h = nd.depth * p.layer_height;
+                        ((r + h / branch_r * 0.5).min(12.0) - r).max(2.0)
+                    }
+                }
+            };
             let circles: Vec<Polygon> = layers[k]
                 .iter()
                 .zip(&alive[k])
                 .filter(|(_, a)| **a)
-                .map(|(nd, _)| circle(nd.x, nd.y, radius(nd)))
+                .map(|(nd, _)| circle(nd.x, nd.y, radius(nd) + brim(nd)))
                 .collect();
             let base = if circles.is_empty() {
                 Vec::new()
@@ -371,7 +437,7 @@ pub fn generate(
                 let area = clip::difference(&clip::union_polygons(&circles), &blocked);
                 clip::opening(&clip::difference(&area, &interface), clean)
             };
-            SupportLayer { base, interface }
+            SupportLayer { base, interface, contact, bottom: Vec::new() }
         })
         .collect()
 }
@@ -408,7 +474,9 @@ mod tests {
                 tip_diameter: 0.8,
                 max_diameter: 5.0,
                 diameter_angle: 5.0,
+                ..Default::default()
             }),
+            ..Default::default()
         });
         p
     }

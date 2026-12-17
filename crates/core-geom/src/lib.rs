@@ -273,6 +273,35 @@ impl Polyline {
     }
 }
 
+/// Otoczka wypukła punktów (algorytm monotonicznego łańcucha), przeciwnie do ruchu wskazówek
+/// zegara; mniej niż 3 różne punkty – pusty wielokąt.
+pub fn convex_hull(points: impl IntoIterator<Item = Point>) -> Polygon {
+    let mut pts: Vec<Point> = points.into_iter().collect();
+    pts.sort_by_key(|p| (p.x, p.y));
+    pts.dedup();
+    if pts.len() < 3 {
+        return Polygon::new(Vec::new());
+    }
+    let turn = |o: Point, a: Point, b: Point| (a - o).cross(b - o);
+    let mut hull: Vec<Point> = Vec::with_capacity(pts.len() * 2);
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &Point>> =
+            if pass == 0 { Box::new(pts.iter()) } else { Box::new(pts.iter().rev()) };
+        for &p in iter {
+            while hull.len() >= start + 2 && turn(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0 {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    if hull.len() < 3 {
+        hull.clear();
+    }
+    Polygon::new(hull)
+}
+
 /// Obrót punktu wokół początku układu o kąt w radianach (z zaokrągleniem).
 pub fn rotate(p: Point, angle: f64) -> Point {
     let (s, c) = angle.sin_cos();

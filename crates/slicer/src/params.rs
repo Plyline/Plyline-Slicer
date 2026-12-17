@@ -67,6 +67,152 @@ pub enum Brim {
     Outer,
     Inner,
     Both,
+    /// Tylko „uszy” w ostrych narożnikach (Orca `brim_ears`).
+    Ears,
+}
+
+/// Skirt, brim, osłona i tratwa – ustawienia płyty poza liczbą/odstępem skirtu i szerokością
+/// brimu (te są w [`Params`]). `Default` = jak przed dodaniem tych ustawień.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Adhesion {
+    /// Liczba warstw ze skirtem (`skirt_height`).
+    pub skirt_height: usize,
+    /// Osłona: skirt na całej wysokości (`draft_shield = enabled`).
+    pub draft_shield: bool,
+    /// Po pierwszej warstwie tylko jedna pętla skirtu/osłony (`single_loop_draft_shield`).
+    pub single_loop: bool,
+    /// Najmniejsza długość filamentu [mm] wyciśnięta w skirt (`min_skirt_length`, 0 = bez).
+    pub min_skirt_length: f64,
+    /// Skirt wokół każdego obiektu osobno (`skirt_type = perobject`); inaczej jeden wokół
+    /// otoczki wypukłej wszystkiego (`combined`).
+    pub skirt_per_object: bool,
+    /// Kąt punktu startu skirtu od środka [°] (`skirt_start_angle`, 0 = w prawo, CCW dodatnio).
+    pub skirt_start_angle: f64,
+    /// Przekrój filamentu [mm²] (do `min_skirt_length`).
+    pub filament_area: f64,
+    /// Odstęp brimu od obiektu [mm] (`brim_object_gap`).
+    pub brim_gap: f64,
+    /// Uszy brimu: największy kąt narożnika [°] i długość wykrywania [mm].
+    pub ears_max_angle: f64,
+    pub ears_detection_length: f64,
+    /// Brim wokół obrysu po kompensacji stopy słonia (`brim_use_efc_outline`).
+    pub brim_efc_outline: bool,
+    pub raft: Option<RaftParams>,
+}
+
+impl Default for Adhesion {
+    fn default() -> Self {
+        Adhesion {
+            skirt_height: 1,
+            draft_shield: false,
+            single_loop: false,
+            min_skirt_length: 0.0,
+            skirt_per_object: true,
+            skirt_start_angle: -135.0,
+            filament_area: PI * 0.875 * 0.875,
+            brim_gap: 0.0,
+            ears_max_angle: 125.0,
+            ears_detection_length: 1.0,
+            brim_efc_outline: false,
+            raft: None,
+        }
+    }
+}
+
+/// Tratwa pod obiektami (Orca `raft_layers` > 0). Warstwy jak w Orca `SlicingParameters`:
+/// połowa (w górę) to warstwy styku, reszta to podstawa; pierwsza warstwa ma wysokość
+/// pierwszej warstwy, pozostałe co najmniej ¾ średnicy dyszy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RaftParams {
+    pub layers: usize,
+    /// Odstęp Z między tratwą a obiektem [mm] (0 przy rozpuszczalnym styku).
+    pub contact_distance: f64,
+    /// Poszerzenie tratwy wokół obiektu [mm].
+    pub expansion: f64,
+    /// Gęstość i dodatkowe poszerzenie pierwszej warstwy.
+    pub first_layer_density: f64,
+    pub first_layer_expansion: f64,
+    pub base_layer_height: f64,
+    pub interface_layer_height: f64,
+}
+
+impl RaftParams {
+    /// Liczba warstw podstawy (reszta to warstwy styku).
+    pub fn base_layers(&self) -> usize {
+        self.layers - self.layers.div_ceil(2)
+    }
+
+    /// Grubości warstw tratwy od dołu.
+    pub fn heights(&self, first_layer_height: f64) -> Vec<f64> {
+        if self.layers == 0 {
+            return Vec::new();
+        }
+        let base = self.base_layers();
+        (0..self.layers)
+            .map(|i| {
+                if i == 0 {
+                    first_layer_height
+                } else if i < base {
+                    self.base_layer_height
+                } else {
+                    self.interface_layer_height
+                }
+            })
+            .collect()
+    }
+}
+
+/// Styl zwykłych podpór (Orca `support_style`): siatka bloków albo dokładnie pod nawisem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SupportStyle {
+    #[default]
+    Snug,
+    Grid,
+}
+
+/// Wzór podstawy podpór (Orca `support_base_pattern`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SupportBasePattern {
+    #[default]
+    Rectilinear,
+    /// Linie w kierunkach naprzemiennych co warstwę.
+    RectilinearGrid,
+    Honeycomb,
+    /// Same ściany, bez wypełnienia.
+    Hollow,
+}
+
+/// Wzór warstw styku (Orca `support_interface_pattern`, `auto` rozstrzygnięty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InterfacePattern {
+    #[default]
+    Rectilinear,
+    /// Linie ±45° od kierunku styku na zmianę co warstwę.
+    Interlaced,
+    Concentric,
+    Grid,
+}
+
+/// Prasowanie górnej warstwy styku podpór (`support_ironing`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SupportIroning {
+    pub spacing: f64,
+    /// Przepływ względem linii styku (0..1).
+    pub flow: f64,
+    pub concentric: bool,
+}
+
+/// Styl podpór drzewiastych (Orca `support_style` przy `support_type = tree`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeStyle {
+    #[default]
+    Slim,
+    /// Gałęzie łączą się mniej chętnie.
+    Strong,
+    /// Pod dużymi płaskimi nawisami zwykłe podpory.
+    Hybrid,
+    /// Ustawienia `*_organic`.
+    Organic,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +258,8 @@ pub struct Params {
     pub skirt_distance: f64,
     pub brim: Brim,
     pub brim_width: f64,
+    /// Pozostałe ustawienia skirtu, brimu, osłony i tratwy.
+    pub adhesion: Adhesion,
     pub bed_x: f64,
     pub bed_y: f64,
     pub bed_center_origin: bool,
@@ -603,34 +751,77 @@ impl Default for BridgeParams {
     }
 }
 
-/// Ustawienia podpór (None = wyłączone).
-#[derive(Debug, Clone)]
+/// Ustawienia podpór (None = wyłączone). `Default` – podpory „snug” bez dodatków
+/// (dla testów; konfiguracja zawsze ustawia wszystkie pola).
+#[derive(Debug, Clone, Default)]
 pub struct SupportParams {
-    /// stopnie od poziomu: powierzchnie bardziej płaskie dostają podpory
+    /// stopnie od poziomu: powierzchnie bardziej płaskie dostają podpory; 0 = próg z nakładania
+    /// (`overlap`, Orca `support_threshold_overlap`)
     pub threshold_angle: f64,
+    /// Część szerokości linii, która musi leżeć na warstwie niżej, gdy `threshold_angle` = 0.
+    pub overlap: f64,
+    /// Bez wykrywania nawisów – tylko pomalowane wymuszenia.
+    pub manual_only: bool,
     pub plate_only: bool,
     pub top_z: f64,
     pub bottom_z: f64,
     pub xy_distance: f64,
+    /// Odstęp XY od modelu na pierwszej warstwie (`support_object_first_layer_gap`).
+    pub first_layer_gap: Option<f64>,
     /// odstęp między liniami (krawędź–krawędź)
     pub base_spacing: f64,
     pub interface_spacing: f64,
     pub interface_layers: usize,
+    /// Warstwy styku nad modelem, na którym stoi podpora (`support_interface_bottom_layers`).
+    pub bottom_interface_layers: usize,
+    pub bottom_interface_spacing: f64,
     pub width: f64,
+    pub style: SupportStyle,
+    pub base_pattern: SupportBasePattern,
+    pub interface_pattern: InterfacePattern,
+    /// Górna warstwa styku obwiedziona pętlą (`support_interface_loop_pattern`).
+    pub interface_loops: bool,
+    /// Obrót wzoru podstawy [°] (`support_angle`).
+    pub angle: f64,
+    /// Poszerzenie podstawy zwykłych podpór [mm] (`support_expansion`, ujemne zwęża).
+    pub expansion: f64,
+    /// Bez podpór pod mostami (`bridge_no_support`).
+    pub bridge_no_support: bool,
+    /// Tylko krytyczne miejsca: wyspy bez podparcia i długie wysięgi (drzewa,
+    /// `support_critical_regions_only`).
+    pub critical_only: bool,
+    /// Pomijanie drobnych nawisów (`support_remove_small_overhang`).
+    pub remove_small: bool,
+    /// Podpory pod wszystkim, co wystaje, na pierwszych N warstwach (`enforce_support_layers`).
+    pub enforce_layers: usize,
+    /// Pierwsza warstwa podpór na stole: gęstość (0..1) i poszerzenie [mm]
+    /// (`raft_first_layer_density`, `raft_first_layer_expansion`).
+    pub first_layer_density: f64,
+    pub first_layer_expansion: f64,
+    pub ironing: Option<SupportIroning>,
+    /// Obwody wokół podstawy (`tree_support_wall_count`; 0 = automatycznie: drzewa 1, grube pnie
+    /// 2, zwykłe podpory bez obwodu).
+    pub wall_count: usize,
     pub tree: Option<TreeParams>,
 }
 
 /// Podpory drzewiaste.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TreeParams {
+    pub style: TreeStyle,
     /// największe odchylenie gałęzi od pionu, stopnie
     pub branch_angle: f64,
+    /// Preferowany kąt przy łączeniu gałęzi (organiczne, `tree_support_angle_slow`); 0 = jak
+    /// `branch_angle`.
+    pub angle_slow: f64,
     /// odstęp czubków pod nawisem, mm
     pub tip_distance: f64,
     pub tip_diameter: f64,
     pub max_diameter: f64,
     /// przyrost średnicy w dół, stopnie
     pub diameter_angle: f64,
+    /// Brim pod pniami na stole [mm]; None = automatyczny (`tree_support_auto_brim`).
+    pub brim_width: Option<f64>,
 }
 
 /// Odstęp osi sąsiednich linii o szerokości `w` i wysokości `h`
@@ -744,6 +935,7 @@ impl Params {
             "outer" => Brim::Outer,
             "inner" => Brim::Inner,
             "both" => Brim::Both,
+            "ears" => Brim::Ears,
             _ => Brim::None,
         };
         let support = flag(cfg, "enable_support").then(|| support_params(cfg));
@@ -825,6 +1017,7 @@ impl Params {
             skirt_distance: num(cfg, "skirt_distance"),
             brim,
             brim_width: num(cfg, "brim_width"),
+            adhesion: adhesion(cfg),
             bed_x: num(cfg, "bed_size_x"),
             bed_y: num(cfg, "bed_size_y"),
             bed_center_origin: text(cfg, "bed_origin") == "center",
@@ -905,6 +1098,47 @@ impl Params {
     }
 }
 
+/// Skirt, brim, osłona i tratwa z konfiguracji (brak klucza w starszych presetach = wartości
+/// domyślne Orca).
+fn adhesion(cfg: &ResolvedConfig) -> Adhesion {
+    let d = Adhesion::default();
+    let f = |key: &str, default: f64| cfg.f64(key).unwrap_or(default);
+    let on = |key: &str, default: bool| cfg.get_for(key, 0).and_then(|r| r.value.as_bool()).unwrap_or(default);
+    let filament = f("filament_diameter", 1.75).max(0.1);
+    let layers = f("raft_layers", 0.0).max(0.0) as usize;
+    let raft = (layers > 0).then(|| {
+        let sp = support_params(cfg);
+        let nozzle = Some(num(cfg, "nozzle_diameter")).filter(|d| *d > 0.0).unwrap_or(0.4);
+        let layer_height = num(cfg, "layer_height");
+        // Odstęp znika przy styku bez odstępu Z (np. rozpuszczalny) – Orca `zero_gap_interface_raft`.
+        let gap = f("raft_contact_distance", 0.1).max(0.0);
+        let thick = layer_height.max(0.75 * nozzle);
+        RaftParams {
+            layers,
+            contact_distance: if sp.top_z <= 0.0 { 0.0 } else { gap },
+            expansion: f("raft_expansion", 1.5).max(0.0),
+            first_layer_density: sp.first_layer_density,
+            first_layer_expansion: sp.first_layer_expansion,
+            base_layer_height: thick,
+            interface_layer_height: thick,
+        }
+    });
+    Adhesion {
+        skirt_height: f("skirt_height", 1.0).max(1.0) as usize,
+        draft_shield: text(cfg, "draft_shield") == "enabled",
+        single_loop: on("single_loop_draft_shield", false),
+        min_skirt_length: f("min_skirt_length", 0.0).max(0.0),
+        skirt_per_object: text(cfg, "skirt_type") == "perobject",
+        skirt_start_angle: f("skirt_start_angle", d.skirt_start_angle),
+        filament_area: PI * filament * filament / 4.0,
+        brim_gap: f("brim_object_gap", 0.0).max(0.0),
+        ears_max_angle: f("brim_ears_max_angle", d.ears_max_angle),
+        ears_detection_length: f("brim_ears_detection_length", d.ears_detection_length).max(0.0),
+        brim_efc_outline: on("brim_use_efc_outline", false),
+        raft,
+    }
+}
+
 /// Ustawienia podpór z konfiguracji (także gdy podpory są wyłączone – dla malowania).
 ///
 /// Rozpuszczalna warstwa styku (`filament_soluble` filamentu styku podpór) dotyka modelu bez
@@ -919,9 +1153,18 @@ pub fn support_params(cfg: &ResolvedConfig) -> SupportParams {
     if interface {
         sp.top_z = 0.0;
         sp.interface_spacing = 0.0;
+        sp.bottom_interface_spacing = 0.0;
     }
     if base && interface {
         sp.bottom_z = 0.0;
+    }
+    // Prasowany styk jest pełny (Orca `SupportParameters`: odstęp linii styku 0 przy prasowaniu).
+    if sp.ironing.is_some() {
+        sp.interface_spacing = 0.0;
+    }
+    // Wzór „auto”: przy styku bez odstępu koncentryczny, inaczej linie (Orca).
+    if matches!(text(cfg, "support_interface_pattern").as_str(), "auto" | "") && sp.top_z <= 0.0 {
+        sp.interface_pattern = InterfacePattern::Concentric;
     }
     sp
 }
@@ -943,22 +1186,114 @@ pub fn soluble_support(cfg: &ResolvedConfig) -> (bool, bool) {
 }
 
 fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
+    let is_tree = text(cfg, "support_type") == "tree";
+    let style = text(cfg, "support_style");
+    let tree_style = match style.as_str() {
+        "tree_slim" => TreeStyle::Slim,
+        "tree_strong" => TreeStyle::Strong,
+        "tree_hybrid" => TreeStyle::Hybrid,
+        // „default” (i style zwykłych podpór przy drzewach) – organiczne, jak w Orca.
+        _ => TreeStyle::Organic,
+    };
+    let base_pattern = match text(cfg, "support_base_pattern").as_str() {
+        "rectilinear-grid" => SupportBasePattern::RectilinearGrid,
+        "honeycomb" => SupportBasePattern::Honeycomb,
+        "hollow" => SupportBasePattern::Hollow,
+        // Domyślny: drzewa puste w środku (poza hybrydowymi), zwykłe – linie (Orca).
+        "default" | "" if is_tree && tree_style != TreeStyle::Hybrid => SupportBasePattern::Hollow,
+        // Lightning nie jest obsługiwany – linie (jak Orca dla zwykłych podpór).
+        _ => SupportBasePattern::Rectilinear,
+    };
+    let interface_pattern = match text(cfg, "support_interface_pattern").as_str() {
+        "concentric" | "spiralinset" => InterfacePattern::Concentric,
+        "rectilinear_interlaced" => InterfacePattern::Interlaced,
+        "grid" => InterfacePattern::Grid,
+        _ => InterfacePattern::Rectilinear,
+    };
+    let interface_layers = num(cfg, "support_interface_layers").max(0.0) as usize;
+    // -1 = jak górne (Orca `support_interface_bottom_layers`).
+    let bottom = num(cfg, "support_interface_bottom_layers");
+    let bottom_interface_layers = if bottom < 0.0 { interface_layers } else { bottom as usize };
+    let mut threshold = num(cfg, "support_threshold_angle");
+    if is_tree && threshold <= 0.0 {
+        // Orca: drzewa przy progu 0° używają 30°.
+        threshold = 30.0;
+    }
+    let organic = is_tree && tree_style == TreeStyle::Organic;
+    // Gęstość czubków organicznych (Orca `TreeSupport3D`): linie co `branch_distance_organic`,
+    // czubki na nich co szerokość linii / `tree_support_top_rate`. Orca łączy tak gęste czubki
+    // w kilka pni przez obszary wpływu; nasze prostsze drzewa zaczynają od rzadszej siatki
+    // (`tree_support_branch_distance`), skalowanej tak, by liczba czubków na mm² zmieniała się
+    // jak w Orca względem ustawień domyślnych (linia 0,45 mm, 30%, 1 mm).
+    let width = num(cfg, "support_line_width");
+    let base_distance = num(cfg, "tree_support_branch_distance").max(0.5);
+    let tip_distance = if organic {
+        let along = width.max(0.1) * 100.0 / cfg.f64("tree_support_top_rate").unwrap_or(30.0).max(5.0);
+        let across = cfg.f64("tree_support_branch_distance_organic").unwrap_or(1.0).max(0.5);
+        (base_distance * (along * across / 1.5).sqrt()).clamp(1.0, 50.0)
+    } else {
+        base_distance
+    };
     SupportParams {
-        threshold_angle: num(cfg, "support_threshold_angle"),
+        threshold_angle: threshold,
+        overlap: (cfg.f64("support_threshold_overlap").unwrap_or(50.0) / 100.0).clamp(0.0, 1.0),
+        manual_only: false,
         plate_only: flag(cfg, "support_on_build_plate_only"),
         top_z: num(cfg, "support_top_z_distance").max(0.0),
         bottom_z: num(cfg, "support_bottom_z_distance").max(0.0),
         xy_distance: num(cfg, "support_object_xy_distance").max(0.0),
+        first_layer_gap: cfg.f64("support_object_first_layer_gap").map(|g| g.max(0.0)),
         base_spacing: num(cfg, "support_base_pattern_spacing").max(0.0),
         interface_spacing: num(cfg, "support_interface_spacing").max(0.0),
-        interface_layers: num(cfg, "support_interface_layers").max(0.0) as usize,
-        width: num(cfg, "support_line_width"),
-        tree: (text(cfg, "support_type") == "tree").then(|| TreeParams {
-            branch_angle: num(cfg, "tree_support_branch_angle"),
-            tip_distance: num(cfg, "tree_support_branch_distance").max(0.5),
-            tip_diameter: num(cfg, "tree_support_tip_diameter").max(0.1),
-            max_diameter: num(cfg, "tree_support_branch_diameter"),
-            diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
+        interface_layers,
+        bottom_interface_layers,
+        bottom_interface_spacing: cfg.f64("support_bottom_interface_spacing").unwrap_or(0.5).max(0.0),
+        width,
+        style: if style == "snug" { SupportStyle::Snug } else { SupportStyle::Grid },
+        base_pattern,
+        interface_pattern,
+        interface_loops: flag(cfg, "support_interface_loop_pattern"),
+        angle: num(cfg, "support_angle"),
+        expansion: num(cfg, "support_expansion"),
+        bridge_no_support: flag(cfg, "bridge_no_support"),
+        critical_only: is_tree && flag(cfg, "support_critical_regions_only"),
+        remove_small: cfg.get_for("support_remove_small_overhang", 0).and_then(|r| r.value.as_bool()).unwrap_or(true),
+        enforce_layers: num(cfg, "enforce_support_layers").max(0.0) as usize,
+        first_layer_density: (cfg.f64("raft_first_layer_density").unwrap_or(90.0) / 100.0).clamp(0.1, 1.0),
+        first_layer_expansion: cfg.f64("raft_first_layer_expansion").unwrap_or(2.0).max(0.0),
+        wall_count: num(cfg, "tree_support_wall_count").clamp(0.0, 2.0) as usize,
+        ironing: flag(cfg, "support_ironing").then(|| SupportIroning {
+            spacing: cfg.f64("support_ironing_spacing").unwrap_or(0.1).max(0.02),
+            // Względem przepływu prasowania obiektu (`ironing_flow`), którym G-code mnoży linie
+            // prasowania – wynik to `support_ironing_flow` przepływu linii styku.
+            flow: cfg.f64("support_ironing_flow").unwrap_or(10.0).clamp(0.0, 100.0)
+                / cfg.f64("ironing_flow").unwrap_or(10.0).max(1.0),
+            concentric: text(cfg, "support_ironing_pattern") == "concentric",
+        }),
+        tree: is_tree.then(|| {
+            let f = |key: &str, default: f64| cfg.f64(key).unwrap_or(default);
+            let max_diameter = num(cfg, "tree_support_branch_diameter");
+            TreeParams {
+                style: tree_style,
+                branch_angle: if organic {
+                    f("tree_support_branch_angle_organic", 40.0)
+                } else {
+                    num(cfg, "tree_support_branch_angle")
+                },
+                angle_slow: if organic { f("tree_support_angle_slow", 25.0) } else { 0.0 },
+                tip_distance,
+                tip_diameter: num(cfg, "tree_support_tip_diameter").max(0.1),
+                // Organiczne: średnica rośnie z kątem przyrostu od `branch_diameter_organic`;
+                // ograniczenie, żeby pnie nie rosły bez końca.
+                max_diameter: if organic {
+                    (5.0 * f("tree_support_branch_diameter_organic", 2.0)).max(max_diameter)
+                } else {
+                    max_diameter
+                },
+                diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
+                brim_width: (!cfg.get_for("tree_support_auto_brim", 0).and_then(|r| r.value.as_bool()).unwrap_or(true))
+                    .then(|| f("tree_support_brim_width", 3.0).max(0.0)),
+            }
         }),
     }
 }

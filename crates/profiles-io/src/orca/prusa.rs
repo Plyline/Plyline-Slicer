@@ -69,6 +69,14 @@ const KEYS: &[(&str, &str)] = &[
     ("support_tree_tip_diameter", "tree_support_tip_diameter"),
     ("support_tree_branch_diameter", "tree_support_branch_diameter"),
     ("support_tree_branch_diameter_angle", "tree_support_branch_diameter_angle"),
+    ("support_material_angle", "support_angle"),
+    ("support_material_pattern", "support_base_pattern"),
+    ("support_material_interface_pattern", "support_interface_pattern"),
+    ("support_material_interface_contact_loops", "support_interface_loop_pattern"),
+    ("support_material_bottom_interface_layers", "support_interface_bottom_layers"),
+    ("support_material_enforce_layers", "enforce_support_layers"),
+    ("dont_support_bridges", "bridge_no_support"),
+    ("brim_separation", "brim_object_gap"),
     // wiele filamentów
     ("wipe_tower", "enable_prime_tower"),
     ("wipe_tower_width", "prime_tower_width"),
@@ -612,6 +620,14 @@ printer_variant = 0.4
         assert_eq!(value(r#""a";"b \"c\"""#), serde_json::json!(["a", "b \"c\""]));
         assert_eq!(value(r"G28\nG1 X0,Y0"), serde_json::json!("G28\nG1 X0,Y0"));
         assert_eq!(translate("perimeters", value("3")).unwrap().0, "wall_loops");
+        assert_eq!(translate("brim_separation", value("0.1")).unwrap().0, "brim_object_gap");
+        assert_eq!(translate("dont_support_bridges", value("1")).unwrap().0, "bridge_no_support");
+        assert_eq!(translate("support_material_angle", value("45")).unwrap().0, "support_angle");
+        assert_eq!(
+            translate("support_material_bottom_interface_layers", value("-1")).unwrap().0,
+            "support_interface_bottom_layers"
+        );
+        assert_eq!(translate("raft_layers", value("3")).unwrap().0, "raft_layers");
         assert_eq!(translate("wipe_into_infill", value("1")).unwrap().0, "flush_into_infill");
         assert_eq!(translate("wipe_into_objects", value("1")).unwrap().0, "flush_into_objects");
         assert_eq!(translate("wiping_volumes_matrix", value("0,140,140,0")).unwrap().0, "flush_volumes_matrix");

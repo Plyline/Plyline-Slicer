@@ -1647,3 +1647,95 @@ fn slowdown_reasons_are_reported() {
     assert!(first.contains(&gcode::SlowReason::FirstLayer), "{first:?}");
     assert!(out.path_reasons[1].iter().all(|r| *r != gcode::SlowReason::FirstLayer));
 }
+
+#[test]
+fn raft_lifts_the_object_and_prints_under_it() {
+    use slicer::Role;
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg =
+        config("creality.k1.0.4", &[("raft_layers", serde_json::json!(3)), ("brim_type", serde_json::json!("outer"))]);
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    // Tratwa: pierwsza warstwa 0,2 mm, dalej max(0,2; ¾·0,4) = 0,3 mm; obiekt 0,1 mm nad tratwą,
+    // jego pierwsza warstwa – zwykłej wysokości.
+    let zs: Vec<f64> = result.layers.iter().take(4).map(|l| l.z).collect();
+    for (z, want) in zs.iter().zip([0.2, 0.5, 0.8, 1.1]) {
+        assert!((z - want).abs() < 1e-6, "Z warstw {zs:?}");
+    }
+    assert_eq!(result.layers.len(), 3 + 100);
+    assert!((result.layers.last().unwrap().z - 20.9).abs() < 1e-6);
+    let raft_roles = [Role::Support, Role::SupportInterface, Role::Skirt];
+    for l in &result.layers[..3] {
+        assert!(l.paths.iter().any(|p| matches!(p.role, Role::Support | Role::SupportInterface)));
+        assert!(l.paths.iter().all(|p| raft_roles.contains(&p.role)), "warstwa tratwy {}", l.index);
+    }
+    // Podstawa – rzadkie linie, wierzch – gęste linie styku.
+    assert!(result.layers[0].paths.iter().any(|p| p.role == Role::Support));
+    assert!(result.layers[2].paths.iter().all(|p| p.role != Role::Support));
+    // Z tratwą bez brimu; tratwa szersza niż kostka (poszerzenie 1,5 mm + 2 mm na pierwszej).
+    assert!(result.layers.iter().all(|l| l.paths.iter().all(|p| p.role != Role::Brim)));
+    let min_x = result.layers[0]
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Support)
+        .flat_map(|p| p.points.iter())
+        .map(|q| q.x as f64 / core_geom::SCALE)
+        .fold(f64::MAX, f64::min);
+    assert!(min_x < 100.0 - 3.0, "tratwa od x = {min_x}");
+    assert!(result.layers[3].paths.iter().any(|p| p.role == Role::OuterWall));
+    let g = gcode::generate(&result, &cfg, &job()).text;
+    assert!(g.contains(";TYPE:Support"));
+}
+
+#[test]
+fn skirt_height_and_draft_shield() {
+    use slicer::Role;
+    let mesh = cube(10.0, (100.0, 100.0));
+    let skirt_layers = |set: &[(&str, serde_json::Value)]| {
+        let result = slicer::slice(&mesh, &config("creality.k1.0.4", set)).unwrap();
+        result.layers.iter().filter(|l| l.paths.iter().any(|p| p.role == Role::Skirt)).count()
+    };
+    assert_eq!(skirt_layers(&[("skirt_loops", serde_json::json!(2))]), 1);
+    assert_eq!(skirt_layers(&[("skirt_loops", serde_json::json!(2)), ("skirt_height", serde_json::json!(3))]), 3);
+    assert_eq!(
+        skirt_layers(&[("skirt_loops", serde_json::json!(2)), ("draft_shield", serde_json::json!("enabled"))]),
+        50
+    );
+    // Jedna pętla nad pierwszą warstwą.
+    let result = slicer::slice(
+        &mesh,
+        &config(
+            "creality.k1.0.4",
+            &[
+                ("skirt_loops", serde_json::json!(2)),
+                ("draft_shield", serde_json::json!("enabled")),
+                ("single_loop_draft_shield", serde_json::json!(true)),
+            ],
+        ),
+    )
+    .unwrap();
+    let count = |li: usize| result.layers[li].paths.iter().filter(|p| p.role == Role::Skirt).count();
+    assert_eq!((count(0), count(1), count(40)), (2, 1, 1));
+}
+
+#[test]
+fn brim_ears_only_at_corners() {
+    use slicer::Role;
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("brim_type", serde_json::json!("ears")),
+            ("brim_width", serde_json::json!(5)),
+            ("skirt_loops", serde_json::json!(0)),
+        ],
+    );
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let brim: Vec<_> = result.layers[0].paths.iter().filter(|p| p.role == Role::Brim).collect();
+    assert!(!brim.is_empty() && brim.iter().all(|p| !p.closed));
+    // Środek boku (x = 110) bez brimu.
+    let mid = brim
+        .iter()
+        .flat_map(|p| p.points.iter())
+        .any(|q| ((q.x as f64 / core_geom::SCALE) - 110.0).abs() < 2.0 && (q.y as f64 / core_geom::SCALE) < 100.0);
+    assert!(!mid, "ucho na środku boku");
+}
