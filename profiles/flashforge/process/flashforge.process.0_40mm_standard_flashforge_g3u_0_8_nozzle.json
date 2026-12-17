@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:flashforge.guider3ultra') && has_tag('nozzle:0.8')",
   "settings": {
     "bridge_flow": 0.96,
+    "flush_into_support": false,
     "gap_fill_speed": 100,
     "infill_line_width": 0.82,
     "infill_wall_overlap": 55,

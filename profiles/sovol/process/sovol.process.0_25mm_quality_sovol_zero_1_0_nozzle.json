@@ -35,6 +35,7 @@
     "skirt_distance": 0.8,
     "skirt_loops": 1,
     "solid_infill_threshold_area": 15,
+    "standby_temperature_delta": -5,
     "support_base_pattern_spacing": 3.5,
     "support_bottom_z_distance": 0.235,
     "support_interface_layers": 5,

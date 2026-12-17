@@ -21,6 +21,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 0.96,
     "filament_max_volumetric_speed": 8,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_start_gcode": "; filament start gcode\n;right_extruder_material:PA",
     "filament_type": "OTHER",
     "filament_unloading_speed": 35,

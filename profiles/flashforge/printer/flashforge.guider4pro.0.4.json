@@ -34,6 +34,7 @@
     "max_layer_height": 0.28,
     "max_print_height": 300,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "printer_model": "Flashforge Guider4 Pro",
     "printer_notes": "",

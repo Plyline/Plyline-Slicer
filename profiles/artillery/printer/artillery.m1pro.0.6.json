@@ -49,6 +49,7 @@
     "max_print_height": 260,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.6,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "M600",
     "printer_model": "Artillery M1 Pro",

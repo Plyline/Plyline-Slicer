@@ -29,6 +29,7 @@
     "line_width": 0.45,
     "min_bead_width": 85,
     "min_feature_size": 25,
+    "ooze_prevention": false,
     "outer_wall_acceleration": 4000,
     "outer_wall_line_width": 0.45,
     "outer_wall_speed": 170,

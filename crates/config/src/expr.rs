@@ -411,9 +411,7 @@ impl Expr {
                 }
                 let i = i as usize;
                 match t {
-                    Value::List(items) if lenient && i >= items.len() && !items.is_empty() => {
-                        Ok(items[0].clone())
-                    }
+                    Value::List(items) if lenient && i >= items.len() && !items.is_empty() => Ok(items[0].clone()),
                     Value::List(items) => items.get(i).cloned().ok_or_else(|| {
                         ExprError::Type(i18n::tr!("index {i} out of range (length {len})", i = i, len = items.len()))
                     }),

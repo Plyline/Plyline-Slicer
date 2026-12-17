@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "ultimaker.s5.0.4_2",
+  "id": "ultimaker.s5.0.4_318b6a",
   "type": "printer",
   "name": "UltiMaker S5 0.4 nozzle - Single Extruder",
   "inherits": "ultimaker.printer.s5_common",
@@ -9,7 +9,7 @@
     "vendor:ultimaker",
     "model:ultimaker.s5",
     "nozzle:0.4",
-    "printer:ultimaker.s5.0.4_2"
+    "printer:ultimaker.s5.0.4_318b6a"
   ],
   "printer_model": "ultimaker.model.s5",
   "settings": {

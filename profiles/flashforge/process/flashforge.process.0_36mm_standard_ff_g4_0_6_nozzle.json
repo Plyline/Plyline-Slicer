@@ -11,6 +11,7 @@
     "bridge_flow": 0.96,
     "brim_type": "outer",
     "elephant_foot_compensation": 0.1,
+    "flush_into_support": true,
     "gap_fill": true,
     "gap_fill_speed": 120,
     "infill_wall_overlap": 20,

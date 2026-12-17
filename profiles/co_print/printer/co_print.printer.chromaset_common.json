@@ -21,6 +21,7 @@
     "max_layer_height": 0.32,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 156,
     "parking_pos_retraction": 0,
     "printer_model": "Co Print ChromaSet",
     "retract_before_travel": 1,

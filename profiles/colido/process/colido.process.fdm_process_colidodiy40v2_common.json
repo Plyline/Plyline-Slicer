@@ -27,6 +27,7 @@
     "slowdown_for_curled_perimeters": true,
     "solid_infill_speed": 200,
     "sparse_infill_speed": 200,
+    "standby_temperature_delta": -5,
     "support_interface_layers": 4,
     "support_interface_speed": 80,
     "support_line_width": 0.384,

@@ -21,6 +21,7 @@
     "filament_loading_speed": 0,
     "filament_loading_speed_start": 0,
     "filament_max_volumetric_speed": 35,
+    "filament_minimal_purge_on_wipe_tower": 0,
     "filament_shrink": 99.8,
     "filament_start_gcode": "; filament start gcode\n; MPC_SET HEATER=extruder FILAMENT_DENSITY=1.36 FILAMENT_HEAT_CAPACITY=2.6\nMAX_FAN LINK_AUX=0",
     "filament_type": "PC",

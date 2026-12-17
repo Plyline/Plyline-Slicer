@@ -21,6 +21,7 @@
     "machine_max_acceleration_z": 300,
     "machine_max_speed_e": 60,
     "max_print_height": 385,
+    "nozzle_volume": 110,
     "printer_model": "Elegoo Neptune 4 Plus",
     "retract_lift_below": 384,
     "retraction_speed": 60,

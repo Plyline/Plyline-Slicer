@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "volumic.exo65idre.0.4_3",
+  "id": "volumic.exo65idre.0.4_fde39d",
   "type": "printer",
   "name": "EXO65 IDRE MIRROR MODE (0.4 nozzle)",
   "inherits": "volumic.printer.exo65idre_common",
@@ -9,7 +9,7 @@
     "vendor:volumic",
     "model:volumic.exo65idre",
     "nozzle:0.4",
-    "printer:volumic.exo65idre.0.4_3"
+    "printer:volumic.exo65idre.0.4_fde39d"
   ],
   "printer_model": "volumic.model.exo65idre",
   "settings": {

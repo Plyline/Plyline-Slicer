@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "raise3d.pro3.0.4_2",
+  "id": "raise3d.pro3.0.4_2b2a92",
   "type": "printer",
   "name": "Raise3D Pro3 0.4 nozzle (Left)",
   "inherits": "raise3d.printer.pro3_common",
@@ -9,7 +9,7 @@
     "vendor:raise3d",
     "model:raise3d.pro3",
     "nozzle:0.4",
-    "printer:raise3d.pro3.0.4_2"
+    "printer:raise3d.pro3.0.4_2b2a92"
   ],
   "printer_model": "raise3d.model.pro3",
   "settings": {

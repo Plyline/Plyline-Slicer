@@ -42,6 +42,7 @@
     "machine_max_speed_z": 200,
     "machine_unload_filament_time": 4,
     "max_print_height": 500,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 160,
     "pause_gcode": "M601",
     "printer_model": "SeeMeCNC Artemis 300",

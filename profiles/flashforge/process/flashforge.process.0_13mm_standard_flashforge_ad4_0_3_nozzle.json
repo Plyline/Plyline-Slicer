@@ -5,7 +5,7 @@
   "name": "0.13mm Standard",
   "inherits": "flashforge.process.fdm_process_flashforge_0_30",
   "origin": "system",
-  "compatible": "has_tag('model:flashforge.adventurer4series') && has_tag('nozzle:0.3')",
+  "compatible": "has_tag('printer:flashforge.adventurer4series.0.3')",
   "settings": {
     "default_acceleration": 10000,
     "infill_line_width": 0.3,

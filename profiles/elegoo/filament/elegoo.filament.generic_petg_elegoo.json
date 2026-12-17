@@ -16,6 +16,7 @@
     "filament_diameter": 1.75,
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 10,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_soluble": false,
     "filament_start_gcode": "; filament start gcode\n",
     "nozzle_temperature": 240,

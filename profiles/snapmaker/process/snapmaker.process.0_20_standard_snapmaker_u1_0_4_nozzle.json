@@ -8,10 +8,12 @@
   "compatible": "has_tag('printer:snapmaker.u1.0.4')",
   "settings": {
     "initial_layer_height": 0.25,
+    "ooze_prevention": true,
     "prime_tower_brim_width": 5,
     "prime_tower_width": 30,
     "prime_volume": 45,
-    "slowdown_for_curled_perimeters": false
+    "slowdown_for_curled_perimeters": false,
+    "standby_temperature_delta": -150
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: 0.20 Standard @Snapmaker U1 (0.4 nozzle)"
 }

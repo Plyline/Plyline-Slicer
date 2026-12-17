@@ -35,6 +35,7 @@
     "overhang_4_4_speed": 50,
     "solid_infill_speed": 200,
     "sparse_infill_acceleration": 200,
+    "standby_temperature_delta": -5,
     "support_bottom_z_distance": 0.2,
     "support_interface_speed": 80,
     "support_line_width": 0.42,

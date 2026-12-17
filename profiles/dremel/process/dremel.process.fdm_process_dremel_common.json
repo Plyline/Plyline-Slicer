@@ -41,6 +41,7 @@
     "solid_infill_speed": 40,
     "solid_infill_threshold_area": 15,
     "sparse_infill_speed": 50,
+    "standby_temperature_delta": -5,
     "support_base_pattern_spacing": 2.5,
     "support_interface_spacing": 0.5,
     "support_interface_speed": 80,

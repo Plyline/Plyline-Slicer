@@ -36,6 +36,7 @@
     "machine_max_speed_y": 800,
     "machine_unload_filament_time": 0,
     "max_print_height": 200,
+    "nozzle_volume": 183,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Creality Sermoon M300",

@@ -38,6 +38,7 @@
     "machine_max_speed_y": 800,
     "machine_max_speed_z": 20,
     "machine_unload_filament_time": 0,
+    "nozzle_volume": 200,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Creality K1",

@@ -21,6 +21,7 @@
     "machine_max_jerk_x": 10,
     "machine_max_jerk_y": 10,
     "machine_unload_filament_time": 0,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "printer_notes": "",
     "retract_lift_above": 0,

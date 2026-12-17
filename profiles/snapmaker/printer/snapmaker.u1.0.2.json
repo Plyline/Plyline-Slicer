@@ -8,7 +8,8 @@
   "tags": [
     "vendor:snapmaker",
     "model:snapmaker.u1",
-    "nozzle:0.2"
+    "nozzle:0.2",
+    "printer:snapmaker.u1.0.2"
   ],
   "printer_model": "snapmaker.model.u1",
   "settings": {
@@ -25,6 +26,7 @@
     "max_layer_height": 0.14,
     "min_layer_height": 0.04,
     "nozzle_diameter": 0.2,
+    "nozzle_volume": 143,
     "pause_gcode": "M600",
     "retract_before_wipe": 0,
     "retract_lift_below": 269,

@@ -8,8 +8,10 @@
   "compatible": "(has_tag('model:wondermaker.zrultra') || has_tag('model:wondermaker.zrultras')) && has_tag('nozzle:0.8')",
   "settings": {
     "elephant_foot_compensation": 0.15,
+    "ooze_prevention": true,
     "prime_tower_width": 24,
-    "prime_volume": 15
+    "prime_volume": 15,
+    "standby_temperature_delta": -80
   },
   "source": "OrcaSlicer 2.5.0 vendor profile WonderMaker 2.4.0.5: 0.56mm Extra Draft @WonderMaker ZR Ultra 0.8 nozzle"
 }

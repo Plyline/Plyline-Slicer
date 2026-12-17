@@ -14,6 +14,7 @@
     "filament_cooling_moves": 4,
     "filament_flow_ratio": 1,
     "filament_loading_speed": 28,
+    "filament_minimal_purge_on_wipe_tower": 20,
     "filament_type": "PLA",
     "filament_unloading_speed": 90,
     "filament_unloading_speed_start": 100,

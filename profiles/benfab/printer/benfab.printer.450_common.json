@@ -20,6 +20,7 @@
     "machine_max_speed_x": 500,
     "machine_max_speed_y": 500,
     "max_print_height": 480,
+    "nozzle_volume": 110,
     "printer_model": "BenFab 450",
     "retract_lift_below": 479
   },

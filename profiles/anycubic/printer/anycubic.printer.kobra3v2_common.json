@@ -37,6 +37,7 @@
     "machine_max_speed_z": 15,
     "machine_unload_filament_time": 0,
     "max_print_height": 260,
+    "nozzle_volume": 107,
     "parking_pos_retraction": 0,
     "pause_gcode": "M600",
     "printer_model": "Anycubic Kobra 3 V2",

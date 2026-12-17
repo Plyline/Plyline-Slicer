@@ -9,7 +9,8 @@
   "settings": {
     "additional_cooling_fan_speed": 70,
     "fan_max_speed": 100,
-    "fan_min_speed": 100
+    "fan_min_speed": 100,
+    "filament_minimal_purge_on_wipe_tower": 15
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Panchroma PLA Metallic @Snapmaker U1"
 }

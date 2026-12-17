@@ -35,6 +35,7 @@
     "max_layer_height": 0.2,
     "max_print_height": 340,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "M25",
     "printer_model": "Creality Ender-3 Max",

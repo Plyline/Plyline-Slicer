@@ -150,7 +150,10 @@ fn unique_id(base: &str, name: &str, taken: impl Fn(&str) -> bool) -> String {
         return base.to_string();
     }
     let hash = config::bundles::sha256_hex(name.as_bytes());
-    (6..=hash.len()).map(|n| format!("{base}_{}", &hash[..n])).find(|id| !taken(id)).unwrap_or_else(|| format!("{base}_{hash}"))
+    (6..=hash.len())
+        .map(|n| format!("{base}_{}", &hash[..n]))
+        .find(|id| !taken(id))
+        .unwrap_or_else(|| format!("{base}_{hash}"))
 }
 
 /// Średnica dyszy w identyfikatorach i tagach: `0.4`, `0.25`, `1.0`.
@@ -1092,7 +1095,13 @@ mod tests {
             nozzle: nozzle.into(),
         };
         // Model 0: dwie drukarki 0.4 (np. różne płyty) i jedna 0.6; model 1: 0.4 i 0.6.
-        let printers = vec![pr("a04", 0, "0.4"), pr("b04", 0, "0.4"), pr("a06", 0, "0.6"), pr("c04", 1, "0.4"), pr("c06", 1, "0.6")];
+        let printers = vec![
+            pr("a04", 0, "0.4"),
+            pr("b04", 0, "0.4"),
+            pr("a06", 0, "0.6"),
+            pr("c04", 1, "0.4"),
+            pr("c06", 1, "0.6"),
+        ];
         let model = |slug: &str, printers: Vec<usize>| ModelOut {
             display: slug.into(),
             slug: slug.into(),
@@ -1120,9 +1129,9 @@ mod tests {
         for i in 0..printers.len() {
             let t = tags(i);
             let has = |x: &str| t.iter().any(|y| y == x);
-            let ok = c.split(" || ").any(|term| {
-                term.split(" && ").all(|f| has(f.trim_start_matches("has_tag('").trim_end_matches("')")))
-            });
+            let ok = c
+                .split(" || ")
+                .any(|term| term.split(" && ").all(|f| has(f.trim_start_matches("has_tag('").trim_end_matches("')"))));
             assert_eq!(ok, set.contains(&i), "printer {i}");
         }
     }

@@ -16,6 +16,7 @@
     "fan_speedup_time": 0,
     "machine_load_filament_time": 0,
     "machine_unload_filament_time": 0,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Flashforge Adventurer A5",

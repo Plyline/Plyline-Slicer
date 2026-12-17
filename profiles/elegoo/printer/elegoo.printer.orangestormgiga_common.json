@@ -29,6 +29,7 @@
     "machine_max_speed_z": 30,
     "machine_unload_filament_time": 29,
     "max_print_height": 1010,
+    "nozzle_volume": 125,
     "printer_model": "Elegoo OrangeStorm Giga",
     "retract_lift_below": 1010,
     "retraction_speed": 45,

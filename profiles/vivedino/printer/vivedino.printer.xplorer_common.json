@@ -11,6 +11,7 @@
     "bed_size_y": 400,
     "end_gcode": "end_print",
     "fan_speedup_time": 0,
+    "nozzle_volume": 0,
     "single_extruder_multi_material": false,
     "support_air_filtration": true,
     "support_chamber_temp_control": true,

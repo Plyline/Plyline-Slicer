@@ -5,7 +5,7 @@
   "name": "Generic PLA @UltiMaker 2 0.4 nozzle",
   "inherits": "ultimaker.filament.fdm_filament_pla",
   "origin": "system",
-  "compatible": "has_tag('model:ultimaker.2') || has_tag('model:ultimaker.2extended') || has_tag('model:ultimaker.2_2')",
+  "compatible": "has_tag('model:ultimaker.2') || has_tag('model:ultimaker.2extended') || has_tag('model:ultimaker.2_1ef4d9')",
   "settings": {
     "bed_temperature": 60,
     "bed_temperature_initial_layer": 60,

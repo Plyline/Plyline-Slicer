@@ -141,8 +141,10 @@ impl EvalContext for TemplateContext<'_> {
     /// i zmiennych Orca na ekstruder) – jak `ConfigOptionVector::get_at` w OrcaSlicerze, gdzie
     /// G-code drukarki jednoekstruderowej używa np. `nozzle_temperature[1]`.
     fn lenient_index(&self, name: &str) -> bool {
-        matches!(self.cfg.entries.get(alias_of(name)).or_else(|| self.cfg.entries.get(name)), Some(Entry::PerExtruder(_)))
-            || PER_EXTRUDER_VARS.contains(&name)
+        matches!(
+            self.cfg.entries.get(alias_of(name)).or_else(|| self.cfg.entries.get(name)),
+            Some(Entry::PerExtruder(_))
+        ) || PER_EXTRUDER_VARS.contains(&name)
     }
 }
 
@@ -178,7 +180,6 @@ const PER_EXTRUDER_VARS: &[&str] = &[
     "idle_temperature",
     "filament_flush_volumetric_speed",
     "filament_pre_cooling_temperature_nc",
-    "filament_minimal_purge_on_wipe_tower",
     "filament_multitool_ramming",
     "filament_ids",
     "nozzle_volume_type",
@@ -192,6 +193,8 @@ const PER_EXTRUDER_VARS: &[&str] = &[
     "temperature_vitrification",
     "filament_map",
     "physical_extruder_map",
+    "hotend_cooling_rate",
+    "hotend_heating_rate",
     "filament_preset",
     "filament_settings_id",
     "extruded_volume",
@@ -234,8 +237,6 @@ impl TemplateContext<'_> {
             | "close_additional_fan_first_x_layers" => zeros(),
             // Temperatura czuwania narzędzia: 0 = temperatura druku + `standby_temperature_delta`.
             "idle_temperature" | "filament_flush_volumetric_speed" | "filament_pre_cooling_temperature_nc" => zeros(),
-            // PrusaSlicer: minimalne przeczyszczenie na wieży [mm³], domyślnie 15.
-            "filament_minimal_purge_on_wipe_tower" => self.per_extruder(|_| Value::Float(15.0)),
             // Bambu/Snapmaker: rodzaj dyszy (0 = standardowa, nie wysokoprzepływowa).
             "nozzle_volume_type" => self.per_extruder(|e| {
                 let hf = self.cfg.get_for("nozzle_high_flow", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
@@ -284,7 +285,6 @@ impl TemplateContext<'_> {
             },
             "max_print_z" => self.var("max_layer_z").or_else(|_| self.var("max_print_height")).ok()?,
             "parallel_printheads_count" => Value::Int(1),
-            "standby_temperature_delta" => Value::Int(-5),
             // Bambu: odcięcie filamentu – domyślne długości retrakcji z profili Bambu.
             "retraction_distances_when_cut" | "long_retractions_when_cut" => self.per_extruder(|_| Value::Float(18.0)),
             "enable_pressure_advance" => self.per_extruder(|e| Value::Bool(self.num_for("pressure_advance", e) > 0.0)),
@@ -317,18 +317,10 @@ impl TemplateContext<'_> {
                     _ => 100,
                 })
             }),
+            // Bambu H2C/H2D: tempo grzania/stygnięcia dyszy [°C/s] (najczęstsza wartość w profilach Orca).
+            "hotend_cooling_rate" | "hotend_heating_rate" => self.per_extruder(|_| Value::Float(2.0)),
             "filament_map" => self.per_extruder(|e| Value::Int(e as i64 + 1)),
             "physical_extruder_map" => self.per_extruder(|e| Value::Int(e as i64)),
-            // Posuw E przy zmianie filamentu (Bambu): z największej prędkości objętościowej.
-            "old_filament_e_feedrate" | "new_filament_e_feedrate" => {
-                let k = if name.starts_with("old") { "current_extruder" } else { "next_extruder" };
-                let e = self.var(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
-                let d = self.num_for("filament_diameter", e).max(1.0);
-                let area = std::f64::consts::PI * d * d / 4.0;
-                // Bez prędkości objętościowej (0 = bez limitu): 15 mm³/s, nigdy F0.
-                let vol = Some(self.num_for("filament_max_volumetric_speed", e)).filter(|v| *v > 0.0).unwrap_or(15.0);
-                Value::Int(((vol / area * 60.0).round() as i64).max(1))
-            }
             "old_retract_length" | "new_retract_length" => {
                 let k = if name.starts_with("old") { "current_extruder" } else { "next_extruder" };
                 let e = self.var(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
@@ -843,8 +835,12 @@ mod tests {
         let t = "{e_retracted[0] = 1.5 * 2}{e_retracted[0]} {local a = 3; a * 2} {layer_num % 2} {e_retracted[3]}";
         assert_eq!(run(t, 5), ("3 6 1 3".to_string(), vec![]));
         // `nazwa_0` = `nazwa[0]`, daty, zmienne Orca bez ustawień.
-        let (out, errs) = run("{year > 2000} {standby_temperature_delta} {initial_no_support_filament_id}", 1);
-        assert_eq!((out.as_str(), errs.len()), ("true -5 0", 0));
+        let (out, errs) = run("{year > 2000} {parallel_printheads_count} {initial_no_support_filament_id}", 1);
+        assert_eq!((out.as_str(), errs.len()), ("true 1 0", 0));
+        // Indeks poza listą tylko dla wartości na ekstruder; zmienne użytkownika – błąd.
+        assert_eq!(run("{local l = 1; l[2]}", 1).1.len(), 1);
+        assert_eq!(run("{global g = 1; g[0] = 1; g[1] = 2; g[5]}", 1).1.len(), 1);
+        assert_eq!(run("{layer_num_0}", 1).1.len(), 1);
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_000), (2024, 10, 4));
     }

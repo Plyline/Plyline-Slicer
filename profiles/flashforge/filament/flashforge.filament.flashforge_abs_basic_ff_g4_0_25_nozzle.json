@@ -5,7 +5,7 @@
   "name": "Flashforge ABS Basic @FF G4 0.25 nozzle",
   "inherits": "flashforge.filament.flashforge_abs_ff_ad5m_0_25_nozzle",
   "origin": "system",
-  "compatible": "(has_tag('model:flashforge.guider4') || has_tag('model:flashforge.guider4pro')) && has_tag('nozzle:0.25')",
+  "compatible": "has_tag('printer:flashforge.guider4.0.25') || has_tag('printer:flashforge.guider4pro.0.25')",
   "settings": {
     "bed_temperature": 100,
     "bed_temperature_initial_layer": 100,

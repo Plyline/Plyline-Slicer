@@ -19,6 +19,7 @@
     "machine_max_speed_x": 400,
     "machine_max_speed_y": 400,
     "max_print_height": 180,
+    "nozzle_volume": 121,
     "pause_gcode": "PAUSE",
     "printer_model": "Qidi X-Smart 5",
     "retract_lift_below": 179,

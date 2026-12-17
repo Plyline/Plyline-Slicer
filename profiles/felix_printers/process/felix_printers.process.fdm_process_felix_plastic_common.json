@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "ooze_prevention": true,
     "skirt_distance": 5,
     "skirt_loops": 1,
     "sparse_infill_density": 20,

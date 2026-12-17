@@ -40,6 +40,7 @@
     "machine_max_speed_z": 8,
     "machine_unload_filament_time": 0,
     "max_print_height": 400,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "PAUSE",
     "printer_model": "Thinker X400",

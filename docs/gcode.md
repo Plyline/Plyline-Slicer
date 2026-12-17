@@ -324,16 +324,23 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   Orca's per-filament and per-nozzle names (`initial_no_support_filament_id`, `next_filament_id`,
   `current_hotend`, `filament_map`, `flush_temperatures`, `nozzle_temperature_range_low/high`,
   `temperature_vitrification`, `bed_mesh_probe_count`, `adaptive_bed_mesh_min/max`, `year`/`month`/…),
-  `name_single` (first extruder's value) and `name_0` (= `name[0]`) forms, `%` (remainder), unary `+`,
-  `one_of(…)`, `is_nil(…)`, `size(…)`, `int(…)`, `digits(…)`/`zdigits(…)` and `random(a, b)` (here
-  deterministic: the middle of the range). An index past the end of a list gives the first element, as
-  in PrusaSlicer. Features that depend on the printer's own firmware state (Bambu timelapse, first-layer
-  scan, nozzle-change retractions) are off. Conditions may span several lines and `{if(…)}` works
-  without a space.
+  `name_single` (first extruder's value) and, for the bed/first-layer box and nozzle temperatures,
+  `name_0` (= `name[0]`) forms, `%` (remainder), unary `+`, `one_of(…)`, `is_nil(…)`, `size(…)`,
+  `int(…)`, `digits(…)`/`zdigits(…)` (width at most 64) and `random(a, b)` (here deterministic: the
+  middle of the range). `is_extruder_used`, `total_toolchanges` and `toolchange_count` come from the
+  sliced job. An index past the end of a per-extruder value (a filament/nozzle setting, `filament_map`,
+  `is_extruder_used`, …) gives the first element, as OrcaSlicer does for single-extruder printers;
+  for other lists and your own variables it is an error. Features that depend on the printer's own
+  firmware state (first-layer scan, nozzle-change retractions) are off, and timelapse is off
+  (`timelapse_type` is −1, so neither Orca's traditional (0) nor smooth (1) timelapse branch runs).
+  `year`, `month`, `day`, `hour`, `minute`, `second` and `timestamp` use `SOURCE_DATE_EPOCH` when it is
+  set (reproducible output), otherwise the current time. Conditions may span several lines and
+  `{if(…)}` works without a space; a plain `{…}` expression must close on the same line.
 - **PrusaSlicer macros**: a block may hold several statements separated by `;` or new lines –
   `local x = …` (until the end of this G-code snippet), `global x = …` (shared by all snippets of the
   file, e.g. set in start G-code and used in tool-change G-code, as on the Prusa XL and CORE One INDX),
-  plain assignments (`x = …`, `e_retracted[0] = …`), `if … then … elsif … then … else … endif` and string
+  plain assignments (`x = …`, `e_retracted[0] = …`), `if … then … elsif … then … else … endif` (also on
+  one line: `{if a then "x" else "y" endif}`; a block is a macro only when it starts with `if … then`) and string
   expressions that are written to the output (`"G1 F" + speed + "\n"`).
 - Template errors (unknown variable, unbalanced `{if}`) are reported as slicing warnings.
 

@@ -16,6 +16,7 @@
     "machine_max_speed_y": 1000,
     "machine_unload_filament_time": 31,
     "max_print_height": 256,
+    "nozzle_volume": 110,
     "printer_model": "Bambu Lab P2S",
     "retract_lift_above": 0,
     "retract_lift_below": 249,

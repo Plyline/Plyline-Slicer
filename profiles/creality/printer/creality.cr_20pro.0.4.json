@@ -34,6 +34,7 @@
     "machine_unload_filament_time": 0,
     "max_layer_height": 0.2,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "M25",
     "printer_model": "Creality CR-20 Pro",

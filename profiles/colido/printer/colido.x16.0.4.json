@@ -48,6 +48,7 @@
     "max_print_height": 180,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "",
     "printer_model": "CoLiDo X16",

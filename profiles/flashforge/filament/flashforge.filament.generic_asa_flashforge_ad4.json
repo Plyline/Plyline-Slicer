@@ -18,6 +18,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 1.093,
     "filament_max_volumetric_speed": 18,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_shrink": 100,
     "filament_soluble": false,
     "filament_start_gcode": "; filament start gcode \n;right_extruder_material:ASA",

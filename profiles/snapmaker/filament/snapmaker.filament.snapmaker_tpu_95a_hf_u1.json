@@ -16,6 +16,7 @@
     "filament_end_gcode": "; filament end gcode \n\n",
     "filament_flow_ratio": 1.067,
     "filament_max_volumetric_speed": 9,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_start_gcode": "; filament start gcode\n",
     "filament_vendor": "Snapmaker",
     "nozzle_temperature": 230,

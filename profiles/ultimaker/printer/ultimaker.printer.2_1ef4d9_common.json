@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "ultimaker.printer.2_2_common",
+  "id": "ultimaker.printer.2_1ef4d9_common",
   "type": "printer",
   "name": "UltiMaker 2+ (common)",
   "inherits": "ultimaker.printer.fdm_machine_common",

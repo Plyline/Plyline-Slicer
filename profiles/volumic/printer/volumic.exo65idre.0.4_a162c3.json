@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "volumic.exo65idre.0.4_2",
+  "id": "volumic.exo65idre.0.4_a162c3",
   "type": "printer",
   "name": "EXO65 IDRE COPY MODE (0.4 nozzle)",
   "inherits": "volumic.printer.exo65idre_common",
@@ -9,7 +9,7 @@
     "vendor:volumic",
     "model:volumic.exo65idre",
     "nozzle:0.4",
-    "printer:volumic.exo65idre.0.4_2"
+    "printer:volumic.exo65idre.0.4_a162c3"
   ],
   "printer_model": "volumic.model.exo65idre",
   "settings": {

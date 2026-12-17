@@ -5,7 +5,7 @@
   "name": "Normal performance - 0.30mm",
   "inherits": "volumic.process.fdm_process_volumic_common",
   "origin": "system",
-  "compatible": "has_tag('model:volumic.exo42performance') || has_tag('model:volumic.exo65performance') || has_tag('model:volumic.sh65performance') || has_tag('printer:volumic.exo42idre.0.4_2') || has_tag('printer:volumic.exo42idre.0.4_3') || has_tag('printer:volumic.exo65idre.0.4_2') || has_tag('printer:volumic.exo65idre.0.4_3') || has_tag('printer:volumic.sh65idre.0.4_2') || has_tag('printer:volumic.sh65idre.0.4_3')",
+  "compatible": "has_tag('model:volumic.exo42performance') || has_tag('model:volumic.exo65performance') || has_tag('model:volumic.sh65performance') || has_tag('printer:volumic.exo42idre.0.4_f3f48a') || has_tag('printer:volumic.exo42idre.0.4_991f1c') || has_tag('printer:volumic.exo65idre.0.4_a162c3') || has_tag('printer:volumic.exo65idre.0.4_fde39d') || has_tag('printer:volumic.sh65idre.0.4_2cb20f') || has_tag('printer:volumic.sh65idre.0.4_e84f95')",
   "settings": {
     "bottom_shell_layers": 3,
     "gap_fill_speed": 220,

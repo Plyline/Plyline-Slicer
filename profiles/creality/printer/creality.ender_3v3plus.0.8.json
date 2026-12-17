@@ -32,6 +32,7 @@
     "max_layer_height": 0.64,
     "min_layer_height": 0.2,
     "nozzle_diameter": 0.8,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "PAUSE\n",
     "retract_before_travel": 1,

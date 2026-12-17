@@ -93,6 +93,13 @@ and, for multi-material printers, **Support filament** / **Support interface fil
 (`support_filament`, `support_interface_filament`) – e.g. a soluble or "releasing" filament for the
 interface (see [Multi-material printing](multi-material.md)).
 
+### Soluble supports
+
+With a soluble filament (`filament_soluble`) either as the **interface only** or as the **whole
+support**, the interface touches the model without a gap and is printed solid – the top Z distance
+and the interface spacing are ignored, as in OrcaSlicer. A whole soluble support also has no bottom
+Z distance. See [Soluble supports](multi-material.md#soluble-supports).
+
 ## Tips
 
 - Supports are a plate-wide setting; to support only one object (or only one spot), leave

@@ -14,6 +14,7 @@
     "filament_colour": "#FF8000",
     "filament_cost": 25.4,
     "filament_max_volumetric_speed": 28,
+    "filament_minimal_purge_on_wipe_tower": 10,
     "filament_start_gcode": "M572 S{pressure_advance[filament_extruder_id]} ; Pressure advance\nM573 R",
     "nozzle_temperature": 215,
     "pressure_advance": 0.027,

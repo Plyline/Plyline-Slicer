@@ -23,6 +23,7 @@
     "machine_max_speed_e": 30,
     "machine_max_speed_z": 20,
     "machine_unload_filament_time": 0,
+    "nozzle_volume": 143,
     "pause_gcode": "M600",
     "retract_before_wipe": 0,
     "retract_lift_below": 269,

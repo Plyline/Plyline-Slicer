@@ -33,6 +33,7 @@
     "max_print_height": 325,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 92,
     "pause_gcode": "M400 U1",
     "retract_before_travel": 1,
     "retract_before_wipe": 0,

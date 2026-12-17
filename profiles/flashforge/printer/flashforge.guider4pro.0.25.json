@@ -8,7 +8,8 @@
   "tags": [
     "vendor:flashforge",
     "model:flashforge.guider4pro",
-    "nozzle:0.25"
+    "nozzle:0.25",
+    "printer:flashforge.guider4pro.0.25"
   ],
   "printer_model": "flashforge.model.guider4pro",
   "settings": {
@@ -33,6 +34,7 @@
     "max_layer_height": 0.14,
     "max_print_height": 300,
     "nozzle_diameter": 0.25,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "printer_model": "Flashforge Guider4 Pro",
     "printer_notes": "",

@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "id": "co_print.chromaset.0.4_3",
+  "id": "co_print.chromaset.0.4_52c602",
   "type": "printer",
-  "name": "Co Print ChromaSet 0.4 nozzle - Ender-3 V3 Plus",
+  "name": "Co Print ChromaSet 0.4 nozzle - Ender-3 V3",
   "inherits": "co_print.printer.chromaset_common",
   "origin": "system",
   "tags": [
     "vendor:co_print",
     "model:co_print.chromaset",
     "nozzle:0.4",
-    "printer:co_print.chromaset.0.4_3"
+    "printer:co_print.chromaset.0.4_52c602"
   ],
   "printer_model": "co_print.model.chromaset",
   "settings": {
-    "bed_size_x": 290,
-    "bed_size_y": 283,
+    "bed_size_x": 180,
+    "bed_size_y": 173,
     "machine_max_acceleration_e": 2500,
     "machine_max_acceleration_extruding": 5000,
     "machine_max_acceleration_x": 5000,
@@ -27,7 +27,7 @@
     "machine_max_speed_x": 500,
     "machine_max_speed_y": 500,
     "machine_max_speed_z": 10,
-    "max_print_height": 330
+    "max_print_height": 250
   },
-  "source": "OrcaSlicer 2.5.0 vendor profile Co Print 2.4.0.4: Co Print ChromaSet 0.4 nozzle - Ender-3 V3 Plus"
+  "source": "OrcaSlicer 2.5.0 vendor profile Co Print 2.4.0.4: Co Print ChromaSet 0.4 nozzle - Ender-3 V3"
 }

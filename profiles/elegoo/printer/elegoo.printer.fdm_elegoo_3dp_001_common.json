@@ -32,6 +32,7 @@
     "machine_max_speed_y": 500,
     "machine_max_speed_z": 20,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 107,
     "pause_gcode": "M600",
     "retract_before_travel": 0.8,
     "retract_before_wipe": 0,

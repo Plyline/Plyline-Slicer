@@ -34,6 +34,7 @@
     "max_print_height": 250,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 107,
     "retract_before_travel": 1,
     "retract_before_wipe": 0,
     "retract_on_layer_change": true,

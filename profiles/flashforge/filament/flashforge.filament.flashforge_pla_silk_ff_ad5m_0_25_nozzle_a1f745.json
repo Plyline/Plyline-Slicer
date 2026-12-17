@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "flashforge.filament.flashforge_pla_silk_ff_ad5m_0_25_nozzle_2",
+  "id": "flashforge.filament.flashforge_pla_silk_ff_ad5m_0_25_nozzle_a1f745",
   "type": "filament",
   "name": "Flashforge PLA-SILK @FF AD5M 0.25 Nozzle",
   "inherits": "flashforge.filament.fdm_filament_pla",

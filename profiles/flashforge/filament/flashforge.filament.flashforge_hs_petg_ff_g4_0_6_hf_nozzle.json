@@ -20,6 +20,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 0.96,
     "filament_max_volumetric_speed": 30,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_ramming_parameters": "105 105 6.68817 6.75269 6.43011 7.39785 11.957 17.6344 20 19.8925 19.8925 19.1398 13.5484 4.60215 0.215054 0.193548 0.473118 0.494624| 0.05 6.6 0.45 6.8 0.95 7.8 1.45 19.8699 1.95 19.7215 2.45 19.0323 2.95 1.06237 3.45 0.245161 3.95 0.417204 4.45 7.6 4.95 7.6",
     "filament_start_gcode": "; filament start gcode\n; right_extruder_material:PETG",
     "filament_unloading_speed": 35,

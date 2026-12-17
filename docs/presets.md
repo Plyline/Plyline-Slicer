@@ -70,7 +70,7 @@ matching `=~ /…/` and `!~`, and the functions `min`, `max`, `abs`, `round`, `f
 | `instantiable: false` | A base preset that is not offered in the lists (e.g. `fdm.process.common`). |
 | `tags` | Printer tags such as `vendor:prusa`, `model:k1`, `nozzle:0.4`, used by `has_tag(…)` in conditions. |
 | `printer_model` | (printer) the `printer_model` preset the printer belongs to. |
-| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `cover/k1max.png`; letters, digits, `._-` and `/` only, no Windows device names, at most 1 MiB; the file must stay inside the package after resolving links). Missing or invalid pictures fall back to an icon. The picker offers one nozzle button per `printer` preset of the model. |
+| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `cover/k1max.png`; letters, digits, `._-` and `/` only, no Windows device names, at most 1 MiB and 512 px per side; the file must stay inside the package after resolving links). Missing or invalid pictures fall back to an icon. The picker offers one nozzle button per `printer` preset of the model. |
 | `compatible` | (filament, process) a condition evaluated against the printer, e.g. `nozzle_diameter[0] == 0.4`. |
 | `settings` | Values of settings owned by this preset type. |
 | `overrides` | (filament) values of printer settings that this filament changes, e.g. `"z_hop": 0.4`. |
@@ -123,13 +123,21 @@ layer-change and tool-change G-code works as written in OrcaSlicer, including Pr
 
 ```sh
 plyline-cli presets build-library --orca "C:/Program Files/OrcaSlicer/resources/profiles" \
-    --package-version 2.0.0 --source-name "OrcaSlicer 2.5.0" -o profiles
+    --package-version 2.0.1 --source-name "OrcaSlicer 2.5.0" -o profiles
 ```
 
 `--vendor <name>` limits the build to some vendors, `--prusa <dir>` adds PrusaSlicer's vendor bundles
 (`PrusaResearch.ini`), which then replace Orca's Prusa profiles, and `--no-covers` skips pictures.
-The output is deterministic (same input – same files and ids); the command lists what it skipped and
-the vendor keys that have no equivalent here. Not included: OrcaSlicer's `OrcaArena`, `Custom` and
+`--package-version` is required – raise it with every regeneration so installed copies and online
+updates pick up the change. The output is deterministic and byte-identical on every computer (same
+input – same files and ids; change notes name the source folders as `<OrcaSlicer>/resources/profiles`,
+never local paths); the command lists what it skipped and the vendor keys that have no equivalent here.
+**Ids** come from each preset's own name only: printers `<vendor>.<model>.<nozzle>`, other presets
+`<vendor>.<kind>.<name slug>`. When two names give the same id, the name that sorts first keeps it and
+the others get the start of the SHA-256 of their full name (`…_8ecb6a`), so adding or removing other
+presets never renames existing ones. Model pictures larger than 4096 px per side are skipped. Printers
+whose vendor assigns its filaments only to other models (e.g. older Sovol models, Ultimaker S5) get the
+generic filaments, as in OrcaSlicer. Not included: OrcaSlicer's `OrcaArena`, `Custom` and
 `OrcaFilamentLibrary` (Orca's generic filament library – `profiles/generic` already provides generic
 filaments, and its ~1,000 presets would mostly duplicate the vendors' own), and printers without a
 nozzle diameter.
@@ -298,7 +306,7 @@ configuration updates.
   letters, backslashes), hidden, a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
   `LPT1`–`LPT9`, also with an extension), ending in `.` or a space, characters other than
   `A–Z a–z 0–9 . _ -` and space, deeper than 8 levels – is a symbolic link, is neither a `.json` file nor a model picture
-  (`.png`/`.jpg`/`.jpeg`/`.webp` with a matching PNG/JPEG/WebP signature, at most 1 MB), is
+  (`.png`/`.jpg`/`.jpeg`/`.webp` with a valid PNG/JPEG/WebP header, at most 1 MB and 512 px per side), is
   larger than 2 MB, or if the archive unpacks to more than 64 MB / 10,000 files. Versions have at most
   4 numeric parts, each at most 9999. Its `_vendor.json` must name the same vendor and version as the
   index, and every preset is validated against the schema together with the other system presets

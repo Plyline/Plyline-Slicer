@@ -13,6 +13,7 @@
     "brim_type": "none",
     "default_acceleration": 500,
     "elephant_foot_compensation": 0.2,
+    "flush_into_support": false,
     "gap_fill": true,
     "gap_fill_speed": 40,
     "infill_combination": true,

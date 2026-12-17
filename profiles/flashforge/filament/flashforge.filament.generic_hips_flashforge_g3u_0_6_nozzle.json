@@ -16,6 +16,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 1.01,
     "filament_max_volumetric_speed": 12,
+    "filament_minimal_purge_on_wipe_tower": 5,
     "filament_start_gcode": "; filament start gcode\n",
     "filament_type": "HIPS",
     "filament_unloading_speed": 35,

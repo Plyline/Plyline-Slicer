@@ -18,6 +18,7 @@
     "inner_wall_acceleration": 1500,
     "inner_wall_speed": 50,
     "label_objects": false,
+    "ooze_prevention": false,
     "outer_wall_acceleration": 1500,
     "outer_wall_speed": 50,
     "skirt_loops": 3,

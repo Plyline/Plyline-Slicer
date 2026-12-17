@@ -8,7 +8,8 @@
   "tags": [
     "vendor:flashforge",
     "model:flashforge.adventurer4series",
-    "nozzle:0.3"
+    "nozzle:0.3",
+    "printer:flashforge.adventurer4series.0.3"
   ],
   "printer_model": "flashforge.model.adventurer4series",
   "settings": {

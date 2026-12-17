@@ -9,6 +9,7 @@
   "settings": {
     "bridge_flow": 0.96,
     "elephant_foot_compensation": 0.1,
+    "flush_into_support": false,
     "gap_fill_speed": 120,
     "infill_line_width": 0.6,
     "infill_wall_overlap": 40,

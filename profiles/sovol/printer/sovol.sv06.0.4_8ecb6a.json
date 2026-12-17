@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "sovol.sv06.0.4_2",
+  "id": "sovol.sv06.0.4_8ecb6a",
   "type": "printer",
   "name": "Sovol SV06 0.4 nozzle",
   "inherits": "sovol.printer.sv06_common",
@@ -9,7 +9,7 @@
     "vendor:sovol",
     "model:sovol.sv06",
     "nozzle:0.4",
-    "printer:sovol.sv06.0.4_2"
+    "printer:sovol.sv06.0.4_8ecb6a"
   ],
   "printer_model": "sovol.model.sv06",
   "settings": {

@@ -27,6 +27,7 @@
     "machine_max_acceleration_z": 300,
     "machine_unload_filament_time": 0,
     "max_print_height": 256,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "printer_model": "Flashforge Creator 5 Pro",
     "printer_notes": "",

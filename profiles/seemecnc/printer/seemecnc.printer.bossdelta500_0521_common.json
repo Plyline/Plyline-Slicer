@@ -42,6 +42,7 @@
     "machine_max_speed_z": 100,
     "machine_unload_filament_time": 4,
     "min_layer_height": 0.08,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 260,
     "pause_gcode": "M601",
     "printer_model": "SeeMeCNC BOSSdelta 500 0521",

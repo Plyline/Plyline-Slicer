@@ -7,7 +7,7 @@
   import type { Role, SliceSummary } from "./api";
   import { ROLE_INFO, formatTime } from "./api";
   import type { ColorMode, PathMeta } from "./preview";
-  import { COLOR_MODES, GRADIENT } from "./preview";
+  import { COLOR_MODES, GRADIENT, shownPath } from "./preview";
   import Icon from "./Icon.svelte";
   import SlowdownPopover from "./SlowdownPopover.svelte";
   import type { SettingInfo } from "./slowdown";
@@ -59,9 +59,10 @@
   }: Props = $props();
 
   const n = $derived(sliced.layers.length);
-  const pathsInTop = $derived(sliced.layers[layerHi]?.paths.filter((p) => roles[p.role]).length ?? 0);
+  const pathsInTop = $derived(sliced.layers[layerHi]?.paths.filter((p) => shownPath(p, roles)).length ?? 0);
   const total = $derived(sliced.stats.time_s || 1);
   const statFor = $derived(new Map(sliced.stats.roles.map((r) => [r.role, r])));
+  const purge = $derived(sliced.stats.purge);
   const unit = $derived(COLOR_MODES.find((m) => m.id === colorMode)?.unit ?? "");
   const gramsPerMm = $derived(sliced.stats.filament_mm > 0 ? sliced.stats.filament_g / sliced.stats.filament_mm : 0);
 
@@ -296,7 +297,7 @@
             </td>
             <td>{s ? formatTime(s.time_s) : "—"}</td>
             <td>{s ? ((s.time_s / total) * 100).toFixed(1) : "—"}</td>
-            <td>{s ? `${(s.filament_mm * gramsPerMm).toFixed(1)} g` : "—"}</td>
+            <td>{s ? `${(s.filament_mm * gramsPerMm).toFixed(1)} g` : r === "purge" && purge?.objects_g ? `${purge.objects_g.toFixed(1)} g` : "—"}</td>
           </tr>
         {/each}
         <tr class:off={!showTravel} style:--i={Object.keys(ROLE_INFO).length}>
@@ -342,6 +343,18 @@
     <div class="wide"><span>{t("Print time")}</span><b class="big">{formatTime(sliced.stats.time_s)}</b></div>
     <div class="wide"><span>{t("Filament")}</span><b>{(sliced.stats.filament_mm / 1000).toFixed(2)} m · {sliced.stats.filament_g.toFixed(1)} g</b></div>
     {#if sliced.stats.tool_changes > 0}<div><span>{t("Filament changes")}</span><b>{sliced.stats.tool_changes}</b></div>{/if}
+    {#if purge && purge.tower_mm + purge.objects_mm + purge.nozzle_mm > 0}
+      <div class="wide" title={t("Filament purged at filament changes: on the prime tower, into infill, supports or sacrificial objects, and flushed by the printer itself (Bambu)")}>
+        <span>{t("Purge")}</span>
+        <b>
+          {[
+            purge.tower_g > 0 ? t("tower {g} g", { g: purge.tower_g.toFixed(1) }) : "",
+            purge.objects_g > 0 ? t("into objects {g} g", { g: purge.objects_g.toFixed(1) }) : "",
+            purge.nozzle_g > 0 ? t("printer {g} g", { g: purge.nozzle_g.toFixed(1) }) : "",
+          ].filter(Boolean).join(" · ")}
+        </b>
+      </div>
+    {/if}
     {#if sliced.stats.cost > 0}<div><span>{t("Cost")}</span><b>{sliced.stats.cost.toFixed(2)}</b></div>{/if}
     <div><span>{t("Layers")}</span><b>{n}</b></div>
     {#if filamentDensity > 0}<div><span>{t("Density")}</span><b>{filamentDensity} g/cm³</b></div>{/if}

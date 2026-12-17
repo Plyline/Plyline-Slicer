@@ -25,6 +25,7 @@
     "min_bead_width": 85,
     "min_feature_size": 25,
     "mmu_segmented_region_max_width": 5,
+    "ooze_prevention": false,
     "outer_wall_acceleration": 700,
     "outer_wall_speed": 45,
     "overhang_4_4_speed": 15,

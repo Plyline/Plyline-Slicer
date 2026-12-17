@@ -63,6 +63,22 @@ pub struct PrintStats {
     pub extruders: Vec<ExtruderStat>,
     /// Liczba zmian filamentu.
     pub tool_changes: usize,
+    /// Filament zużyty na płukanie przy zmianach (wieża, obiekty, sama drukarka).
+    pub purge: PurgeStats,
+}
+
+/// Filament zużyty na płukanie dyszy przy zmianach filamentu [mm filamentu, g].
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PurgeStats {
+    /// Wieża czyszcząca (z rammingiem i obwodem wieży).
+    pub tower_mm: f64,
+    pub tower_g: f64,
+    /// Wypłukane w wypełnienie, podpory i obiekty ofiarne (nie jest odpadem).
+    pub objects_mm: f64,
+    pub objects_g: f64,
+    /// Wypłukane przez samą drukarkę w G-code zmiany (Bambu `flush_length`).
+    pub nozzle_mm: f64,
+    pub nozzle_g: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -214,6 +230,14 @@ struct S {
     /// Jedna dysza dla wszystkich filamentów (AMS, MMU, CFS).
     single_nozzle: bool,
     toolchange: String,
+    /// G-code zmiany sam płucze dyszę (używa `flush_length`) – płukanie liczone do zużycia.
+    toolchange_flushes: bool,
+    /// G-code zmiany płucze odcinkami `flush_length_1` … `flush_length_4` (Bambu) – zużycie to
+    /// suma odcinków (0, gdy objętość jest mniejsza niż pół odcinka).
+    toolchange_segments: bool,
+    /// Zapobieganie wyciekom przy osobnych dyszach: zmiana temperatury nieużywanej dyszy [°C]
+    /// (PrusaSlicer / Orca `ooze_prevention`, `standby_temperature_delta`).
+    ooze: Option<i64>,
     /// Czas zmiany filamentu [s] (wyładowanie + ładowanie).
     toolchange_time: f64,
     /// Dopasowanie łuków G2/G3: tolerancja [mm] (None = wyłączone).
@@ -477,6 +501,10 @@ impl S {
             parking_pos_retraction: f("parking_pos_retraction"),
             extra_loading_move: f("extra_loading_move"),
             toolchange: s("toolchange_gcode"),
+            toolchange_flushes: s("toolchange_gcode").contains("flush_length"),
+            toolchange_segments: s("toolchange_gcode").contains("flush_length_"),
+            ooze: (!b("single_extruder_multi_material") && b("ooze_prevention") && cfg.extruders > 1)
+                .then(|| i("standby_temperature_delta")),
             toolchange_time: f("machine_load_filament_time") + f("machine_unload_filament_time"),
             arc_tol: b("enable_arc_fitting").then(|| f("resolution").max(0.0125)),
             small_area: if b("small_area_infill_flow_compensation") {
@@ -542,6 +570,10 @@ struct State {
     /// Bieżący filament (ekstruder) i zużycie każdego [mm].
     tool: usize,
     tool_mm: Vec<f64>,
+    /// Płukanie każdego filamentu [mm]: na wieży, w obiektach, w samej drukarce.
+    purge_tower: Vec<f64>,
+    purge_objects: Vec<f64>,
+    purge_nozzle: Vec<f64>,
     tool_changes: usize,
     /// Czas zmian filamentu [s] (nie wynika z ruchów).
     extra_s: f64,
@@ -606,8 +638,9 @@ impl Emitter<'_> {
         &self.s.tools[self.st.tool.min(self.s.tools.len() - 1)]
     }
 
-    /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`.
-    fn tool_change(&mut self, next: usize, li: usize, z: f64, render_tpl: &RenderTpl) {
+    /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`; `flush` – objętość [mm³],
+    /// którą drukarka sama płucze w G-code zmiany (Bambu `flush_length`).
+    fn tool_change(&mut self, next: usize, flush: f64, li: usize, z: f64, render_tpl: &RenderTpl) {
         let prev = self.st.tool;
         let rammed = self.st.rammed.take();
         match rammed {
@@ -615,6 +648,12 @@ impl Emitter<'_> {
             None => self.retract(),
         }
         self.set_object(None);
+        // Osobne dysze: poprzednia czeka w niższej temperaturze (`M104 T`), nowa jest
+        // dogrzewana po zmianie.
+        if let Some(delta) = self.s.ooze {
+            let standby = (self.st.nozzle + delta).max(0);
+            self.line(&format!("M104 T{prev} S{standby} ; standby (ooze prevention)"));
+        }
         let fend = render_tpl(&self.tool().filament_end.clone(), li, z, self.st.filament_mm, &[]);
         if !fend.trim().is_empty() {
             self.line(fend.trim_end());
@@ -629,7 +668,16 @@ impl Emitter<'_> {
             ov.nozzle_temperature.map(|t| t.round() as i64).unwrap_or(next_tool.t_nozzle)
         };
         let old_temp = self.st.nozzle;
-        let vars: [(&str, Value); 9] = [
+        // Płukanie w drukarce [mm filamentu] i jego podział na odcinki jak w Orca
+        // (`GCode.cpp`: do 4 odcinków po ok. 135 mm³, `flush_length_1` … `flush_length_4`).
+        let flush_len = flush.max(0.0) / next_tool.fil_area.max(1e-9);
+        let segments = flush_segments(flush, flush_len);
+        let feedrate = |t: &Tool| {
+            let v = (60.0 * t.mvs / t.fil_area.max(1e-9)) as i64;
+            if v == 0 { 100 } else { v }
+        };
+        let old_feed = feedrate(self.tool());
+        let vars: [(&str, Value); 17] = [
             // Numer tej zmiany narzędzia (Orca `toolchange_count`, od 1).
             ("toolchange_count", Value::Int(self.st.tool_changes as i64 + 1)),
             ("previous_extruder", Value::Int(prev as i64)),
@@ -638,10 +686,33 @@ impl Emitter<'_> {
             ("toolchange_z", Value::Float(z)),
             ("new_filament_temp", Value::Int(new_temp)),
             ("old_filament_temp", Value::Int(old_temp)),
-            ("flush_length", Value::Float(0.0)),
+            ("flush_length", Value::Float(flush_len)),
+            ("flush_length_1", Value::Float(segments[0])),
+            ("flush_length_2", Value::Float(segments[1])),
+            ("flush_length_3", Value::Float(segments[2])),
+            ("flush_length_4", Value::Float(segments[3])),
+            ("first_flush_volume", Value::Float(flush_len / 2.0)),
+            ("second_flush_volume", Value::Float(flush_len / 2.0)),
+            ("old_filament_e_feedrate", Value::Int(old_feed)),
+            ("new_filament_e_feedrate", Value::Int(feedrate(&next_tool))),
             ("max_layer_z", Value::Float(z)),
         ];
         let tc = render_tpl(&self.s.toolchange, li, z, self.st.filament_mm, &vars);
+        // Filament wypłukany przez drukarkę (G-code zmiany) – do zużycia filamentu: tyle, ile
+        // G-code naprawdę wytłacza (odcinki albo cała długość).
+        let flushed = if !self.s.toolchange_flushes {
+            0.0
+        } else if self.s.toolchange_segments {
+            segments.iter().sum()
+        } else {
+            flush_len
+        };
+        if flushed > 0.0 {
+            let slot = next.min(self.s.tools.len() - 1);
+            self.st.filament_mm += flushed;
+            self.st.tool_mm[slot] += flushed;
+            self.st.purge_nozzle[slot] += flushed;
+        }
         let has_t = tc.lines().any(|l| {
             let w = l.split(';').next().unwrap_or("").trim();
             w.strip_prefix('T').is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
@@ -664,7 +735,8 @@ impl Emitter<'_> {
             self.line("G92 E0");
             self.st.e = 0.0;
         }
-        if new_temp != self.st.nozzle {
+        if new_temp != self.st.nozzle || self.s.ooze.is_some() {
+            // Zapobieganie wyciekom: nowa dysza czekała w niższej temperaturze – zawsze M109.
             if self.s.single_nozzle && new_temp < self.st.nozzle {
                 self.line(&format!("M104 S{new_temp}"));
             } else {
@@ -692,6 +764,17 @@ impl Emitter<'_> {
             self.line(&format!("G1 Z{} F{}", num(zz, 3), num(self.s.max_speed_z.max(1.0) * 60.0, 0)));
         }
         self.fan_barrier_here();
+    }
+
+    /// Filament ścieżki (zużyty od `before`) liczony do płukania: wieża albo obiekty.
+    fn note_purge(&mut self, path: &ExtrusionPath, before: f64) {
+        let d = self.st.filament_mm - before;
+        let slot = self.st.tool.min(self.s.tools.len() - 1);
+        if path.role == Role::WipeTower {
+            self.st.purge_tower[slot] += d;
+        } else if path.purge {
+            self.st.purge_objects[slot] += d;
+        }
     }
 
     /// Ruch E [mm] w miejscu (ujemny = wyciąganie) z prędkością `speed` [mm/s].
@@ -1444,7 +1527,7 @@ impl Emitter<'_> {
             }
             let p0 = path.first();
             if path.extruder != self.st.tool {
-                self.tool_change(path.extruder, li, layer.z, render_tpl);
+                self.tool_change(path.extruder, path.flush, li, layer.z, render_tpl);
                 // Zakresy wysokości nadpisują retrakcję także po zmianie.
                 if let Some(r) = ov.retraction_length {
                     self.st.retract_len = r;
@@ -1491,12 +1574,14 @@ impl Emitter<'_> {
                 self.move_z(start_z);
             }
             self.deretract();
+            let used_before = self.st.filament_mm;
             if path.ramming {
                 self.path_speeds.push(0.0);
                 self.path_temps.push(self.nozzle_u16());
                 self.path_nominal.push(0.0);
                 self.path_reasons.push(SlowReason::None);
                 self.ram(path);
+                self.note_purge(path, used_before);
                 continue;
             }
 
@@ -1612,6 +1697,7 @@ impl Emitter<'_> {
                     self.extrude_to(unscaled(p.x), unscaled(p.y), mm_per_mm, speed);
                 }
             }
+            self.note_purge(path, used_before);
         }
         if boosted {
             self.set_fan(layer_fan);
@@ -1625,6 +1711,19 @@ impl Emitter<'_> {
             self.move_z(layer.z);
         }
     }
+}
+
+/// Odcinki płukania w drukarce `flush_length_1` … `flush_length_4` [mm] z objętości [mm³]
+/// i długości [mm] jak w Orca (`GCode.cpp`, `g_purge_volume_one_time` = 135 mm³,
+/// `g_max_flush_count` = 4): liczba odcinków to zaokrąglony iloraz objętości przez 135 (najwyżej
+/// 4); mniej niż połowa odcinka – wszystkie zero (drukarce wystarcza `prime_volume` na wieży).
+pub fn flush_segments(volume: f64, length: f64) -> [f64; 4] {
+    let count = ((volume / 135.0).round() as usize).min(4);
+    let mut out = [0.0; 4];
+    for v in out.iter_mut().take(count) {
+        *v = length / count as f64;
+    }
+    out
 }
 
 /// Wartość ustawienia jako tekst do bloku konfiguracji.
@@ -1861,6 +1960,9 @@ pub fn generate_with_progress(
             filament_mm: 0.0,
             tool: first_tool,
             tool_mm: vec![0.0; s.tools.len()],
+            purge_tower: vec![0.0; s.tools.len()],
+            purge_objects: vec![0.0; s.tools.len()],
+            purge_nozzle: vec![0.0; s.tools.len()],
             tool_changes: 0,
             extra_s: 0.0,
             object: None,
@@ -2173,6 +2275,19 @@ pub fn generate_with_progress(
         travel_s,
         extruders: if multi { per.clone() } else { Vec::new() },
         tool_changes: em.st.tool_changes,
+        purge: {
+            let grams =
+                |v: &[f64]| -> f64 { v.iter().zip(&s.tools).map(|(mm, t)| mm * t.fil_area / 1000.0 * t.density).sum() };
+            let sum = |v: &[f64]| v.iter().sum::<f64>();
+            PurgeStats {
+                tower_mm: sum(&em.st.purge_tower),
+                tower_g: grams(&em.st.purge_tower),
+                objects_mm: sum(&em.st.purge_objects),
+                objects_g: grams(&em.st.purge_objects),
+                nozzle_mm: sum(&em.st.purge_nozzle),
+                nozzle_g: grams(&em.st.purge_nozzle),
+            }
+        },
     };
     if em.st.ram_cut > 0 {
         warnings.push(i18n::trn!(

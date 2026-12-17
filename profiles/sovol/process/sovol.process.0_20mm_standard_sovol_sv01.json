@@ -5,7 +5,7 @@
   "name": "0.20mm Standard",
   "inherits": "sovol.process.fdm_process_common",
   "origin": "system",
-  "compatible": "has_tag('model:sovol.sv01') || has_tag('model:sovol.sv01pro') || has_tag('model:sovol.sv02') || has_tag('model:sovol.sv05') || has_tag('model:sovol.sv06plus') || has_tag('printer:sovol.sv06.0.4_2')",
+  "compatible": "has_tag('model:sovol.sv01') || has_tag('model:sovol.sv01pro') || has_tag('model:sovol.sv02') || has_tag('model:sovol.sv05') || has_tag('model:sovol.sv06plus') || has_tag('printer:sovol.sv06.0.4_8ecb6a')",
   "settings": {
     "bottom_shell_layers": 5,
     "bottom_shell_thickness": 0,
@@ -47,6 +47,7 @@
     "solid_infill_speed": 40,
     "solid_infill_threshold_area": 10,
     "sparse_infill_speed": 60,
+    "standby_temperature_delta": -5,
     "support_base_pattern_spacing": 0.2,
     "support_interface_layers": 3,
     "support_interface_spacing": 0.2,

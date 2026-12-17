@@ -49,6 +49,7 @@
     "max_print_height": 230,
     "min_layer_height": 0.08,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "pause_gcode": "PAUSE",
     "printer_model": "CoLiDo DIY 4.0",

@@ -51,6 +51,7 @@
     "solid_infill_threshold_area": 10,
     "sparse_infill_acceleration": 3000,
     "sparse_infill_speed": 90,
+    "standby_temperature_delta": -5,
     "support_base_pattern_spacing": 0.2,
     "support_bottom_z_distance": 0.1,
     "support_interface_layers": 3,

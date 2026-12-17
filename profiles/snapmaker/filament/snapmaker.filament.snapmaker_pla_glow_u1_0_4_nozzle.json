@@ -22,6 +22,7 @@
     "filament_loading_speed": 28,
     "filament_loading_speed_start": 3,
     "filament_max_volumetric_speed": 16,
+    "filament_minimal_purge_on_wipe_tower": 30,
     "filament_unloading_speed": 90,
     "filament_unloading_speed_start": 100,
     "pressure_advance": 0.02,

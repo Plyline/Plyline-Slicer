@@ -30,6 +30,7 @@
     "machine_max_speed_x": 800,
     "machine_max_speed_y": 800,
     "max_print_height": 300,
+    "nozzle_volume": 183,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Creality K2 Pro",

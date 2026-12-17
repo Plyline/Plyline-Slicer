@@ -96,6 +96,12 @@ pub struct ExtrusionPath {
     /// Pas rammingu na wieży (jedna dysza, MMU): generator G-code wyciska tu stary filament
     /// według profilu rammingu przed jego wyciągnięciem.
     pub ramming: bool,
+    /// Ścieżka drukowana nowym filamentem zaraz po zmianie, żeby wypłukać w niej dyszę
+    /// (płukanie w wypełnienie, podpory albo obiekt ofiarny – Orca `flush_into_*`).
+    pub purge: bool,
+    /// Objętość [mm³], którą drukarka sama wypłukuje w G-code zmiany filamentu przed tą ścieżką
+    /// (Bambu `flush_length`); czytana tylko przy zmianie filamentu przed ścieżką.
+    pub flush: f64,
 }
 
 /// Atrybut punktu ścieżki.
@@ -135,6 +141,8 @@ impl ExtrusionPath {
             attrs: Vec::new(),
             widths: Vec::new(),
             ramming: false,
+            purge: false,
+            flush: 0.0,
         }
     }
 

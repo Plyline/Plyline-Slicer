@@ -17,6 +17,7 @@
     "filament_colour": "#FFF2EC",
     "filament_cost": 34.65,
     "filament_max_volumetric_speed": 25,
+    "filament_minimal_purge_on_wipe_tower": 10,
     "filament_shrink": 99.78,
     "filament_start_gcode": "M572 S{pressure_advance[filament_extruder_id]} ; Pressure advance\nM573 R",
     "overhang_fan_speed": 25,

@@ -35,6 +35,7 @@
     "machine_max_speed_z": 20,
     "machine_unload_filament_time": 30,
     "max_print_height": 255,
+    "nozzle_volume": 152,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Creality SPARKX i7",

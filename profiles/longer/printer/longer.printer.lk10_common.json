@@ -23,6 +23,7 @@
     "machine_max_speed_y": 500,
     "machine_max_speed_z": 12,
     "max_print_height": 265,
+    "nozzle_volume": 0,
     "printer_model": "LONGER LK10",
     "printer_notes": "",
     "thumbnails": "300x300/PNG"

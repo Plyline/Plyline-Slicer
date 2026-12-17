@@ -20,6 +20,7 @@
     "filament_diameter": 1.75,
     "filament_flow_ratio": 1,
     "filament_max_volumetric_speed": 20,
+    "filament_minimal_purge_on_wipe_tower": 10,
     "filament_soluble": false,
     "filament_start_gcode": "M572 S{pressure_advance[filament_extruder_id]} ; Pressure advance\nM573 R",
     "filament_vendor": "Prusa Polymers",

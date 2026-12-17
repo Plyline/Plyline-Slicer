@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "id": "ultimaker.2_2.0.4",
+  "id": "ultimaker.2_1ef4d9.0.4",
   "type": "printer",
   "name": "UltiMaker 2+ 0.4 nozzle",
-  "inherits": "ultimaker.printer.2_2_common",
+  "inherits": "ultimaker.printer.2_1ef4d9_common",
   "origin": "system",
   "tags": [
     "vendor:ultimaker",
-    "model:ultimaker.2_2",
+    "model:ultimaker.2_1ef4d9",
     "nozzle:0.4"
   ],
-  "printer_model": "ultimaker.model.2_2",
+  "printer_model": "ultimaker.model.2_1ef4d9",
   "settings": {
     "nozzle_diameter": 0.4
   },

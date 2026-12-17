@@ -1,6 +1,6 @@
 {
   "vendor": "blocks",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "name": "Blocks",
-  "changelog": "Generated from OrcaSlicer 2.5.0 vendor profiles \"Blocks\" 2.4.0.15 with `plyline-cli presets build-library --orca \"C:/Program Files/OrcaSlicer/resources/profiles\" --package-version 2.0.0 --source-name \"OrcaSlicer 2.5.0\" -o profiles`: 11 printers (3 models), 11 filaments, 40 processes."
+  "changelog": "Generated from OrcaSlicer 2.5.0 vendor profiles \"Blocks\" 2.4.0.15 with `plyline-cli presets build-library --orca \"<OrcaSlicer>/resources/profiles\" --package-version 2.0.1 --source-name \"OrcaSlicer 2.5.0\" -o profiles`: 11 printers (3 models), 11 filaments, 40 processes."
 }

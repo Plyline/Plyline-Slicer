@@ -29,6 +29,7 @@
     "max_layer_height": 0.28,
     "max_print_height": 167,
     "min_layer_height": 0.08,
+    "nozzle_volume": 151.32,
     "parking_pos_retraction": 92,
     "printer_model": "InfiMech EX+APS",
     "printer_notes": "",

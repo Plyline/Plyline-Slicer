@@ -5,7 +5,7 @@
   "name": "Flashforge HS PLA Burnt Ti@FF G4 0.8 HF nozzle",
   "inherits": "flashforge.filament.fdm_filament_pla",
   "origin": "system",
-  "compatible": "has_tag('model:flashforge.guider4') && has_tag('nozzle:0.8')",
+  "compatible": "has_tag('printer:flashforge.guider4.0.8hf')",
   "settings": {
     "activate_air_filtration": true,
     "additional_cooling_fan_speed": 40,
@@ -17,6 +17,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 0.96,
     "filament_max_volumetric_speed": 28,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_start_gcode": "; filament start gcode\n;right_extruder_material:PLA\n\n",
     "filament_unloading_speed": 40,
     "filament_unloading_speed_start": 40,

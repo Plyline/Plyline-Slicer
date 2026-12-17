@@ -46,6 +46,7 @@
     "max_layer_height": 0.3,
     "max_print_height": 300,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 200,
     "parking_pos_retraction": 0,
     "pause_gcode": "PAUSE",
     "printer_model": "Creality K1 Max_CFS-C",

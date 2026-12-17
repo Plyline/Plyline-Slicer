@@ -6,5 +6,9 @@
   "inherits": "prusa.process.process_common_xl",
   "instantiable": false,
   "origin": "system",
+  "settings": {
+    "ooze_prevention": true,
+    "standby_temperature_delta": -40
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: process_common_xl_5t"
 }

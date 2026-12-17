@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "volumic.sh65idre.0.4_3",
+  "id": "volumic.sh65idre.0.4_e84f95",
   "type": "printer",
   "name": "SH65 IDRE MIRROR MODE (0.4 nozzle)",
   "inherits": "volumic.printer.sh65idre_common",
@@ -9,7 +9,7 @@
     "vendor:volumic",
     "model:volumic.sh65idre",
     "nozzle:0.4",
-    "printer:volumic.sh65idre.0.4_3"
+    "printer:volumic.sh65idre.0.4_e84f95"
   ],
   "printer_model": "volumic.model.sh65idre",
   "settings": {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "ultimaker.model.2_2",
+  "id": "ultimaker.model.2_1ef4d9",
   "type": "printer_model",
   "name": "UltiMaker 2+",
   "origin": "system",
@@ -12,7 +12,7 @@
       0.6,
       0.8
     ],
-    "cover": "cover/2_2.png"
+    "cover": "cover/2_1ef4d9.png"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile UltiMaker 2.4.0.6: UltiMaker 2+"
 }

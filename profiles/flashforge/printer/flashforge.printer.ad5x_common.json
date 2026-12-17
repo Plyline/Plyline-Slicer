@@ -17,6 +17,7 @@
     "fan_speedup_time": 0,
     "machine_load_filament_time": 39,
     "machine_unload_filament_time": 39,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 0,
     "printer_model": "Flashforge AD5X",
     "printer_notes": "",

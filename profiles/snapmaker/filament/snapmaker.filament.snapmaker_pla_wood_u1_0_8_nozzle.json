@@ -5,7 +5,7 @@
   "name": "Snapmaker PLA Wood",
   "inherits": "snapmaker.filament.fdm_filament_pla",
   "origin": "system",
-  "compatible": "has_tag('model:snapmaker.u1') && has_tag('nozzle:0.8')",
+  "compatible": "has_tag('printer:snapmaker.u1.0.8')",
   "settings": {
     "activate_air_filtration": false,
     "additional_cooling_fan_speed": 100,
@@ -20,6 +20,7 @@
     "filament_end_gcode": "\n",
     "filament_flow_ratio": 0.965,
     "filament_max_volumetric_speed": 20,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_start_gcode": "",
     "filament_vendor": "Snapmaker",
     "nozzle_temperature": 220,

@@ -384,3 +384,25 @@ fn spiral_vase_warns_that_colours_are_ignored() {
     let r = slice(&m, &paint, &config(&[]));
     assert!(!r.warnings.iter().any(|w| w.contains("colour painting") || w.contains("too narrow")), "{:?}", r.warnings);
 }
+
+#[test]
+fn orca_tool_variables_come_from_the_job() {
+    let cfg = config(&[
+        (
+            "start_gcode",
+            serde_json::json!("; used {is_extruder_used[0]} {is_extruder_used[1]} changes {total_toolchanges}"),
+        ),
+        ("toolchange_gcode", serde_json::json!("; change {toolchange_count}\nT[next_extruder]")),
+    ]);
+    let (m, paint) = painted_cube();
+    let r = slice(&m, &paint, &cfg);
+    let out = gcode::generate(&r, &cfg, &job());
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let n = out.stats.tool_changes;
+    assert!(out.text.contains(&format!("; used true true changes {n}")), "{}", &out.text[..2000.min(out.text.len())]);
+    assert!(out.text.contains("; change 1\n") && out.text.contains(&format!("; change {n}\n")));
+    // Jeden filament – drugi nieużywany, bez zmian.
+    let plain = slice(&m, &FacetPaint::default(), &cfg);
+    let out = gcode::generate(&plain, &cfg, &job());
+    assert!(out.text.contains("; used true false changes 0"));
+}

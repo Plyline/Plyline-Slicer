@@ -34,6 +34,7 @@
     "max_layer_height": 0.2,
     "max_print_height": 400,
     "nozzle_diameter": 0.4,
+    "nozzle_volume": 0,
     "parking_pos_retraction": 92,
     "printer_model": "Creality CR-10 Smart Pro",
     "retract_before_travel": 1,

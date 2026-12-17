@@ -18,6 +18,7 @@
     "filament_end_gcode": "; filament end gcode\n",
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 10,
+    "filament_minimal_purge_on_wipe_tower": 15,
     "filament_start_gcode": "; filament start gcode\n;right_extruder_material:TPU\n\n",
     "filament_type": "TPU",
     "filament_unloading_speed": 40,
