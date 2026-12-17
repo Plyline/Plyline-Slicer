@@ -175,6 +175,42 @@ fn compatibility_filters() {
 }
 
 #[test]
+fn compat_checker_matches_compatible_presets() {
+    let mut lib = lib();
+    // Ten sam warunek w dwóch presetach (zapamiętany wynik), łańcuch z brakującym rodzicem i błędny warunek.
+    lib.add(
+        preset(json!({"id": "proc.a", "type": "process", "name": "a", "inherits": "process.common",
+                      "compatible": "nozzle_diameter[0] == 0.4"})),
+        None,
+    )
+    .unwrap();
+    lib.add(
+        preset(json!({"id": "proc.b", "type": "process", "name": "b", "inherits": "process.common",
+                      "compatible": "nozzle_diameter[0] == 0.4"})),
+        None,
+    )
+    .unwrap();
+    lib.add(preset(json!({"id": "proc.orphan", "type": "process", "name": "o", "inherits": "missing"})), None).unwrap();
+    lib.add(
+        preset(json!({"id": "proc.bad", "type": "process", "name": "x", "compatible": "nozzle_diameter[0] =="})),
+        None,
+    )
+    .unwrap();
+    let s = schema();
+    for printer in ["acme.x1.0.4", "acme.x1.0.6"] {
+        let mut check = lib.compat_checker(s, printer).unwrap();
+        for p in lib.of_kind(PresetType::Process) {
+            let slow = lib.is_compatible(s, &p.file.id, printer).unwrap_or(false);
+            assert_eq!(check.matches(&p.file.id), slow, "{} @ {printer}", p.file.id);
+        }
+    }
+    let mut check = lib.compat_checker(s, "acme.x1.0.4").unwrap();
+    assert!(check.matches("proc.a") && check.matches("proc.b"));
+    assert!(!check.matches("proc.orphan") && !check.matches("proc.bad") && !check.matches("nope"));
+    assert!(lib.compat_checker(s, "missing.printer").is_none());
+}
+
+#[test]
 fn inheritance_errors() {
     let mut lib = PresetLibrary::new();
     lib.add(preset(json!({"id": "a", "type": "process", "name": "a", "inherits": "b"})), None).unwrap();

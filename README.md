@@ -74,8 +74,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   per-preset change review before installing – G-code, temperatures, machine limits and firmware
   commands highlighted –, SHA-256-verified and validated packages, reset to the bundled presets, own
   update server possible) with **configuration snapshots** (taken before every update and by hand,
-  restore with one click, previous folders kept as backups) and a **first-start setup wizard** (language, printers,
-  import, network printer).
+  restore with one click, previous folders kept as backups) and a **first-start setup wizard** (language, printers
+  picked from the vendor library by vendor, model and nozzle with search and model pictures, import,
+  network printer); the printer list shows only *My printers*.
   → [Presets](docs/presets.md)
 - **Printer connections** – Klipper (Moonraker), OctoPrint, PrusaLink, Bambu Lab (LAN), Creality OS,
   Duet (RepRapFirmware 3, standalone or SBC), Repetier-Server and Marlin over USB: network discovery,

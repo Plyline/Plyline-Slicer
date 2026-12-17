@@ -32,9 +32,14 @@ can be skipped and everything can be changed later. The wizard is also available
 magic-wand button in the header (*Setup wizard…*).
 
 1. **Welcome** – choose the interface language (or *Automatic*, the system language).
-2. **Printers** – pick one or more printers from the bundled presets, grouped by vendor (Prusa,
-   Bambu Lab, Creality), with a search field and a nozzle-size filter. The chosen printers appear at
-   the top of the printer list in the **My printers** group.
+2. **Printers** – pick one or more printers from the bundled vendor library. The vendor list on the
+   left shows the number of models per vendor (and a badge with how many you picked); the right side
+   shows that vendor's models with a picture (when the vendor package has one) and a button per
+   nozzle size (0.2 / 0.4 / 0.6 / 0.8 mm …) – each button selects one printer preset. The search
+   field matches vendor, model and nozzle together, e.g. `k1 max 0.6` shows only the K1 Max with its
+   0.6 mm nozzle (`0,6` and `0.6mm` work too); *Escape* clears the search. *Selected* lists the
+   printers you picked so far. Long result lists show the first models with a *Show more* button.
+   The chosen printers form the **My printers** group of the printer list.
 3. **Import** – optionally import printers, filaments and processes from OrcaSlicer / PrusaSlicer
    (installations are found automatically) or from a Bambu Studio data folder – the same import
    dialog as on the *Printer* card (see [Presets](presets.md#importing-from-orcaslicer-and-prusaslicer)).
@@ -47,6 +52,15 @@ magic-wand button in the header (*Setup wizard…*).
 
 Finishing or skipping the wizard is remembered in `setup.json` in the app data directory, so it does
 not open again by itself.
+
+### My printers
+
+The printer list on the *Printer* card shows only **your** printers – the ones chosen in the wizard,
+your own saved printer presets and imported printers (plus the currently selected one) – never the
+whole vendor library. Its last entry, **Add or remove printers…**, opens the same printer picker in a
+window: change the selection and press *Save*; a newly added printer becomes the selected one. A
+printer you remove while it is selected stays in the list until you switch to another one. The
+preset manager and the network printer dialog use the same list.
 
 ## Basic workflow
 
