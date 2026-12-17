@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <!-- Plyline: litera P z warstw (górna, bursztynowa – warstwa w trakcie druku). Źródło dla `npx tauri icon`. -->
+  <rect width="256" height="256" rx="56" fill="#172029"/>
+  <rect x="64" y="43" width="112" height="20" rx="10" fill="#F5B731"/>
+  <rect x="64" y="73" width="40" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="148" y="73" width="44" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="64" y="103" width="40" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="148" y="103" width="44" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="64" y="133" width="112" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="64" y="163" width="40" height="20" rx="10" fill="#22C4D8"/>
+  <rect x="64" y="193" width="40" height="20" rx="10" fill="#22C4D8"/>
+</svg>

@@ -13,6 +13,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import Logo from "./Logo.svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -183,11 +184,7 @@
         >
           {#if step === 0}
             <div class="hero">
-              <svg class="logo" width="64" height="64" viewBox="0 0 26 26" aria-hidden="true">
-                <path class="l1" d="M3 18 13 23 23 18" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                <path class="l2" d="M3 13 13 18 23 13" fill="none" stroke="var(--accent)" stroke-opacity=".7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                <path class="l3" d="M3 8 13 3 23 8 13 13Z" fill="var(--accent)" fill-opacity=".18" stroke="var(--accent)" stroke-opacity=".45" stroke-width="1.8" stroke-linejoin="round" />
-              </svg>
+              <Logo size={64} animated />
               <h2>{t("Welcome to Plyline")}</h2>
               <p class="lead">{t("A few quick steps to get your printer ready. Everything can be changed later – this wizard is in the header too.")}</p>
               <div class="langs" role="radiogroup" aria-label={t("Language")}>
@@ -498,15 +495,6 @@
   }
   .hero .lead {
     margin: 0 0 10px;
-  }
-  .logo path {
-    animation: rise 0.6s var(--ease-out) both;
-  }
-  .logo .l2 {
-    animation-delay: 90ms;
-  }
-  .logo .l1 {
-    animation-delay: 180ms;
   }
   .langs {
     display: flex;

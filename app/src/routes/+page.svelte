@@ -2,6 +2,7 @@
 <!-- Główne okno: zakładki „Przygotuj” i „Podgląd” (układ jak w OrcaSlicer). -->
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import Logo from "$lib/Logo.svelte";
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -1814,11 +1815,7 @@
   <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
   <header data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
-      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
-        <path d="M3 18 13 23 23 18" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M3 13 13 18 23 13" fill="none" stroke="var(--accent)" stroke-opacity=".7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M3 8 13 3 23 8 13 13Z" fill="var(--accent)" fill-opacity=".18" stroke="var(--accent)" stroke-opacity=".45" stroke-width="2.2" stroke-linejoin="round" />
-      </svg>
+      <Logo size={24} />
       <span>Plyline</span>
     </div>
     <nav class="tabs" style:--i={TAB_IDS.indexOf(tab)}>

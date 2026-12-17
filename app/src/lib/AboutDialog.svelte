@@ -5,6 +5,7 @@
      rozwinięciu sekcji, w osobnym fragmencie paczki). -->
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
+  import Logo from "./Logo.svelte";
   import { onMount } from "svelte";
   import { t } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
@@ -56,11 +57,7 @@
 <PresetDialog title={t("About Plyline")} {onclose} size="small">
   <div class="about">
     <div class="head">
-      <svg width="44" height="44" viewBox="0 0 26 26" aria-hidden="true">
-        <path d="M3 18 13 23 23 18" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M3 13 13 18 23 13" fill="none" stroke="var(--accent)" stroke-opacity=".7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M3 8 13 3 23 8 13 13Z" fill="var(--accent)" fill-opacity=".18" stroke="var(--accent)" stroke-opacity=".45" stroke-width="2.2" stroke-linejoin="round" />
-      </svg>
+      <Logo size={44} />
       <div>
         <h3>Plyline Slicer</h3>
         {#if version}<span class="muted">{t("Version {version}", { version })}</span>{/if}
