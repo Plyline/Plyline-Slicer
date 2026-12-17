@@ -462,6 +462,17 @@ What the importer handles:
   very long). Only printers with a chamber in PrusaSlicer's profiles (CORE One, CORE One L –
   `printer_model` `COREONE…`) get `support_chamber_temp_control`; their start G-code sets the chamber
   itself, so nothing is added.
+- multi-material and printer hooks: Orca 2.4's per-feature filaments (`outer_wall_filament_id`,
+  `inner_wall_filament_id`, `sparse_infill_filament_id`, `internal_solid_filament_id`,
+  `top_surface_filament_id`, `bottom_surface_filament_id` – 0 = the object's filament) map to
+  `outer_wall_filament` … `bottom_surface_filament`; the older 1-based keys are imported only when
+  they are not "1" (the old "default"). `purge_in_prime_tower`, `grab_length`, the long retraction
+  on cut (`filament_long_retractions_when_cut` / `filament_retraction_distances_when_cut` become
+  filament overrides), `filament_flush_temp`, `filament_flush_volumetric_speed`,
+  `bed_exclude_area` (point list → `XxY,…`), the bed mesh limits, `time_lapse_gcode`,
+  `file_start_gcode`, `change_extrusion_role_gcode`, `manual_filament_change`,
+  `machine_tool_change_time`, the wipe tower extra flow / spacing / purge speed and
+  `filename_format` (PrusaSlicer: `output_filename_format`) keep their meaning.
 
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the

@@ -33,6 +33,10 @@ pub struct Tower {
     brim: f64,
     /// Pas rammingu (None = bez rammingu).
     ram: Option<RamParams>,
+    /// Mnożnik przepływu i odstępu linii płukania (Orca `wipe_tower_extra_flow`,
+    /// `wipe_tower_extra_spacing`; 1 = bez zmian).
+    flow: f64,
+    spacing: f64,
     /// Ostatnia warstwa wieży (ostatnia zmiana filamentu).
     pub last_layer: usize,
 }
@@ -42,11 +46,26 @@ fn area(w: f64, h: f64) -> f64 {
     if w >= h { (w - h) * h + PI * h * h / 4.0 } else { PI * w * h / 4.0 }
 }
 
+/// Szerokość i rozstaw linii płukania [mm] jak w Orce (`WipeTower2`): linia grubsza o dodatkowy
+/// przepływ, rozstaw = odstęp linii × przepływ × dodatkowy odstęp (na pierwszej warstwie bez
+/// dodatkowego odstępu).
+fn purge_line(lw: f64, h: f64, flow: f64, extra_spacing: f64, first: bool) -> (f64, f64) {
+    let pitch = spacing(lw, h) * flow * if first { 1.0 } else { extra_spacing };
+    (lw * flow, pitch)
+}
+
 impl Tower {
-    /// Liczba linii pasa czyszczenia przy warstwie wysokości `h`.
-    fn band_lines(width: f64, lw: f64, volume: f64, h: f64) -> usize {
+    /// Liczba linii pasa czyszczenia przy warstwie wysokości `h` (linie szerokości `w`).
+    fn band_lines(width: f64, lw: f64, w: f64, volume: f64, h: f64) -> usize {
         let len = (width - 2.0 * spacing(lw, h)).max(1.0);
-        (volume / (area(lw, h) * len)).ceil().max(1.0) as usize
+        (volume / (area(w, h) * len)).ceil().max(1.0) as usize
+    }
+
+    /// Rzędy wieży (odstęp `spacing`) zajęte przez pas `volume` [mm³].
+    fn band_rows(width: f64, lw: f64, volume: f64, h: f64, (flow, extra): (f64, f64), first: bool) -> usize {
+        let (w, pitch) = purge_line(lw, h, flow, extra, first);
+        let n = Self::band_lines(width, lw, w, volume, h);
+        ((n as f64 * pitch / spacing(lw, h)) - 1e-9).ceil().max(1.0) as usize
     }
 
     /// Liczba linii rammingu i liczba rzędów czyszczenia (odstęp `spacing`), które zajmują.
@@ -61,13 +80,13 @@ impl Tower {
 
     /// Rzędy pasów kolejnych zmian warstwy (objętości `volumes` przy wysokości `h`):
     /// (początek pasa z rammingiem, początek czyszczenia, koniec) w rzędach od krawędzi wieży.
-    fn bands(&self, h: f64, volumes: &[f64]) -> Vec<(usize, usize, usize)> {
+    fn bands(&self, h: f64, volumes: &[f64], first: bool) -> Vec<(usize, usize, usize)> {
         let r = Self::ram_lines(self.ram.as_ref(), self.width, self.lw, h).1;
         let mut at = 0;
         volumes
             .iter()
             .map(|&v| {
-                let n = Self::band_lines(self.width, self.lw, v, h);
+                let n = Self::band_rows(self.width, self.lw, v, h, (self.flow, self.spacing), first);
                 let band = (at, at + r, at + r + n);
                 at += r + n;
                 band
@@ -81,10 +100,12 @@ impl Tower {
         let need = volumes
             .iter()
             .zip(heights)
-            .map(|(vs, &h)| {
+            .enumerate()
+            .map(|(li, (vs, &h))| {
                 let sp = spacing(lw, h);
                 let ram = Self::ram_lines(p.ram.as_ref(), p.width, lw, h).1;
-                let lines: usize = vs.iter().map(|&v| Self::band_lines(p.width, lw, v, h) + ram).sum();
+                let fs = (p.extra_flow, p.extra_spacing);
+                let lines: usize = vs.iter().map(|&v| Self::band_rows(p.width, lw, v, h, fs, li == 0) + ram).sum();
                 lines as f64 * sp + 2.0 * sp
             })
             .fold(0.0, f64::max);
@@ -114,7 +135,18 @@ impl Tower {
                 && r[3] <= bed[3]
                 && !obstacles.iter().any(|o| overlaps(&grown, o))
         };
-        let make = |x0: f64, y0: f64| Tower { x0, y0, width: w, depth: d, lw, brim: p.brim, ram: p.ram, last_layer };
+        let make = |x0: f64, y0: f64| Tower {
+            x0,
+            y0,
+            width: w,
+            depth: d,
+            lw,
+            brim: p.brim,
+            ram: p.ram,
+            flow: p.extra_flow,
+            spacing: p.extra_spacing,
+            last_layer,
+        };
         if let (Some(x), Some(y)) = (p.x, p.y)
             && fits(x, y)
         {
@@ -181,6 +213,28 @@ impl Tower {
         (pts.len() >= 2).then(|| ExtrusionPath::new(Role::WipeTower, pts, false, self.lw, h))
     }
 
+    /// Zygzak `n` linii płukania od rzędu `from` o szerokości i rozstawie z dodatkowego
+    /// przepływu i odstępu (Orca `wipe_tower_extra_flow`, `wipe_tower_extra_spacing`), nie
+    /// dalej niż obwód wieży.
+    fn purge_zigzag(&self, from: usize, n: usize, h: f64, first: bool) -> Option<ExtrusionPath> {
+        let sp = spacing(self.lw, h);
+        let (w, pitch) = purge_line(self.lw, h, self.flow, self.spacing, first);
+        let (xa, xb) = (self.x0 + sp, self.x0 + self.width - sp);
+        let y_first = self.y0 + sp + sp / 2.0 + from as f64 * sp + (w - self.lw) / 2.0;
+        let y_max = self.y0 + self.depth - sp;
+        let mut pts = Vec::new();
+        for j in 0..n {
+            let y = y_first + j as f64 * pitch;
+            if y + w / 2.0 > y_max + 1e-6 {
+                break;
+            }
+            let (a, b) = if j % 2 == 1 { (xb, xa) } else { (xa, xb) };
+            pts.push(Self::pt(a, y));
+            pts.push(Self::pt(b, y));
+        }
+        (pts.len() >= 2).then(|| ExtrusionPath::new(Role::WipeTower, pts, false, w, h))
+    }
+
     /// Pas rammingu poprzedniego filamentu (`extruder`) przed zmianą przy wizycie `visit`
     /// w warstwie wysokości `h` (objętości płukania zmian warstwy `volumes`): zygzak wzdłuż X
     /// o odstępie rzędów z ustawień rammingu. `None` bez rammingu.
@@ -189,7 +243,7 @@ impl Tower {
         let sp = spacing(self.lw, h);
         let rows = (((self.depth - 2.0 * sp) / sp).floor().max(0.0)) as usize;
         let lines = Self::ram_lines(Some(ram), self.width, self.lw, h).0;
-        let (start, purge, _) = *self.bands(h, volumes).get(visit)?;
+        let (start, purge, _) = *self.bands(h, volumes, false).get(visit)?;
         if purge > rows {
             return None;
         }
@@ -215,7 +269,7 @@ impl Tower {
         let sp = spacing(self.lw, h);
         let rows = (((self.depth - 2.0 * sp) / sp).floor().max(0.0)) as usize;
         // Pas zmiany: rzędy rammingu, potem rzędy czyszczenia.
-        let bands = self.bands(h, volumes);
+        let bands = self.bands(h, volumes, li == 0);
         let mut out = Vec::new();
         if visit == 0 {
             if li == 0 && self.brim > 0.0 {
@@ -229,7 +283,13 @@ impl Tower {
             out.push(self.rect_loop(sp / 2.0, h, Role::WipeTower));
         }
         if let Some(&(_, a, b)) = bands.get(visit) {
-            out.extend(self.zigzag(a.min(rows)..b.min(rows), 1, h));
+            if self.flow == 1.0 && self.spacing == 1.0 {
+                out.extend(self.zigzag(a.min(rows)..b.min(rows), 1, h));
+            } else {
+                let w = purge_line(self.lw, h, self.flow, self.spacing, li == 0).0;
+                let n = Self::band_lines(self.width, self.lw, w, volumes[visit], h);
+                out.extend(self.purge_zigzag(a, n, h, li == 0));
+            }
         }
         if visit == 0 {
             // Reszta wieży: na pierwszej warstwie pełna, wyżej rzadka (podpiera pasy wyżej).
@@ -249,7 +309,15 @@ mod tests {
     use super::*;
 
     fn params() -> TowerParams {
-        TowerParams { width: 30.0, brim: 2.0, x: Some(10.0), y: Some(10.0), ram: None }
+        TowerParams {
+            width: 30.0,
+            brim: 2.0,
+            x: Some(10.0),
+            y: Some(10.0),
+            ram: None,
+            extra_flow: 1.0,
+            extra_spacing: 1.0,
+        }
     }
 
     #[test]
@@ -304,5 +372,30 @@ mod tests {
         assert!(!overlaps(&t.footprint(), &obj[0]));
         let (none, _) = Tower::place(&params(), 0.45, 20.0, [0.0, 0.0, 40.0, 40.0], &obj, 3.0, 5);
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn extra_flow_and_spacing_keep_purge_volume() {
+        // Orca `wipe_tower_extra_flow` 150 %, `wipe_tower_extra_spacing` 150 %: linie grubsze
+        // i rzadsze, objętość płukania ta sama, wieża głębsza (rozstaw 2,25× przy 1,5× grubszej linii).
+        let wide = TowerParams { extra_flow: 1.5, extra_spacing: 1.5, ..params() };
+        let vols = [vec![60.0, 60.0], vec![60.0, 60.0]];
+        let h = [0.2, 0.2];
+        let depth = Tower::depth_for(&wide, 0.45, &vols, &h);
+        assert!(depth > Tower::depth_for(&params(), 0.45, &vols, &h));
+        let t = Tower::place(&wide, 0.45, depth, [0.0, 0.0, 200.0, 200.0], &[], 3.0, 5).0.unwrap();
+        let purge = t.visit(3, 0.2, &vols[1], 1, 1);
+        assert_eq!(purge.len(), 1);
+        let p = &purge[0];
+        assert!((p.width - 0.675).abs() < 1e-9);
+        let vol = p.length_mm() * area(p.width, 0.2);
+        assert!((60.0..60.0 * 1.4).contains(&vol), "objętość {vol}");
+        // Rozstaw rzędów: 1,5 × 1,5 × odstęp linii.
+        let ys: Vec<i64> = p.points.iter().map(|q| q.y).collect();
+        let pitch = core_geom::unscaled(ys[2] - ys[0]);
+        assert!((pitch - spacing(0.45, 0.2) * 2.25).abs() < 1e-3, "{pitch}");
+        // Linie płukania mieszczą się w wieży.
+        let ymax = ys.iter().copied().max().unwrap();
+        assert!(core_geom::unscaled(ymax) < t.y0 + t.depth);
     }
 }

@@ -14,7 +14,12 @@
 //! - Bambu (AMS): drukarka płucze dyszę w G-code zmiany (`flush_length`) – objętość z macierzy
 //!   minus wypłukane w obiekty; wieża dostaje tylko `prime_volume`;
 //! - osobne dysze (IDEX, zmieniacz narzędzi): kolor się nie miesza, dysza jest tylko napełniana
-//!   (`prime_volume` na wieży), bez płukania w obiekty.
+//!   (`prime_volume` na wieży), bez płukania w obiekty;
+//! - płukanie poza wieżą (Orca `purge_in_prime_tower` = 0): drukarka płucze dyszę w G-code zmiany
+//!   (cała objętość z macierzy), wieża dostaje tylko `prime_volume`.
+//!
+//! Przy płukaniu w drukarce objętość jest mniejsza o `grab_length` × 2,4 mm³ (Orca: filament
+//! wytłaczany, gdy ekstruder chwyta nowy filament – Bambu H2/X2).
 //!
 //! Filament rozpuszczalny nie jest płukany w obiekty i nic nie jest płukane w niego.
 
@@ -164,7 +169,11 @@ pub fn plan_layer(blocks: &mut [Block], cur: Option<usize>, ctx: &LayerCtx) -> O
                 let wiped = if can_wipe && total > 0.0 { wipe_into(blocks, k, total, ctx) } else { 0.0 };
                 let b = &mut blocks[k];
                 b.wiped = wiped;
-                b.flush = (total - wiped).max(0.0);
+                b.flush = p.printer_flush(to, total - wiped);
+                b.tower = p.prime_volume;
+            }
+            PurgeMode::Printer => {
+                b.flush = p.printer_flush(to, total);
                 b.tower = p.prime_volume;
             }
             PurgeMode::MultiNozzle => b.tower = p.prime_volume,
@@ -323,6 +332,7 @@ mod tests {
             soluble: vec![false; 2],
             flow_ratio: vec![1.0; 2],
             matrix_bad: false,
+            grab: vec![0.0; 2],
         }
     }
 
@@ -512,5 +522,19 @@ mod tests {
         plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
         assert_eq!(blocks[1].tower, 45.0);
         assert!(blocks[1].wipe.is_empty() && blocks[1].flush == 0.0);
+    }
+
+    #[test]
+    fn purge_outside_tower_goes_to_printer_without_wiping() {
+        // Orca `purge_in_prime_tower` = 0: cała objętość z macierzy w G-code zmiany, na wieży
+        // `prime_volume`, nic w obiekty; `grab_length` 10 mm zmniejsza płukanie o 24 mm³.
+        let p = PurgeParams { mode: PurgeMode::Printer, grab: vec![0.0, 10.0], ..purge("0, 200, 200, 0", 15.0) };
+        let g = info(FlushInto { infill: true, ..Default::default() });
+        let mut blocks = two_blocks(40.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        let b = &blocks[1];
+        assert!(b.wipe.is_empty() && b.wiped == 0.0);
+        assert!((b.flush - 176.0).abs() < 1e-9, "{}", b.flush);
+        assert_eq!(b.tower, 45.0);
     }
 }

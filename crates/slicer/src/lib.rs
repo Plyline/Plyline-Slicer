@@ -728,7 +728,17 @@ impl RegionParams {
     /// Te same ustawienia z filamentem `tool` dla wszystkich linii obiektu (region koloru).
     fn recolored(&self, tool: usize) -> RegionParams {
         let set = |q: &Params| {
-            let tools = params::Tools { object: tool, wall: tool, sparse: tool, solid: tool, ..q.tools };
+            let tools = params::Tools {
+                object: tool,
+                wall: tool,
+                sparse: tool,
+                solid: tool,
+                outer_wall: tool,
+                inner_wall: tool,
+                top: tool,
+                bottom: tool,
+                ..q.tools
+            };
             Params { tools, ..q.clone() }
         };
         RegionParams { base: set(&self.base), ranges: self.ranges.iter().map(|(a, b, q)| (*a, *b, set(q))).collect() }
@@ -739,9 +749,16 @@ impl RegionParams {
     fn uniform(&self, tool: usize) -> bool {
         std::iter::once(&self.base).chain(self.ranges.iter().map(|r| &r.2)).all(|q| {
             let t = &q.tools;
-            t.object == tool && t.wall == tool && t.sparse == tool && t.solid == tool
+            [t.object, t.wall, t.sparse, t.solid, t.outer_wall, t.inner_wall, t.top, t.bottom]
+                .iter()
+                .all(|&x| x == tool)
         })
     }
+}
+
+/// Warstwy barwione kolorem pomalowanej góry / spodu: z ustawienia, a przy 0 – powłoka.
+fn color_layers(penetration: usize, shell: usize) -> usize {
+    if penetration > 0 { penetration } else { shell.max(1) }
 }
 
 /// Tnie jedną siatkę z jedną konfiguracją.
@@ -1046,8 +1063,9 @@ pub fn slice_objects_with_progress(
                 + base.contour_comp.abs()
                 + base.hole_comp.abs()
                 + p.elephant_foot.max(0.0),
-            top_depth: base.top_layers.max(1) as f64 * base.layer_height,
-            bottom_depth: base.bottom_layers.max(1) as f64 * base.layer_height,
+            // Orca: liczba warstw koloru pomalowanej góry / spodu, 0 = grubość powłoki.
+            top_depth: color_layers(base.mmu.top_layers, base.top_layers) as f64 * base.layer_height,
+            bottom_depth: color_layers(base.mmu.bottom_layers, base.bottom_layers) as f64 * base.layer_height,
             min_width: base.outer_wall_width,
         };
         let seg = mmu::segment(&inp);
@@ -1232,8 +1250,9 @@ pub fn slice_objects_with_progress(
                         ip.flow = flow;
                         ip.group = gi;
                         let combined = plan_combined(w, s, pp, &ctx).map(|c| IslandPlan { flow, group: gi, ..c });
-                        let mut parts = ip.split_by(|r| pp.tools.for_role(r));
-                        parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role(r))));
+                        let first = li == 0;
+                        let mut parts = ip.split_by(|r| pp.tools.for_role_at(r, first));
+                        parts.extend(combined.into_iter().flat_map(|c| c.split_by(|r| pp.tools.for_role_at(r, first))));
                         parts
                     })
                     .collect::<Vec<_>>()
@@ -1358,8 +1377,25 @@ pub fn slice_objects_with_progress(
     } else {
         [bx0, by0, bx0 + p.bed_x, by0 + p.bed_y]
     };
-    let obstacles: Vec<tower::Rect> =
+    let mut obstacles: Vec<tower::Rect> =
         meshes.iter().filter_map(|m| m.bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).collect();
+    // Wykluczony obszar stołu (Orca `bed_exclude_area`): wieża go omija, model na nim – ostrzeżenie.
+    if !p.bed_exclude.is_empty() {
+        let pts: Vec<Point> = p.bed_exclude.iter().map(|&(x, y)| Point::new(scaled(x), scaled(y))).collect();
+        let mut contour = Polygon::new(pts);
+        if !contour.is_ccw() {
+            contour.reverse();
+        }
+        let area = [ExPolygon { contour, holes: Vec::new() }];
+        let first = slices.first().map(Vec::as_slice).unwrap_or_default();
+        if clip::area_mm2(&clip::intersection(first, &area)) > 0.01 {
+            warnings.push(i18n::tr!("objects are placed on the excluded area of the bed (bed_exclude_area)"));
+        }
+        let (xs, ys): (Vec<f64>, Vec<f64>) = p.bed_exclude.iter().copied().unzip();
+        let lo = |v: &[f64]| v.iter().copied().fold(f64::MAX, f64::min);
+        let hi = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
+        obstacles.push([lo(&xs), lo(&ys), hi(&xs), hi(&ys)]);
+    }
     let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + 3.0;
     let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
     // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu: (wieża, przesunięta) albo

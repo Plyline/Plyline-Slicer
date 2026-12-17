@@ -116,6 +116,9 @@ pub struct Params {
     pub bed_y: f64,
     pub bed_center_origin: bool,
     pub bed_circle: bool,
+    /// Obszar stołu, na którym nie wolno drukować (Orca `bed_exclude_area`, np. zsyp Bambu) –
+    /// wierzchołki wielokąta [mm]; pusty = brak.
+    pub bed_exclude: Vec<(f64, f64)>,
     pub max_height: f64,
     pub support: Option<SupportParams>,
     /// Mosty zewnętrzne (nad pustką) i wewnętrzne (pełne wypełnienie nad rzadkim).
@@ -338,6 +341,14 @@ pub struct Tools {
     pub wall: usize,
     pub sparse: usize,
     pub solid: usize,
+    /// Ściana zewnętrzna i wewnętrzne (Orca `outer_wall_filament_id`, `inner_wall_filament_id`;
+    /// domyślnie filament ścian).
+    pub outer_wall: usize,
+    pub inner_wall: usize,
+    /// Górna i dolna powierzchnia (Orca `top_surface_filament_id`, `bottom_surface_filament_id`;
+    /// domyślnie filament pełnego wypełnienia). Dolna = pełne wypełnienie pierwszej warstwy.
+    pub top: usize,
+    pub bottom: usize,
     /// Podpory i ich warstwa styku (None = bieżący filament, bez zmiany).
     pub support: Option<usize>,
     pub support_interface: Option<usize>,
@@ -346,11 +357,20 @@ pub struct Tools {
 impl Tools {
     /// Filament typu linii (None = dowolny, bez zmiany narzędzia).
     pub fn for_role(&self, role: crate::toolpath::Role) -> Option<usize> {
+        self.for_role_at(role, false)
+    }
+
+    /// Filament typu linii w warstwie; `first_layer` – pełne wypełnienie pierwszej warstwy to
+    /// dolna powierzchnia (Orca `erBottomSurface`).
+    pub fn for_role_at(&self, role: crate::toolpath::Role, first_layer: bool) -> Option<usize> {
         use crate::toolpath::Role::*;
         match role {
-            OuterWall | InnerWall | GapFill => Some(self.wall),
+            OuterWall => Some(self.outer_wall),
+            InnerWall | GapFill => Some(self.inner_wall),
             SparseInfill => Some(self.sparse),
-            SolidInfill | TopSolidInfill | BridgeInfill | InternalBridgeInfill | Ironing => Some(self.solid),
+            SolidInfill if first_layer => Some(self.bottom),
+            TopSolidInfill | Ironing => Some(self.top),
+            SolidInfill | BridgeInfill | InternalBridgeInfill => Some(self.solid),
             Support => self.support,
             SupportInterface => self.support_interface,
             Skirt | Brim | WipeTower => None,
@@ -361,7 +381,16 @@ impl Tools {
     pub fn clamp(&mut self, extruders: usize) -> bool {
         let last = extruders.max(1) - 1;
         let mut fixed = false;
-        for t in [&mut self.object, &mut self.wall, &mut self.sparse, &mut self.solid] {
+        for t in [
+            &mut self.object,
+            &mut self.wall,
+            &mut self.sparse,
+            &mut self.solid,
+            &mut self.outer_wall,
+            &mut self.inner_wall,
+            &mut self.top,
+            &mut self.bottom,
+        ] {
             if *t > last {
                 *t = last;
                 fixed = true;
@@ -388,6 +417,10 @@ pub struct TowerParams {
     pub y: Option<f64>,
     /// Ramming przed zmianą filamentu (jedna dysza, MMU) – pas na wieży; None = bez rammingu.
     pub ram: Option<RamParams>,
+    /// Dodatkowy przepływ i odstęp linii płukania (Orca `wipe_tower_extra_flow`,
+    /// `wipe_tower_extra_spacing`, ułamek: 1 = 100 %).
+    pub extra_flow: f64,
+    pub extra_spacing: f64,
 }
 
 /// Gdzie wolno wypłukać dyszę po zmianie filamentu zamiast na wieży (Orca `flush_into_infill`,
@@ -416,6 +449,10 @@ pub enum PurgeMode {
     /// Osobne dysze (IDEX, zmieniacz narzędzi): bez płukania koloru, tylko napełnienie dyszy
     /// (`prime_volume`) na wieży.
     MultiNozzle,
+    /// Jedna dysza, płukanie poza wieżą (Orca `purge_in_prime_tower` = 0, np. zsyp przy
+    /// obcinaczu filamentu): drukarka płucze dyszę sama w G-code zmiany (`flush_length` – cała
+    /// objętość z macierzy), na wieży tylko `prime_volume`, bez płukania w obiekty.
+    Printer,
 }
 
 /// Objętości płukania przy zmianach filamentu (ustawienia płyty).
@@ -440,13 +477,20 @@ pub struct PurgeParams {
     pub flow_ratio: Vec<f64>,
     /// Macierz z ustawień nie pasuje do liczby filamentów (ostrzeżenie, użyta `prime_volume`).
     pub matrix_bad: bool,
+    /// Długość, którą ekstruder chwyta przy ładowaniu (Orca `grab_length`, Bambu H2/X2) – o tyle
+    /// razy 2,4 mm³ mniej płucze drukarka [mm], dla każdego filamentu.
+    pub grab: Vec<f64>,
 }
 
 impl PurgeParams {
     pub fn from_config(cfg: &ResolvedConfig) -> PurgeParams {
         let n = cfg.extruders.max(1);
+        // Brak klucza (starsze presety) = płukanie na wieży, jak domyślnie w Orce.
+        let in_tower = cfg.get_for("purge_in_prime_tower", 0).and_then(|r| r.value.as_bool()).unwrap_or(true);
         let mode = if text(cfg, "gcode_flavor") == "bambu" {
             PurgeMode::Bambu
+        } else if flag(cfg, "single_extruder_multi_material") && !in_tower {
+            PurgeMode::Printer
         } else if flag(cfg, "single_extruder_multi_material") {
             PurgeMode::SingleNozzle
         } else {
@@ -468,7 +512,14 @@ impl PurgeParams {
             soluble: (0..n).map(|e| soluble(cfg, e)).collect(),
             flow_ratio: (0..n).map(|e| Some(f("filament_flow_ratio", e)).filter(|&v| v > 0.0).unwrap_or(1.0)).collect(),
             matrix_bad,
+            grab: (0..n).map(|e| f("grab_length", e).max(0.0)).collect(),
         }
+    }
+
+    /// Płukanie w drukarce po odjęciu tego, co ekstruder wytłacza przy chwytaniu nowego
+    /// filamentu (Orca: `wipe_volume - grab_length * 2.4`) [mm³].
+    pub fn printer_flush(&self, to: usize, volume: f64) -> f64 {
+        (volume - self.grab.get(to).copied().unwrap_or(0.0) * 2.4).max(0.0)
     }
 
     /// Objętość płukania przy zmianie `from` → `to` [mm³]: z macierzy razy mnożnik, bez
@@ -494,6 +545,18 @@ impl PurgeParams {
     pub fn flow_ratio_for(&self, e: usize) -> f64 {
         self.flow_ratio.get(e).copied().unwrap_or(1.0)
     }
+}
+
+/// Punkty „XxY” rozdzielone przecinkami lub średnikami (format OrcaSlicera, np.
+/// `bed_exclude_area` = „0x0,18x0,18x28,0x28”); niepoprawne pomijane.
+pub fn parse_points(text: &str) -> Vec<(f64, f64)> {
+    text.split([',', ';'])
+        .filter_map(|w| {
+            let (x, y) = w.trim().split_once(['x', 'X'])?;
+            let (x, y) = (x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?);
+            (x.is_finite() && y.is_finite()).then_some((x, y))
+        })
+        .collect()
 }
 
 /// Macierz z tekstu (liczby rozdzielone przecinkami, średnikami albo spacjami): wartości i bok
@@ -675,6 +738,11 @@ fn text(cfg: &ResolvedConfig, key: &str) -> String {
     cfg.get_for(key, 0).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default()
 }
 
+/// Procent z ustawienia jako ułamek, co najmniej 1 (brak klucza = 100 %).
+fn pct_factor(cfg: &ResolvedConfig, key: &str) -> f64 {
+    (cfg.f64(key).unwrap_or(100.0) / 100.0).clamp(1.0, 3.0)
+}
+
 fn flag(cfg: &ResolvedConfig, key: &str) -> bool {
     cfg.get_for(key, 0).and_then(|r| r.value.as_bool()).unwrap_or(false)
 }
@@ -695,11 +763,17 @@ impl Params {
         // Rozpuszczalne podpory w całości: warstwa styku „0 = bieżący” też z filamentu
         // podpór – inaczej styk z modelem mógłby wypaść nierozpuszczalnym filamentem.
         let support_interface = opt("support_interface_filament").or(support.filter(|&s| soluble(cfg, s)));
+        let wall = pick("wall_filament");
+        let solid = pick("solid_infill_filament");
         Tools {
             object,
-            wall: pick("wall_filament"),
+            wall,
             sparse: pick("sparse_infill_filament"),
-            solid: pick("solid_infill_filament"),
+            solid,
+            outer_wall: opt("outer_wall_filament").unwrap_or(wall),
+            inner_wall: opt("inner_wall_filament").unwrap_or(wall),
+            top: opt("top_surface_filament").unwrap_or(solid),
+            bottom: opt("bottom_surface_filament").unwrap_or(solid),
             support,
             support_interface,
         }
@@ -829,6 +903,9 @@ impl Params {
             bed_y: num(cfg, "bed_size_y"),
             bed_center_origin: text(cfg, "bed_origin") == "center",
             bed_circle: text(cfg, "bed_shape") == "circle",
+            bed_exclude: Some(parse_points(&text(cfg, "bed_exclude_area")))
+                .filter(|p| p.len() >= 3)
+                .unwrap_or_default(),
             max_height: num(cfg, "max_print_height"),
             support,
             bridge,
@@ -864,6 +941,8 @@ impl Params {
                     } else {
                         None
                     },
+                    extra_flow: pct_factor(cfg, "wipe_tower_extra_flow"),
+                    extra_spacing: pct_factor(cfg, "wipe_tower_extra_spacing"),
                 }
             }),
             purge: PurgeParams::from_config(cfg),
@@ -882,6 +961,8 @@ impl Params {
             mmu: crate::mmu::MmuParams {
                 max_width: num(cfg, "mmu_segmented_region_max_width").max(0.0),
                 interlocking_depth: num(cfg, "mmu_segmented_region_interlocking_depth").max(0.0),
+                top_layers: num(cfg, "top_color_penetration_layers").max(0.0) as usize,
+                bottom_layers: num(cfg, "bottom_color_penetration_layers").max(0.0) as usize,
             },
             infill_opts: {
                 let nozzle = num(cfg, "nozzle_diameter");
@@ -960,5 +1041,40 @@ fn support_params_raw(cfg: &ResolvedConfig) -> SupportParams {
             max_diameter: num(cfg, "tree_support_branch_diameter"),
             diameter_angle: num(cfg, "tree_support_branch_diameter_angle"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::toolpath::Role;
+
+    #[test]
+    fn points_in_orca_format() {
+        assert_eq!(parse_points("0x0,18x0, 18x28 ;0X28"), vec![(0.0, 0.0), (18.0, 0.0), (18.0, 28.0), (0.0, 28.0)]);
+        assert_eq!(parse_points("1.5x-2,bad,3x"), vec![(1.5, -2.0)]);
+        assert!(parse_points("").is_empty());
+    }
+
+    #[test]
+    fn feature_filaments_by_role() {
+        let t = Tools {
+            object: 0,
+            wall: 1,
+            sparse: 0,
+            solid: 2,
+            outer_wall: 3,
+            inner_wall: 1,
+            top: 4,
+            bottom: 5,
+            ..Default::default()
+        };
+        assert_eq!(t.for_role(Role::OuterWall), Some(3));
+        assert_eq!(t.for_role(Role::GapFill), Some(1));
+        assert_eq!(t.for_role(Role::TopSolidInfill), Some(4));
+        assert_eq!(t.for_role(Role::Ironing), Some(4));
+        assert_eq!(t.for_role_at(Role::SolidInfill, true), Some(5));
+        assert_eq!(t.for_role_at(Role::SolidInfill, false), Some(2));
+        assert_eq!(t.for_role(Role::BridgeInfill), Some(2));
     }
 }

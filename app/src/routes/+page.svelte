@@ -45,6 +45,7 @@
     packPlates,
     plateAfterRemove,
     plateFileName,
+    stripGcodeExt,
     plateOfImported,
     plateOrigin,
   } from "$lib/plates";
@@ -209,8 +210,13 @@
     const base = list.length === 1 ? list[0].name : list.length ? t("{name}_and_others", { name: list[0].name }) : t("plate");
     return base.replace(/\.(stl|obj|3mf|step|stp)$/i, "");
   }
-  /** Nazwa G-code aktywnej płyty: przy kilku płytach z numerem płyty (`_plate_N`). */
+  /**
+   * Nazwa G-code aktywnej płyty (bez rozszerzenia): z szablonu `filename_format`, gdy jest
+   * własny, inaczej z nazw obiektów, przy kilku płytach z numerem płyty (`_plate_N`).
+   */
   function gcodeName() {
+    const custom = slicedActive ? stripGcodeExt(sliced?.file_name ?? "") : "";
+    if (custom) return custom;
     return plates.length > 1 ? plateFileName(plateName(), activePlate).replace(/\.gcode$/i, "") : plateName();
   }
   let lastDir = "";

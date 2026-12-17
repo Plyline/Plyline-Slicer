@@ -143,6 +143,14 @@ export function packPlates(items: Box[], rect: Rect, gap: number, plates: number
  * Nazwa pliku płyty: `nazwa_plate_N.<rozszerzenie>` (N od 1). Rozszerzenie z `path`
  * (`.gcode`, `.gcode.3mf`, `.3mf`, `.bgcode`) zostaje; bez rozszerzenia – `.ext`.
  */
+/**
+ * Nazwa pliku z szablonu `filename_format` bez rozszerzenia G-code (`.gcode`, `.bgcode`,
+ * `.gcode.3mf`) – format zapisu dobiera okno eksportu; inne rozszerzenie zostaje w nazwie.
+ */
+export function stripGcodeExt(name: string): string {
+  return name.replace(/\.(gcode\.3mf|bgcode|gcode)$/i, "");
+}
+
 export function plateFileName(path: string, plate: number, ext = "gcode"): string {
   const m = /^(.*?)(\.gcode\.3mf|\.3mf|\.bgcode|\.gcode)?$/i.exec(path)!;
   return `${m[1]}_plate_${plate + 1}${m[2] ?? `.${ext}`}`;

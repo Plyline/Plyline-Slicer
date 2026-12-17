@@ -293,8 +293,10 @@ before the start G-code – but only for the heaters the start G-code does not a
 
 Printer preset: **Start G-code** (`start_gcode`), **End G-code** (`end_gcode`), **Before layer change
 G-code** (`before_layer_change_gcode`), **After layer change G-code** (`layer_change_gcode`), **Tool
-change G-code** (`toolchange_gcode`), **Pause G-code** (`pause_gcode`). Filament preset: **Filament
-start / end G-code** (`filament_start_gcode`, `filament_end_gcode`).
+change G-code** (`toolchange_gcode`), **Pause G-code** (`pause_gcode`), **File start G-code**
+(`file_start_gcode`), **Time-lapse G-code** (`time_lapse_gcode`), **Extrusion role change G-code**
+(`change_extrusion_role_gcode`). Filament preset: **Filament start / end G-code**
+(`filament_start_gcode`, `filament_end_gcode`).
 
 Text in braces is an expression in the same language as [formulas](presets.md#formulas):
 
@@ -331,8 +333,15 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   sliced job. An index past the end of a per-extruder value (a filament/nozzle setting, `filament_map`,
   `is_extruder_used`, …) gives the first element, as OrcaSlicer does for single-extruder printers;
   for other lists and your own variables it is an error. Features that depend on the printer's own
-  firmware state (first-layer scan, nozzle-change retractions) are off, and timelapse is off
+  firmware state (first-layer scan) are off, and the Bambu firmware timelapse is off
   (`timelapse_type` is −1, so neither Orca's traditional (0) nor smooth (1) timelapse branch runs).
+  The cut retractions come from the settings: `long_retraction_when_cut` /
+  `retraction_distance_when_cut` (printer extruder settings, overridable by the filament) and
+  `long_retraction_when_ec` / `retraction_distance_when_ec` (filament) – as in OrcaSlicer, in the tool
+  change G-code they belong to the filament being unloaded (`current_filament_id` is the old
+  filament there), in the filament start G-code to the new one. `flush_temperatures` and
+  `flush_volumetric_speeds` come from `filament_flush_temp` / `filament_flush_volumetric_speed`
+  (0 = the filament's highest temperature or printing temperature / maximum volumetric speed).
   `year`, `month`, `day`, `hour`, `minute`, `second` and `timestamp` use `SOURCE_DATE_EPOCH` when it is
   set (reproducible output), otherwise the current time. Conditions may span several lines and
   `{if(…)}` works without a space; a plain `{…}` expression must close on the same line.
@@ -343,6 +352,62 @@ START_PRINT EXTRUDER_TEMP={nozzle_temperature_initial_layer[0]} BED_TEMP={bed_te
   one line: `{if a then "x" else "y" endif}`; a block is a macro only when it starts with `if … then`) and string
   expressions that are written to the output (`"G1 F" + speed + "\n"`).
 - Template errors (unknown variable, unbalanced `{if}`) are reported as slicing warnings.
+
+### More hooks (OrcaSlicer)
+
+- **File start G-code** (`file_start_gcode`) is written at the very top of the file, before the
+  header and thumbnails. Print statistics are available as in OrcaSlicer: `print_time` (e.g.
+  `1h23m`), `used_filament` (m), `extruded_volume` (mm³), `total_weight` (g), `total_cost`,
+  `total_toolchanges`, `total_layer_count`.
+- **Time-lapse G-code** (`time_lapse_gcode`) is inserted on every layer. On printers with a moving
+  bed (`kinematics` = cartesian, Orca's “i3” structure) it comes at the end of the layer, otherwise
+  (CoreXY, delta, spiral vase) right after the move to the new layer and before the after layer
+  change G-code – the same places as in OrcaSlicer. The nozzle is retracted first; afterwards the
+  head position is treated as unknown and Z is taken from the last `G0`/`G1 Z` of the snippet, so
+  the print resumes with a proper travel and Z move. Variables: `layer_num`, `layer_z`,
+  `max_layer_z`, `timelapse_pos_x`/`timelapse_pos_y` (0) and `has_timelapse_safe_pos` (false).
+  Not inserted for the Bambu Lab flavor – the firmware records the time-lapse there.
+- **Extrusion role change G-code** (`change_extrusion_role_gcode`) follows every `;TYPE:` comment,
+  with `extrusion_role` and `last_extrusion_role` in OrcaSlicer's names (`ExternalPerimeter`,
+  `Perimeter`, `InternalInfill`, `SolidInfill`, `TopSolidInfill`, `BottomSurface` – solid infill
+  of the first layer, `BridgeInfill`, `GapFill`, `Ironing`, `Skirt`, `Brim`, `SupportMaterial`,
+  `SupportMaterialInterface`, `WipeTower`; `Mixed` before the first one), `layer_num` (from 1, as
+  in Orca) and `layer_z`.
+- **Manual filament change** (`manual_filament_change`): no `T` commands are written (not even the
+  first tool select); the tool change G-code (e.g. `M600`) handles the swap.
+
+### Adaptive bed mesh
+
+Start G-code templates get the adaptive mesh variables computed like OrcaSlicer: the first layer
+outline grown by **Adaptive bed mesh margin** (`adaptive_bed_mesh_margin`) and clipped to
+**Bed mesh min / max** (`bed_mesh_min`, `bed_mesh_max`, the probe-able area, `X,Y`) gives
+`adaptive_bed_mesh_min` / `adaptive_bed_mesh_max`; `bed_mesh_probe_count` uses
+**Bed mesh probe distance** (`bed_mesh_probe_distance`, at least 3 points per axis) and
+`bed_mesh_algo` is `lagrange` for 6 points or fewer, otherwise `bicubic` (Klipper then needs at
+least 4 points per axis). `bed_mesh_min`, `bed_mesh_max` and `bed_mesh_probe_distance` themselves
+are lists (`bed_mesh_min[0]`).
+
+```gcode
+BED_MESH_CALIBRATE mesh_min={adaptive_bed_mesh_min[0]},{adaptive_bed_mesh_min[1]} mesh_max={adaptive_bed_mesh_max[0]},{adaptive_bed_mesh_max[1]} ALGORITHM={bed_mesh_algo} PROBE_COUNT={bed_mesh_probe_count[0]},{bed_mesh_probe_count[1]}
+```
+
+### Output file name
+
+**File name format** (`filename_format`, process preset; PrusaSlicer `output_filename_format`) is a
+template for the G-code file name used when saving and sending, as in OrcaSlicer. Besides all
+settings it can use `input_filename_base` / `input_filename` (the first object on the plate),
+`plate_number`, `num_objects`, `num_filaments`, `filament_name` (up to `@`),
+`printing_filament_types`, `initial_tool`, the print statistics above and the date variables:
+
+```
+{input_filename_base}_{filament_type[initial_tool]}_{layer_height}mm_{print_time}.gcode
+```
+
+Characters not allowed in file names become `_`; the `.gcode`, `.bgcode` or `.gcode.3mf` extension
+is chosen by the save dialog (other extensions in the template stay in the name). The default
+(`{input_filename_base}.gcode`) keeps the old naming from the objects on the plate (with
+`_plate_N` when there are several plates); if the template has an error the object name is used.
+**Export all plates** still names the files after the project.
 
 ## Thumbnails
 
