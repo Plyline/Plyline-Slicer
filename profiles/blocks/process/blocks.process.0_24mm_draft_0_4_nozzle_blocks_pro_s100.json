@@ -5,7 +5,7 @@
   "name": "0.24mm Draft 0.4 nozzle",
   "inherits": "blocks.process.fdm_process_blocks_common",
   "origin": "system",
-  "compatible": "(has_tag('model:blocks.pros100') || has_tag('model:blocks.rd50v2')) && has_tag('nozzle:0.4')",
+  "compatible": "has_tag('model:blocks.pros100') && has_tag('nozzle:0.4')",
   "settings": {
     "bottom_shell_layers": 4,
     "layer_height": 0.24,

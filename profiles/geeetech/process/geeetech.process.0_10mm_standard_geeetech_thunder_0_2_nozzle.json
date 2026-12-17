@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:geeetech.thunder') && has_tag('nozzle:0.2')",
   "settings": {
     "default_acceleration": 5000,
+    "initial_layer_infill_speed": 25,
     "initial_layer_speed": 20,
     "inner_wall_acceleration": 5000,
     "outer_wall_acceleration": 4000,

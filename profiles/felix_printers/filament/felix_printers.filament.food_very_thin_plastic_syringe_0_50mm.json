@@ -12,6 +12,9 @@
   },
   "overrides": {
     "deretraction_speed": 5,
+    "retract_length_toolchange": 1,
+    "retract_restart_extra": 0.03,
+    "retract_restart_extra_toolchange": 0,
     "retraction_length": 0.5,
     "retraction_speed": 5,
     "wipe_distance": 0.75

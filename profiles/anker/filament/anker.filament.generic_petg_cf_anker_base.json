@@ -10,7 +10,8 @@
     "filament_abrasive": true,
     "filament_cost": 35,
     "filament_max_volumetric_speed": 6,
-    "filament_type": "PETG-CF"
+    "filament_type": "PETG-CF",
+    "required_nozzle_HRC": 40
   },
   "overrides": {
     "deretraction_speed": 60,

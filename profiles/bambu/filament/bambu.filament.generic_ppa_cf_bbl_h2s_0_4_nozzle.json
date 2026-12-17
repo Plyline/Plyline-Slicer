@@ -5,13 +5,21 @@
   "name": "Generic PPA-CF",
   "inherits": "bambu.filament.generic_ppa_cf_base",
   "origin": "system",
-  "compatible": "has_tag('model:bambu.h2s') || has_tag('model:bambu.x1e')",
+  "compatible": "has_tag('model:bambu.h2s')",
   "settings": {
     "chamber_temperature": 60,
     "fan_max_speed": 35,
-    "filament_max_volumetric_speed": 6.5
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_max_volumetric_speed": 6.5,
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": false,
+    "overhang_fan_threshold": "25%",
+    "retraction_distances_when_ec": 0,
+    "temperature_vitrification": 70
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

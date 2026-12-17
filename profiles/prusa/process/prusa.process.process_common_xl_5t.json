@@ -8,7 +8,8 @@
   "origin": "system",
   "settings": {
     "ooze_prevention": true,
-    "standby_temperature_delta": -40
+    "standby_temperature_delta": -40,
+    "wipe_tower_extra_spacing": 150
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Prusa 2.4.0.18: process_common_xl_5t"
 }

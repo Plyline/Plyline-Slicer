@@ -10,17 +10,20 @@
     "bridge_acceleration": 2400,
     "default_acceleration": 10000,
     "gap_fill_speed": 300,
+    "initial_layer_infill_speed": 100,
     "inner_wall_acceleration": 8000,
     "inner_wall_speed": 200,
     "internal_solid_infill_acceleration": 8000,
     "outer_wall_acceleration": 3000,
     "outer_wall_speed": 120,
+    "small_perimeter_speed": 60,
     "solid_infill_speed": 300,
     "sparse_infill_acceleration": 8000,
     "top_surface_acceleration": 2000,
     "top_surface_speed": 150,
     "travel_acceleration": 10000,
-    "travel_speed": 500
+    "travel_speed": 500,
+    "wipe_tower_max_purge_speed": 200
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Co Print 2.4.0.4: 0.2mm Fast @Co Print ChromaSet 0.4"
 }

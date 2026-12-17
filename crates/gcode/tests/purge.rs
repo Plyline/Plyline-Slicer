@@ -13,8 +13,11 @@ const FILS: [&str; 2] = ["generic.filament.pla", "generic.filament.petg"];
 
 fn library() -> PresetLibrary {
     let mut lib = PresetLibrary::new();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
-    assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    // Presety generyczne i stałe presety testowe drukarek – nie generowana biblioteka producentów.
+    for dir in ["../../profiles/generic", "../../tests/fixtures/legacy-profiles"] {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        assert!(lib.load_dir(&dir, Origin::System).is_empty());
+    }
     // Drukarka z dwiema osobnymi dyszami (IDEX / zmieniacz narzędzi).
     let idex: PresetFile = serde_json::from_value(json!({
         "schema": 1, "id": "test.idex", "type": "printer", "name": "Test IDEX",

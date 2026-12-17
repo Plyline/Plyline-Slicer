@@ -7,13 +7,16 @@
   "origin": "system",
   "compatible": "has_tag('model:qidi.x_plus4')",
   "settings": {
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 10,
     "filament_density": 1.24,
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 13,
     "overhang_fan_speed": 90,
+    "overhang_fan_threshold": "10%",
     "pressure_advance": 0.056,
+    "reduce_fan_stop_start_freq": true,
     "slow_down_layer_time": 8,
     "slow_down_min_speed": 20
   },

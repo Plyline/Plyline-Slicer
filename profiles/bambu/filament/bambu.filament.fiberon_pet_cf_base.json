@@ -9,6 +9,11 @@
   "settings": {
     "bed_temperature": 70,
     "bed_temperature_initial_layer": 70,
+    "cool_plate_temp": 0,
+    "cool_plate_temp_initial_layer": 0,
+    "eng_plate_temp": 70,
+    "eng_plate_temp_initial_layer": 70,
+    "fan_cooling_layer_time": 242,
     "fan_min_speed": 0,
     "filament_abrasive": true,
     "filament_cost": 89.99,
@@ -19,8 +24,16 @@
     "filament_vendor": "Polymaker",
     "nozzle_temperature": 300,
     "nozzle_temperature_initial_layer": 300,
+    "nozzle_temperature_range_high": 300,
+    "nozzle_temperature_range_low": 270,
+    "required_nozzle_HRC": 40,
     "slow_down_layer_time": 5,
-    "slow_down_min_speed": 10
+    "slow_down_min_speed": 10,
+    "supertack_plate_temp": 80,
+    "supertack_plate_temp_initial_layer": 80,
+    "temperature_vitrification": 147,
+    "textured_plate_temp": 70,
+    "textured_plate_temp_initial_layer": 70
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Fiberon PET-CF @base"
 }

@@ -8,7 +8,8 @@
   "compatible": "has_tag('model:colido.sr1')",
   "settings": {
     "initial_layer_height": 0.2,
-    "layer_height": 0.24
+    "layer_height": 0.24,
+    "support_style": "tree_hybrid"
   },
   "source": "OrcaSlicer 2.5.0 vendor profile CoLiDo 2.4.0.7: 0.24mm Draft @CoLiDo SR1"
 }

@@ -5,13 +5,18 @@
   "name": "Bambu TPU 85A",
   "inherits": "bambu.filament.bambu_tpu_85a_base",
   "origin": "system",
-  "compatible": "(has_tag('model:bambu.p2s') || has_tag('model:bambu.x2d')) && has_tag('nozzle:0.8')",
+  "compatible": "has_tag('model:bambu.p2s') && has_tag('nozzle:0.8')",
   "settings": {
     "filament_flow_ratio": 1,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 1.2,
     "wipe": true

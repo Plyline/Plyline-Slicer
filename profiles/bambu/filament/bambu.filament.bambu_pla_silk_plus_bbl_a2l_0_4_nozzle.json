@@ -7,10 +7,17 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a2l')",
   "settings": {
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
+    "fan_cooling_layer_time": 80,
     "fan_max_speed": 80,
     "fan_min_speed": 60,
+    "filament_flush_temp": 0,
     "filament_start_gcode": "",
-    "slow_down_layer_time": 8
+    "overhang_fan_threshold": "25%",
+    "slow_down_layer_time": 8,
+    "supertack_plate_temp": 35,
+    "supertack_plate_temp_initial_layer": 35
   },
   "overrides": {
     "retraction_length": 0.4,

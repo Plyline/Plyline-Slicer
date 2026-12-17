@@ -27,6 +27,7 @@
     "machine_max_jerk_x": 10,
     "machine_max_jerk_y": 10,
     "machine_max_jerk_z": 0.3,
+    "machine_max_junction_deviation": 0.08,
     "max_print_height": 270,
     "min_layer_height": 0.1,
     "nozzle_diameter": 0.4,

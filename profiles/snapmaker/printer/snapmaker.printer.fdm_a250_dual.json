@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "bed_exclude_area": "0x240,230x240,230x250,0x250",
     "bed_origin": "corner",
     "bed_shape": "rectangle",
     "bed_size_x": 230,

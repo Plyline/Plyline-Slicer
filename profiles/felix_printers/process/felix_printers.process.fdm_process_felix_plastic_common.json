@@ -7,8 +7,10 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "is_infill_first": false,
     "ooze_prevention": true,
     "skirt_distance": 5,
+    "skirt_height": 1,
     "skirt_loops": 1,
     "sparse_infill_density": 20,
     "travel_speed": 140

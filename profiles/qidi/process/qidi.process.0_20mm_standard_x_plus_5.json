@@ -16,8 +16,10 @@
     "outer_wall_acceleration": 5000,
     "outer_wall_speed": 200,
     "prime_tower_width": 60,
+    "small_perimeter_speed": 100,
     "solid_infill_speed": 250,
     "sparse_infill_speed": 350,
+    "top_color_penetration_layers": 5,
     "top_shell_layers": 5,
     "top_shell_thickness": 1
   },

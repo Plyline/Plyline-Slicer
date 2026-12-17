@@ -8,7 +8,9 @@
   "origin": "system",
   "settings": {
     "filament_max_volumetric_speed": 8,
-    "pressure_advance": 0.025
+    "nozzle_temperature_range_high": 220,
+    "pressure_advance": 0.025,
+    "temperature_vitrification": 52
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Cubicon 2.4.0.8: Cubicon PLA+ @base"
 }

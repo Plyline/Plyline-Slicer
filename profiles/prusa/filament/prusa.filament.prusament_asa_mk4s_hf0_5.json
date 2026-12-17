@@ -9,6 +9,7 @@
   "settings": {
     "bed_temperature": 110,
     "disable_fan_first_layers": 4,
+    "fan_cooling_layer_time": 20,
     "fan_max_speed": 12,
     "fan_min_speed": 12,
     "filament_colour": "#FFF2EC",

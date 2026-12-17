@@ -5,16 +5,21 @@
   "name": "PolyLite PETG @BBL H2D 0.2 nozzle",
   "inherits": "bambu.filament.polylite_petg_base",
   "origin": "system",
-  "compatible": "(has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro') || has_tag('model:bambu.h2s')) && has_tag('nozzle:0.2')",
+  "compatible": "(has_tag('model:bambu.h2d') || has_tag('model:bambu.h2dpro')) && has_tag('nozzle:0.2')",
   "settings": {
     "filament_end_gcode": "; filament end gcode \n",
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 1,
     "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": true,
     "nozzle_temperature": 255,
     "nozzle_temperature_initial_layer": 255,
+    "retraction_distances_when_ec": 10,
     "slow_down_min_speed": 20
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

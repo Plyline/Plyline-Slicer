@@ -7,10 +7,16 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.x1e')",
   "settings": {
-    "filament_max_volumetric_speed": 18
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_max_volumetric_speed": 18,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 18,
     "wipe": true
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu ASA @BBL X1E 0.4 nozzle"

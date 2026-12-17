@@ -8,13 +8,20 @@
   "compatible": "has_tag('model:bambu.x1')",
   "settings": {
     "additional_cooling_fan_speed": 70,
+    "fan_cooling_layer_time": 80,
     "fan_min_speed": 90,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 18,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 6,
     "slow_down_min_speed": 20
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 18,
     "wipe": true
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Tough+ @BBL X1"

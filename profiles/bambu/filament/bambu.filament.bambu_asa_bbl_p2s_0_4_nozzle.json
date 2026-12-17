@@ -9,11 +9,17 @@
   "settings": {
     "activate_air_filtration": false,
     "chamber_temperature": 65,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 18,
-    "filament_start_gcode": "; filament start gcode\n"
+    "filament_start_gcode": "; filament start gcode\n",
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
+    "retraction_distances_when_cut": 10,
     "retraction_length": 0.4,
     "wipe": true,
     "z_hop_types": "spiral"

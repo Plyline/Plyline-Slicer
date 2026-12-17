@@ -8,6 +8,7 @@
   "origin": "system",
   "settings": {
     "default_acceleration": 3000,
+    "filename_format": "{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode",
     "inner_wall_acceleration": 3500,
     "outer_wall_acceleration": 3000,
     "top_surface_acceleration": 3500,

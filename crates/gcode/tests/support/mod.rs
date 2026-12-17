@@ -221,6 +221,12 @@ fn round(v: f64, decimals: i32) -> f64 {
 ///   temperatura stołu przed pierwszą ekstruzją,
 /// - wszystkie ruchy o znanej pozycji w przestrzeni roboczej `bed`.
 pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -> Vec<String> {
+    validate_with_slack(gcode, bed, layers, max_retract, 0.0)
+}
+
+/// Jak [`validate`], ale dopuszcza drukowanie z filamentem wycofanym o `slack` mm – ujemne
+/// „dodatkowe wytłoczenie po retrakcji” (`retract_restart_extra` < 0) celowo nie wraca do zera.
+pub fn validate_with_slack(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64, slack: f64) -> Vec<String> {
     let mut errors = Vec::new();
     let mut err = |n: usize, line: &str, msg: &str| {
         if errors.len() < 50 {
@@ -336,6 +342,10 @@ pub fn validate(gcode: &str, bed: &BedVolume, layers: usize, max_retract: f64) -
                 } else if de > 1e-9 {
                     // Powrót po retrakcji (dodatkowy powrót, np. czyszczenie dyszy, dopuszczalny).
                     retracted = (retracted - de).max(0.0);
+                    // Niedopchnięcie o `slack` jest zamierzone i nie kumuluje się w dyszy.
+                    if retracted <= slack + 1e-4 {
+                        retracted = 0.0;
+                    }
                 }
                 let [x, y, z] = to;
                 if x.is_finite() && y.is_finite() && !bed.contains(x, y, eps) {

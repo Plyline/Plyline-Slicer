@@ -9,13 +9,20 @@
   "settings": {
     "filament_end_gcode": "; filament end gcode \n",
     "filament_flow_ratio": 0.97,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 16,
     "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 0,
+    "long_retractions_when_ec": true,
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
-    "slow_down_min_speed": 10
+    "retraction_distances_when_ec": 10,
+    "slow_down_min_speed": 10,
+    "temperature_vitrification": 60
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.4,
     "wipe": true,

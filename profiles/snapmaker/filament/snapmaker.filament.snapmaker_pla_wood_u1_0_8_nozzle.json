@@ -13,6 +13,8 @@
     "bed_temperature_initial_layer": 65,
     "chamber_temperature": 0,
     "complete_print_exhaust_fan_speed": 70,
+    "cool_plate_temp": 35,
+    "cool_plate_temp_initial_layer": 35,
     "during_print_exhaust_fan_speed": 70,
     "fan_max_speed": 100,
     "fan_min_speed": 100,
@@ -24,10 +26,16 @@
     "filament_start_gcode": "",
     "filament_vendor": "Snapmaker",
     "nozzle_temperature": 220,
+    "overhang_fan_threshold": "50%",
     "slow_down_layer_time": 4,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "temperature_vitrification": 45,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "long_retractions_when_cut": true,
+    "retract_length_toolchange": 5,
     "retraction_length": 0.4,
     "z_hop_types": "slope"
   },

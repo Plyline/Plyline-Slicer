@@ -17,7 +17,9 @@
     "nozzle_temperature": 200,
     "nozzle_temperature_initial_layer": 230,
     "slow_down_layer_time": 6,
-    "slow_down_min_speed": 30
+    "slow_down_min_speed": 30,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Anker 2.4.0.7: AnkerMake PLA+ Glitter @Anker base"
 }

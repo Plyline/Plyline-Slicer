@@ -11,6 +11,7 @@
     "bed_temperature": 50,
     "bed_temperature_initial_layer": 50,
     "disable_fan_first_layers": 3,
+    "fan_cooling_layer_time": 100,
     "fan_max_speed": 30,
     "fan_min_speed": 30,
     "filament_cost": 20,
@@ -19,9 +20,11 @@
     "filament_max_volumetric_speed": 2.5,
     "filament_start_gcode": "M900 K0 ; Filament gcode\n\nM142 S36 ; set heatbreak target temp",
     "filament_type": "OTHER",
+    "idle_temperature": 70,
     "nozzle_temperature": 230,
     "nozzle_temperature_initial_layer": 230,
-    "overhang_fan_speed": 80
+    "overhang_fan_speed": 80,
+    "reduce_fan_stop_start_freq": true
   },
   "overrides": {
     "deretraction_speed": 20,

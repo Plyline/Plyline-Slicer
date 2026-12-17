@@ -8,6 +8,7 @@
   "origin": "system",
   "settings": {
     "auxiliary_fan": false,
+    "bed_exclude_area": "-11x0",
     "bed_origin": "corner",
     "bed_shape": "rectangle",
     "bed_size_y": 300,

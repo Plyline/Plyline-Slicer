@@ -9,12 +9,20 @@
   "settings": {
     "bed_temperature": 65,
     "bed_temperature_initial_layer": 65,
+    "fan_cooling_layer_time": 80,
     "fan_min_speed": 50,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "long_retractions_when_ec": false,
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
-    "slow_down_min_speed": 20
+    "retraction_distances_when_ec": 0,
+    "slow_down_min_speed": 20,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

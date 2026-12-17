@@ -191,7 +191,15 @@ pub fn short_time(s: f64) -> String {
 /// dostępne w `file_start_gcode` i w szablonie nazwy pliku (`filename_format`).
 pub fn print_stat_vars(stats: &PrintStats) -> Vec<(&'static str, Value)> {
     let per_g: Vec<Value> = stats.extruders.iter().map(|e| Value::Float(e.filament_g)).collect();
+    // Składowe czasu jak w szablonach Flashforge/Creality z OrcaSlicera (`{print_time_day}d {print_time_hour}h…`).
+    let total = stats.time_s.max(0.0).round() as i64;
     vec![
+        ("print_time_total_sec", Value::Int(total)),
+        ("print_time_day", Value::Int(total / 86_400)),
+        ("print_time_hour", Value::Int(total % 86_400 / 3_600)),
+        ("print_time_minute", Value::Int(total % 3_600 / 60)),
+        ("print_time_sec", Value::Int(total % 60)),
+        ("used_filament_length", Value::Float(stats.filament_mm / 1000.0)),
         ("print_time", Value::Str(short_time(stats.time_s))),
         ("normal_print_time", Value::Str(short_time(stats.time_s))),
         ("silent_print_time", Value::Str(short_time(stats.time_s))),

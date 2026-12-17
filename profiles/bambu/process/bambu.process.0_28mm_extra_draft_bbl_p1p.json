@@ -8,8 +8,10 @@
   "compatible": "has_tag('model:bambu.p1p') || has_tag('model:bambu.p1s') || has_tag('model:bambu.x1') || has_tag('model:bambu.x1carbon') || has_tag('model:bambu.x1e')",
   "settings": {
     "default_acceleration": 10000,
+    "initial_layer_travel_acceleration": 6000,
     "sparse_infill_acceleration": 10000,
     "support_interface_speed": 80,
+    "top_solid_infill_flow_ratio": 1,
     "travel_acceleration": 10000
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: 0.28mm Extra Draft @BBL P1P"

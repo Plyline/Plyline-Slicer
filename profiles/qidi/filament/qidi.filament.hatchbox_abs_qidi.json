@@ -8,6 +8,7 @@
   "compatible": "has_tag('model:qidi.x_cfpro') || has_tag('model:qidi.x_max') || has_tag('model:qidi.x_max3') || has_tag('model:qidi.x_plus') || has_tag('model:qidi.x_plus3') || has_tag('model:qidi.x_smart3')",
   "settings": {
     "chamber_temperature": 55,
+    "fan_cooling_layer_time": 60,
     "fan_min_speed": 20,
     "filament_density": 1.05,
     "filament_flow_ratio": 0.95,

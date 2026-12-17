@@ -8,6 +8,7 @@
   "compatible": "has_tag('vendor:seckit')",
   "settings": {
     "disable_fan_first_layers": 2,
+    "fan_cooling_layer_time": 10,
     "fan_max_speed": 30,
     "filament_density": 1.1,
     "filament_flow_ratio": 0.93,

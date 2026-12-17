@@ -14,6 +14,7 @@
     "outer_wall_speed": 200,
     "overhang_2_4_speed": 40,
     "overhang_4_4_speed": 20,
+    "small_perimeter_speed": 100,
     "top_surface_speed": 150,
     "travel_speed": 1000
   },

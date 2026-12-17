@@ -11,9 +11,17 @@
     "bed_temperature_initial_layer": 100,
     "fan_max_speed": 20,
     "filament_flow_ratio": 0.95,
-    "filament_max_volumetric_speed": 2
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
+    "filament_max_volumetric_speed": 2,
+    "long_retractions_when_ec": false,
+    "reduce_fan_stop_start_freq": false,
+    "retraction_distances_when_ec": 0,
+    "textured_plate_temp": 100,
+    "textured_plate_temp_initial_layer": 100
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

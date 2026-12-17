@@ -8,12 +8,17 @@
   "compatible": "has_tag('model:bambu.h2s')",
   "settings": {
     "filament_flow_ratio": 0.95,
+    "filament_flush_temp": 0,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 16,
+    "long_retractions_when_ec": false,
     "nozzle_temperature": 220,
     "nozzle_temperature_initial_layer": 220,
+    "retraction_distances_when_ec": 0,
     "slow_down_min_speed": 10
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "retraction_length": 0.4,
     "wipe": true,

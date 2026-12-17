@@ -17,11 +17,13 @@
     "kinematics": "cartesian",
     "machine_max_acceleration_travel": 5000,
     "machine_max_acceleration_z": 100,
+    "machine_max_junction_deviation": 0.013,
     "max_print_height": 300,
     "pause_gcode": "M25",
     "printer_model": "Creality Ender-3 S1 Plus",
     "retract_before_travel": 1,
     "retract_before_wipe": 0,
+    "retract_length_toolchange": 1,
     "retraction_length": 0.4,
     "retraction_speed": 45,
     "toolchange_gcode": "M600"

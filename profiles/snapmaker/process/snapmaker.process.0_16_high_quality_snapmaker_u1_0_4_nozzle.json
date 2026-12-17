@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('printer:snapmaker.u1.0.4')",
   "settings": {
+    "bottom_color_penetration_layers": 4,
     "default_acceleration": 4000,
     "gap_fill": true,
     "gap_fill_speed": 250,
@@ -14,6 +15,7 @@
     "ooze_prevention": true,
     "outer_wall_acceleration": 2000,
     "outer_wall_speed": 60,
+    "precise_outer_wall": true,
     "prime_tower_brim_width": 5,
     "prime_tower_width": 30,
     "prime_volume": 36,
@@ -23,7 +25,9 @@
     "sparse_infill_speed": 200,
     "standby_temperature_delta": -150,
     "support_threshold_angle": 30,
-    "top_surface_speed": 150
+    "top_color_penetration_layers": 6,
+    "top_surface_speed": 150,
+    "wipe_tower_extra_spacing": 120
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: 0.16 High Quality @Snapmaker U1 (0.4 nozzle)"
 }

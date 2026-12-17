@@ -12,7 +12,9 @@
     "filament_flow_ratio": 0.95,
     "filament_max_volumetric_speed": 6,
     "filament_vendor": "Bambu Lab",
-    "slow_down_layer_time": 12
+    "nozzle_temperature_range_high": 270,
+    "slow_down_layer_time": 12,
+    "temperature_vitrification": 90
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu Support for ABS @base"
 }

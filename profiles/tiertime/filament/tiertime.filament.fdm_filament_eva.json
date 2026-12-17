@@ -7,7 +7,9 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
-    "filament_type": "OTHER"
+    "filament_type": "OTHER",
+    "supertack_plate_temp": 0,
+    "supertack_plate_temp_initial_layer": 0
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Tiertime 2.4.0.5: fdm_filament_eva"
 }

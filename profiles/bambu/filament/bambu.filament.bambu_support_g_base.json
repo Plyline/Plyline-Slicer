@@ -7,12 +7,14 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "fan_cooling_layer_time": 10,
     "filament_abrasive": false,
     "filament_cost": 34.99,
     "filament_density": 1.22,
     "filament_vendor": "Bambu Lab",
     "nozzle_temperature": 280,
     "nozzle_temperature_initial_layer": 280,
+    "required_nozzle_HRC": 3,
     "slow_down_layer_time": 6
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu Support G @base"

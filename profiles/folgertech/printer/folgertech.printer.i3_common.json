@@ -12,6 +12,7 @@
     "bed_size_x": 200,
     "bed_size_y": 200,
     "extruder_count": 1,
+    "machine_max_junction_deviation": 0.058,
     "max_print_height": 175,
     "printer_model": "Folgertech i3"
   },

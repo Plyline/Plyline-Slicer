@@ -12,6 +12,8 @@
     "filament_vendor": "DeltaMaker",
     "nozzle_temperature": 230,
     "nozzle_temperature_initial_layer": 235,
+    "nozzle_temperature_range_high": 235,
+    "nozzle_temperature_range_low": 210,
     "slow_down_layer_time": 8
   },
   "source": "OrcaSlicer 2.5.0 vendor profile DeltaMaker 2.4.0.4: DeltaMaker Brand PLA"

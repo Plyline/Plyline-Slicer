@@ -9,9 +9,11 @@
   "settings": {
     "infill_wall_overlap": 15,
     "post_process": "",
+    "seam_slope_conditional": true,
     "seam_slope_inner_walls": true,
     "skirt_loops": 0,
     "slowdown_for_curled_perimeters": false,
+    "small_perimeter_speed": 25,
     "support_bottom_z_distance": 0.2,
     "support_top_z_distance": 0.2
   },

@@ -12,6 +12,7 @@
   ],
   "printer_model": "kingroon.model.klp1",
   "settings": {
+    "bed_exclude_area": "0x0",
     "bed_size_x": 230,
     "bed_size_y": 230,
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;{layer_z}\nG92 E0\n",
@@ -19,6 +20,7 @@
     "enable_filament_ramming": true,
     "end_gcode": "G91; relative positioning\n G1 Z1.0 F3000 ; move z up little to prevent scratching of print\n G90; absolute positioning\n G1 X0 Y200 F1000 ; prepare for part removal\n M104 S0; turn off extruder\n M140 S0 ; turn off bed\n G1 X0 Y200 F1000 ; prepare for part removal\n M84 ; disable motors\n M106 S0 ; turn off fan",
     "extra_loading_move": -2,
+    "high_current_on_filament_swap": false,
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;{layer_z}",
     "machine_max_acceleration_extruding": 5000,
     "machine_max_acceleration_x": 10000,
@@ -34,6 +36,7 @@
     "min_layer_height": 0.08,
     "parking_pos_retraction": 92,
     "printer_model": "Kingroon KLP1",
+    "purge_in_prime_tower": true,
     "retract_lift_above": 0,
     "retract_lift_below": 0,
     "retract_lift_enforce": "all",
@@ -41,6 +44,7 @@
     "retraction_speed": 90,
     "start_gcode": "M190 S{bed_temperature_initial_layer_single}\nM109 S{nozzle_temperature_initial_layer}\nG28 ; h1ome all axes\n M117 ;Purge extruder\n G92 E0 ; reset extruder\n G1 Z1.0 F3000 ; move z up little to prevent scratching of surface\n G1 X2 Y20 Z0.3 F5000.0 ; move to start-line position\n G1 X2 Y175.0 Z0.3 F1500.0 E15 ; draw 1st line\n G1 X2 Y175.0 Z0.4 F5000.0 ; move to side a little\n G1 X2 Y20 Z0.4 F1500.0 E30 ; draw 2nd line\n G92 E0 ; reset extruder\n G1 Z1.0 F3000 ; move z up little to prevent scratching of surface",
     "thumbnails": "100x100/PNG",
+    "use_firmware_retraction": false,
     "wipe": true,
     "z_hop": 0
   },

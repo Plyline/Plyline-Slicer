@@ -12,6 +12,7 @@
     "initial_layer_line_width": 0.62,
     "inner_wall_line_width": 0.62,
     "inner_wall_speed": 145,
+    "internal_solid_infill_line_width": 0.62,
     "layer_height": 0.18,
     "line_width": 0.62,
     "outer_wall_line_width": 0.62,

@@ -5,7 +5,7 @@
   "name": "Flashforge PETG Pro @FF G4 0.25 nozzle",
   "inherits": "flashforge.filament.flashforge_petg_ff_ad5m_0_25_nozzle",
   "origin": "system",
-  "compatible": "has_tag('printer:flashforge.guider4.0.25') || has_tag('printer:flashforge.guider4pro.0.25')",
+  "compatible": "has_tag('printer:flashforge.guider4.0.25')",
   "settings": {
     "activate_air_filtration": true,
     "additional_cooling_fan_speed": 40,

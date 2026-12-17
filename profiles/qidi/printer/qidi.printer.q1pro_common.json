@@ -7,6 +7,7 @@
   "instantiable": false,
   "origin": "system",
   "settings": {
+    "bed_exclude_area": "25x245,25x240,115x240,115x245,208x245,208x240,245x240,245x245,208x245",
     "bed_origin": "corner",
     "bed_shape": "rectangle",
     "bed_size_x": 245,
@@ -19,6 +20,7 @@
     "machine_max_jerk_y": 8,
     "machine_max_jerk_z": 3,
     "max_print_height": 240,
+    "nozzle_type": "hardened_steel",
     "pause_gcode": "PAUSE",
     "printer_model": "Qidi Q1 Pro",
     "retract_before_wipe": 0,

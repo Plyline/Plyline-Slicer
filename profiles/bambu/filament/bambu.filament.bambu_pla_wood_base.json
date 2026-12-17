@@ -13,5 +13,9 @@
     "filament_max_volumetric_speed": 12,
     "filament_vendor": "Bambu Lab"
   },
+  "overrides": {
+    "long_retractions_when_cut": true,
+    "retraction_distances_when_cut": 18
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Wood @base"
 }

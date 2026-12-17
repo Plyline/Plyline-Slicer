@@ -9,7 +9,13 @@
   "settings": {
     "bed_temperature": 65,
     "bed_temperature_initial_layer": 65,
+    "cool_plate_temp": 65,
+    "cool_plate_temp_initial_layer": 65,
     "disable_fan_first_layers": 2,
+    "enable_overhang_bridge_fan": true,
+    "eng_plate_temp": 65,
+    "eng_plate_temp_initial_layer": 65,
+    "fan_cooling_layer_time": 20,
     "fan_max_speed": 100,
     "fan_min_speed": 80,
     "filament_cooling_final_speed": 0,
@@ -27,12 +33,21 @@
     "filament_unloading_speed": 0,
     "filament_unloading_speed_start": 0,
     "filament_vendor": "re3D",
+    "full_fan_speed_layer": 2,
     "nozzle_temperature": 240,
     "nozzle_temperature_initial_layer": 240,
+    "nozzle_temperature_range_high": 250,
+    "nozzle_temperature_range_low": 220,
     "overhang_fan_speed": 80,
+    "overhang_fan_threshold": "0%",
     "pressure_advance": 0.096,
+    "reduce_fan_stop_start_freq": true,
     "slow_down_layer_time": 20,
-    "slow_down_min_speed": 30
+    "slow_down_min_speed": 30,
+    "support_material_interface_fan_speed": 100,
+    "temperature_vitrification": 70,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "source": "OrcaSlicer 2.5.0 vendor profile re3D 3.0.0.13: re3D PLA @0.4 nozzle"
 }

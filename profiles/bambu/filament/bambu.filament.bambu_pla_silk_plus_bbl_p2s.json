@@ -8,12 +8,22 @@
   "compatible": "has_tag('model:bambu.p2s')",
   "settings": {
     "additional_cooling_fan_speed": 80,
+    "eng_plate_temp": 55,
+    "eng_plate_temp_initial_layer": 55,
+    "filament_flush_temp": 200,
+    "filament_flush_volumetric_speed": 0,
     "filament_max_volumetric_speed": 12,
     "filament_start_gcode": "; filament start gcode\n",
+    "first_x_layer_fan_speed": 40,
+    "long_retractions_when_ec": false,
+    "retraction_distances_when_ec": 0,
     "slow_down_layer_time": 6,
-    "slow_down_min_speed": 20
+    "slow_down_min_speed": 20,
+    "supertack_plate_temp": 35,
+    "supertack_plate_temp_initial_layer": 35
   },
   "overrides": {
+    "long_retractions_when_cut": true,
     "retract_on_layer_change": true,
     "wipe": true
   },

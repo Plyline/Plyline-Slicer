@@ -11,6 +11,7 @@
     "bridge_flow": 0.75,
     "initial_layer_height": 0.15,
     "layer_height": 0.1,
+    "skirt_height": 3,
     "top_shell_layers": 9
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Anker 2.4.0.7: 0.10mm Standard 0.25 nozzle @Anker"

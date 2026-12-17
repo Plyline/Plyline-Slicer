@@ -12,6 +12,7 @@
     "brim_width": 0.4,
     "infill_line_width": 0.4,
     "infill_wall_overlap": 30,
+    "initial_layer_infill_speed": 15,
     "initial_layer_line_width": 0.44,
     "inner_wall_line_width": 0.4,
     "inner_wall_speed": 25,

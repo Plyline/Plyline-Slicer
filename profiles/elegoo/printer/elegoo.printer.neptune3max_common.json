@@ -12,6 +12,7 @@
     "deretraction_speed": 30,
     "end_gcode": ";PRINT_END\nG90 ;Absolute positionning\nM83 ; extruder relative mode\nG1 X10 Y{print_bed_max[1]*0.8} Z{min(max_layer_z+50, printable_height)} E-5 F{travel_speed*60} ; Move print head up\nM106 S0 ;Turn-off fan\nM104 S0 ;Turn-off hotend\nM140 S0 ;Turn-off bed\nM84 X Y E ;Disable all steppers but Z",
     "machine_max_acceleration_extruding": 700,
+    "machine_max_acceleration_retracting": 700,
     "machine_max_acceleration_travel": 700,
     "machine_max_acceleration_x": 700,
     "machine_max_acceleration_y": 700,

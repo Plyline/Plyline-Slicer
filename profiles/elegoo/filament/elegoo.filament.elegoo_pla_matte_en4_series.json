@@ -9,7 +9,9 @@
   "settings": {
     "fan_max_speed": 80,
     "fan_min_speed": 60,
-    "slow_down_layer_time": 6
+    "slow_down_layer_time": 6,
+    "textured_plate_temp": 65,
+    "textured_plate_temp_initial_layer": 65
   },
   "source": "OrcaSlicer 2.5.0 vendor profile Elegoo 2.4.0.13: Elegoo PLA Matte @EN4 Series"
 }

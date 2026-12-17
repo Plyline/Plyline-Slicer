@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('model:bambu.a1')",
   "settings": {
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 40,
     "fan_min_speed": 5,
     "filament_max_volumetric_speed": 8,

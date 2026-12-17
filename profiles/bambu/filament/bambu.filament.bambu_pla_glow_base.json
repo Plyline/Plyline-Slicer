@@ -12,7 +12,8 @@
     "filament_density": 1.26,
     "filament_flow_ratio": 0.98,
     "filament_max_volumetric_speed": 12,
-    "filament_vendor": "Bambu Lab"
+    "filament_vendor": "Bambu Lab",
+    "required_nozzle_HRC": 40
   },
   "source": "OrcaSlicer 2.5.0 vendor profile BBL 2.8.0.16: Bambu PLA Glow @base"
 }

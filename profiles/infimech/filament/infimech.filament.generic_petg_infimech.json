@@ -7,6 +7,7 @@
   "origin": "system",
   "compatible": "has_tag('model:infimech.tx')",
   "settings": {
+    "fan_cooling_layer_time": 30,
     "fan_max_speed": 90,
     "fan_min_speed": 40,
     "filament_flow_ratio": 0.94,
@@ -14,7 +15,9 @@
     "filament_start_gcode": "; filament start gcode\n",
     "filament_vendor": "Generic",
     "overhang_fan_speed": 100,
+    "overhang_fan_threshold": "10%",
     "pressure_advance": 0.084,
+    "reduce_fan_stop_start_freq": true,
     "slow_down_layer_time": 12,
     "slow_down_min_speed": 20
   },

@@ -13,5 +13,8 @@
     "nozzle_temperature_initial_layer": 255,
     "pressure_advance": 0.04
   },
+  "overrides": {
+    "retract_length_toolchange": 5
+  },
   "source": "OrcaSlicer 2.5.0 vendor profile Snapmaker 2.4.0.20: Snapmaker ASA @U1"
 }
