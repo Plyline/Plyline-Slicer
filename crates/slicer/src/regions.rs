@@ -724,6 +724,7 @@ pub(crate) mod tests {
             skirt_distance: 3.0,
             brim: Brim::None,
             brim_width: 0.0,
+            adhesion: Default::default(),
             bed_x: 220.0,
             bed_y: 220.0,
             bed_center_origin: false,

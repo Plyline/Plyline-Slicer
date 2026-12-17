@@ -41,6 +41,9 @@ pub struct IslandPlan {
     /// od podpartego końca (`short_overhang_bridge`): nawis układany od zaczepienia, nigdy od
     /// końca w powietrzu.
     pub anchor_below: Vec<ExPolygon>,
+    /// Dodatkowy mnożnik przepływu linii prasowania wyspy (prasowanie styku podpór ma własny
+    /// przepływ, `support_ironing_flow`).
+    pub ironing_flow: Option<f64>,
     /// Wypełnienie przed ścianami (Orca `is_infill_first`); prasowanie zawsze na końcu.
     pub infill_first: bool,
     /// Szwy i dojazdy pętli ścian.
@@ -71,6 +74,7 @@ impl IslandPlan {
     pub fn split_by(self, tool: impl Fn(Role) -> Option<usize>) -> Vec<IslandPlan> {
         let mut parts: Vec<IslandPlan> = Vec::new();
         let (anchor, flow, travel, height, group) = (self.anchor, self.flow, self.travel, self.height, self.group);
+        let ironing_flow = self.ironing_flow;
         let anchor_below = self.anchor_below;
         let (infill_first, loop_opts) = (self.infill_first, self.loop_opts);
         let (thick_bridge, thick_internal_bridge) = (self.thick_bridge, self.thick_internal_bridge);
@@ -86,6 +90,7 @@ impl IslandPlan {
                 height,
                 group,
                 anchor_below: anchor_below.clone(),
+                ironing_flow,
                 infill_first,
                 loop_opts,
                 thick_bridge,
@@ -1316,6 +1321,9 @@ pub fn order_layer(
         }
         if let Some(f) = flow {
             out[first_path..].iter_mut().for_each(|p| p.flow = f);
+        }
+        if let Some(f) = island.ironing_flow {
+            out[first_path..].iter_mut().filter(|p| p.role == Role::Ironing).for_each(|p| p.flow *= f);
         }
         out[first_path..].iter_mut().for_each(|p| p.group = group);
         if let Some(area) = &area

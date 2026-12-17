@@ -107,6 +107,11 @@ fn default(key: &str) -> Option<Val> {
         "support_z_distance" => n(0.1),
         "support_interface_height" => n(1.0),
         "support_angle" => n(50.0),
+        // Tratwa (fdmprinter.def.json).
+        "raft_airgap" => n(0.3),
+        "raft_margin" => n(15.0),
+        "raft_interface_layers" => n(1.0),
+        "raft_surface_layers" => n(2.0),
         "support_interface_density" => n(100.0),
         "support_roof_extruder_nr" | "support_infill_extruder_nr" | "support_extruder_nr" | "extruder_nr" => n(0.0),
         "retraction_speed" => n(25.0),
@@ -252,6 +257,7 @@ const DIRECT: &[(&str, &str, f64)] = &[
     ("skirt_line_count", "skirt_loops", 1.0),
     ("skirt_gap", "skirt_distance", 1.0),
     ("brim_width", "brim_width", 1.0),
+    ("brim_gap", "brim_object_gap", 1.0),
     ("xy_offset", "xy_contour_compensation", 1.0),
     ("hole_xy_offset", "xy_hole_compensation", 1.0),
     ("meshfix_maximum_deviation", "resolution", 1.0),
@@ -322,6 +328,11 @@ const BOOLS: &[(&str, &str)] = &[
 /// Ustawienia czytane w regułach złożonych (poza tabelami powyżej).
 const COMPOSITE: &[&str] = &[
     "adhesion_type",
+    "raft_airgap",
+    "raft_margin",
+    "raft_interface_layers",
+    "raft_surface_layers",
+    "draft_shield_enabled",
     "skin_overlap",
     "brim_location",
     "brim_outside_only",
@@ -591,7 +602,7 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
         }
     }
 
-    // Przyczepność: brim / skirt / brak (tratwy nie mamy).
+    // Przyczepność: brim / skirt / tratwa / brak.
     if m.touched("adhesion_type") || m.touched("brim_location") {
         let adhesion = m.any("adhesion_type").map(|v| v.text()).unwrap_or_default();
         match adhesion.as_str() {
@@ -615,11 +626,24 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
                 m.put("brim_type", json!("none"));
             }
             "raft" => {
+                // Cura: warstwa podstawy + środkowe + wierzchnie; odstęp nad tratwą i margines.
                 m.put("brim_type", json!("none"));
-                m.out.failed.insert("adhesion_type".into(), "raft is not supported".into());
+                let count = |m: &mut Mapper, k: &str| m.any(k).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+                let layers = 1.0 + count(&mut m, "raft_interface_layers") + count(&mut m, "raft_surface_layers");
+                m.put("raft_layers", json!(layers.round() as i64));
+                if let Some(gap) = m.any("raft_airgap").and_then(|v| v.as_f64()) {
+                    m.put_num("raft_contact_distance", gap.clamp(0.0, 2.0));
+                }
+                if let Some(margin) = m.any("raft_margin").and_then(|v| v.as_f64()) {
+                    m.put_num("raft_expansion", margin.clamp(0.0, 50.0));
+                }
             }
             _ => {}
         }
+    }
+    // Osłona: Cura – ściana do pełnej wysokości (ograniczenie wysokości – pomijane).
+    if let Some(v) = m.val("draft_shield_enabled") {
+        m.put("draft_shield", json!(if v.truthy() { "enabled" } else { "disabled" }));
     }
     if m.touched("ironing_enabled") || m.touched("ironing_only_highest_layer") {
         let on = m.any("ironing_enabled").is_some_and(|v| v.truthy());
@@ -687,9 +711,15 @@ pub(crate) fn map_settings(r: &mut Resolver, keys: &[String]) -> Mapped {
     }
     // Próg nawisu: Cura mierzy `support_angle` od pionu (0° – podpory pod każdym nawisem,
     // 90° – żadnych), `support_threshold_angle` – od poziomu jak PrusaSlicer (nawis o mniejszym
-    // nachyleniu dostaje podporę; 0° – bez podpór automatycznych, zob. `slicer::support`).
+    // nachyleniu dostaje podporę). U nas (jak w Orca) 0° to próg z nakładania linii, więc Cura
+    // 90° (bez podpór automatycznych) wyłącza podpory – zostają tylko malowane wymuszenia.
     if let Some(x) = m.num("support_angle") {
-        m.put_num("support_threshold_angle", (90.0 - x).clamp(0.0, 90.0));
+        if x >= 90.0 - 1e-9 {
+            m.put("enable_support", json!(false));
+            m.put_num("support_threshold_angle", 1.0);
+        } else {
+            m.put_num("support_threshold_angle", (90.0 - x).clamp(1.0, 90.0));
+        }
     }
     if let Some(v) = m.text("support_structure") {
         m.put("support_type", json!(if v == "tree" { "tree" } else { "normal" }));
@@ -912,12 +942,17 @@ mod tests {
 
     #[test]
     fn support_angle_is_converted_from_vertical() {
-        // Cura 50° od pionu = 40° od poziomu; 90° (bez podpór) → 0°; 0° (wszystko) → 90°.
-        for (cura, ours) in [("50", 40.0), ("90", 0.0), ("0", 90.0), ("30", 60.0)] {
+        // Cura 50° od pionu = 40° od poziomu; 0° (wszystko) → 90°; 89,5° → 1° (najmniejszy próg
+        // kątowy – 0° to u nas próg z nakładania); 90° (bez podpór) → podpory wyłączone.
+        for (cura, ours) in [("50", 40.0), ("89.5", 1.0), ("0", 90.0), ("30", 60.0)] {
             let m = mapped(&[("support_angle", cura)]);
             assert_eq!(m.values["support_threshold_angle"], json!(ours), "{cura}");
+            assert!(!m.values.contains_key("enable_support") || m.values["enable_support"] != json!(false));
             assert!(m.unmapped.is_empty());
         }
+        let m = mapped(&[("support_angle", "90"), ("support_enable", "True")]);
+        assert_eq!(m.values["enable_support"], json!(false));
+        assert_eq!(m.values["support_threshold_angle"], json!(1.0));
     }
 
     #[test]

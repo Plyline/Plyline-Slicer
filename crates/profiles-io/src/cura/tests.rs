@@ -260,3 +260,18 @@ fn existing_user_preset_from_another_source_is_not_overwritten() {
     let res2 = import(&b, Schema::builtin(), &lib, &[sel(Kind::Process, "Fine")]);
     assert_eq!(res2.presets[0].id, "cura.process.fine_2");
 }
+
+#[test]
+fn raft_adhesion_is_imported() {
+    let text = "[general]\nversion = 4\nname = Raft\ndefinition = fdmprinter\n\n[metadata]\ntype = quality_changes\nquality_type = normal\nsetting_version = 22\n\n[values]\nlayer_height = 0.2\nadhesion_type = raft\nraft_airgap = 0.25\nraft_margin = 5\nbrim_gap = 0.1\n\n";
+    let mut b = CuraBundle::default();
+    b.add_file("raft.inst.cfg", text.as_bytes()).unwrap();
+    let res = import(&b, Schema::builtin(), &library(), &[sel(Kind::Process, "Raft")]);
+    let p = get(&res.presets, "cura.process.raft");
+    // Podstawa + 1 środkowa + 2 wierzchnie (domyślne Cura).
+    assert_eq!(p.settings["raft_layers"], json!(4));
+    assert_eq!(p.settings["raft_contact_distance"], json!(0.25));
+    assert_eq!(p.settings["raft_expansion"], json!(5.0));
+    assert_eq!(p.settings["brim_object_gap"], json!(0.1));
+    assert!(!res.report.warnings.iter().any(|w| w.contains("raft")), "{:?}", res.report.warnings);
+}

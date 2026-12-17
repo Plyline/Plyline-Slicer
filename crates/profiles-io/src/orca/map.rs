@@ -139,6 +139,11 @@ const HANDLED: &[&str] = &[
     "printer_technology",
     "support_material_auto",
     "infill_every_layers",
+    // Podpory zawsze na warstwach obiektu (wspólna wysokość warstwy).
+    "independent_support_layer_height",
+    "support_material_synchronize_layers",
+    // PrusaSlicer: domknięcie obszaru podpór stylu „snug” – stałe (szerokość linii).
+    "support_material_closing_radius",
     // Komentarze opisowe w G-code – Plyline zawsze zapisuje komentarze potrzebne podglądowi.
     "gcode_comments",
 ];
@@ -230,7 +235,14 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("support_type", "grid" | "snug") => "normal",
         ("support_type", "organic") => "tree",
         ("support_type", t) if t.starts_with("tree") => "tree",
-        ("brim_type", "auto_brim" | "outer_only" | "brim_ears") => "outer",
+        ("brim_type", "auto_brim" | "outer_only" | "painted") => "outer",
+        ("brim_type", "brim_ears") => "ears",
+        ("support_style", "organic") => "tree_organic",
+        // Lightning nie jest obsługiwany – linie.
+        ("support_base_pattern", "lightning") => "rectilinear",
+        ("support_ironing_pattern", "zig-zag" | "rectilinear") => "rectilinear",
+        // PrusaSlicer „limited” = osłona tylko do wysokości skirtu, czyli zwykły skirt.
+        ("draft_shield", "limited") => "disabled",
         ("brim_type", "inner_only") => "inner",
         ("brim_type", "outer_and_inner") => "both",
         ("brim_type", "no_brim") => "none",
@@ -740,6 +752,17 @@ pub(crate) fn process(
         // Prasowanie włączane osobno od rodzaju (brak klucza = wyłączone).
         if first_str(flat.get("ironing")) != "1" {
             set(&mut file, "ironing_type", json!("none"));
+        }
+        // Styl podpór PrusaSlicera (`support_material_style`, przetłumaczony na `support_type`):
+        // grid / snug – zwykłe tego stylu, organic – drzewa organiczne.
+        let style = match first_str(flat.get("support_type")).trim() {
+            "grid" => Some("grid"),
+            "snug" => Some("snug"),
+            "organic" => Some("tree_organic"),
+            _ => None,
+        };
+        if let Some(st) = style {
+            set(&mut file, "support_style", json!(st));
         }
         // Podpory bez „automatycznych” = tylko z wymuszeń malowanych w PrusaSlicerze.
         if first_str(flat.get("support_material_auto")) == "0" {
@@ -1303,6 +1326,74 @@ mod tests {
         assert_eq!(get("overhang_reverse_threshold"), json!(40.0));
         assert_eq!(get("slowdown_for_curled_perimeters"), json!(false));
     }
+    #[test]
+    fn support_adhesion_raft_import() {
+        let flat: IndexMap<String, Value> = [
+            ("support_style", "snug"),
+            ("support_base_pattern", "lightning"),
+            ("support_interface_pattern", "rectilinear_interlaced"),
+            ("support_interface_bottom_layers", "-1"),
+            ("support_threshold_overlap", "50%"),
+            ("tree_support_top_rate", "30%"),
+            ("support_ironing_pattern", "zig-zag"),
+            ("support_ironing_flow", "10%"),
+            ("independent_support_layer_height", "1"),
+            ("bridge_no_support", "1"),
+            ("brim_type", "brim_ears"),
+            ("brim_object_gap", "0.1"),
+            ("skirt_height", "3"),
+            ("skirt_type", "perobject"),
+            ("draft_shield", "enabled"),
+            ("raft_layers", "3"),
+            ("raft_contact_distance", "0.15"),
+            ("raft_first_layer_density", "80%"),
+            ("raft_first_layer_expansion", "3.5"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect();
+        let mut report = ImportReport::default();
+        let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(report.unmapped.is_empty(), "{:?}", report.unmapped);
+        let get = |k: &str| f.settings.get(k).cloned().unwrap_or(Value::Null);
+        assert_eq!(get("support_style"), json!("snug"));
+        assert_eq!(get("support_base_pattern"), json!("rectilinear"));
+        assert_eq!(get("support_interface_pattern"), json!("rectilinear_interlaced"));
+        assert_eq!(get("support_interface_bottom_layers"), json!(-1));
+        assert_eq!(get("support_threshold_overlap"), json!(50.0));
+        assert_eq!(get("support_ironing_pattern"), json!("rectilinear"));
+        assert_eq!(get("bridge_no_support"), json!(true));
+        assert_eq!(get("brim_type"), json!("ears"));
+        assert_eq!(get("brim_object_gap"), json!(0.1));
+        assert_eq!(get("skirt_height"), json!(3));
+        assert_eq!(get("skirt_type"), json!("perobject"));
+        assert_eq!(get("draft_shield"), json!("enabled"));
+        assert_eq!(get("raft_layers"), json!(3));
+        assert_eq!(get("raft_contact_distance"), json!(0.15));
+        assert_eq!(get("raft_first_layer_density"), json!(80.0));
+        assert_eq!(get("raft_first_layer_expansion"), json!(3.5));
+        assert!(!f.settings.contains_key("independent_support_layer_height"));
+    }
+
+    #[test]
+    fn prusa_support_style() {
+        for (style, kind, ours) in
+            [("organic", "tree", "tree_organic"), ("snug", "normal", "snug"), ("grid", "normal", "grid")]
+        {
+            // Klucze już przetłumaczone przez `prusa::translate` (`support_material_style` → `support_type`).
+            let flat: IndexMap<String, Value> = [("support_type", style), ("draft_shield", "limited")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), json!(v)))
+                .collect();
+            let mut report = ImportReport::default();
+            let f = process(Schema::builtin(), App::Prusa, "p", &flat, 0.4, &mut report);
+            assert_eq!(f.settings.get("support_type"), Some(&json!(kind)));
+            assert_eq!(f.settings.get("support_style"), Some(&json!(ours)));
+            assert_eq!(f.settings.get("draft_shield"), Some(&json!("disabled")));
+        }
+    }
+
     #[test]
     fn motion_settings_import() {
         let flat = |pairs: &[(&str, &str)]| -> IndexMap<String, Value> {

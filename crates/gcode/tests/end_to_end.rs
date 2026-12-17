@@ -1649,6 +1649,287 @@ fn slowdown_reasons_are_reported() {
     assert!(out.path_reasons[1].iter().all(|r| *r != gcode::SlowReason::FirstLayer));
 }
 
+#[test]
+fn raft_lifts_the_object_and_prints_under_it() {
+    use slicer::Role;
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg =
+        config("creality.k1.0.4", &[("raft_layers", serde_json::json!(3)), ("brim_type", serde_json::json!("outer"))]);
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    // Tratwa: pierwsza warstwa 0,2 mm, dalej max(0,2; ¾·0,4) = 0,3 mm; obiekt 0,1 mm nad tratwą,
+    // jego pierwsza warstwa – zwykłej wysokości.
+    let zs: Vec<f64> = result.layers.iter().take(4).map(|l| l.z).collect();
+    for (z, want) in zs.iter().zip([0.2, 0.5, 0.8, 1.1]) {
+        assert!((z - want).abs() < 1e-6, "Z warstw {zs:?}");
+    }
+    assert_eq!(result.layers.len(), 3 + 100);
+    assert!((result.layers.last().unwrap().z - 20.9).abs() < 1e-6);
+    let raft_roles = [Role::Support, Role::SupportInterface, Role::Skirt];
+    for l in &result.layers[..3] {
+        assert!(l.paths.iter().any(|p| matches!(p.role, Role::Support | Role::SupportInterface)));
+        assert!(l.paths.iter().all(|p| raft_roles.contains(&p.role)), "warstwa tratwy {}", l.index);
+    }
+    // Podstawa – rzadkie linie, wierzch – gęste linie styku.
+    assert!(result.layers[0].paths.iter().any(|p| p.role == Role::Support));
+    assert!(result.layers[2].paths.iter().all(|p| p.role != Role::Support));
+    // Z tratwą bez brimu; tratwa szersza niż kostka (poszerzenie 1,5 mm + 2 mm na pierwszej).
+    assert!(result.layers.iter().all(|l| l.paths.iter().all(|p| p.role != Role::Brim)));
+    let min_x = result.layers[0]
+        .paths
+        .iter()
+        .filter(|p| p.role == Role::Support)
+        .flat_map(|p| p.points.iter())
+        .map(|q| q.x as f64 / core_geom::SCALE)
+        .fold(f64::MAX, f64::min);
+    assert!(min_x < 100.0 - 3.0, "tratwa od x = {min_x}");
+    assert!(result.layers[3].paths.iter().any(|p| p.role == Role::OuterWall));
+    let g = gcode::generate(&result, &cfg, &job()).text;
+    assert!(g.contains(";TYPE:Support"));
+}
+
+#[test]
+fn skirt_height_and_draft_shield() {
+    use slicer::Role;
+    let mesh = cube(10.0, (100.0, 100.0));
+    let skirt_layers = |set: &[(&str, serde_json::Value)]| {
+        let result = slicer::slice(&mesh, &config("creality.k1.0.4", set)).unwrap();
+        result.layers.iter().filter(|l| l.paths.iter().any(|p| p.role == Role::Skirt)).count()
+    };
+    assert_eq!(skirt_layers(&[("skirt_loops", serde_json::json!(2))]), 1);
+    assert_eq!(skirt_layers(&[("skirt_loops", serde_json::json!(2)), ("skirt_height", serde_json::json!(3))]), 3);
+    assert_eq!(
+        skirt_layers(&[("skirt_loops", serde_json::json!(2)), ("draft_shield", serde_json::json!("enabled"))]),
+        50
+    );
+    // Jedna pętla nad pierwszą warstwą.
+    let result = slicer::slice(
+        &mesh,
+        &config(
+            "creality.k1.0.4",
+            &[
+                ("skirt_loops", serde_json::json!(2)),
+                ("draft_shield", serde_json::json!("enabled")),
+                ("single_loop_draft_shield", serde_json::json!(true)),
+            ],
+        ),
+    )
+    .unwrap();
+    let count = |li: usize| result.layers[li].paths.iter().filter(|p| p.role == Role::Skirt).count();
+    assert_eq!((count(0), count(1), count(40)), (2, 1, 1));
+}
+
+#[test]
+fn brim_ears_only_at_corners() {
+    use slicer::Role;
+    let mesh = cube(20.0, (100.0, 100.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("brim_type", serde_json::json!("ears")),
+            ("brim_width", serde_json::json!(5)),
+            ("skirt_loops", serde_json::json!(0)),
+        ],
+    );
+    let result = slicer::slice(&mesh, &cfg).unwrap();
+    let brim: Vec<_> = result.layers[0].paths.iter().filter(|p| p.role == Role::Brim).collect();
+    assert!(!brim.is_empty() && brim.iter().all(|p| !p.closed));
+    // Środek boku (x = 110) bez brimu.
+    let mid = brim
+        .iter()
+        .flat_map(|p| p.points.iter())
+        .any(|q| ((q.x as f64 / core_geom::SCALE) - 110.0).abs() < 2.0 && (q.y as f64 / core_geom::SCALE) < 100.0);
+    assert!(!mid, "ucho na środku boku");
+}
+
+/// Prostopadłościan (osobna bryła siatki).
+fn block(lo: (f64, f64, f64), hi: (f64, f64, f64)) -> TriangleMesh {
+    let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let v = [
+        p(lo.0, lo.1, lo.2),
+        p(hi.0, lo.1, lo.2),
+        p(hi.0, hi.1, lo.2),
+        p(lo.0, hi.1, lo.2),
+        p(lo.0, lo.1, hi.2),
+        p(hi.0, lo.1, hi.2),
+        p(hi.0, hi.1, hi.2),
+        p(lo.0, hi.1, hi.2),
+    ];
+    let quads = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+    TriangleMesh::from_triangle_soup(
+        quads.iter().flat_map(|q| [[v[q[0]], v[q[1]], v[q[2]]], [v[q[0]], v[q[2]], v[q[3]]]]),
+    )
+}
+
+/// Grzybek: słupek 10×10×10 mm, na nim płyta 30×30×3 mm (środek w `c`).
+fn mushroom(c: (f64, f64)) -> TriangleMesh {
+    let stem = block((c.0 - 5.0, c.1 - 5.0, 0.0), (c.0 + 5.0, c.1 + 5.0, 10.0));
+    let cap = block((c.0 - 15.0, c.1 - 15.0, 10.0), (c.0 + 15.0, c.1 + 15.0, 13.0));
+    TriangleMesh::from_triangle_soup(
+        [stem, cap]
+            .iter()
+            .flat_map(|m| m.triangles.iter().map(|t| t.map(|i| m.vertices[i as usize])).collect::<Vec<_>>()),
+    )
+}
+
+fn mm(q: &core_geom::Point) -> (f64, f64) {
+    (core_geom::unscaled(q.x), core_geom::unscaled(q.y))
+}
+
+#[test]
+fn raft_height_is_counted_once() {
+    let set = |h: f64| vec![("raft_layers", serde_json::json!(3)), ("max_print_height", serde_json::json!(h))];
+    // Tratwa 0,2 + 0,3 + 0,3 + odstęp 0,1 = 0,9 mm.
+    assert!(slicer::slice(&cube(19.9, (100.0, 100.0)), &config("creality.k1.0.4", &set(21.0))).is_ok());
+    let err = slicer::slice(&cube(20.5, (100.0, 100.0)), &config("creality.k1.0.4", &set(21.0))).unwrap_err();
+    assert!(err.to_string().contains("21.40"), "{err}");
+}
+
+#[test]
+fn raft_and_brim_outside_bed_warn() {
+    let warns = |set: &[(&str, serde_json::Value)], at: (f64, f64)| {
+        slicer::slice(&cube(10.0, at), &config("creality.k1.0.4", set)).unwrap().warnings
+    };
+    let beyond = |w: &[String]| w.iter().any(|w| w.contains("extend beyond the bed"));
+    assert!(!beyond(&warns(&[], (1.0, 100.0))));
+    assert!(beyond(&warns(&[("raft_layers", serde_json::json!(2))], (1.0, 100.0))));
+    assert!(beyond(&warns(&[("brim_type", serde_json::json!("outer"))], (1.0, 100.0))));
+    assert!(!beyond(&warns(&[("raft_layers", serde_json::json!(2))], (100.0, 100.0))));
+    // Okrągły stół (r = 110 mm, środek 110, 110).
+    let round = [("bed_shape", serde_json::json!("circle")), ("raft_layers", serde_json::json!(2))];
+    assert!(beyond(&warns(&round, (2.5, 105.0))));
+    assert!(!beyond(&warns(&round, (100.0, 100.0))));
+}
+
+#[test]
+fn first_layer_supports_avoid_the_brim() {
+    use slicer::Role;
+    let mesh = mushroom((110.0, 110.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("enable_support", serde_json::json!(true)),
+            ("brim_type", serde_json::json!("outer")),
+            ("brim_width", serde_json::json!(5)),
+        ],
+    );
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    let l0 = &r.layers[0];
+    assert!(l0.paths.iter().any(|p| p.role == Role::Brim));
+    let sup: Vec<(f64, f64)> = l0
+        .paths
+        .iter()
+        .filter(|p| matches!(p.role, Role::Support | Role::SupportInterface))
+        .flat_map(|p| p.points.iter().map(mm))
+        .collect();
+    assert!(!sup.is_empty(), "podpory na stole");
+    // Odległość od słupka (kwadrat 105..115) – poza brimem 5 mm.
+    for (x, y) in sup {
+        let dx = (105.0 - x).max(x - 115.0).max(0.0);
+        let dy = (105.0 - y).max(y - 115.0).max(0.0);
+        assert!(dx.hypot(dy) > 5.0 - 0.05, "podpora w brimie: {x},{y}");
+    }
+}
+
+#[test]
+fn raft_under_supports_and_warnings() {
+    use slicer::Role;
+    let mesh = mushroom((110.0, 110.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("enable_support", serde_json::json!(true)),
+            ("raft_layers", serde_json::json!(3)),
+            ("brim_type", serde_json::json!("outer")),
+        ],
+    );
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("brim is not printed with a raft")), "{:?}", r.warnings);
+    // Podpory stoją na tratwie: na pierwszej warstwie obiektu są, na tratwie – tylko tratwa.
+    assert!(r.layers[3].paths.iter().any(|p| p.role == Role::Support));
+    assert!(r.layers.iter().all(|l| l.paths.iter().all(|p| p.role != Role::Brim)));
+    // Tratwa sięga pod podpory płyty (do ±15 mm od środka) – nie tylko pod słupek.
+    let far = r.layers[1]
+        .paths
+        .iter()
+        .filter(|p| matches!(p.role, Role::Support | Role::SupportInterface))
+        .flat_map(|p| p.points.iter().map(mm))
+        .map(|(x, y)| (x - 110.0).abs().max((y - 110.0).abs()))
+        .fold(0.0, f64::max);
+    assert!(far > 13.0, "tratwa do {far} mm");
+}
+
+#[test]
+fn raft_with_prime_tower() {
+    use slicer::Role;
+    let fils = ["generic.filament.pla", "generic.filament.petg"];
+    let cfg = config_fils("creality.k1.0.4", &fils, &[("raft_layers", serde_json::json!(2))]);
+    let second = config_fils("creality.k1.0.4", &fils, &[("extruder", serde_json::json!(2))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&second), ranges: vec![], paint: None, layer_profile: None },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    // Wieża od pierwszej warstwy tratwy; nie wchodzi na tratwę (kostki ± poszerzenie 1,5 + 2 mm).
+    for l in &r.layers[..2] {
+        assert!(l.paths.iter().any(|p| p.role == Role::WipeTower), "wieża na warstwie {}", l.index);
+        assert!(
+            l.paths.iter().any(|p| matches!(p.role, Role::Support | Role::SupportInterface)),
+            "tratwa na warstwie {}",
+            l.index
+        );
+        for (x, y) in l.paths.iter().filter(|p| p.role == Role::WipeTower).flat_map(|p| p.points.iter().map(mm)) {
+            assert!(!((96.0..144.0).contains(&x) && (96.0..114.0).contains(&y)), "wieża na tratwie: {x},{y}");
+        }
+    }
+    let z: Vec<f64> = r.layers.iter().take(3).map(|l| l.z).collect();
+    assert!((z[2] - (0.2 + 0.3 + 0.1 + 0.2)).abs() < 1e-6, "{z:?}");
+}
+
+#[test]
+fn per_object_brim_and_plate_wide_warning() {
+    use slicer::Role;
+    let cfg = config("creality.k1.0.4", &[("skirt_loops", serde_json::json!(0))]);
+    let with_brim =
+        config("creality.k1.0.4", &[("skirt_loops", serde_json::json!(0)), ("brim_type", serde_json::json!("outer"))]);
+    let (a, b) = (cube(10.0, (100.0, 100.0)), cube(10.0, (130.0, 100.0)));
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&with_brim), ranges: vec![], paint: None, layer_profile: None },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    let brim: Vec<(f64, f64)> =
+        r.layers[0].paths.iter().filter(|p| p.role == Role::Brim).flat_map(|p| p.points.iter().map(mm)).collect();
+    assert!(!brim.is_empty());
+    assert!(brim.iter().all(|&(x, _)| x > 120.0), "brim tylko wokół drugiej kostki");
+    assert!(!r.warnings.iter().any(|w| w.contains("apply to the whole plate")));
+    // Tratwa ustawiona w obiekcie – pomijana z ostrzeżeniem.
+    let with_raft =
+        config("creality.k1.0.4", &[("skirt_loops", serde_json::json!(0)), ("raft_layers", serde_json::json!(2))]);
+    let objs = [
+        slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None },
+        slicer::SliceObject { mesh: &b, config: Some(&with_raft), ranges: vec![], paint: None, layer_profile: None },
+    ];
+    let r = slicer::slice_objects(&objs, &cfg).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("apply to the whole plate")), "{:?}", r.warnings);
+    assert!(
+        (r.layers[0].z - 0.2).abs() < 1e-6 && r.layers.iter().all(|l| l.paths.iter().all(|p| p.role != Role::Support))
+    );
+}
+
+#[test]
+fn zero_threshold_warns_about_automatic_supports() {
+    let mesh = mushroom((110.0, 110.0));
+    let cfg = config(
+        "creality.k1.0.4",
+        &[("enable_support", serde_json::json!(true)), ("support_threshold_angle", serde_json::json!(0))],
+    );
+    let r = slicer::slice(&mesh, &cfg).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("overhang threshold 0°")), "{:?}", r.warnings);
+    let cfg = config("creality.k1.0.4", &[("enable_support", serde_json::json!(true))]);
+    assert!(!slicer::slice(&mesh, &cfg).unwrap().warnings.iter().any(|w| w.contains("overhang threshold 0°")));
+}
+
 fn signed_area(p: &slicer::ExtrusionPath) -> f64 {
     let n = p.points.len();
     (0..n)

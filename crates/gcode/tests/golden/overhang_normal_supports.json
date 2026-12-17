@@ -89,43 +89,43 @@
       "path_mm": 2866.959
     },
     "Skirt/Brim": {
-      "filament_mm": 3.813,
-      "path_mm": 100.338
+      "filament_mm": 4.783,
+      "path_mm": 125.86
     },
     "Solid infill": {
       "filament_mm": 105.836,
       "path_mm": 3107.796
     },
     "Support material": {
-      "filament_mm": 131.014,
-      "path_mm": 3859.855
+      "filament_mm": 192.994,
+      "path_mm": 5578.162
     },
     "Support material interface": {
-      "filament_mm": 15.401,
-      "path_mm": 455.016
+      "filament_mm": 16.792,
+      "path_mm": 496.082
     },
     "Top solid infill": {
       "filament_mm": 21.285,
       "path_mm": 628.86
     }
   },
-  "travel_mm": 2396.07,
-  "retractions": 166,
+  "travel_mm": 2305.94,
+  "retractions": 171,
   "tool_changes": 0,
   "extrusion_bbox": {
     "min": [
-      96.771,
-      86.771,
+      93.612,
+      81.984,
       0.2
     ],
     "max": [
-      133.229,
-      103.229,
+      136.047,
+      106.976,
       13.0
     ]
   },
-  "time_s": 516.5,
-  "filament_mm": 594.18,
-  "filament_g": 1.772,
+  "time_s": 562.2,
+  "filament_mm": 658.52,
+  "filament_g": 1.964,
   "slice_warnings": 0
 }

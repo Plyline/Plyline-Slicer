@@ -5,6 +5,7 @@
 //! → wypełnienie → skirt i brim → kolejność ścieżek i szew.
 
 pub mod adaptive;
+pub mod adhesion;
 pub mod anchor;
 pub mod arachne;
 pub mod calib;
@@ -20,6 +21,7 @@ pub mod params;
 pub mod plan;
 pub mod polyhole;
 pub mod purge;
+pub mod raft;
 pub mod regions;
 pub mod scarf;
 pub mod slice;
@@ -33,7 +35,7 @@ use config::ResolvedConfig;
 use core_geom::clip::{self, Join};
 use core_geom::{ExPolygon, Point, Polygon, Polyline, Vec3, scaled};
 use mesh::TriangleMesh;
-use params::{Brim, Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
+use params::{Ironing, Params, SolidPattern, SparsePattern, WallSequence, spacing};
 use plan::{IslandPlan, LineGroup, SeamState};
 use rayon::prelude::*;
 use regions::{IslandSurfaces, IslandWalls};
@@ -77,6 +79,7 @@ fn check_params(p: &Params) -> Result<(), SliceError> {
 fn check_bounds(mesh: &TriangleMesh, p: &Params) -> Result<(), SliceError> {
     let bb = mesh.bounding_box().ok_or(SliceError::EmptyMesh)?;
     let eps = 1e-6;
+    // Siatka płyty jest już podniesiona o tratwę (`dz`), więc to wysokość całego wydruku.
     if bb.max.z > p.max_height + eps {
         return Err(SliceError::OutsideBed(i18n::tr!(
             "height {h} mm > max. {max} mm",
@@ -113,48 +116,9 @@ fn check_bounds(mesh: &TriangleMesh, p: &Params) -> Result<(), SliceError> {
     Ok(())
 }
 
-fn contours(ex: &[ExPolygon]) -> Vec<Polygon> {
-    ex.iter().map(|e| e.contour.clone()).collect()
-}
-
 /// Wszystkie pętle brzegu (kontury i otwory) – łączniki linii wypełnienia wzdłuż brzegu.
 fn edge_loops(ex: &[ExPolygon]) -> Vec<Polygon> {
     ex.iter().flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned())).collect()
-}
-
-/// Skirt i brim na pierwszej warstwie (od zewnątrz do środka).
-fn skirt_and_brim(islands: &[ExPolygon], p: &Params, height: f64, warnings: &mut Vec<String>) -> Vec<ExtrusionPath> {
-    let w = p.first_layer_width;
-    let s = scaled(spacing(w, height));
-    let mut out = Vec::new();
-    let mut brim_loops: Vec<Polygon> = Vec::new();
-    let mut footprint = islands.to_vec();
-
-    if matches!(p.brim, Brim::Inner | Brim::Both) {
-        warnings.push(i18n::tr!("inner brim is not supported yet (outer brim used)"));
-    }
-    if p.brim != Brim::None && p.brim_width > 0.0 {
-        let count = ((scaled(p.brim_width) - s / 2) / s + 1).max(0);
-        for k in 0..count {
-            let ring = clip::offset(islands, s / 2 + k * s, Join::Round);
-            brim_loops.extend(contours(&ring));
-            if k == count - 1 {
-                footprint = ring;
-            }
-        }
-    }
-    let mut skirt_loops = Vec::new();
-    for k in 0..p.skirt_loops as i64 {
-        let ring = clip::offset(&footprint, scaled(p.skirt_distance) + s / 2 + k * s, Join::Round);
-        skirt_loops.extend(contours(&ring));
-    }
-    for poly in skirt_loops.into_iter().rev() {
-        out.push(ExtrusionPath::new(Role::Skirt, poly.points, true, w, height));
-    }
-    for poly in brim_loops.into_iter().rev() {
-        out.push(ExtrusionPath::new(Role::Brim, poly.points, true, w, height));
-    }
-    out
 }
 
 /// Kierunek linii mostu: ten, przy którym największa część długości linii jest zakotwiczona
@@ -974,7 +938,11 @@ pub fn slice_objects_with_progress(
         plate.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
     }
     let bb = plate.bounding_box().ok_or(SliceError::EmptyMesh)?;
-    let dz = -bb.min.z;
+    // Tratwa: obiekty podniesione o jej grubość i odstęp od niej (Orca `object_print_z_min`).
+    let raft_heights: Vec<f64> = p.adhesion.raft.map(|r| r.heights(p.first_layer_height)).unwrap_or_default();
+    let raft_n = raft_heights.len();
+    let lift = p.adhesion.raft.map_or(0.0, |r| raft_heights.iter().sum::<f64>() + r.contact_distance);
+    let dz = -bb.min.z + lift;
     let shifted: Vec<TriangleMesh>;
     let meshes: Vec<&TriangleMesh> = if dz.abs() > 1e-9 {
         plate.translate(Vec3::new(0.0, 0.0, dz));
@@ -1072,7 +1040,7 @@ pub fn slice_objects_with_progress(
             .collect();
         layer_profile::Profiles::new(list)
     };
-    let specs = slice::layer_specs_with(p.first_layer_height, p.layer_height, height, |z| {
+    let height_at = |z: f64| {
         if let Some(h) = profiles.at(z) {
             if let Some(ad) = &adaptive {
                 ad.set_prev(h);
@@ -1093,7 +1061,25 @@ pub fn slice_objects_with_progress(
             (Some(ad), None) => Some(ad.next(z)),
             (None, r) => r,
         }
-    });
+    };
+    let specs = if raft_n == 0 {
+        slice::layer_specs_with(p.first_layer_height, p.layer_height, height, height_at)
+    } else {
+        // Warstwy tratwy, potem obiektu od `lift` – pierwsza warstwa obiektu ma zwykłą wysokość
+        // (Orca `first_object_layer_height` z tratwą).
+        let mut specs = Vec::with_capacity(raft_n);
+        let mut z = 0.0;
+        for h in &raft_heights {
+            specs.push(slice::LayerSpec { z: z + h, height: *h, slice_z: z + h / 2.0 });
+            z += h;
+        }
+        specs.extend(
+            slice::layer_specs_with(p.layer_height, p.layer_height, height - lift, |z| height_at(z + lift))
+                .into_iter()
+                .map(|s| slice::LayerSpec { z: s.z + lift, height: s.height, slice_z: s.slice_z + lift }),
+        );
+        specs
+    };
     let mut specs = specs;
     // Ostatnie warstwy dopasowane do wysokości płyty – najwyższego obiektu (Orca
     // `precise_z_height`; warstwy są wspólne, więc niższe obiekty nie są dopasowywane). Bez
@@ -1110,13 +1096,14 @@ pub fn slice_objects_with_progress(
             warnings.push(i18n::tr!(
                 "precise Z height is not used: a height range changes the layer height of the top layers"
             ));
-        } else if specs.len() < 6 {
+        } else if specs.len() < raft_n + 6 {
             warnings.push(i18n::tr!("precise Z height: too few layers to match the model height"));
         } else {
             let nozzle = cfg.f64("nozzle_diameter").filter(|d| *d > 0.0).unwrap_or(0.4);
             let min_h = cfg.f64("min_layer_height").filter(|h| *h > 0.0).unwrap_or(0.05).min(p.layer_height);
             let max_h = cfg.f64("max_layer_height").filter(|h| *h > 0.0).unwrap_or(0.75 * nozzle).max(p.layer_height);
-            if !slice::align_top(&mut specs, height, min_h, max_h) {
+            // Z tratwą dopasowywane tylko warstwy obiektu.
+            if !slice::align_top(&mut specs[raft_n..], height, min_h, max_h) {
                 warnings.push(i18n::tr!(
                     "precise Z height: the model height cannot be matched within the minimum and maximum layer height"
                 ));
@@ -1259,7 +1246,7 @@ pub fn slice_objects_with_progress(
         let tool = |gi: usize, li: usize| groups[gi].params.at(specs[li].slice_z).tools.object;
         interlock::apply(&mut group_slices, &tool, ip);
     }
-    let slices: Vec<Vec<ExPolygon>> = if group_slices.len() == 1 {
+    let mut slices: Vec<Vec<ExPolygon>> = if group_slices.len() == 1 {
         group_slices[0].clone()
     } else {
         (0..n)
@@ -1286,8 +1273,116 @@ pub fn slice_objects_with_progress(
 
     timer.lap(Stage::Slice);
 
+    // Pomalowane wymuszenia podpór działają także przy wyłączonych podporach
+    // (wtedy tylko one – bez wykrywania nawisów z kąta).
+    let enforced = paint_layers.iter().any(|l| !l.support_enforce.is_empty());
+    let sup_owned;
+    let sup_p: &Params = if p.support.is_none() && enforced {
+        sup_owned = Params {
+            support: Some(params::SupportParams { manual_only: true, ..support_settings.clone() }),
+            ..p.clone()
+        };
+        &sup_owned
+    } else {
+        &p
+    };
+    // Z tratwą podpory stoją na niej: liczone dla warstw obiektu (pierwsza leży „na stole”).
+    let mut supports: Vec<support::SupportLayer> = {
+        let paint_obj = if paint_layers.len() > raft_n { &paint_layers[raft_n..] } else { &[] };
+        let mut all = vec![support::SupportLayer::default(); raft_n];
+        all.extend(support::generate(&slices[raft_n..], &specs[raft_n..], sup_p, paint_obj));
+        all
+    };
+    // Tratwa pod pierwszą warstwą obiektów i podporami na tej wysokości.
+    let raft_layers: Vec<raft::RaftLayer> = match p.adhesion.raft {
+        Some(rp) if raft_n > 0 && raft_n < n => {
+            let sp = sup_p.support.clone().unwrap_or_else(|| support_settings.clone());
+            let l = raft::layers(&rp, &sp, &slices[raft_n], &supports[raft_n], rp.layer_height);
+            // Wierzch tratwy podpiera pierwszą warstwę obiektu (bez mostów i nawisów nad nią).
+            slices[raft_n - 1] = raft::top(&l);
+            l
+        }
+        _ => Vec::new(),
+    };
+    if raft_n > 0 && p.brim != params::Brim::None && p.brim_width > 0.0 {
+        warnings.push(i18n::tr!("the brim is not printed with a raft – the raft holds the model on the bed"));
+    }
+    // Skirt, osłona i tratwa są wspólne dla płyty; brim – osobno dla obiektów (jak Orca).
+    if groups.iter().any(|g| adhesion::plate_wide_differs(&g.params.base, &p)) {
+        warnings.push(i18n::tr!(
+            "skirt, draft shield and raft settings apply to the whole plate – the values set for an object are ignored"
+        ));
+    }
+    // Brim pierwszej warstwy obiektów (grupy o tych samych ustawieniach brimu razem).
+    let (brim_paths, brim_area) = if n > 0 && raft_n == 0 {
+        let mut buckets: Vec<(Vec<ExPolygon>, &Params)> = Vec::new();
+        for (g, gs) in groups.iter().zip(&group_slices) {
+            let q = &g.params.base;
+            let islands = gs.first().cloned().unwrap_or_default();
+            match buckets.iter_mut().find(|(_, b)| adhesion::same_brim(b, q)) {
+                Some(b) => b.0.extend(islands),
+                None => buckets.push((islands, q)),
+            }
+        }
+        if buckets.len() == 1 {
+            // Jedne ustawienia: wyspy płyty po wszystkich korektach (np. przeplot).
+            adhesion::brim(&slices[0], buckets[0].1, specs[0].height)
+        } else {
+            let buckets: Vec<(Vec<ExPolygon>, &Params)> =
+                buckets.into_iter().map(|(i, q)| (clip::union(&i), q)).filter(|(i, _)| !i.is_empty()).collect();
+            adhesion::brim_objects(&buckets, specs[0].height)
+        }
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // Podpory na stole (kołnierz, brim drzew) nie wchodzą na brim obiektów.
+    if raft_n == 0
+        && !brim_paths.is_empty()
+        && let Some(l0) = supports.first_mut()
+        && !l0.is_empty()
+    {
+        let clean = scaled(sup_p.support.as_ref().map_or(0.4, |s| s.width) / 2.0);
+        for part in [&mut l0.base, &mut l0.interface, &mut l0.bottom, &mut l0.contact] {
+            if !part.is_empty() {
+                *part = clip::opening(&clip::difference(part, &brim_area), clean);
+            }
+        }
+    }
+    // Rozpuszczalne podpory: bez wieży (jedna dysza) filamenty mieszają się po każdej zmianie,
+    // bez warstw styku rozpuszczalny styk nie powstaje.
+    let (soluble_base, soluble_interface) = params::soluble_support(cfg);
+    let has_support = supports.iter().any(|l| !l.is_empty());
+    // Do wersji z OrcaSlicerowym progiem 0° oznaczało ono tylko malowane wymuszenia.
+    if has_support && p.support.is_some() && cfg.f64("support_threshold_angle").is_some_and(|a| a <= 0.0) {
+        warnings.push(i18n::tr!(
+            "overhang threshold 0° means automatic supports wherever a layer rests on the one below by less than the threshold overlap (as in OrcaSlicer) – for supports only under painted enforcers, turn off “Generate support”"
+        ));
+    }
+    if has_support && extruders > 1 {
+        if (soluble_base || soluble_interface)
+            && matches!(p.purge.mode, params::PurgeMode::SingleNozzle | params::PurgeMode::Printer)
+            && (p.tower.is_none() || p.spiral)
+        {
+            warnings.push(i18n::tr!(
+                "supports use a soluble filament but the prime tower is off – after each filament change the soluble filament mixes into the model; turn on the prime tower"
+            ));
+        }
+        if soluble_interface && !soluble_base && sup_p.support.as_ref().is_some_and(|s| s.interface_layers == 0) {
+            warnings.push(i18n::tr!(
+                "the support interface filament is soluble but there are no interface layers – the supports touch the model with the non-soluble filament"
+            ));
+        }
+    }
+    if p.purge.matrix_bad && extruders > 1 {
+        warnings.push(i18n::tr!(
+            "the purge volume matrix does not match the number of filaments ({n}) – the purge volume per filament change is used instead",
+            n = extruders
+        ));
+    }
+    timer.lap(Stage::Supports);
+
     // Tryb wazy: nad warstwami dolnymi jeden obwód, bez wypełnienia i powłok górnych.
-    let spiral_from = if p.spiral { p.bottom_layers.max(1) } else { usize::MAX };
+    let spiral_from = if p.spiral { raft_n + p.bottom_layers.max(1) } else { usize::MAX };
     if p.spiral {
         let multi = slices.iter().skip(spiral_from).filter(|s| s.len() > 1).count();
         if multi > 0 {
@@ -1376,8 +1471,15 @@ pub fn slice_objects_with_progress(
             .collect();
         thin += walls.iter().flatten().filter(|w| w.too_thin).count();
         timer.lap(Stage::Walls);
-        let mut surfaces =
-            regions::classify_layers_in(&walls, &specs, &g.params.base, outlines[gi].as_deref().map(Vec::as_slice));
+        // Warstwy tratwy bez modelu; pierwsza warstwa obiektu leży na tratwie jak na stole (bez
+        // mostu pod spodem).
+        let mut surfaces: Vec<Vec<IslandSurfaces>> = vec![Vec::new(); raft_n];
+        surfaces.extend(regions::classify_layers_in(
+            &walls[raft_n..],
+            &specs[raft_n..],
+            &g.params.base,
+            outlines[gi].as_deref().map(|o| &o[raft_n..]),
+        ));
         for layer in surfaces.iter_mut().skip(spiral_from) {
             for s in layer.iter_mut() {
                 *s = IslandSurfaces::default();
@@ -1427,59 +1529,36 @@ pub fn slice_objects_with_progress(
         ));
     }
 
-    // Pomalowane wymuszenia podpór działają także przy wyłączonych podporach
-    // (wtedy tylko one – bez wykrywania nawisów z kąta).
-    let enforced = paint_layers.iter().any(|l| !l.support_enforce.is_empty());
-    let sup_owned;
-    let sup_p: &Params = if p.support.is_none() && enforced {
-        sup_owned =
-            Params { support: Some(params::SupportParams { threshold_angle: 0.0, ..support_settings }), ..p.clone() };
-        &sup_owned
-    } else {
-        &p
-    };
-    let supports = support::generate(&slices, &specs, sup_p, &paint_layers);
-    // Rozpuszczalne podpory: bez wieży (jedna dysza) filamenty mieszają się po każdej zmianie,
-    // bez warstw styku rozpuszczalny styk nie powstaje.
-    let (soluble_base, soluble_interface) = params::soluble_support(cfg);
-    let has_support = supports.iter().any(|l| !l.is_empty());
-    if has_support && extruders > 1 {
-        if (soluble_base || soluble_interface)
-            && matches!(p.purge.mode, params::PurgeMode::SingleNozzle | params::PurgeMode::Printer)
-            && (p.tower.is_none() || p.spiral)
-        {
-            warnings.push(i18n::tr!(
-                "supports use a soluble filament but the prime tower is off – after each filament change the soluble filament mixes into the model; turn on the prime tower"
-            ));
-        }
-        if soluble_interface && !soluble_base && sup_p.support.as_ref().is_some_and(|s| s.interface_layers == 0) {
-            warnings.push(i18n::tr!(
-                "the support interface filament is soluble but there are no interface layers – the supports touch the model with the non-soluble filament"
-            ));
-        }
-    }
-    if p.purge.matrix_bad && extruders > 1 {
-        warnings.push(i18n::tr!(
-            "the purge volume matrix does not match the number of filaments ({n}) – the purge volume per filament change is used instead",
-            n = extruders
-        ));
-    }
-    timer.lap(Stage::Supports);
     let mut plans: Vec<Vec<IslandPlan>> = (0..n).map(|_| Vec::new()).collect();
     for gp in group_plans {
         for (li, l) in gp.into_iter().enumerate() {
             plans[li].extend(l);
         }
     }
+    // Prasowanie styku podpór drukowane filamentem styku.
+    let support_tool = |r: Role| p.tools.for_role(if r == Role::Ironing { Role::SupportInterface } else { r });
     for (li, l) in plans.iter_mut().enumerate() {
         if let Some(sp) = support::plan_layer(&supports[li], sup_p, li, specs[li].height) {
-            l.extend(sp.split_by(|r| p.tools.for_role(r)));
+            l.extend(sp.split_by(support_tool));
+        }
+        if let Some(rl) = raft_layers.get(li) {
+            let sp = sup_p.support.clone().unwrap_or_else(|| support_settings.clone());
+            if let Some(rp) = raft::plan_layer(rl, &p, &sp, specs[li].height) {
+                l.extend(rp.split_by(support_tool));
+            }
         }
     }
     timer.lap(Stage::Supports);
 
     // Kolejność filamentów w warstwach: najpierw bieżący (bez zmiany), potem rosnąco.
     let mut by_tool: Vec<Vec<purge::Block>> = Vec::with_capacity(n);
+    let avoid_for_body = if p.tools.support.is_none()
+        && cfg.get_for("support_interface_not_for_body", 0).and_then(|r| r.value.as_bool()).unwrap_or(true)
+    {
+        p.tools.support_interface
+    } else {
+        None
+    };
     // Filament załadowany przed każdą warstwą (ostatni blok poprzedniej warstwy).
     let mut loaded_before: Vec<Option<usize>> = Vec::with_capacity(n);
     let mut cur: Option<usize> = None;
@@ -1499,7 +1578,10 @@ pub fn slice_objects_with_progress(
         if tools.is_empty() {
             tools.push((cur.unwrap_or(p.tools.object), Vec::new()));
         }
-        tools[0].1.extend(any);
+        // Podstawa podpór „dowolnym” filamentem – nie filamentem styku, jeśli jest inny blok
+        // (Orca `support_interface_not_for_body`).
+        let host = avoid_for_body.and_then(|a| tools.iter().position(|(t, _)| *t != a)).unwrap_or(0);
+        tools[host].1.extend(any);
         let blocks: Vec<purge::Block> =
             tools.into_iter().map(|(tool, plans)| purge::Block { tool, plans, ..Default::default() }).collect();
         loaded_before.push(cur);
@@ -1554,7 +1636,8 @@ pub fn slice_objects_with_progress(
         let hi = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
         obstacles.push([lo(&xs), lo(&ys), hi(&xs), hi(&ys)]);
     }
-    let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + 3.0;
+    let raft_margin = p.adhesion.raft.map_or(0.0, |r| r.expansion + r.first_layer_expansion);
+    let margin = p.brim_width.max(0.0) + p.skirt_distance.max(0.0) + raft_margin + 3.0;
     let heights: Vec<f64> = specs.iter().map(|s| s.height).collect();
     // Wieża czyszcząca do ostatniej warstwy ze zmianą filamentu: (wieża, przesunięta) albo
     // `Err(głębokość)`, gdy nie mieści się na stole.
@@ -1611,24 +1694,55 @@ pub fn slice_objects_with_progress(
             }
         })
         .collect();
+    // Brim wokół pierwszej warstwy obiektów; skirt (i osłona) wokół wszystkiego, co leży na
+    // stole na wysokości skirtu: obiekty, podpory, tratwa, brim i wieża czyszcząca.
+    let skirt_n = if p.adhesion.draft_shield { n } else { p.adhesion.skirt_height.max(1).min(n) };
+    let skirt_loops = if p.skirt_loops > 0 && n > 0 {
+        let mut base: Vec<ExPolygon> = (0..skirt_n)
+            .into_par_iter()
+            .map(|li| {
+                let mut l = slices[li].clone();
+                l.extend(supports[li].footprint());
+                if let Some(r) = raft_layers.get(li) {
+                    l.extend(r.area.iter().cloned());
+                }
+                clip::union(&l)
+            })
+            .reduce(Vec::new, |a, b| if b.is_empty() { a } else { clip::union(&[a, b].concat()) });
+        base.extend(brim_area.iter().cloned());
+        if let Some(t) = &tower {
+            let [x0, y0, x1, y1] = t.footprint();
+            let pt = |x: f64, y: f64| Point::new(scaled(x), scaled(y));
+            base.push(ExPolygon {
+                contour: Polygon::new(vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)]),
+                holes: Vec::new(),
+            });
+        }
+        adhesion::skirt_loops(&clip::union(&base), &p, specs[0].height)
+    } else {
+        Vec::new()
+    };
+    // Tratwa, podpory na stole i brim muszą się zmieścić na stole (model sprawdza `check_bounds`).
+    if n > 0 {
+        let mut first: Vec<ExPolygon> = supports[0].footprint();
+        if let Some(r) = raft_layers.first() {
+            first.extend(r.area.iter().cloned());
+        }
+        first.extend(brim_area.iter().cloned());
+        if let Some(what) = adhesion::outside_bed(&first, &p) {
+            warnings.push(i18n::tr!(
+                "the raft, brim or supports on the first layer extend beyond the bed ({what}) – move the model towards the centre or reduce the raft expansion / brim width",
+                what = what
+            ));
+        }
+    }
+    let mut brim_paths = Some(brim_paths);
     let mut layers = Vec::with_capacity(n);
     for (li, (tools, spec)) in by_tool.into_iter().zip(&specs).enumerate() {
-        let mut pre = if li == 0 {
-            // Skirt obejmuje także podpory na stole i wieżę czyszczącą.
-            let mut base = slices[0].clone();
-            base.extend(supports[0].footprint());
-            if let Some(t) = &tower {
-                let [x0, y0, x1, y1] = t.footprint();
-                let pt = |x: f64, y: f64| Point::new(scaled(x), scaled(y));
-                base.push(ExPolygon {
-                    contour: Polygon::new(vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)]),
-                    holes: Vec::new(),
-                });
-            }
-            skirt_and_brim(&clip::union(&base), &p, spec.height, &mut warnings)
-        } else {
-            Vec::new()
-        };
+        let mut pre = if li < skirt_n { adhesion::skirt_paths(&skirt_loops, &p, li, spec.height) } else { Vec::new() };
+        if li == 0 {
+            pre.extend(brim_paths.take().unwrap_or_default());
+        }
         seam.layer = li;
         seam.set_support(std::mem::take(&mut seam_support[li]));
         if let Some(lp) = paint_layers.get(li) {
