@@ -265,6 +265,10 @@ fn convert(ctx: &Ctx, def: &SettingDef, raw: &Value) -> Result<Value, String> {
             a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
         }
         ("post_process", Value::String(s)) => s.trim().to_string(),
+        // Macierz płukania: lista liczb (wierszami z → na) – cała, nie pierwszy element.
+        ("flush_volumes_matrix", Value::Array(a)) => {
+            a.iter().map(|x| first_str(Some(x)).trim().to_string()).collect::<Vec<_>>().join(", ")
+        }
         _ => first_str(Some(raw)),
     };
     if text == "nil" {
@@ -781,6 +785,43 @@ mod tests {
         assert_eq!(prusa.settings["ensure_vertical_shell_thickness"], json!(true));
         assert_eq!(prusa.settings["infill_combination"], json!(true));
         assert_eq!(prusa.settings["infill_combination_max_layer_height"].as_f64(), Some(0.3));
+        assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn purge_settings_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let flat: IndexMap<String, Value> = [
+            ("flush_volumes_matrix", json!(["0", "280", "160.5", "0"])),
+            ("flush_multiplier", json!(["1.2"])),
+            ("flush_into_infill", json!("1")),
+            ("flush_into_support", json!("0")),
+            ("flush_into_objects", json!("1")),
+            ("prime_volume", json!("30")),
+            ("enable_prime_tower", json!("1")),
+            ("support_filament", json!("2")),
+            ("support_interface_filament", json!("3")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let p = process(schema, App::Orca, "o", &flat, 0.4, &mut report);
+        assert_eq!(p.settings["flush_volumes_matrix"], json!("0, 280, 160.5, 0"));
+        assert_eq!(p.settings["flush_multiplier"].as_f64(), Some(1.2));
+        assert_eq!(p.settings["flush_into_infill"], json!(true));
+        assert_eq!(p.settings["flush_into_support"], json!(false));
+        assert_eq!(p.settings["flush_into_objects"], json!(true));
+        assert_eq!(p.settings["prime_volume"].as_f64(), Some(30.0));
+        assert_eq!(p.settings["support_interface_filament"], json!(3));
+        let fil: IndexMap<String, Value> =
+            [("filament_soluble", json!(["1"])), ("filament_minimal_purge_on_wipe_tower", json!(["20"]))]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+        let f = filament(schema, App::Orca, "pva", &fil, &mut report);
+        assert_eq!(f.settings["filament_soluble"], json!(true));
+        assert_eq!(f.settings["filament_minimal_purge_on_wipe_tower"].as_f64(), Some(20.0));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
     }
 
