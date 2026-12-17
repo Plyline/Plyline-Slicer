@@ -60,6 +60,7 @@ fn check_params(p: &Params) -> Result<(), SliceError> {
         ("outer_wall_line_width", p.outer_wall_width),
         ("inner_wall_line_width", p.inner_wall_width),
         ("infill_line_width", p.infill_width),
+        ("internal_solid_infill_line_width", p.solid_width),
         ("top_surface_line_width", p.top_width),
     ] {
         if spacing(w, p.layer_height.max(p.first_layer_height)) <= 0.0 {
@@ -360,7 +361,7 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     };
 
     // Pełne wypełnienia: (rola, szerokość, wzór, obszar).
-    let solid_w = if first { p.first_layer_width } else { p.infill_width };
+    let solid_w = if first { p.first_layer_width } else { p.solid_width };
     let solid_pattern = if first { p.bottom_pattern } else { SolidPattern::Lines };
     let solids = [
         (Role::SolidInfill, solid_w, solid_pattern, &surf.solid),
@@ -1546,6 +1547,10 @@ pub fn slice_objects_with_progress(
             pick(&mut ov.pressure_advance, g.pressure_advance, p.gcode.pressure_advance);
             pick(&mut ov.retraction_length, g.retraction_length, p.gcode.retraction_length);
             pick(&mut ov.retraction_speed, g.retraction_speed, p.gcode.retraction_speed);
+        }
+        // Długość pętli ścian (małe obwody) – przed podziałem pętli na odcinki.
+        for path in paths.iter_mut().filter(|q| q.closed && matches!(q.role, Role::OuterWall | Role::InnerWall)) {
+            path.loop_len = path.length_mm();
         }
         layers.push(LayerToolpaths {
             index: li,
