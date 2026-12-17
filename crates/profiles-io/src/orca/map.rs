@@ -112,6 +112,11 @@ const HANDLED: &[&str] = &[
     "perimeter_extruder",
     "infill_extruder",
     "solid_infill_extruder",
+    // Orca – przeliczane w `filament()` / `printer()`
+    "enable_pressure_advance",
+    "slow_down_for_layer_cooling",
+    "required_nozzle_HRC",
+    "thumbnails_format",
     // PrusaSlicer
     "ironing",
     "chamber_minimal_temperature",
@@ -220,16 +225,47 @@ fn enum_value_same(v: &str) -> Option<&'static str> {
 }
 
 static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([A-Za-z_][A-Za-z0-9_]*)(?:\[(\d+)\])?\]").unwrap());
+    LazyLock::new(|| Regex::new(r"\[([A-Za-z_][A-Za-z0-9_]*)(?:\[([A-Za-z0-9_]+)\])?\]").unwrap());
 
-/// G-code Orca: `[nazwa]` / `[nazwa[0]]` → `{nazwa}` / `{nazwa[0]}`.
+/// G-code Orca: `[nazwa]` / `[nazwa[0]]` → `{nazwa}` / `{nazwa[0]}`. Tekst wewnątrz wyrażeń
+/// `{…}` zostaje bez zmian (tam `a[b]` to indeks listy, nie zmienna w nawiasach).
 fn convert_gcode(s: &str) -> String {
-    PLACEHOLDER
-        .replace_all(s, |c: &regex::Captures| match c.get(2) {
-            Some(i) => format!("{{{}[{}]}}", &c[1], i.as_str()),
-            None => format!("{{{}}}", &c[1]),
-        })
-        .into_owned()
+    let convert = |t: &str| {
+        PLACEHOLDER
+            .replace_all(t, |c: &regex::Captures| match c.get(2) {
+                Some(i) => format!("{{{}[{}]}}", &c[1], i.as_str()),
+                None => format!("{{{}}}", &c[1]),
+            })
+            .into_owned()
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '{' => {
+                if depth == 0 {
+                    out.push_str(&convert(&s[start..i]));
+                    start = i;
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push_str(&s[start..=i]);
+                    start = i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 {
+        out.push_str(&convert(&s[start..]));
+    } else {
+        out.push_str(&s[start..]);
+    }
+    out
 }
 
 /// Liczba z tekstu Orca; `(wartość, czy_procent)`.
@@ -424,6 +460,20 @@ pub(crate) fn printer(
     if let Some(Value::Array(n)) = flat.get("nozzle_diameter") {
         set(&mut file, "extruder_count", json!(n.len().max(1)));
     }
+    // Orca: format miniatur osobno (`thumbnails = 300x300`, `thumbnails_format = PNG`).
+    let fmt = first_str(flat.get("thumbnails_format"));
+    if let Some(Value::String(t)) = file.settings.get("thumbnails").cloned()
+        && !fmt.is_empty()
+        && !t.is_empty()
+    {
+        let joined: Vec<String> = t
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(|x| if x.contains('/') { x.to_string() } else { format!("{x}/{fmt}") })
+            .collect();
+        set(&mut file, "thumbnails", json!(joined.join(", ")));
+    }
     if let Some(k) = enum_value("kinematics", &first_str(flat.get("printer_structure"))) {
         set(&mut file, "kinematics", json!(k));
     }
@@ -497,6 +547,21 @@ pub(crate) fn filament(
         set(&mut file, "chamber_temperature", json!(min.round() as i64));
         set(&mut file, "activate_chamber_temp_control", json!(true));
         set(&mut file, "chamber_temp_wait", json!(true));
+    }
+    // Orca: wyłączony pressure advance – bez wartości (nasze 0 = nie ustawiaj).
+    if first_str(flat.get("enable_pressure_advance")) == "0" {
+        file.settings.shift_remove("pressure_advance");
+    }
+    // Orca: bez zwalniania dla chłodzenia warstwy.
+    if first_str(flat.get("slow_down_for_layer_cooling")) == "0" {
+        set(&mut file, "slow_down_layer_time", json!(0));
+    }
+    // Orca/Bambu: wymagana twardość dyszy (HRC) – 40 i więcej to filamenty ścierne (z włóknem
+    // węglowym/szklanym), dla zwykłych 0–3.
+    if let Some((hrc, _)) = number(&first_str(flat.get("required_nozzle_HRC")))
+        && !flat.contains_key("filament_abrasive")
+    {
+        set(&mut file, "filament_abrasive", json!(hrc >= 40.0));
     }
     // Nadpisania ustawień drukarki.
     for (okey, key) in FILAMENT_OVERRIDES {
@@ -590,6 +655,11 @@ mod tests {
         );
         assert_eq!(convert_gcode("M140 S[bed_temperature[0]]"), "M140 S{bed_temperature[0]}");
         assert_eq!(convert_gcode("{if layer_num==1}G1{endif}"), "{if layer_num==1}G1{endif}");
+        // Indeks w wyrażeniu zostaje indeksem; zmienna jako indeks w nawiasach – też.
+        assert_eq!(
+            convert_gcode("M1002 set_filament_type:{filament_type[initial_no_support_extruder]} [bed_temperature[initial_extruder]]"),
+            "M1002 set_filament_type:{filament_type[initial_no_support_extruder]} {bed_temperature[initial_extruder]}"
+        );
     }
 
     #[test]

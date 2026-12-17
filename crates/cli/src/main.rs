@@ -203,6 +203,33 @@ enum PresetsCmd {
         #[arg(long)]
         generated: Option<u64>,
     },
+    /// Generate the bundled vendor packages (`<out>/<vendor>/`) from OrcaSlicer vendor profiles
+    /// (and PrusaSlicer's, which replace Orca's Prusa profiles when given).
+    BuildLibrary {
+        /// OrcaSlicer system profile directory (`resources/profiles`: .opc files and vendor folders
+        /// with model images); can be given several times (later ones win).
+        #[arg(long)]
+        orca: Vec<PathBuf>,
+        /// PrusaSlicer vendor bundle directory (`resources/profiles`) or `.ini` file.
+        #[arg(long)]
+        prusa: Vec<PathBuf>,
+        /// Only these vendors (Orca vendor name such as `BBL` or package id such as `bambu`);
+        /// can be given several times. Default: all printer vendors.
+        #[arg(long)]
+        vendor: Vec<String>,
+        /// Package version written to every `_vendor.json`.
+        #[arg(long, default_value = "1.0.0")]
+        package_version: String,
+        /// Source description used in `source` fields, e.g. "OrcaSlicer 2.5.0".
+        #[arg(long, default_value = "OrcaSlicer")]
+        source_name: String,
+        /// Do not include model cover images.
+        #[arg(long)]
+        no_covers: bool,
+        /// Output folder (usually `profiles`); vendor package folders in it are replaced.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Generate an Ed25519 key pair for signing preset updates: `plyline-update.key` (secret)
     /// and `plyline-update.pub` (add its line to `profiles/update-keys.pub`).
     Keygen {
@@ -210,6 +237,107 @@ enum PresetsCmd {
         #[arg(long)]
         out: PathBuf,
     },
+}
+
+fn build_library(
+    orca: &[PathBuf],
+    prusa: &[PathBuf],
+    vendors: &[String],
+    package_version: &str,
+    source_name: &str,
+    no_covers: bool,
+    out: &Path,
+) -> Result<(), String> {
+    use profiles_io::orca::{self, build};
+    if orca.is_empty() && prusa.is_empty() {
+        return Err(tr!("give --orca and/or --prusa profile directories"));
+    }
+    if config::bundles::parse_version(package_version).is_none() {
+        return Err(tr!("invalid version `{version}`", version = package_version));
+    }
+    let start = std::time::Instant::now();
+    let mut lib = orca::OrcaLibrary::load(orca, None);
+    if !prusa.is_empty() {
+        let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = prusa.iter().cloned().partition(|p| p.is_dir());
+        lib.load_prusa(&dirs, None);
+        lib.load_files(&files);
+    }
+    for e in &lib.errors {
+        eprintln!("{}", tr!("warning: {msg}", msg = e));
+    }
+    // Wspólne bazy (`fdm.*.common`) z pakietu `generic` w folderze wyjściowym.
+    let mut generic = PresetLibrary::new();
+    generic.load_dir(&out.join("generic"), Origin::System);
+    let mut roots = HashMap::new();
+    for kind in [PresetType::Printer, PresetType::Filament, PresetType::Process] {
+        if let Ok(flat) = generic.flatten(&format!("fdm.{kind}.common")) {
+            roots.insert(kind, flat.settings.into_iter().map(|(k, v)| (k, v.raw)).collect());
+        }
+    }
+    let mut command = String::from("plyline-cli presets build-library");
+    for d in orca {
+        command += &format!(" --orca \"{}\"", d.display());
+    }
+    for d in prusa {
+        command += &format!(" --prusa \"{}\"", d.display());
+    }
+    for v in vendors {
+        command += &format!(" --vendor \"{v}\"");
+    }
+    command += &format!(" --package-version {package_version} --source-name \"{source_name}\"");
+    if no_covers {
+        command += " --no-covers";
+    }
+    command += &format!(" -o {}", out.display());
+    let opts = build::LibraryOptions {
+        vendors: vendors.to_vec(),
+        package_version: package_version.to_string(),
+        source_name: source_name.to_string(),
+        command,
+        cover_dirs: if no_covers { Vec::new() } else { orca.to_vec() },
+        roots,
+        ..Default::default()
+    };
+    let (packages, report) = build::build_library(&lib, Schema::builtin(), &opts);
+    let mut total = (0, 0, 0, 0);
+    for p in &packages {
+        build::write_package(out, p)?;
+        let s = &p.stats;
+        println!(
+            "{:<16} {:<24} printers {:>4}  models {:>3}  filaments {:>5}  processes {:>4}  covers {:>3}",
+            p.id, format!("{} {}", s.source_vendor, s.source_version), s.printers, s.models, s.filaments, s.processes, s.covers
+        );
+        total.0 += s.printers;
+        total.1 += s.models;
+        total.2 += s.filaments;
+        total.3 += s.processes;
+    }
+    for s in &report.skipped {
+        println!("{}", tr!("skipped: {msg}", msg = s));
+    }
+    let mut unmapped: Vec<_> = report.unmapped.iter().collect();
+    unmapped.sort_by(|a, b| b.1.cmp(a.1));
+    println!(
+        "{}",
+        tr!(
+            "no equivalent ({count}): {keys}",
+            count = unmapped.len(),
+            keys = unmapped.iter().map(|(k, n)| format!("{k} ({n})")).collect::<Vec<_>>().join(", ")
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "{packages} packages: {printers} printers ({models} models), {filaments} filaments, {processes} processes in {secs} s",
+            packages = packages.len(),
+            printers = total.0,
+            models = total.1,
+            filaments = total.2,
+            processes = total.3,
+            secs = format!("{:.1}", start.elapsed().as_secs_f64())
+        )
+    );
+    Ok(())
 }
 
 fn now_secs() -> u64 {
@@ -826,6 +954,17 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     println!("  {:<45} {}", p.file.id, p.file.name);
                 }
             }
+        }
+        Cmd::Presets(PresetsCmd::BuildLibrary {
+            orca,
+            prusa,
+            vendor,
+            package_version,
+            source_name,
+            no_covers,
+            out,
+        }) => {
+            build_library(orca, prusa, vendor, package_version, source_name, *no_covers, out)?;
         }
         Cmd::Presets(PresetsCmd::Keygen { out }) => {
             let (secret, public) = keygen(out)?;

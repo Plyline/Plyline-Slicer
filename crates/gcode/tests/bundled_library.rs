@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Cała wbudowana biblioteka `profiles/` (pakiety wygenerowane z profili producentów):
+//! każda drukarka się rozwija (stół, dysza, odmiana G-code), jej G-code startowy, końcowy,
+//! zmiany warstwy i zmiany narzędzia renderuje się bez błędów szablonów, a wszystkie presety
+//! przechodzą walidację. Dla próbki drukarek każdego producenta – pełne cięcie kostki
+//! z walidacją struktury G-code.
+
+mod support;
+
+use config::{Origin, PresetLibrary, PresetType, ResolvedConfig, Schema, Selection, Severity, UserLayer, resolve};
+use core_geom::Vec3;
+use mesh::primitives::cuboid;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+use support::{BedVolume, validate};
+
+fn library() -> PresetLibrary {
+    let mut lib = PresetLibrary::new();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+    let diags = lib.load_dir(&dir, Origin::System);
+    assert!(diags.is_empty(), "{diags:?}");
+    lib
+}
+
+/// Drukarka + PLA (na każdy ekstruder) + pierwszy zgodny proces producenta.
+fn config_for(lib: &PresetLibrary, printer: &str, set: &[(&str, serde_json::Value)]) -> ResolvedConfig {
+    let schema = Schema::builtin();
+    let probe = resolve(lib, schema, &Selection::printer_only(printer)).unwrap();
+    let n = probe.extruders.max(1);
+    let fils = vec!["generic.filament.pla"; n];
+    let process = lib
+        .compatible_presets(schema, PresetType::Process, printer)
+        .into_iter()
+        .map(|p| p.file.id.clone())
+        .find(|id| !id.starts_with("generic."));
+    let mut sel = Selection::new(printer, &fils, process.as_deref().or(Some("generic.process.0.20.0.4")));
+    sel.user_layers.push(UserLayer {
+        label: "test".into(),
+        values: set.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        extruder: None,
+    });
+    resolve(lib, schema, &sel).unwrap()
+}
+
+/// Cięcie małej kostki (na wielu ekstruderach – dwie kostki, druga drugim ekstruderem, żeby
+/// wyrenderować G-code zmiany narzędzia) i błędy szablonów G-code.
+fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> Vec<String> {
+    let cfg = config_for(lib, printer, &[]);
+    assert!(!cfg.has_errors(), "{printer}: {:?}", cfg.diagnostics);
+    let bed = BedVolume::from_config(&cfg);
+    let (cx, cy) = ((bed.x0 + bed.x1) / 2.0, (bed.y0 + bed.y1) / 2.0);
+    let h = layers * cfg.f64("layer_height").unwrap_or(0.2);
+    let a = cuboid(Vec3::new(cx - 12.0, cy - 5.0, 0.0), Vec3::new(10.0, 10.0, h));
+    let b = cuboid(Vec3::new(cx + 2.0, cy - 5.0, 0.0), Vec3::new(10.0, 10.0, h));
+    let multi = cfg.extruders > 1;
+    let second = multi.then(|| config_for(lib, printer, &[("extruder", json!(2))]));
+    let mut objs = vec![slicer::SliceObject { mesh: &a, config: None, ranges: vec![], paint: None, layer_profile: None }];
+    if let Some(s) = &second {
+        objs.push(slicer::SliceObject { mesh: &b, config: Some(s), ranges: vec![], paint: None, layer_profile: None });
+    }
+    let result = slicer::slice_objects(&objs, &cfg).unwrap_or_else(|e| panic!("{printer}: {e}"));
+    let job = gcode::JobInfo {
+        printer: printer.into(),
+        filament: "PLA".into(),
+        process: "test".into(),
+        objects: vec![],
+        mesh: None,
+    };
+    let layers_n = result.layers.len();
+    let out = gcode::generate(&result, &cfg, &job);
+    if check {
+        let retract = (0..cfg.extruders.max(1))
+            .filter_map(|i| cfg.get_for("retraction_length", i).and_then(|e| e.value.as_f64()))
+            .fold(0.0, f64::max);
+        let errors = validate(&out.text, &bed, layers_n, retract);
+        assert!(errors.is_empty(), "{printer}: invalid G-code:\n  {}", errors.join("\n  "));
+    }
+    out.warnings.into_iter().filter(|w| w.starts_with("G-code template")).collect()
+}
+
+#[test]
+fn every_printer_resolves_and_renders_gcode() {
+    let lib = library();
+    let schema = Schema::builtin();
+    let errors: Vec<_> = lib.validate(schema).into_iter().filter(|d| d.severity == Severity::Error).collect();
+    assert!(errors.is_empty(), "{} errors, first: {:?}", errors.len(), &errors[..errors.len().min(10)]);
+
+    let printers: Vec<String> =
+        lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable).map(|p| p.file.id.clone()).collect();
+    assert!(printers.len() > 1000, "{} printers", printers.len());
+    let mut template_errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut vendors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for id in &printers {
+        let cfg = resolve(&lib, schema, &Selection::printer_only(id)).unwrap();
+        assert!(!cfg.has_errors(), "{id}: {:?}", cfg.diagnostics);
+        for k in ["bed_size_x", "bed_size_y", "max_print_height", "nozzle_diameter"] {
+            assert!(cfg.f64(k).is_some_and(|v| v > 0.0), "{id}: {k}");
+        }
+        assert!(cfg.get("gcode_flavor").and_then(|v| v.as_str().map(str::to_string)).is_some(), "{id}");
+        let flat = lib.flatten(id).unwrap();
+        let model = flat.printer_model.clone().unwrap_or_else(|| panic!("{id}: no printer model"));
+        assert!(lib.get(&model).is_some(), "{id}: {model}");
+        let vendor = flat.tags.iter().find_map(|t| t.strip_prefix("vendor:")).unwrap_or_else(|| panic!("{id}: no vendor tag"));
+        vendors.entry(vendor.to_string()).or_default().push(id.clone());
+        // Każda drukarka: G-code startowy/końcowy/zmiany warstwy/narzędzia przez generator.
+        for e in slice_cube(&lib, id, 2.0, false) {
+            template_errors.entry(e).or_default().push(id.clone());
+        }
+    }
+    let report: Vec<String> = template_errors
+        .iter()
+        .map(|(e, ids)| format!("{e} – {} printers, e.g. {}", ids.len(), ids[0]))
+        .collect();
+    assert!(report.is_empty(), "template errors:\n{}", report.join("\n"));
+
+    // Próbka: pierwsza i ostatnia drukarka każdego producenta – pełna walidacja G-code.
+    for ids in vendors.values() {
+        let mut sample = vec![&ids[0], &ids[ids.len() - 1]];
+        sample.dedup();
+        for id in sample {
+            slice_cube(&lib, id, 5.0, true);
+        }
+    }
+}
+
+/// Dotychczasowe identyfikatory (testy, wybory użytkowników) istnieją dalej.
+#[test]
+fn legacy_ids_and_accessories() {
+    let lib = library();
+    let schema = Schema::builtin();
+    for id in ["bambu.a1.0.4", "prusa.mk4s.0.4", "creality.k1.0.4", "creality.k1max.0.4"] {
+        assert!(lib.get(id).is_some_and(|p| p.file.instantiable), "{id}");
+    }
+    let cfg = |id: &str| resolve(&lib, schema, &Selection::printer_only(id)).unwrap();
+    let k1max = cfg("creality.k1max.0.4");
+    assert_eq!(k1max.get("auxiliary_fan").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(k1max.get("support_air_filtration").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(k1max.get("support_chamber_temp_control").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(k1max.f64("bed_size_x"), Some(300.0));
+    let flavor = |id: &str| cfg(id).get("gcode_flavor").and_then(|v| v.as_str().map(str::to_string)).unwrap();
+    assert_eq!(flavor("bambu.a1.0.4"), "bambu");
+    assert_eq!(flavor("prusa.mk4s.0.4"), "prusa");
+    assert_eq!(flavor("creality.k1.0.4"), "klipper");
+    assert_eq!(cfg("prusa.mk4s.0.4").get("printer_model").and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("MK4S"));
+    // Model z okładką i listą dysz.
+    let model = lib.get("bambu.model.a1").unwrap();
+    assert_eq!(model.file.metadata["vendor"], json!("Bambu Lab"));
+    assert!(model.file.metadata["nozzles"].as_array().is_some_and(|n| n.len() >= 2));
+    if let Some(cover) = model.file.metadata.get("cover").and_then(|c| c.as_str()) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profiles/bambu").join(cover);
+        assert!(path.is_file(), "{}", path.display());
+    }
+}

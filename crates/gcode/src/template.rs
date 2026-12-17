@@ -27,6 +27,48 @@ const ALIASES: &[(&str, &str)] = &[
     ("extrusion_multiplier", "filament_flow_ratio"),
     ("min_fan_speed", "fan_min_speed"),
     ("max_fan_speed", "fan_max_speed"),
+    // OrcaSlicer
+    ("initial_layer_print_height", "initial_layer_height"),
+    ("printable_height", "max_print_height"),
+    ("nozzle_diameter_at_nozzle_id", "nozzle_diameter"),
+    ("curr_y_acceleration_limit", "machine_max_acceleration_y"),
+    ("curr_x_acceleration_limit", "machine_max_acceleration_x"),
+    ("hot_plate_temp", "bed_temperature"),
+    ("hot_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("textured_plate_temp", "bed_temperature"),
+    ("textured_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("cool_plate_temp", "bed_temperature"),
+    ("cool_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("eng_plate_temp", "bed_temperature"),
+    ("eng_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("supertack_plate_temp", "bed_temperature"),
+    ("supertack_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("textured_cool_plate_temp", "bed_temperature"),
+    ("textured_cool_plate_temp_initial_layer", "bed_temperature_initial_layer"),
+    ("retract_length_toolchange", "retraction_length"),
+    ("filament_retract_length_toolchange", "retraction_length"),
+    ("retract_speed", "retraction_speed"),
+    ("deretract_speed", "deretraction_speed"),
+    ("retract_before_travel", "retract_before_travel"),
+    ("gcode_label_objects", "label_objects"),
+    ("exclude_object", "label_objects"),
+    ("printer_structure", "kinematics"),
+];
+
+/// Numery narzędzi/filamentów Orca (Bambu H2D, X2D…): w tej aplikacji filament = ekstruder,
+/// więc to te same numery co `initial_extruder`, `next_extruder`…
+const TOOL_ALIASES: &[(&str, &str)] = &[
+    ("initial_no_support_extruder", "initial_extruder"),
+    ("initial_filament_id", "initial_extruder"),
+    ("initial_no_support_filament_id", "initial_extruder"),
+    ("initial_nozzle_id", "initial_extruder"),
+    ("current_filament_id", "current_extruder"),
+    ("current_nozzle_id", "current_extruder"),
+    ("current_hotend", "current_extruder"),
+    ("next_filament_id", "next_extruder"),
+    ("next_nozzle_id", "next_extruder"),
+    ("next_hotend", "next_extruder"),
+    ("previous_filament_id", "previous_extruder"),
 ];
 
 pub struct TemplateContext<'a> {
@@ -43,12 +85,14 @@ impl EvalContext for TemplateContext<'_> {
         if let Some(v) = self.cfg.get(key) {
             return Ok(v);
         }
+        if let Some((_, k)) = TOOL_ALIASES.iter().find(|(a, _)| *a == name) {
+            return self.var(k);
+        }
         // Numer narzędzia z G-code Orca/PrusaSlicer – na razie zawsze pierwszy ekstruder.
         if matches!(
             name,
             "initial_extruder"
                 | "initial_tool"
-                | "initial_no_support_extruder"
                 | "current_extruder"
                 | "filament_extruder_id"
                 | "next_extruder"
@@ -56,18 +100,172 @@ impl EvalContext for TemplateContext<'_> {
         ) {
             return Ok(Value::Int(0));
         }
-        // Ustawienia PrusaSlicera bez odpowiednika – wartości domyślne.
-        match name {
-            "z_offset" => return Ok(Value::Float(0.0)),
-            "filament_abrasive" | "nozzle_high_flow" => return Ok(Value::List(vec![Value::Bool(false)])),
-            "filament_notes" => return Ok(Value::List(vec![Value::Str(String::new())])),
-            "has_wipe_tower" | "single_extruder_multi_material" | "has_single_extruder_multi_material_priming" => {
-                return Ok(Value::Bool(false));
-            }
-            _ => {}
+        if let Some(v) = self.fallback(name) {
+            return Ok(v);
+        }
+        // `nazwa_0` = `nazwa[0]` (Snapmaker, Pragostroj: `first_layer_print_min_0`).
+        if let Some((base, idx)) = name.rsplit_once('_')
+            && let Ok(i) = idx.parse::<usize>()
+            && let Ok(Value::List(items)) = self.var(base)
+            && !items.is_empty()
+        {
+            return Ok(items.get(i).unwrap_or(&items[0]).clone());
         }
         Err(ExprError::UnknownVariable(name.to_string()))
     }
+
+    fn lenient_index(&self) -> bool {
+        true
+    }
+}
+
+impl TemplateContext<'_> {
+    /// Lista wartości na każdy ekstruder.
+    fn per_extruder(&self, f: impl Fn(usize) -> Value) -> Value {
+        Value::List((0..self.cfg.extruders.max(1)).map(f).collect())
+    }
+
+    fn num_for(&self, key: &str, e: usize) -> f64 {
+        self.cfg.get_for(key, e).and_then(|r| r.value.as_f64()).unwrap_or(0.0)
+    }
+
+    fn text_for(&self, key: &str, e: usize) -> String {
+        self.cfg.get_for(key, e).and_then(|r| r.value.as_str().map(str::to_string)).unwrap_or_default()
+    }
+
+    /// Zmienne PrusaSlicera/Orca bez odpowiednika w ustawieniach – wartości domyślne tych
+    /// programów albo wyliczone z naszych ustawień.
+    fn fallback(&self, name: &str) -> Option<Value> {
+        let zeros = || self.per_extruder(|_| Value::Float(0.0));
+        Some(match name {
+            "z_offset" | "adaptive_bed_mesh_margin" | "belt_slice_rotation_angle" => Value::Float(0.0),
+            "filament_abrasive" => self.per_extruder(|_| Value::Bool(false)),
+            "nozzle_high_flow" => Value::List(vec![Value::Bool(false)]),
+            "filament_notes" => Value::List(vec![Value::Str(String::new())]),
+            "has_wipe_tower" | "single_extruder_multi_material" | "has_single_extruder_multi_material_priming" => {
+                Value::Bool(false)
+            }
+            // Stan retrakcji (PrusaSlicer `e_retracted`, `e_restart_extra`) – na starcie zero.
+            "e_retracted" | "e_restart_extra" | "retract_restart_extra" | "retract_restart_extra_toolchange" => {
+                zeros()
+            }
+            "filament_cooling_before_tower" => zeros(),
+            "parallel_printheads_count" => Value::Int(1),
+            "total_toolchanges" => Value::Int(0),
+            "standby_temperature_delta" => Value::Int(-5),
+            // Bambu: odcięcie filamentu – domyślne długości retrakcji z profili Bambu.
+            "retraction_distances_when_cut" | "long_retractions_when_cut" => self.per_extruder(|_| Value::Float(18.0)),
+            "enable_pressure_advance" => self.per_extruder(|e| Value::Bool(self.num_for("pressure_advance", e) > 0.0)),
+            "required_nozzle_HRC" => self.per_extruder(|e| {
+                let abrasive = self.cfg.get_for("filament_abrasive", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
+                Value::Int(if abrasive { 40 } else { 3 })
+            }),
+            // Zakres temperatur filamentu (Orca: `nozzle_temperature_range_low/high`).
+            "nozzle_temperature_range_low" => {
+                self.per_extruder(|e| Value::Float(self.num_for("nozzle_temperature", e) - 20.0))
+            }
+            "nozzle_temperature_range_high" => {
+                self.per_extruder(|e| Value::Float(self.num_for("nozzle_temperature", e) + 20.0))
+            }
+            // Temperatura mięknięcia (Orca `temperature_vitrification`) wg rodzaju filamentu.
+            "temperature_vitrification" => self.per_extruder(|e| {
+                let t = self.text_for("filament_type", e).to_uppercase();
+                Value::Int(match t.as_str() {
+                    "PLA" | "PLA-CF" => 45,
+                    "TPU" => 30,
+                    "PETG" | "PET" | "PCTG" => 64,
+                    "ABS" => 94,
+                    "ASA" => 100,
+                    "PC" => 140,
+                    _ => 100,
+                })
+            }),
+            "filament_map" => self.per_extruder(|e| Value::Int(e as i64 + 1)),
+            "physical_extruder_map" => self.per_extruder(|e| Value::Int(e as i64)),
+            // Posuw E przy zmianie filamentu (Bambu): z największej prędkości objętościowej.
+            "old_filament_e_feedrate" | "new_filament_e_feedrate" => {
+                let k = if name.starts_with("old") { "current_extruder" } else { "next_extruder" };
+                let e = self.var(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+                let d = self.num_for("filament_diameter", e).max(1.0);
+                let area = std::f64::consts::PI * d * d / 4.0;
+                Value::Int((self.num_for("filament_max_volumetric_speed", e) / area * 60.0).round() as i64)
+            }
+            "old_retract_length" | "new_retract_length" => {
+                let k = if name.starts_with("old") { "current_extruder" } else { "next_extruder" };
+                let e = self.var(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+                Value::Float(self.num_for("retraction_length", e))
+            }
+            // Siatka stołu (Klipper, Orca): obszar pierwszej warstwy.
+            "adaptive_bed_mesh_min" | "bed_mesh_min" => self.var("first_layer_print_min").ok()?,
+            "adaptive_bed_mesh_max" | "bed_mesh_max" => self.var("first_layer_print_max").ok()?,
+            "bed_mesh_probe_count" => {
+                let size = self.var("first_layer_print_size").ok()?;
+                let n = |i: usize| match &size {
+                    Value::List(l) => l.get(i).and_then(Value::as_f64).unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                // Orca: odstęp punktów 50 mm, najmniej 3 punkty w osi.
+                Value::List((0..2).map(|i| Value::Int(((n(i) / 50.0).ceil() as i64 + 1).max(3))).collect())
+            }
+            "bed_mesh_algo" => {
+                let Value::List(c) = self.var("bed_mesh_probe_count").ok()? else { return None };
+                let small = c.iter().any(|v| v.as_f64().unwrap_or(0.0) < 4.0);
+                Value::Str(if small { "lagrange" } else { "bicubic" }.into())
+            }
+            "first_filaments" | "first_non_support_filaments" => {
+                let Value::List(used) = self.var("is_extruder_used").ok()? else { return None };
+                Value::List(
+                    used.iter()
+                        .enumerate()
+                        .map(|(e, u)| Value::Int(if u.as_bool().unwrap_or(false) { e as i64 } else { -1 }))
+                        .collect(),
+                )
+            }
+            "is_extruder_used" => {
+                let first = self.var("initial_extruder").ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+                self.per_extruder(|e| Value::Bool(e == first))
+            }
+            "filament_preset" | "filament_settings_id" => self.per_extruder(|e| Value::Str(self.text_for("filament_type", e))),
+            "print_preset" | "printer_preset" | "plate_name" | "input_filename_base" => Value::Str(String::new()),
+            "extruded_volume" => zeros(),
+            "position" => {
+                let z = self.var("layer_z").ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+                Value::List(vec![Value::Float(0.0), Value::Float(0.0), Value::Float(z)])
+            }
+            "x_after_toolchange" | "y_after_toolchange" => Value::Float(0.0),
+            "z_after_toolchange" => self.var("layer_z").ok()?,
+            "year" | "month" | "day" | "hour" | "minute" | "second" | "timestamp" => {
+                let secs = std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|s| s.parse::<i64>().ok()).unwrap_or_else(|| {
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+                });
+                let (y, mo, d) = civil_from_days(secs.div_euclid(86_400));
+                let t = secs.rem_euclid(86_400);
+                match name {
+                    "year" => Value::Int(y),
+                    "month" => Value::Int(mo),
+                    "day" => Value::Int(d),
+                    "hour" => Value::Int(t / 3600),
+                    "minute" => Value::Int(t / 60 % 60),
+                    "second" => Value::Int(t % 60),
+                    _ => Value::Str(format!("{y:04}{mo:02}{d:02}-{:02}{:02}{:02}", t / 3600, t / 60 % 60, t % 60)),
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Data (rok, miesiąc, dzień) z liczby dni od 1970-01-01 (algorytm H. Hinnanta).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 pub fn format_value(v: &Value) -> String {
@@ -88,6 +286,8 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
         taken: bool,
         active: bool,
     }
+    let vars = std::cell::RefCell::new(HashMap::new());
+    let ctx = &Locals { base: ctx, vars: &vars };
     let mut out = String::with_capacity(template.len());
     let mut errors = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
@@ -144,8 +344,8 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
                 errors.push(i18n::tr!("{tag} without {opening}", tag = "`{endif}`", opening = "`{if}`"));
             }
         } else if active(&stack) {
-            match expr::parse(src).and_then(|e| e.eval(ctx)) {
-                Ok(v) => out.push_str(&format_value(&v)),
+            match block(src, ctx) {
+                Ok(v) => out.push_str(&v),
                 Err(e) => {
                     errors.push(format!("`{{{src}}}`: {e}"));
                     out.push_str(&rest[start..start + end + 2]);
@@ -161,6 +361,86 @@ pub fn render(template: &str, ctx: &TemplateContext) -> (String, Vec<String>) {
         errors.push(i18n::tr!("missing {tag}", tag = "`{endif}`"));
     }
     (out, errors)
+}
+
+/// Zmienne nadane w szablonie (`{local x = …}`, `{e_retracted[0] = …}` w PrusaSlicerze)
+/// przykrywają zmienne kontekstu do końca szablonu.
+struct Locals<'a> {
+    base: &'a TemplateContext<'a>,
+    vars: &'a std::cell::RefCell<HashMap<String, Value>>,
+}
+
+impl EvalContext for Locals<'_> {
+    fn var(&self, name: &str) -> Result<Value, ExprError> {
+        if let Some(v) = self.vars.borrow().get(name) {
+            return Ok(v.clone());
+        }
+        self.base.var(name)
+    }
+    fn lenient_index(&self) -> bool {
+        true
+    }
+}
+
+/// Blok `{…}`: wyrażenia i przypisania (`local`/`global` opcjonalne) rozdzielone `;`;
+/// wynik to wartości wyrażeń, przypisania nic nie wypisują.
+fn block(src: &str, ctx: &Locals) -> Result<String, ExprError> {
+    static ASSIGN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^\s*(?:(?:local|global)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:[\[{](.+?)[\]}])?\s*=([^=~].*|)$").unwrap()
+    });
+    let mut out = String::new();
+    for stmt in split_statements(src) {
+        let stmt = stmt.trim();
+        if stmt.is_empty() {
+            continue;
+        }
+        let Some(c) = ASSIGN.captures(stmt).filter(|c| !c[3].trim().is_empty()) else {
+            out.push_str(&format_value(&expr::parse(stmt)?.eval(ctx)?));
+            continue;
+        };
+        let name = c[1].to_string();
+        let value = expr::parse(&c[3])?.eval(ctx)?;
+        let new = match c.get(2) {
+            None => value,
+            Some(idx) => {
+                let i = expr::parse(idx.as_str())?.eval(ctx)?.as_f64().unwrap_or(0.0).max(0.0) as usize;
+                let mut items = match ctx.var(&name) {
+                    Ok(Value::List(l)) => l,
+                    Ok(v) => vec![v],
+                    Err(_) => Vec::new(),
+                };
+                if items.len() <= i {
+                    items.resize(i + 1, Value::Float(0.0));
+                }
+                items[i] = value;
+                Value::List(items)
+            }
+        };
+        ctx.vars.borrow_mut().insert(name, new);
+    }
+    Ok(out)
+}
+
+/// Podział bloku na instrukcje po `;` poza napisami i nawiasami.
+fn split_statements(src: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut quote, mut start) = (0i32, None::<char>, 0);
+    for (i, c) in src.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ';') if depth == 0 => {
+                out.push(&src[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&src[start..]);
+    out
 }
 
 /// Pozycja `}` zamykającej blok (z zagnieżdżonymi `{…}`, np. `{if x{0}==1}`).
@@ -226,5 +506,17 @@ mod tests {
         assert_eq!(out, "ok");
         assert!(errs.is_empty());
         assert!(!run("{if layer_num == 1}x", 1).1.is_empty());
+    }
+
+    #[test]
+    fn orca_and_prusaslicer_extensions() {
+        // Przypisania (XL: `e_retracted`), kilka instrukcji, `%`, indeks poza listą = pierwszy.
+        let t = "{e_retracted[0] = 1.5 * 2}{e_retracted[0]} {local a = 3; a * 2} {layer_num % 2} {e_retracted[3]}";
+        assert_eq!(run(t, 5), ("3 6 1 3".to_string(), vec![]));
+        // `nazwa_0` = `nazwa[0]`, daty, zmienne Orca bez ustawień.
+        let (out, errs) = run("{year > 2000} {standby_temperature_delta} {initial_no_support_filament_id}", 1);
+        assert_eq!((out.as_str(), errs.len()), ("true -5 0", 0));
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_000), (2024, 10, 4));
     }
 }

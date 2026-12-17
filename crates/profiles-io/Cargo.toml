@@ -14,6 +14,7 @@ serde_json.workspace = true
 indexmap.workspace = true
 regex = "1"
 zip.workspace = true
+png.workspace = true
 
 [dev-dependencies]
 zip = { workspace = true, features = ["deflate"] }
