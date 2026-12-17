@@ -23,7 +23,7 @@ struct Bundle {
 
 #[derive(Serialize, Debug)]
 pub struct UserPresetInfo {
-    id: String,
+    pub(crate) id: String,
     name: String,
     kind: PresetType,
     /// Bezpośredni rodzic (`inherits`).
@@ -35,7 +35,7 @@ pub struct UserPresetInfo {
     modified: Option<u64>,
     path: Option<String>,
     /// Drukarki (id), z którymi preset jest zgodny; dla drukarki – ona sama.
-    printers: Vec<String>,
+    pub(crate) printers: Vec<String>,
     /// Liczba ustawień zapisanych w presecie (bez odziedziczonych).
     settings: usize,
     tags: Vec<String>,
@@ -70,15 +70,32 @@ fn modified(path: Option<&Path>) -> Option<u64> {
     m.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
-fn infos(lib: &PresetLibrary, schema: &Schema) -> Vec<UserPresetInfo> {
-    let printers: Vec<String> =
-        lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable).map(|p| p.file.id.clone()).collect();
-    // Zgodność filamentów i procesów z każdą drukarką.
-    let mut compat: HashMap<String, Vec<String>> = HashMap::new();
-    for pr in &printers {
-        for kind in [PresetType::Filament, PresetType::Process] {
-            for p in lib.compatible_presets(schema, kind, pr) {
-                compat.entry(p.file.id.clone()).or_default().push(pr.clone());
+/// Presety użytkownika; zgodność filamentów i procesów liczona z drukarkami `mine` („Moje
+/// drukarki” z interfejsu) i wszystkimi drukarkami użytkownika – nie z całą biblioteką
+/// producentów. `None` – ze wszystkimi drukarkami.
+pub(crate) fn infos(lib: &PresetLibrary, schema: &Schema, mine: Option<&[String]>) -> Vec<UserPresetInfo> {
+    let mut printers: Vec<&str> = Vec::new();
+    for p in lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable) {
+        let wanted = mine.is_none_or(|m| m.contains(&p.file.id)) || p.file.origin == Origin::User;
+        if wanted {
+            printers.push(&p.file.id);
+        }
+    }
+    let checked: Vec<&str> = lib
+        .iter()
+        .filter(|p| p.file.origin == Origin::User && p.file.instantiable)
+        .filter(|p| matches!(p.file.kind, PresetType::Filament | PresetType::Process))
+        .map(|p| p.file.id.as_str())
+        .collect();
+    // Zgodność presetów użytkownika z każdą drukarką (konfiguracja drukarki liczona raz).
+    let mut compat: HashMap<&str, Vec<String>> = HashMap::new();
+    if !checked.is_empty() {
+        for pr in &printers {
+            let Some(mut check) = lib.compat_checker(schema, pr) else { continue };
+            for id in &checked {
+                if check.matches(id) {
+                    compat.entry(id).or_default().push(pr.to_string());
+                }
             }
         }
     }
@@ -100,7 +117,7 @@ fn infos(lib: &PresetLibrary, schema: &Schema) -> Vec<UserPresetInfo> {
                 printers: if p.file.kind == PresetType::Printer {
                     vec![p.file.id.clone()]
                 } else {
-                    compat.get(&p.file.id).cloned().unwrap_or_default()
+                    compat.get(p.file.id.as_str()).cloned().unwrap_or_default()
                 },
                 settings: p.file.settings.len() + p.file.overrides.len(),
                 tags: p.file.tags.clone(),
@@ -353,9 +370,9 @@ pub(crate) fn import_presets(
 // ---------- komendy ----------
 
 #[tauri::command]
-pub fn user_presets(state: State<AppState>) -> CmdResult<Vec<UserPresetInfo>> {
+pub fn user_presets(state: State<AppState>, printers: Option<Vec<String>>) -> CmdResult<Vec<UserPresetInfo>> {
     let lib = state.library.read().map_err(|e| e.to_string())?;
-    Ok(infos(&lib, Schema::builtin()))
+    Ok(infos(&lib, Schema::builtin(), printers.as_deref()))
 }
 
 #[tauri::command]
@@ -460,40 +477,6 @@ pub fn finish_setup(state: State<AppState>, printers: Vec<String>) -> CmdResult<
     let s = SetupState { done: true, printers };
     std::fs::write(&path, serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?)
         .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-#[derive(Serialize)]
-pub struct BuiltinPrinter {
-    id: String,
-    name: String,
-    vendor: String,
-    model: String,
-    nozzle: f64,
-}
-
-/// Drukarki systemowe do wyboru w kreatorze (producent i model z `printer_model`).
-#[tauri::command]
-pub fn builtin_printers(state: State<AppState>) -> CmdResult<Vec<BuiltinPrinter>> {
-    let lib = state.library.read().map_err(|e| e.to_string())?;
-    let mut out: Vec<BuiltinPrinter> = lib
-        .of_kind(PresetType::Printer)
-        .filter(|p| p.file.instantiable && p.file.origin == Origin::System)
-        .filter_map(|p| {
-            let flat = lib.flatten(&p.file.id).ok()?;
-            let meta = flat.printer_model.as_deref().and_then(|m| lib.get(m)).map(|m| &m.file.metadata);
-            let text = |k: &str| meta.and_then(|m| m.get(k)).and_then(|v| v.as_str()).map(str::to_string);
-            let nozzle = flat.settings.get("nozzle_diameter").and_then(|d| d.raw.as_f64()).unwrap_or(0.4);
-            Some(BuiltinPrinter {
-                id: p.file.id.clone(),
-                name: p.file.name.clone(),
-                vendor: text("vendor").unwrap_or_else(|| i18n::tr!("Other")),
-                model: text("model").unwrap_or_else(|| p.file.name.clone()),
-                nozzle,
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| (&a.vendor, &a.model, a.nozzle.to_bits()).cmp(&(&b.vendor, &b.model, b.nozzle.to_bits())));
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -676,12 +659,15 @@ mod tests {
     fn infos_report_base_and_compatibility() {
         let tmp = Tmp::new("infos");
         let lib = library(&tmp.0);
-        let list = infos(&lib, Schema::builtin());
+        let list = infos(&lib, Schema::builtin(), None);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].base.as_deref(), Some("sys.pla"));
         assert_eq!(list[0].base_name.as_deref(), Some("Generic PLA"));
         assert_eq!(list[0].printers, ["sys.printer"]);
         assert!(list[0].modified.is_some());
+        // Tylko „Moje drukarki”: drukarka systemowa spoza listy nie jest sprawdzana.
+        assert_eq!(infos(&lib, Schema::builtin(), Some(&["sys.printer".into()]))[0].printers, ["sys.printer"]);
+        assert!(infos(&lib, Schema::builtin(), Some(&[]))[0].printers.is_empty());
     }
 
     #[test]

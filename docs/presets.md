@@ -70,6 +70,7 @@ matching `=~ /…/` and `!~`, and the functions `min`, `max`, `abs`, `round`, `f
 | `instantiable: false` | A base preset that is not offered in the lists (e.g. `fdm.process.common`). |
 | `tags` | Printer tags such as `vendor:prusa`, `model:k1`, `nozzle:0.4`, used by `has_tag(…)` in conditions. |
 | `printer_model` | (printer) the `printer_model` preset the printer belongs to. |
+| `metadata` | (printer_model) `vendor` and `model` (names shown in the setup wizard's printer picker), `nozzles` (available nozzle sizes, informational) and optionally `cover` – a small PNG/JPEG/WebP picture of the model, a path relative to the vendor package folder (e.g. `covers/k1max.png`, letters, digits, `._-` and `/` only, at most 1 MiB). The picker offers one nozzle button per `printer` preset of the model. |
 | `compatible` | (filament, process) a condition evaluated against the printer, e.g. `nozzle_diameter[0] == 0.4`. |
 | `settings` | Values of settings owned by this preset type. |
 | `overrides` | (filament) values of printer settings that this filament changes, e.g. `"z_hop": 0.4`. |
@@ -109,7 +110,9 @@ User presets are plain JSON files in the app data directory:
 | Linux | `~/.local/share/dev.plyline.app/profiles` |
 
 The lists group presets into **My printers** (printers chosen in the setup wizard), **Custom**
-(your own), **Imported** and **System**.
+(your own), **Imported** and **System**. The printer list shows only your printers (see
+[My printers](getting-started.md#my-printers)); *Add or remove printers…* at its end picks more from
+the vendor library.
 
 ## Preset manager
 
@@ -121,8 +124,8 @@ the number of stored settings and the date of the last change; presets selected 
 
 - **Search** filters by name and base preset.
 - **Sort / group**: by name, by last modified, or grouped by compatible printer (filaments and
-  processes; presets compatible with every printer are in *All printers*) or by base preset
-  (printers).
+  processes; only your printers – *My printers* – are checked, and presets compatible with all of
+  them are in *All printers*) or by base preset (printers).
 - **Rename** (pencil, or double-click the name) changes the display name; the id stays the same, so
   projects and presets based on it keep working. Two presets of the same type cannot share a name.
 - **Duplicate** makes a copy named "… (copy)" and starts renaming it.

@@ -22,8 +22,9 @@
     names: Record<string, string>;
     /** Wybrane teraz presety (drukarka, filamenty, proces). */
     inUse: string[];
-    /** Liczba wszystkich drukarek (systemowych i własnych) – do grupy „Wszystkie drukarki”. */
-    printerCount: number;
+    /** „Moje drukarki” (z kreatora, własne, zaimportowane) – zgodność filamentów i procesów
+     *  oraz grupa „Wszystkie drukarki” liczone tylko z nimi, nie z całą biblioteką producentów. */
+    printers: string[];
     onclose: () => void;
     /** Po każdej zmianie na dysku (przeładowanie biblioteki, zastępstwo usuniętego wyboru). */
     onchanged: () => Promise<void>;
@@ -32,7 +33,7 @@
     /** Po przywróceniu migawki: biblioteka od nowa i wybór presetów z migawki. */
     onrestore: (selection: Partial<PresetSelection>) => Promise<void>;
   }
-  let { names, inUse, printerCount, onclose, onchanged, selection, onrestore }: Props = $props();
+  let { names, inUse, printers, onclose, onchanged, selection, onrestore }: Props = $props();
   /** Widok aktualizacji presetów i migawek zamiast listy. */
   let updatesOpen = $state(false);
 
@@ -56,7 +57,7 @@
 
   async function load() {
     try {
-      list = await api.userPresets();
+      list = await api.userPresets(printers);
       const ids = new Set(list.map((p) => p.id));
       picked = picked.filter((id) => ids.has(id));
     } catch (e) {
@@ -114,7 +115,7 @@
     for (const p of visible) {
       if (kind === "printer") add(p.base_name ? t("Based on “{name}”", { name: p.base_name }) : t("Standalone"), p);
       else if (p.printers.length === 0) add(t("No compatible printer"), p);
-      else if (printerCount > 1 && p.printers.length >= printerCount) add(t("All printers"), p);
+      else if (printers.length > 1 && p.printers.length >= printers.length) add(t("All printers"), p);
       else for (const pr of p.printers) add(names[pr] ?? pr, p);
     }
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b, i18n.code));

@@ -9,7 +9,7 @@ use crate::resolve::{ResolvedConfig, Selection, resolve};
 use crate::schema::Schema;
 use crate::value::Value;
 use indexmap::IndexMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -174,23 +174,44 @@ impl PresetLibrary {
     /// Wybieralne presety danego typu, pasujące do drukarki, posortowane po nazwie.
     /// Presety z błędnym warunkiem są pomijane (walidacja je zgłasza).
     pub fn compatible_presets(&self, schema: &Schema, kind: PresetType, printer_id: &str) -> Vec<&Preset> {
-        let Ok(printer) = self.flatten(printer_id) else {
+        let Some(mut check) = self.compat_checker(schema, printer_id) else {
             return Vec::new();
         };
-        let Ok(cfg) = resolve(self, schema, &Selection::printer_only(printer_id)) else {
-            return Vec::new();
-        };
-        let mut out: Vec<&Preset> = self
-            .of_kind(kind)
-            .filter(|p| p.file.instantiable)
-            .filter(|p| match self.flatten(&p.file.id).map(|f| f.compatible) {
-                Ok(None) => true,
-                Ok(Some(cond)) => eval_compat(&cond, &cfg, &printer.tags).unwrap_or(false),
-                Err(_) => false,
-            })
-            .collect();
+        let mut out: Vec<&Preset> =
+            self.of_kind(kind).filter(|p| p.file.instantiable).filter(|p| check.matches(&p.file.id)).collect();
         out.sort_by(|a, b| a.file.name.cmp(&b.file.name));
         out
+    }
+
+    /// Sprawdzanie zgodności wielu presetów z jedną drukarką: konfiguracja drukarki liczona
+    /// raz, a wynik każdego warunku `compatible` zapamiętany (presety producentów dzielą warunki).
+    /// `None`, gdy drukarki nie da się rozwinąć ani rozwiązać.
+    pub fn compat_checker(&self, schema: &Schema, printer_id: &str) -> Option<CompatChecker<'_>> {
+        let printer = self.flatten(printer_id).ok()?;
+        let cfg = resolve(self, schema, &Selection::printer_only(printer_id)).ok()?;
+        Some(CompatChecker { lib: self, cfg, tags: printer.tags, memo: HashMap::new() })
+    }
+
+    /// Warunek `compatible` najbliższy liściowi łańcucha `inherits` – bez rozwijania ustawień.
+    /// Błąd przy brakującym rodzicu, cyklu albo rodzicu innego typu (jak [`Self::flatten`]).
+    fn compat_condition(&self, id: &str) -> Result<Option<&str>, ()> {
+        let mut seen = HashSet::new();
+        let mut cur = self.presets.get(id).ok_or(())?;
+        let mut found: Option<&str> = None;
+        loop {
+            if !seen.insert(cur.file.id.as_str()) {
+                return Err(());
+            }
+            if found.is_none() {
+                found = cur.file.compatible.as_deref();
+            }
+            let Some(parent) = &cur.file.inherits else { return Ok(found) };
+            let next = self.presets.get(parent).ok_or(())?;
+            if next.file.kind != cur.file.kind {
+                return Err(());
+            }
+            cur = next;
+        }
     }
 
     /// Tworzy preset użytkownika dziedziczący po `parent_id`, zapisując tylko
@@ -361,6 +382,33 @@ impl PresetLibrary {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Zgodność presetów z jedną drukarką (zob. [`PresetLibrary::compat_checker`]).
+pub struct CompatChecker<'a> {
+    lib: &'a PresetLibrary,
+    cfg: ResolvedConfig,
+    tags: Vec<String>,
+    /// Warunek → wynik (błędny warunek – `false`).
+    memo: HashMap<String, bool>,
+}
+
+impl CompatChecker<'_> {
+    /// Czy preset pasuje do drukarki: brak warunku – tak; błąd łańcucha albo warunku – nie.
+    pub fn matches(&mut self, preset_id: &str) -> bool {
+        match self.lib.compat_condition(preset_id) {
+            Ok(None) => true,
+            Ok(Some(cond)) => {
+                if let Some(&ok) = self.memo.get(cond) {
+                    return ok;
+                }
+                let ok = eval_compat(cond, &self.cfg, &self.tags).unwrap_or(false);
+                self.memo.insert(cond.to_string(), ok);
+                ok
+            }
+            Err(()) => false,
         }
     }
 }

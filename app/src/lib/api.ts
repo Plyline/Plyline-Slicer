@@ -66,12 +66,26 @@ export interface SetupInfo {
   user_presets: number;
 }
 
-export interface BuiltinPrinter {
-  id: string;
-  name: string;
-  vendor: string;
-  model: string;
+/** Katalog drukarek systemowych: producent → model → dysze (preset drukarki na średnicę). */
+export interface CatalogNozzle {
   nozzle: number;
+  /** Preset drukarki. */
+  printer: string;
+  name: string;
+}
+
+export interface CatalogModel {
+  /** Preset `printer_model` (albo drukarki bez modelu). */
+  id: string;
+  model: string;
+  /** Model ma obrazek (`metadata.cover`) – bajty z `printerCover`. */
+  cover: boolean;
+  nozzles: CatalogNozzle[];
+}
+
+export interface CatalogVendor {
+  name: string;
+  models: CatalogModel[];
 }
 
 export interface Diagnostic {
@@ -469,7 +483,8 @@ export const api = {
   approvePostProcessEdit: (previous: string, script: string) =>
     invoke<boolean>("approve_post_process_edit", { previous, script }),
   // ---------- menedżer presetów i kreator ----------
-  userPresets: () => invoke<UserPresetInfo[]>("user_presets"),
+  /** Presety użytkownika; zgodność filamentów/procesów liczona z drukarkami `printers` („Moje drukarki”). */
+  userPresets: (printers: string[]) => invoke<UserPresetInfo[]>("user_presets", { printers }),
   renamePreset: (id: string, name: string) => invoke<void>("rename_preset", { id, name }),
   duplicatePreset: (id: string, name: string | null = null) => invoke<string>("duplicate_preset", { id, name }),
   deletePresets: (ids: string[]) => invoke<void>("delete_presets", { ids }),
@@ -482,7 +497,9 @@ export const api = {
   gitRestore: (dir: string) => invoke<PresetImportResult>("git_restore", { dir }),
   setupState: () => invoke<SetupInfo>("setup_state"),
   finishSetup: (printers: string[]) => invoke<void>("finish_setup", { printers }),
-  builtinPrinters: () => invoke<BuiltinPrinter[]>("builtin_printers"),
+  printerCatalog: () => invoke<CatalogVendor[]>("printer_catalog"),
+  /** Obrazek modelu drukarki (bajty PNG/JPEG/WebP). */
+  printerCover: (model: string) => invoke<ArrayBuffer>("printer_cover", { model }),
   // ---------- import z innych slicerów ----------
   orcaScan: (dir: string | null, files: string[]) => invoke<OrcaScan>("orca_scan", { dir, files }),
   orcaImport: (

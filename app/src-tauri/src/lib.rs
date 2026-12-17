@@ -9,6 +9,7 @@ mod plates;
 mod post_process;
 mod preset_git;
 mod preset_manager;
+mod printer_catalog;
 mod printers;
 mod project;
 mod snapshots;
@@ -56,6 +57,8 @@ pub(crate) struct AppState {
     pub(crate) farm: farm::Store,
     /// Szereguje instalację aktualizacji presetów, migawki, przywracanie i automatyczne sprawdzanie.
     pub(crate) update_lock: tokio::sync::Mutex<()>,
+    /// Katalog drukarek systemowych dla kreatora (liczony raz na wersję biblioteki).
+    pub(crate) printer_catalog: printer_catalog::CatalogCache,
 }
 
 #[derive(Serialize)]
@@ -998,6 +1001,7 @@ pub fn run() {
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
                 update_lock: tokio::sync::Mutex::new(()),
+                printer_catalog: Default::default(),
             });
             farm::start(app.handle().clone());
             Ok(())
@@ -1023,7 +1027,8 @@ pub fn run() {
             preset_manager::reveal_presets_folder,
             preset_manager::setup_state,
             preset_manager::finish_setup,
-            preset_manager::builtin_printers,
+            printer_catalog::printer_catalog,
+            printer_catalog::printer_cover,
             preset_git::git_backup_info,
             preset_git::git_backup,
             preset_git::git_push,
