@@ -489,6 +489,9 @@ struct PreviewPath {
     /// Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy (chłodzenie),
     /// 3 przepływ objętościowy, 4 nawis (`gcode::SlowReason`).
     reason: u8,
+    /// Płukanie przy zmianie filamentu w wypełnienie / podpory / obiekt ofiarny.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    purge: bool,
 }
 
 #[derive(Serialize)]
@@ -704,6 +707,7 @@ async fn slice_model(
                                 temp,
                                 nominal: nominal as f32,
                                 reason: reason as u8,
+                                purge: p.purge,
                             }
                         })
                         .collect(),
