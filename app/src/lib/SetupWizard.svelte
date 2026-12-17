@@ -20,8 +20,10 @@
   import type { IconName } from "./Icon.svelte";
   import OrcaImportDialog from "./OrcaImportDialog.svelte";
   import PrinterDialog from "./PrinterDialog.svelte";
+  import PrinterPicker from "./PrinterPicker.svelte";
   import { api, PRINTER_KINDS } from "./api";
-  import type { BuiltinPrinter, PresetSummary, PrinterView } from "./api";
+  import type { PresetSummary, PrinterCatalog, PrinterView } from "./api";
+  import { toggleId } from "./printerCatalog";
   import { AUTO, i18n, setLanguage, systemLanguageName, t, tn } from "./i18n.svelte";
 
   interface Props {
@@ -58,36 +60,27 @@
   }
 
   // ---------- drukarki systemowe ----------
-  let builtin = $state<BuiltinPrinter[]>([]);
+  let catalog = $state.raw<PrinterCatalog | null>(null);
+  let catalogError = $state("");
   let chosen = $state<string[]>((() => [...initial])());
-  let query = $state("");
-  let nozzle = $state<number | null>(null);
-  onMount(async () => {
+  async function loadCatalog() {
+    catalogError = "";
     try {
-      builtin = await api.builtinPrinters();
-    } catch {
-      builtin = [];
+      catalog = await api.printerCatalog();
+    } catch (e) {
+      catalogError = String(e);
     }
+  }
+  onMount(async () => {
+    await loadCatalog();
     try {
       physical = await api.listPrinters();
     } catch {
       physical = [];
     }
   });
-  const nozzles = $derived([...new Set(builtin.map((p) => p.nozzle))].sort((a, b) => a - b));
-  const vendors = $derived.by(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const map = new Map<string, BuiltinPrinter[]>();
-    for (const p of builtin) {
-      if (nozzle != null && p.nozzle !== nozzle) continue;
-      const text = `${p.vendor} ${p.model} ${p.name} ${p.nozzle}`.toLowerCase();
-      if (!words.every((w) => text.includes(w))) continue;
-      map.set(p.vendor, [...(map.get(p.vendor) ?? []), p]);
-    }
-    return [...map.entries()];
-  });
   function toggle(id: string) {
-    chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    chosen = toggleId(chosen, id);
   }
 
   // ---------- import ----------
@@ -156,7 +149,7 @@
 
   function onkey(e: KeyboardEvent) {
     // Okna otwarte z kreatora zamykają się same (Escape trafia najpierw tutaj).
-    if (e.key === "Escape" && !importOpen && !printerOpen) skip();
+    if (e.key === "Escape" && !e.defaultPrevented && !importOpen && !printerOpen) skip();
   }
 </script>
 
@@ -212,37 +205,7 @@
           {:else if step === 1}
             <h2>{t("Which printers do you have?")}</h2>
             <p class="lead">{t("Pick one or more. Matching filament and process presets come with them.")}</p>
-            <div class="filters">
-              <div class="search">
-                <Icon name="search" size={15} />
-                <input type="search" placeholder={t("Search printers (e.g. K1 Max 0.4)")} bind:value={query} />
-              </div>
-              <div class="chips" role="radiogroup" aria-label={t("Nozzle")}>
-                <span class="sub">{t("Nozzle")}</span>
-                <button class="chip" class:on={nozzle === null} onclick={() => (nozzle = null)}>{t("All")}</button>
-                {#each nozzles as n (n)}
-                  <button class="chip" class:on={nozzle === n} onclick={() => (nozzle = n)}>{n} mm</button>
-                {/each}
-              </div>
-            </div>
-            <div class="scroll">
-              {#each vendors as [vendor, items], vi (vendor)}
-                <div class="vendor" style:animation-delay="{vi * 50}ms">
-                  <h3><span class="vmark">{vendor.slice(0, 1)}</span>{vendor}<span class="count">{items.length}</span></h3>
-                  <div class="grid">
-                    {#each items as p (p.id)}
-                      <button class="card" class:on={chosen.includes(p.id)} onclick={() => toggle(p.id)} aria-pressed={chosen.includes(p.id)}>
-                        <span class="pic"><Icon name="printer" size={22} stroke={1.5} /></span>
-                        <span class="txt"><b>{p.model}</b><span class="sub">{t("nozzle {size} mm", { size: p.nozzle })}</span></span>
-                        <span class="tick"><Icon name="check" size={13} stroke={2.8} /></span>
-                      </button>
-                    {/each}
-                  </div>
-                </div>
-              {:else}
-                <div class="sub empty">{t("No printer matches the search.")}</div>
-              {/each}
-            </div>
+            <PrinterPicker {catalog} bind:chosen {current} error={catalogError} onretry={loadCatalog} />
             <p class="sub foot-note">
               {chosen.length ? tn(chosen.length, "{n} printer selected|{n} printers selected") : t("Not on the list? Import it from another slicer in the next step.")}
             </p>
@@ -345,6 +308,7 @@
     onimported={async (ids) => {
       importOpen = false;
       await onlibrary();
+      await loadCatalog();
       imported = [...new Set([...imported, ...ids])];
       chosen = [...new Set([...chosen, ...ids])];
     }}
@@ -354,7 +318,7 @@
 {#if printerOpen}
   <PrinterDialog
     edit={null}
-    presets={presets.filter((p) => p.kind === "printer")}
+    presets={presets.filter((p) => p.kind === "printer" && (valid.includes(p.id) || p.origin === "user" || p.id === current))}
     defaultPreset={primary || valid[0] || current}
     onclose={() => (printerOpen = false)}
     onsaved={async () => {
@@ -575,65 +539,6 @@
     font-size: 11px;
     color: var(--accent);
   }
-  .filters {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .search {
-    position: relative;
-    flex: 1;
-    min-width: 220px;
-    display: flex;
-    align-items: center;
-    color: var(--muted);
-  }
-  .search :global(svg) {
-    position: absolute;
-    left: 10px;
-    pointer-events: none;
-  }
-  .search input {
-    width: 100%;
-    height: 34px;
-    padding-left: 32px;
-  }
-  .chips {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .chip {
-    padding: 4px 11px;
-    border-radius: 99px;
-    border: 1px solid var(--card-line);
-    background: var(--card);
-    font-size: 12.5px;
-    cursor: pointer;
-    transition:
-      background-color 0.16s ease,
-      border-color 0.16s ease,
-      color 0.16s ease;
-  }
-  .chip.on {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    margin: 0 -6px;
-    padding: 0 6px;
-  }
-  .vendor {
-    margin-bottom: 14px;
-    animation: rise 0.4s var(--ease-out) both;
-  }
-  .vendor h3,
   .section {
     display: flex;
     align-items: center;
@@ -644,23 +549,6 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
-  }
-  .vmark {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    background: var(--chip);
-    color: var(--text);
-    font-family: var(--display);
-    letter-spacing: 0;
-  }
-  .count {
-    padding: 0 6px;
-    border-radius: 99px;
-    background: rgba(255, 255, 255, 0.06);
-    letter-spacing: 0;
   }
   .grid {
     display: grid;
@@ -833,10 +721,6 @@
   .sub {
     color: var(--muted);
     font-size: 12px;
-  }
-  .empty {
-    padding: 30px;
-    text-align: center;
   }
   .foot-note {
     margin: 0;

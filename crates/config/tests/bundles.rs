@@ -517,3 +517,24 @@ fn package_diff_shows_changes_and_inherited_effects() {
     assert!(codes.contains(&"M500") && codes.contains(&"M502"), "{codes:?}");
     assert!(d.removed.is_empty());
 }
+
+#[test]
+fn read_limited_checks_kind_and_size() {
+    let tmp = Tmp::new("limited");
+    let f = tmp.0.join("a.bin");
+    std::fs::write(&f, [1u8; 10]).unwrap();
+    assert_eq!(bundles::read_limited(&f, 10).unwrap().len(), 10);
+    assert!(bundles::read_limited(&f, 9).is_err(), "too large");
+    assert!(bundles::read_limited(&tmp.0, 1000).is_err(), "directory");
+    assert!(bundles::read_limited(&tmp.0.join("missing"), 1000).is_err());
+}
+
+#[test]
+fn reserved_windows_names() {
+    for n in ["con", "NUL", "aux.png", "prn.txt", "com1", "LPT9.x.png", "nul "] {
+        assert!(bundles::reserved_windows_name(n), "{n}");
+    }
+    for n in ["console.png", "com0", "com10", "lpt", "cover.png"] {
+        assert!(!bundles::reserved_windows_name(n), "{n}");
+    }
+}

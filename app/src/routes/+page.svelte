@@ -48,6 +48,8 @@
   } from "$lib/plates";
   import { confirmPostProcess } from "$lib/postProcess";
   import SetupWizard from "$lib/SetupWizard.svelte";
+  import MyPrintersDialog from "$lib/MyPrintersDialog.svelte";
+  import { ADD_PRINTER, myPrinterIds } from "$lib/printerCatalog";
   import { api, at, first, formatTime, ROLE_INFO, sameAsPreset, WIZARD_KINDS } from "$lib/api";
   import type {
     Changes,
@@ -161,6 +163,11 @@
   let wizardOpen = $state(false);
   /** Drukarki wybrane w kreatorze pierwszego uruchomienia (grupa „Moje drukarki”). */
   let myPrinters = $state<string[]>([]);
+  /** Okno „Moje drukarki” (dodawanie drukarek z biblioteki producentów). */
+  let myPrintersOpen = $state(false);
+  /** Drukarki na liście okna głównego: z kreatora, własne, zaimportowane i bieżąca – nie cała biblioteka. */
+  const mine = $derived(myPrinterIds(myPrinters, presets, printer));
+  const minePresets = $derived(mine.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p));
   // ---------- kalibracje ----------
   let aboutOpen = $state(false);
   let calibOpen = $state(false);
@@ -1808,10 +1815,21 @@
             <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")} aria-label={t("Edit printer settings")}><Icon name="edit" size={15} /></button>
           </span>
         </div>
-        <select bind:value={printer}>
-          {#each grouped(printers.map((p) => p.id)) as [group, items] (group)}
+        <select
+          value={printer}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === ADD_PRINTER) {
+              e.currentTarget.value = printer;
+              myPrintersOpen = true;
+            } else printer = v;
+          }}
+        >
+          {#each grouped(mine) as [group, items] (group)}
             <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
           {/each}
+          <option disabled>──────────</option>
+          <option value={ADD_PRINTER}>{t("Add or remove printers…")}</option>
         </select>
         <div class="sub">
           {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · {t("nozzle {size} mm", { size: String(value("nozzle_diameter") ?? "") })}
@@ -2161,7 +2179,9 @@
 {#if printerDialog}
   <PrinterDialog
     edit={printerDialog.edit}
-    presets={printers}
+    presets={minePresets.concat(
+      printerDialog.edit?.preset && !mine.includes(printerDialog.edit.preset) ? (byId.get(printerDialog.edit.preset) ?? []) : [],
+    )}
     defaultPreset={printer}
     onclose={() => (printerDialog = null)}
     onsaved={async (entry) => {
@@ -2220,11 +2240,26 @@
   <PresetManager
     {names}
     inUse={[printer, ...filaments, process]}
-    printerCount={printers.length}
+    printers={mine}
     onclose={() => (managerOpen = false)}
     onchanged={presetsChanged}
     selection={{ printer, filaments, process }}
     onrestore={applySnapshotSelection}
+  />
+{/if}
+
+{#if myPrintersOpen}
+  <MyPrintersDialog
+    {presets}
+    initial={myPrinters}
+    current={printer}
+    onclose={() => (myPrintersOpen = false)}
+    onsave={(list, added) => {
+      myPrintersOpen = false;
+      myPrinters = list;
+      const next = added.find((id) => byId.get(id)?.kind === "printer");
+      if (next) printer = next;
+    }}
   />
 {/if}
 
