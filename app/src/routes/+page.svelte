@@ -70,6 +70,7 @@
     CalibKind,
     CalibStep,
     Role,
+    SequentialCheck,
     SettingDef,
     SliceSummary,
   } from "$lib/api";
@@ -462,6 +463,34 @@
   /** Wynik pokazany w podglądzie należy do aktywnej płyty w jej obecnym stanie. */
   const slicedActive = $derived(!!sliced && slicedPlate === activePlate);
 
+  // Druk po obiekcie: kolizje głowicy z obiektami aktywnej płyty (te same reguły co przy cięciu),
+  // sprawdzane z krótką zwłoką po każdej zmianie płyty albo ustawień.
+  let seqCheck = $state<SequentialCheck | null>(null);
+  $effect(() => {
+    const k = sliceKey;
+    const on = value("print_sequence") === "by_object" && plateObjects.length > 1 && !!printer;
+    if (!on) {
+      seqCheck = null;
+      return;
+    }
+    const timer = setTimeout(
+      () =>
+        untrack(() => {
+          api
+            .sequentialCheck(printer, filaments, process || null, $state.snapshot(changes), placedFor(activePlate), slotChanges)
+            .then((r) => {
+              if (k === sliceKey) seqCheck = r;
+            })
+            .catch((e) => {
+              // Kontrola się nie udała – ostrzeżenie zamiast cichego braku (kolizje nieznane).
+              if (k === sliceKey) seqCheck = { order: [], errors: [t("collision check failed: {error}", { error: String(e) })], warnings: [] };
+            });
+        }),
+      300,
+    );
+    return () => clearTimeout(timer);
+  });
+
   // W podglądzie płyta jest cięta automatycznie po każdej zmianie (z krótką zwłoką,
   // żeby seria zmian dała jedno cięcie). Po błędzie czeka na następną zmianę.
   let autoFailed = $state(false);
@@ -576,7 +605,7 @@
       plate: activePlate,
     }));
     const all = [...plateObjects, ...added];
-    const spots = arrange(all, bed);
+    const spots = arrange(all, bed, arrangeGap());
     all.forEach((o, i) => Object.assign(o, spots[i]));
     objects = [...objects.filter((o) => plateOf(o) !== activePlate), ...all];
     selected = added.map((o) => o.id);
@@ -1225,10 +1254,21 @@
     selected = copies.map((c) => c.id);
   }
 
+  /**
+   * Odstęp obiektów przy rozmieszczaniu [mm]: przy druku po obiekcie promień głowicy (jak Orca –
+   * `extruder_clearance_radius`), z zapasem na skirt każdego obiektu.
+   */
+  function arrangeGap(): number {
+    if (value("print_sequence") !== "by_object") return 6;
+    const num = (k: string, d: number) => Number(value(k) ?? d) || 0;
+    const skirt = value("skirt_type") === "perobject" ? 2 * (num("skirt_distance", 3) + num("skirt_loops", 1) * 0.5) : 0;
+    return Math.max(6, num("extruder_clearance_radius", 40) + skirt + 1);
+  }
+
   /** Obiekty z rozmieszczoną płytą `p` (pozostałe bez zmian). */
   function arrangeIn(list: PlateObject[], p: number): PlateObject[] {
     const idx = list.flatMap((o, i) => (plateOf(o) === p ? [i] : []));
-    const spots = arrange(idx.map((i) => list[i]), bed);
+    const spots = arrange(idx.map((i) => list[i]), bed, arrangeGap());
     const out = [...list];
     idx.forEach((i, k) => (out[i] = { ...list[i], ...spots[k] }));
     return out;
@@ -2219,6 +2259,12 @@
           <div class="warn-strip">{t("Outside the print area or the primary toolhead zone of the IDEX mode: {list}. Move the models into the highlighted zone or choose another mode.", { list: outsideAll.join(", ") })}</div>
         {:else if outsideAll.length}
           <div class="warn-strip">{t("Outside the print area: {list}. Move, scale or click “Arrange”.", { list: outsideAll.join(", ") })}</div>
+        {/if}
+        {#if seqCheck && (seqCheck.errors.length || seqCheck.warnings.length)}
+          <div class="warn-strip" title={seqCheck.order.length ? t("Print order: {list}", { list: seqCheck.order.join(" → ") }) : undefined}>
+            {t("Printing object by object: {list}", { list: [...seqCheck.errors, ...seqCheck.warnings].join("; ") })}
+            {#if seqCheck.errors.length}{t("Move the objects apart or click “Arrange”.")}{/if}
+          </div>
         {/if}
       {:else if sliced && previewGeom}
         <PreviewPanel

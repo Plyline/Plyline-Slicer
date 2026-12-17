@@ -39,6 +39,7 @@ fn result(layers: Vec<Vec<ExtrusionPath>>) -> SliceResult {
                 paths,
                 spiral: false,
                 overrides: Default::default(),
+                object: None,
             })
             .collect(),
         warnings: Vec::new(),

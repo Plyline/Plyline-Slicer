@@ -123,6 +123,9 @@ const KEYS: &[(&str, &str)] = &[
     ("before_layer_gcode", "before_layer_change_gcode"),
     ("layer_gcode", "layer_change_gcode"),
     ("pause_print_gcode", "pause_gcode"),
+    // druk po obiekcie (`complete_objects`): jedna wysokość głowicy = do prowadnicy (Orca)
+    ("extruder_clearance_height", "extruder_clearance_height_to_rod"),
+    ("between_objects_gcode", "printing_by_object_gcode"),
     ("machine_max_feedrate_x", "machine_max_speed_x"),
     ("machine_max_feedrate_y", "machine_max_speed_y"),
     ("machine_max_feedrate_z", "machine_max_speed_z"),
@@ -343,8 +346,15 @@ pub fn parse_ini(
         let Some((k, v)) = line.split_once('=') else { continue };
         let Some((key, val)) = translate(k.trim(), value(v)) else { continue };
         // PrusaSlicer zawsze robi ramming przy jednej dyszy dla wielu filamentów (MMU).
-        let ram =
-            (key == "single_extruder_multi_material").then(|| ("enable_filament_ramming".to_string(), val.clone()));
+        // PrusaSlicer ma jedną wysokość głowicy (`extruder_clearance_height`): tylko ostatni obiekt
+        // może być wyższy – u nas ta sama wysokość prowadnicy i pokrywy.
+        let ram = match key.as_str() {
+            "single_extruder_multi_material" => Some(("enable_filament_ramming".to_string(), val.clone())),
+            "extruder_clearance_height_to_rod" if k.trim() == "extruder_clearance_height" => {
+                Some(("extruder_clearance_height_to_lid".to_string(), val.clone()))
+            }
+            _ => None,
+        };
         let m = match sections.last_mut() {
             Some((_, m)) => m,
             None => &mut flat,
@@ -635,6 +645,17 @@ printer_variant = 0.4
             "support_interface_bottom_layers"
         );
         assert_eq!(translate("raft_layers", value("3")).unwrap().0, "raft_layers");
+        // Druk po obiekcie.
+        assert_eq!(translate("complete_objects", value("1")).unwrap(), ("print_sequence".into(), value("by object")));
+        assert_eq!(translate("extruder_clearance_height", value("20")).unwrap().0, "extruder_clearance_height_to_rod");
+        assert_eq!(translate("extruder_clearance_radius", value("45")).unwrap().0, "extruder_clearance_radius");
+        assert_eq!(translate("between_objects_gcode", value("G92 E0")).unwrap().0, "printing_by_object_gcode");
+        // Jedna wysokość głowicy PrusaSlicera = prowadnica i pokrywa (tylko ostatni obiekt wyższy).
+        let (_, presets) =
+            parse_ini("extruder_clearance_height = 20\nnozzle_diameter = 0.4\n", "v", true, Some(Kind::Machine), "p")
+                .unwrap();
+        assert_eq!(presets[0].config["extruder_clearance_height_to_rod"], value("20"));
+        assert_eq!(presets[0].config["extruder_clearance_height_to_lid"], value("20"));
         assert_eq!(translate("pause_print_gcode", value("M601")).unwrap().0, "pause_gcode");
         assert_eq!(translate("color_change_gcode", value("M600")).unwrap().0, "color_change_gcode");
         assert_eq!(translate("template_custom_gcode", value("G4")).unwrap().0, "template_custom_gcode");

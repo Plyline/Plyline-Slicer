@@ -277,6 +277,8 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("brim_type", "no_brim") => "none",
         ("print_sequence", "by layer") => "by_layer",
         ("print_sequence", "by object") => "by_object",
+        // Kolejność w warstwie: „best_of” / „snake” to też optymalizacja drogi – jak domyślna.
+        ("print_order", "best_of" | "snake") => "default",
         ("gcode_flavor", "klipper") => "klipper",
         ("gcode_flavor", "reprapfirmware" | "reprap") => "reprapfirmware",
         (
@@ -1722,6 +1724,47 @@ mod tests {
         assert_eq!(legacy.settings["inner_wall_filament"], json!(2));
         assert_eq!(legacy.settings["top_surface_filament"], json!(3));
         assert!(report.warnings.is_empty() && report.unmapped.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn sequential_printing_import() {
+        let schema = Schema::builtin();
+        let mut report = ImportReport::default();
+        let pr = printer(
+            schema,
+            App::Orca,
+            "p",
+            "v",
+            &flat(json!({
+                "extruder_clearance_radius": "65",
+                "extruder_clearance_height_to_rod": "36",
+                "extruder_clearance_height_to_lid": "140",
+                "extruder_clearance_dist_to_rod": "24",
+                "nozzle_height": "4",
+                "printing_by_object_gcode": ";BETWEEN_OBJECTS [layer_num]\nG92 E0"
+            })),
+            &mut report,
+        );
+        let s = &pr.settings;
+        assert_eq!(s["extruder_clearance_radius"], json!(65.0));
+        assert_eq!(s["extruder_clearance_height_to_rod"], json!(36.0));
+        assert_eq!(s["extruder_clearance_height_to_lid"], json!(140.0));
+        assert_eq!(s["extruder_clearance_dist_to_rod"], json!(24.0));
+        assert_eq!(s["nozzle_height"], json!(4.0));
+        assert_eq!(s["printing_by_object_gcode"], json!(";BETWEEN_OBJECTS {layer_num}\nG92 E0"));
+        for (orca, ours) in [("by object", "by_object"), ("by layer", "by_layer")] {
+            let pc = process(schema, App::Orca, "p", &flat(json!({ "print_sequence": orca })), 0.4, &mut report);
+            assert_eq!(pc.settings["print_sequence"], json!(ours));
+        }
+        for (orca, ours) in [("default", "default"), ("as_obj_list", "as_obj_list"), ("snake", "default")] {
+            let pc = process(schema, App::Orca, "p", &flat(json!({ "print_order": orca })), 0.4, &mut report);
+            assert_eq!(pc.settings["print_order"], json!(ours));
+        }
+        // Jedyne ostrzeżenie: brak obrysu stołu w tej drukarce.
+        assert!(
+            report.warnings.iter().all(|w| w.contains("printable_area")) && report.unmapped.is_empty(),
+            "{report:?}"
+        );
     }
 
     #[test]

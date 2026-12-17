@@ -204,6 +204,19 @@ export const TOPICS: HelpTopic[] = [
     },
   },
   {
+    id: "sequential",
+    get title() { return t("Printing object by object"); },
+    get body() {
+      return md(
+        t("With [[print_sequence]] = **by_object** every object on the plate is printed completely before the next one starts (OrcaSlicer “By object”, PrusaSlicer “Complete individual objects”). A failed object does not ruin the others, and the nozzle does not travel between objects on every layer."),
+        t("- Each object is sliced on its own: its own layers, first layer (speed, temperatures, fan), brim, raft and supports. The layer numbers in the preview and in `{layer_num}` run through the whole print; `{layer_z}` goes back down at every new object.\n- Between objects the nozzle retracts, rises above the tallest printed object (plus the Z-hop, at least 2 mm), moves over the next object and only there goes down to its first layer. [[printing_by_object_gcode]] runs at this point. A first-layer temperature more than 5 °C higher than the current one is awaited.\n- Tool changes, time-lapse G-code and the end G-code of the later objects start at that safe height, and their `layer_z` / `toolchange_z` is at least that height, so a macro that parks the head does not sweep over a finished object; the head comes back over the object at the safe height before going down.\n- A combined skirt goes around all objects and is printed with the first one; with [[skirt_type]] = per object (and with a draft shield) every object gets its own. The prime tower is not printed."),
+        t("**Order and collisions.** Objects are printed in the order of the object list. The print head must not hit an object that is already printed:"),
+        t("- the outlines of the objects – with their brim or raft, from each object's settings – grown by half of [[extruder_clearance_radius]] (and by the per-object skirt), must not touch – otherwise slicing stops with “… is too close to other objects”. When all objects are lower than [[nozzle_height]], only the nozzle tip needs room;\n- an object taller than [[extruder_clearance_height_to_rod]] is moved after the objects the X gantry passes over while it is printed (same Y band), and an object taller than [[extruder_clearance_height_to_lid]] must be the last one – otherwise slicing stops with “… is too tall”. Only the last object may reach [[max_print_height]]."),
+        t("The plate view shows these problems before slicing, and **Arrange** keeps the clearance radius between objects. In the preview the layer slider goes through the print in its real order: first all layers of the first object, then the next object from its first layer."),
+      );
+    },
+  },
+  {
     id: "device",
     get title() { return t("Device: network printers"); },
     get body() {
@@ -339,6 +352,11 @@ export const SETTING_HELP: Record<string, string> = {
   get bed_size_y() { return t("Bed depth along Y."); },
   get bed_origin() { return t("Where the X0 Y0 point is: in a corner of the bed (most Cartesian and CoreXY printers) or in the center (delta, some RepRapFirmware machines)."); },
   get max_print_height() { return t("Maximum print height. A model taller than this value will be rejected when slicing."); },
+  get extruder_clearance_radius() { return t("Radius of the print head around the nozzle (the widest part that comes down to the printed object). When printing object by object the objects must be at least this far apart. See [[#sequential]]."); },
+  get extruder_clearance_height_to_rod() { return t("Height from the nozzle tip to the lowest part of the X gantry (rod, rail). When printing object by object only objects printed after every object below the gantry's path may be taller. See [[#sequential]]."); },
+  get extruder_clearance_height_to_lid() { return t("Height from the nozzle tip to the top of the print head or the lid. When printing object by object only the last object may be taller. See [[#sequential]]."); },
+  get extruder_clearance_dist_to_rod() { return t("Horizontal distance from the nozzle tip to the far edge of the X gantry – how far in Y the gantry can hit a tall object while another object is printed. See [[#sequential]]."); },
+  get nozzle_height() { return t("Height of the nozzle tip below the rest of the print head. When all objects are lower, printing object by object only needs room for the nozzle tip between them. See [[#sequential]]."); },
   get kinematics() { return t("The printer's motion system. Informational – affects time estimation and axis limits."); },
   get gcode_flavor() { return t("The firmware's G-code dialect. **klipper** adds `SET_PRINT_STATS_INFO` and `EXCLUDE_OBJECT` labels (KAMP, object cancelling); **marlin2**, **prusa** and **reprapfirmware** use `M486`. **prusa** also starts the file with the `M862` printer checks (from [[printer_model]]) and adds `M73` progress; **bambu** adds the Bambu header block and `M73` progress and layer numbers, and the export offers the `.gcode.3mf` package. Also affects the acceleration syntax. See [[#metadata]]."); },
   get extruder_count() { return t("Number of extruders (toolheads) the printer has, available to G-code templates. Multicolour printing follows the filament list: each filament gets its own tool number (T0, T1…); whether the filaments share one nozzle is set by “Single nozzle for multiple filaments”."); },
@@ -450,6 +468,7 @@ export const SETTING_HELP: Record<string, string> = {
   get template_custom_gcode() { return t("G-code inserted by the “Custom G-code template” action on the layer slider of the preview (OrcaSlicer `template_custom_gcode`) – a ready snippet you use often, e.g. a filament change macro. Variables: `layer_num`, `layer_z`, `max_layer_z`."); },
   get file_start_gcode() { return t("G-code written at the very top of the file, before the header and thumbnails (as in OrcaSlicer). Print statistics are available: `print_time`, `used_filament`, `total_weight`, `total_toolchanges`…"); },
   get time_lapse_gcode() { return t("G-code for taking a time-lapse photo, inserted on every layer: on printers with a moving bed (cartesian) at the end of the layer, otherwise right after the move to the new layer, before the after layer change G-code. Plyline retracts before it and afterwards returns to the print from the Z height the G-code left. Variables: `layer_num`, `layer_z`, `max_layer_z`. Not used with Bambu Lab G-code – the firmware records the time-lapse there."); },
+  get printing_by_object_gcode() { return t("G-code inserted between objects when printing object by object (OrcaSlicer; PrusaSlicer `between_objects_gcode`), after the move above the next object and before it goes down to its first layer. Variables: `current_object_idx` (from 0), `layer_num`, `layer_z` and `max_layer_z` (top of the printed objects). Unless it sets the temperatures itself, the first layer temperatures of the next object are set right before it. Afterwards the head always returns over the next object at the safe height (`G90`), since the G-code or a macro may have moved it. See [[#sequential]]."); },
   get change_extrusion_role_gcode() { return t("G-code inserted whenever the line type changes (as in OrcaSlicer). Variables: `extrusion_role` and `last_extrusion_role` (OrcaSlicer names: `ExternalPerimeter`, `Perimeter`, `InternalInfill`, `SolidInfill`, `TopSolidInfill`, `BottomSurface`, `BridgeInfill`, `GapFill`, `Ironing`, `Skirt`, `Brim`, `SupportMaterial`, `SupportMaterialInterface`, `WipeTower`), `layer_num` (from 1), `layer_z`."); },
 
   // Filament
@@ -780,7 +799,8 @@ export const SETTING_HELP: Record<string, string> = {
   get raft_first_layer_expansion() { return t("Extra growth of the first raft layer (and of the first support layer on the bed without a raft) – better adhesion."); },
 
   // Zaawansowane
-  get print_sequence() { return t("**by_layer** – all objects layer by layer, **by_object** – object by object (not supported yet)."); },
+  get print_sequence() { return t("**by_layer** – all objects layer by layer, **by_object** – every object is printed completely, one after another. See [[#sequential]]."); },
+  get print_order() { return t("Order of objects within a layer when printing layer by layer (OrcaSlicer). Only **default** (shortest travel) is supported; when printing object by object the order of the object list is used. See [[#sequential]]."); },
   get label_objects() { return t("Writes object names and outlines into the G-code: in Klipper `EXCLUDE_OBJECT_DEFINE/START/END` (object cancelling, KAMP: adaptive bed mesh, Smart Park, adaptive purge), in other firmware `M486`. See [[#metadata]]."); },
   get post_process() { return t("Programs run on the finished G-code, one command per line (quotes as in a shell). The path of a temporary G-code file is appended as the last argument; the script edits it in place and Plyline saves or sends the result. Environment: `SLIC3R_PP_OUTPUT_NAME` (target file name), `SLIC3R_PP_HOST` (`File` or the printer type) and `SLIC3R_<KEY>` for every setting. If a script fails, nothing is saved. Scripts from system, imported or restored presets need a one-time confirmation."); },
   get filename_format() { return t("Template of the G-code file name used when saving and sending (as in OrcaSlicer; PrusaSlicer: `output_filename_format`), e.g. `{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode`. Variables: `input_filename_base`, `input_filename`, `plate_number`, `num_objects`, `num_filaments`, `filament_name`, `printing_filament_types`, `print_time` (e.g. `1h23m`), `used_filament` (m), `total_weight` (g), `total_cost`, `total_toolchanges`, `year`, `month`, `day`, `hour`, `minute`, `timestamp` and every setting. Characters not allowed in file names become `_`; without an extension `.gcode` is added and the save dialog picks the format. The default keeps the name of the objects."); },

@@ -530,6 +530,9 @@ struct S {
     /// tam nagrywa firmware) i czy na końcu warstwy (drukarki z ruchomym stołem, Orca `psI3`).
     timelapse: String,
     timelapse_at_end: bool,
+    /// G-code między obiektami przy druku po obiekcie (Orca `printing_by_object_gcode`,
+    /// PrusaSlicer `between_objects_gcode`).
+    by_object: String,
     /// G-code przy każdej zmianie typu linii (Orca `change_extrusion_role_gcode`).
     role_gcode: String,
     /// Ręczna zmiana filamentu: bez poleceń `T` (Orca `manual_filament_change`).
@@ -1204,6 +1207,7 @@ impl S {
             file_start: s("file_start_gcode"),
             timelapse: if s("gcode_flavor") == "bambu" { String::new() } else { s("time_lapse_gcode") },
             timelapse_at_end: !b("spiral_mode") && matches!(s("kinematics").as_str(), "cartesian" | ""),
+            by_object: s("printing_by_object_gcode"),
             role_gcode: s("change_extrusion_role_gcode"),
             manual_change: b("manual_filament_change"),
             pause: action_gcode(cfg, "pause_gcode"),
@@ -1347,6 +1351,15 @@ struct State {
     x: f64,
     y: f64,
     z: f64,
+    /// Najwyższa dotąd warstwa [mm] (Orca `m_max_layer_z`, zmienna `max_layer_z`).
+    max_z: f64,
+    /// Druk po obiekcie: wierzch obiektów już wydrukowanych [mm] (`None` – druk warstwami albo
+    /// pierwszy obiekt). Głowica poza obiektem przejeżdża nad nimi.
+    seq_top: Option<f64>,
+    /// Druk po obiekcie: głowica mogła opuścić bieżący obiekt (G-code własny, zmiana narzędzia,
+    /// zdjęcie) i czeka na bezpiecznej wysokości; zejście na tę wysokość warstwy [mm] dopiero
+    /// po przejeździe nad następną ścieżkę.
+    seq_hold: Option<f64>,
     e: f64,
     f: f64,
     retracted: bool,
@@ -1487,10 +1500,60 @@ impl Emitter<'_> {
         format!("X{} Y{}", num(gx, 3), num(gy, 3))
     }
 
+    /// Druk po obiekcie: zapas nad wydrukowanymi obiektami [mm] – Z-hop, co najmniej 2 mm.
+    fn seq_hop(&self) -> f64 {
+        self.tool().lift.height.max(2.0)
+    }
+
+    /// Druk po obiekcie: bezpieczna wysokość przejazdu nad wydrukowanymi obiektami [mm].
+    fn seq_safe(&self) -> Option<f64> {
+        self.st.seq_top.map(|t| t + self.seq_hop())
+    }
+
+    /// Wysokość dla szablonów G-code wykonywanych poza obiektem (`layer_z`, `toolchange_z`):
+    /// przy druku po obiekcie co najmniej bezpieczna wysokość nad wydrukowanymi obiektami.
+    fn safe_template_z(&self, z: f64) -> f64 {
+        self.seq_safe().map_or(z, |t| t.max(z))
+    }
+
+    /// Druk po obiekcie: podniesienie nad wydrukowane obiekty przed G-code, który może przesunąć
+    /// głowicę. Zejście na `hold` (wysokość warstwy) dopiero po przejeździe nad następną ścieżkę
+    /// (`travel_via`). Druk warstwami – bez zmian.
+    fn seq_lift(&mut self, hold: f64) {
+        let Some(safe) = self.seq_safe() else { return };
+        if self.st.seq_hold.is_none() {
+            self.st.seq_hold = Some(hold);
+        }
+        if !self.st.z.is_finite() || self.st.z < safe - 1e-6 {
+            self.move_z(safe);
+        }
+    }
+
+    /// Przejazd na bieżącej wysokości prosto do (x, y), bez retrakcji i podnoszenia.
+    fn travel_flat(&mut self, x: f64, y: f64) {
+        if self.st.known_xy && (x - self.st.x).abs() < 1e-4 && (y - self.st.y).abs() < 1e-4 {
+            return;
+        }
+        let f = self.travel_f();
+        let xy = self.xyw(x, y);
+        self.line(&format!("G0 {xy} F{}", num(f * 60.0, 0)));
+        self.st.f = f;
+        if self.st.known_xy {
+            self.push_block(x - self.st.x, y - self.st.y, 0.0, 0.0, f, false);
+        }
+        self.st.x = x;
+        self.st.y = y;
+        self.st.known_xy = true;
+        self.forget_wipe_path();
+    }
+
     /// Zmiana filamentu przed ścieżką drukowaną filamentem `next`; `flush` – objętość [mm³],
     /// którą drukarka sama płucze w G-code zmiany (Bambu `flush_length`).
     fn tool_change(&mut self, next: usize, flush: f64, li: usize, z: f64, render_tpl: &RenderTpl) {
         let prev = self.st.tool;
+        let layer_z = z;
+        // Druk po obiekcie: szablony zmiany dostają wysokość ponad wydrukowanymi obiektami.
+        let z = self.safe_template_z(z);
         let rammed = self.st.rammed.take();
         match rammed {
             Some(lane) => self.unload_filament(lane),
@@ -1501,6 +1564,8 @@ impl Emitter<'_> {
             None => self.retract(),
         }
         self.set_object(None);
+        // Druk po obiekcie: G-code zmiany przesuwa głowicę (np. do zsypu) – najpierw nad obiekty.
+        self.seq_lift(layer_z);
         // Osobne dysze: poprzednia czeka w niższej temperaturze (`M104 T`), nowa jest
         // dogrzewana po zmianie. `idle_temperature` > 0 – ta temperatura (jak Orca).
         if let Some(delta) = self.s.ooze {
@@ -1766,7 +1831,9 @@ impl Emitter<'_> {
             ("timelapse_pos_y", Value::Int(0)),
             ("has_timelapse_safe_pos", Value::Bool(false)),
         ];
-        let g = render_tpl(&self.s.timelapse, li, z, self.st.filament_mm, &vars);
+        // Druk po obiekcie: `layer_z` co najmniej nad wydrukowanymi obiektami (OrcaSlicer podaje
+        // wysokość warstwy – parkowanie na `layer_z + …` przecięłoby wcześniejsze obiekty).
+        let g = render_tpl(&self.s.timelapse, li, self.safe_template_z(z), self.st.filament_mm, &vars);
         if g.trim().is_empty() {
             return;
         }
@@ -1774,6 +1841,7 @@ impl Emitter<'_> {
             self.retract();
         }
         self.set_object(None);
+        self.seq_lift(z);
         self.line(g.trim_end());
         self.forget_motion();
         // Następny ruch zawsze z prędkością F (−1 nie jest żadną prędkością).
@@ -1786,10 +1854,14 @@ impl Emitter<'_> {
         match effect.z {
             SnippetZ::Untouched => {}
             SnippetZ::Absolute(at) => self.st.z = at,
-            SnippetZ::Unknown => {
-                self.st.z = f64::NAN;
-                self.move_z(z);
-            }
+            SnippetZ::Unknown => self.st.z = f64::NAN,
+        }
+        if self.st.seq_hold.is_some() {
+            // Z po zdjęciu nieznane albo niskie – z powrotem nad obiekty, zejście po przejeździe.
+            self.st.z = f64::NAN;
+            self.seq_lift(z);
+        } else if !self.st.z.is_finite() {
+            self.move_z(z);
         }
         self.fan_barrier_here();
     }
@@ -2501,6 +2573,22 @@ impl Emitter<'_> {
         curled: bool,
         to: Option<Role>,
     ) {
+        // Druk po obiekcie, głowica poza obiektem: przejazd na bezpiecznej wysokości prosto nad
+        // cel, dopiero tam zejście na wysokość warstwy.
+        if let Some(hold) = self.st.seq_hold.take() {
+            self.retract();
+            if let Some(safe) = self.seq_safe()
+                && (!self.st.z.is_finite() || self.st.z < safe - 1e-6)
+            {
+                self.move_z(safe);
+            }
+            let s = self.s;
+            let accel = if s.accel_travel > 0.0 { s.accel_travel } else { s.accel_default };
+            self.set_accel_jerk(accel, s.travel_jerk(self.first_layer, false, to));
+            self.travel_flat(x, y);
+            self.move_z(hold);
+            return;
+        }
         let start = (self.st.x, self.st.y);
         let dist = if self.st.known_xy { ((x - self.st.x).powi(2) + (y - self.st.y).powi(2)).sqrt() } else { f64::MAX };
         if dist < 1e-4 {
@@ -2732,11 +2820,101 @@ impl Emitter<'_> {
         self.st.z = z;
     }
 
-    /// Jedna warstwa. `factor` < 1 spowalnia ekstruzję (chłodzenie), `layer_time` – czas warstwy
-    /// (wentylator wg czasu warstwy).
-    fn layer(&mut self, layer: &LayerToolpaths, factor: f64, layer_time: Clock, render_tpl: &RenderTpl) {
+    /// Druk po obiekcie – przejście do następnego obiektu (jak Orca `GCode::_do_export`):
+    /// retrakcja, podniesienie dyszy nad wydrukowane obiekty (`top_z` + Z-hop, co najmniej 2 mm),
+    /// przejazd nad początek pierwszej ścieżki obiektu (bez niej – nad środek jego pierwszej
+    /// warstwy), temperatury pierwszej warstwy i G-code między obiektami. Po niepustym G-code
+    /// zawsze `G90`, znowu bezpieczna wysokość i przejazd nad obiekt. Zejście na pierwszą warstwę
+    /// dopiero przy przejeździe nad pierwszą ścieżkę (`travel_via`).
+    fn next_object(&mut self, layer: &LayerToolpaths, layer_no: usize, k: usize, top_z: f64, render_tpl: &RenderTpl) {
+        let s = self.s;
+        self.set_object(None);
+        self.retract();
+        self.st.seq_top = Some(top_z);
+        self.st.seq_hold = Some(layer.z);
+        let safe = top_z + self.seq_hop();
+        self.line(";PRINT_NEXT_OBJECT");
+        if !self.st.z.is_finite() || self.st.z < safe - 1e-6 {
+            self.move_z(safe);
+        }
+        let target = layer
+            .paths
+            .iter()
+            .find(|p| p.points.len() >= 2)
+            .map(|p| {
+                let q = p.approach.unwrap_or(p.points[0]);
+                (unscaled(q.x), unscaled(q.y))
+            })
+            .or_else(|| {
+                // Bez ścieżki do druku – środek obrysu punktów warstwy.
+                let pts = layer.paths.iter().flat_map(|p| &p.points);
+                let b = pts.fold(None::<(f64, f64, f64, f64)>, |b, q| {
+                    let (x, y) = (unscaled(q.x), unscaled(q.y));
+                    Some(b.map_or((x, y, x, y), |b| (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y))))
+                });
+                b.map(|b| ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0))
+            });
+        if let Some((x, y)) = target {
+            self.travel_flat(x, y);
+        }
+        let vars = [("current_object_idx", Value::Int(k as i64)), ("max_layer_z", Value::Float(top_z))];
+        let g = render_tpl(&s.by_object, layer_no, top_z, self.st.filament_mm, &vars);
+        let sets = |codes: &[&str]| {
+            g.lines().any(|l| {
+                let cmd = l.split(';').next().unwrap_or("").trim().to_uppercase();
+                codes.iter().any(|c| cmd.split_whitespace().next() == Some(c))
+            })
+        };
+        // Temperatury pierwszej warstwy nowego obiektu (wraca do zwykłych od drugiej warstwy).
+        // Wzrost o więcej niż 5 °C – z czekaniem (Orca nie czeka; zimniejsza dysza albo stół
+        // przy pierwszej warstwie to gorsza przyczepność).
+        if s.t_bed != s.t_bed0 && !sets(&["M140", "M190"]) {
+            let cmd = if s.t_bed0 > s.t_bed + 5 { "M190" } else { "M140" };
+            self.line(&format!("{cmd} S{}", s.t_bed0));
+        }
+        let t0 = self.tool().t_nozzle0;
+        if t0 > 0 && t0 != self.st.nozzle && !sets(&["M104", "M109"]) {
+            let cmd = if t0 > self.st.nozzle + 5 { "M109" } else { "M104" };
+            self.line(&format!("{cmd} S{t0}"));
+        }
+        self.st.nozzle = t0;
+        if !g.trim().is_empty() {
+            self.line(g.trim_end());
+            self.forget_motion();
+            // Własny G-code (także makra) mógł przesunąć głowicę – zawsze z powrotem nad obiekt.
+            self.st.f = -1.0;
+            self.st.known_xy = false;
+            self.st.z = f64::NAN;
+            self.line("G90");
+            self.move_z(safe);
+            if let Some((x, y)) = target {
+                self.travel_flat(x, y);
+            }
+        }
+    }
+
+    /// Warstwa `layer`; `layer_no` – numer warstwy w całym wydruku (przy druku po obiekcie
+    /// `layer.index` liczy warstwy obiektu, a szablony dostają numer w całym wydruku, jak Orca).
+    fn layer(
+        &mut self,
+        layer: &LayerToolpaths,
+        layer_no: usize,
+        factor: f64,
+        layer_time: Clock,
+        render_tpl: &RenderTpl,
+    ) {
         let s = self.s;
         let li = layer.index;
+        let base = if layer.object.is_some() { layer_no.saturating_sub(li) } else { 0 };
+        // `max_layer_z` – najwyższa dotąd warstwa (Orca `m_max_layer_z`), nie wierzch całego wydruku.
+        self.st.max_z = self.st.max_z.max(layer.z);
+        let max_z = self.st.max_z;
+        let shifted = |tpl: &str, l: usize, z: f64, f: f64, v: &[(&str, Value)]| {
+            let mut all = vec![("max_layer_z", Value::Float(max_z))];
+            all.extend_from_slice(v);
+            render_tpl(tpl, l + base, z, f, &all)
+        };
+        let render_tpl: &RenderTpl = &shifted;
         self.layer_time = layer_time;
         // Jak PrusaSlicer: starsze Moonrakery liczą z tego wysokość obiektu (bez z-hopu).
         self.line(";BEFORE_LAYER_CHANGE");
@@ -2760,11 +2938,14 @@ impl Emitter<'_> {
         }
         // Tryb wazy: Z rośnie płynnie w trakcie obwodu (od poprzedniej warstwy do `layer.z`).
         let spiral_from = self.st.z;
-        if !spiral {
+        if let Some(hold) = self.st.seq_hold.as_mut() {
+            // Głowica poza obiektem – zejście na nową warstwę dopiero nad pierwszą ścieżką.
+            *hold = layer.z;
+        } else if !spiral {
             self.move_z(layer.z);
         }
         if s.flavor == "klipper" {
-            self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + 1));
+            self.line(&format!("SET_PRINT_STATS_INFO CURRENT_LAYER={}", li + base + 1));
         }
         // Orca: zdjęcie poklatkowe przy zmianie warstwy, przed G-code po zmianie warstwy (drukarki
         // z ruchomym stołem – na końcu warstwy).
@@ -3425,7 +3606,8 @@ fn action_gcode(cfg: &ResolvedConfig, key: &str) -> String {
 fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig, shift: (f64, f64)) -> HashMap<String, Value> {
     let mut v = HashMap::new();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in result.layers.first().iter().flat_map(|l| &l.paths).flat_map(|p| &p.points) {
+    // Pierwsze warstwy wszystkich obiektów (druk po obiekcie: każdy ma swoją).
+    for p in first_layers(result).flat_map(|l| &l.paths).flat_map(|p| &p.points) {
         let (x, y) = (unscaled(p.x) + shift.0, unscaled(p.y) + shift.1);
         x0 = x0.min(x);
         y0 = y0.min(y);
@@ -3440,7 +3622,7 @@ fn orca_variables(result: &SliceResult, cfg: &ResolvedConfig, shift: (f64, f64))
         let c = pair((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         v.insert("first_layer_center_no_wipe_tower".into(), c);
     }
-    let top = result.layers.last().map(|l| l.z).unwrap_or(0.0);
+    let top = result.layers.iter().map(|l| l.z).fold(0.0, f64::max);
     v.insert("max_layer_z".into(), Value::Float(top));
     // PrusaSlicer: obszar stołu.
     let size = |k: &str| cfg.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -3787,6 +3969,9 @@ pub fn generate_with_progress(
             kick_line: None,
             tool_retract: vec![(0.0, 0.0); s.tools.len()],
             high_current: false,
+            max_z: 0.0,
+            seq_top: None,
+            seq_hold: None,
         },
         objects: &labels,
         out: String::new(),
@@ -3981,11 +4166,23 @@ pub fn generate_with_progress(
     // Czas przed pierwszą warstwą (ruchy i postoje G-code startowego wliczone do czasu
     // wydruku) – od niego liczy postęp `M73`.
     let (start_blocks, start_extra) = (em.blocks.len(), em.st.extra_s);
+    // Najwyższa wydrukowana dotąd warstwa (druk po obiekcie: przejazd do następnego obiektu nad nią).
+    let mut top_z: f64 = 0.0;
     for (layer_no, layer) in result.layers.iter().enumerate() {
         progress(layer_no as f32 / total_layers.max(1) as f32);
-        let prev_spiral = layer_no > 0 && result.layers[layer_no - 1].spiral;
-        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral);
+        let prev = layer_no.checked_sub(1).map(|i| &result.layers[i]).filter(|l| l.object == layer.object);
+        let prev_spiral = prev.is_some_and(|l| l.spiral);
+        let next_spiral = result.layers.get(layer_no + 1).is_some_and(|l| l.spiral && l.object == layer.object);
         em.spiral_edge = (layer.spiral && !prev_spiral, layer.spiral && !next_spiral);
+        let start = em.blocks.len();
+        let extra0 = em.st.extra_s;
+        // Druk po obiekcie: przejazd nad wydrukowanymi obiektami do następnego (czas doliczony
+        // do jego pierwszej warstwy).
+        if layer_no > 0 && layer.object.is_some() && result.layers[layer_no - 1].object != layer.object {
+            let k = result.layers[..layer_no].windows(2).filter(|w| w[0].object != w[1].object).count() + 1;
+            em.next_object(layer, layer_no, k, top_z, &render_tpl);
+        }
+        top_z = top_z.max(layer.z);
         // Próbny przebieg: czas warstwy przy pełnej prędkości.
         let mut trial = Emitter {
             s: &s,
@@ -4014,7 +4211,7 @@ pub fn generate_with_progress(
             actions: Vec::new(),
             color_marks: Vec::new(),
         };
-        trial.layer(layer, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
+        trial.layer(layer, layer_no, 1.0, Clock::NONE, &|_, _, _, _, _| String::new());
         let times = block_times(&trial.blocks, &s.limits);
         let total: f64 = times.iter().sum::<f64>() + trial.st.extra_s - em.st.extra_s;
         // Spowalniana część warstwy (bez zewnętrznych ścian przy `dont_slow_down_outer_wall`).
@@ -4026,11 +4223,9 @@ pub fn generate_with_progress(
         } else {
             1.0
         };
-        let start = em.blocks.len();
-        let extra0 = em.st.extra_s;
         let clock = Clock { time: total, slow: slow_time };
         em.actions = std::mem::take(&mut layer_actions[layer_no]);
-        em.layer(layer, factor, clock, &render_tpl);
+        em.layer(layer, layer_no, factor, clock, &render_tpl);
         layer_ranges.push(start..em.blocks.len());
         layer_extra.push(em.st.extra_s - extra0);
         path_speeds.push(std::mem::take(&mut em.path_speeds));
@@ -4050,6 +4245,17 @@ pub fn generate_with_progress(
     }
 
     em.retract();
+    // Druk po obiekcie: koniec nad najwyższym obiektem (G-code końcowy i odjazd przejeżdżają nad
+    // wcześniejszymi obiektami, a ostatni bywa niższy).
+    if result.layers.iter().any(|l| l.object.is_some()) {
+        em.st.seq_hold = None;
+        em.st.seq_top = Some(top_z);
+        if let Some(safe) = em.seq_safe()
+            && (!em.st.z.is_finite() || em.st.z < safe - 1e-6)
+        {
+            em.move_z(safe);
+        }
+    }
     // Podniesienie dyszy w G-code końcowym nad wydrukiem zostawia kropkę: najpierw w bok.
     if s.end_move_away && em.st.known_xy {
         if let Some((x, y)) = end_move_target(result.layers.last(), (em.st.x, em.st.y), s.bed) {
@@ -4191,7 +4397,7 @@ pub fn generate_with_progress(
             .collect::<Vec<_>>()
             .join(";")
     };
-    let max_z = result.layers.last().map(|l| l.z).unwrap_or(0.0);
+    let max_z = result.layers.iter().map(|l| l.z).fold(0.0, f64::max);
     let mut header = String::new();
     // Orca `file_start_gcode`: na samym początku pliku, ze statystykami wydruku.
     let file_start = render_tpl(&s.file_start, 0, 0.0, stats.filament_mm, &print_stat_vars(&stats));
@@ -4412,15 +4618,15 @@ fn number_lines(body: &str) -> String {
 
 /// Największa wartość `f` z używanych filamentów (`None`, gdy żaden jej nie ma).
 /// Filamenty drukowane na pierwszej warstwie (dotykają stołu).
+/// Pierwsza warstwa wydruku, a przy druku po obiekcie – pierwsze warstwy wszystkich obiektów.
+fn first_layers(result: &SliceResult) -> impl Iterator<Item = &LayerToolpaths> {
+    let seq = result.layers.first().is_some_and(|l| l.object.is_some());
+    result.layers.iter().enumerate().filter(move |(i, l)| *i == 0 || (seq && l.index == 0)).map(|(_, l)| l)
+}
+
 fn first_layer_extruders(result: &SliceResult) -> Vec<usize> {
-    let mut v: Vec<usize> = result
-        .layers
-        .first()
-        .iter()
-        .flat_map(|l| &l.paths)
-        .filter(|p| p.points.len() >= 2)
-        .map(|p| p.extruder)
-        .collect();
+    let mut v: Vec<usize> =
+        first_layers(result).flat_map(|l| &l.paths).filter(|p| p.points.len() >= 2).map(|p| p.extruder).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -4862,6 +5068,7 @@ mod tests {
             paths: vec![ExtrusionPath::new(Role::OuterWall, pts, true, 0.45, 0.2)],
             spiral: false,
             overrides: Default::default(),
+            object: None,
         }
     }
 

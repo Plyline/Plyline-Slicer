@@ -523,6 +523,9 @@ struct PreviewLayer {
     paths: Vec<PreviewPath>,
     /// Miejsca retrakcji x,y… [mm].
     retracts: Vec<f32>,
+    /// Druk po obiekcie: nazwa obiektu, którego jest warstwa.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -676,7 +679,8 @@ async fn slice_model(
                         .collect(),
                 })
                 .collect();
-            let result = slicer::slice_plate(&objs, &cfg, &actions, &|stage, f| progress.stage(stage, f))
+            let names: Vec<&str> = job.objects.iter().map(|o| o.name.as_str()).collect();
+            let result = slicer::slice_plate_named(&objs, &names, &cfg, &actions, &|stage, f| progress.stage(stage, f))
                 .map_err(|e| e.to_string())?;
             // Wydruk, którego drukarka nie może bezpiecznie wykonać (strefy / głowice IDEX) – błąd.
             gcode::validate(&result, &cfg, &job)?;
@@ -701,6 +705,7 @@ async fn slice_model(
                     fan: slow.fan,
                     aux_fan: slow.aux_fan,
                     retracts: retracts.iter().flatten().copied().collect(),
+                    object: l.object.and_then(|i| job.objects.get(i)).map(|o| o.name.clone()),
                     paths: l
                         .paths
                         .iter()
@@ -751,6 +756,75 @@ async fn slice_model(
     // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
     plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
     Ok(summary)
+}
+
+/// Wynik kontroli druku po obiekcie (widok płyty).
+#[derive(Serialize)]
+struct SequentialCheck {
+    /// Nazwy obiektów w kolejności druku.
+    order: Vec<String>,
+    /// Kolizje – płyta nie da się pociąć.
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Kontrola kolizji przy druku po obiekcie (`print_sequence = by_object`) dla widoku płyty –
+/// te same reguły co przy cięciu; `None` przy druku warstwami albo jednym obiekcie.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
+async fn sequential_check(
+    state: State<'_, AppState>,
+    printer: String,
+    filaments: Vec<String>,
+    process: Option<String>,
+    changes: IndexMap<String, serde_json::Value>,
+    objects: Vec<PlacedObject>,
+    slot_changes: SlotChanges,
+) -> CmdResult<Option<SequentialCheck>> {
+    if objects.len() < 2 {
+        return Ok(None);
+    }
+    let (cfg, obj_cfgs) = {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        // Ustawienia obiektu (brim, tratwa) zmieniają jego obrys na stole.
+        let mut obj_cfgs: Vec<Option<ResolvedConfig>> = Vec::with_capacity(objects.len());
+        for o in &objects {
+            obj_cfgs.push(if o.changes.is_empty() {
+                None
+            } else {
+                let mut ch = changes.clone();
+                ch.extend(o.changes.iter().map(|(k, v)| (k.clone(), v.clone())));
+                let sel = selection(printer.clone(), filaments.clone(), process.clone(), ch, &slot_changes);
+                Some(resolve(&lib, Schema::builtin(), &sel).map_err(|e| e.to_string())?)
+            });
+        }
+        let cfg = resolve(&lib, Schema::builtin(), &selection(printer, filaments, process, changes, &slot_changes))
+            .map_err(|e| e.to_string())?;
+        (cfg, obj_cfgs)
+    };
+    let placed: Vec<(String, mesh::TriangleMesh, Option<ResolvedConfig>)> = {
+        let store = state.objects.lock().map_err(|e| e.to_string())?;
+        objects
+            .iter()
+            .zip(obj_cfgs)
+            .filter_map(|(o, oc)| {
+                let m = store.meshes.get(&o.id)?;
+                let label = if o.name.is_empty() { format!("object_{}", o.id) } else { o.name.clone() };
+                Some((label, placed_mesh(m, &o.matrix), oc))
+            })
+            .collect()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let list: Vec<(&str, &mesh::TriangleMesh, Option<&ResolvedConfig>)> =
+            placed.iter().map(|(n, m, c)| (n.as_str(), m, c.as_ref())).collect();
+        slicer::sequential::check(&list, &cfg).map(|plan| SequentialCheck {
+            order: plan.order.iter().filter_map(|&i| list.get(i)).map(|(n, _, _)| n.to_string()).collect(),
+            errors: plan.errors,
+            warnings: plan.warnings,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Nazwa pliku z szablonu `filename_format` (OrcaSlicer); None przy szablonie domyślnym
@@ -1108,6 +1182,7 @@ pub fn run() {
             snapshots::restore_snapshot,
             remove_objects,
             slice_model,
+            sequential_check,
             adaptive_layer_profile,
             save_gcode,
             plates::plate_sliced,

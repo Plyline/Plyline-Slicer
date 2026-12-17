@@ -150,8 +150,9 @@ fn placeholders_in_action_templates() {
         ],
     );
     let g = &out.text;
+    // `max_layer_z` – najwyższa dotąd warstwa (Orca `m_max_layer_z`), nie wierzch wydruku.
     assert!(
-        g.contains(";COLOR_CHANGE,T0,#123456\nM600 T0 ; L9 Z2 max 10\n"),
+        g.contains(";COLOR_CHANGE,T0,#123456\nM600 T0 ; L9 Z2 max 2\n"),
         "{}",
         &g[g.find(";COLOR").unwrap()..][..80]
     );
