@@ -121,7 +121,7 @@ layer-change and tool-change G-code works as written in OrcaSlicer, including Pr
 
 A few accessories Orca's profiles leave out are added by the generator: the auxiliary fan on Bambu Lab
 X1, X1 Carbon, X1E, P1S, P2S, H2D, H2D Pro, H2S, H2C and X2D, and chamber temperature control on the
-Creality K1 and K1 Max (also with CFS). The K1 family uses its stock `[temperature_fan chamber_fan]`
+Creality K1, K1 Max and K1C (also with CFS). The K1 family uses its stock `[temperature_fan chamber_fan]`
 through `SET_TEMPERATURE_FAN_TARGET` – not `M141`/`M191`, whose K1 macros heat the bed – so a filament
 with chamber control on (e.g. Creality's CR-PLA, 35 °C) sets the temperature at which the chamber fan
 starts venting; the chamber is not heated and nothing waits for it.
