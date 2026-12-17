@@ -118,16 +118,68 @@ a row with the same value:
 | travel moves | `travel_acceleration` |
 | everything else (gap fill, supports, ironing, skirt…) | `default_acceleration` |
 
-0 in any of them means `default_acceleration`. The time estimate uses the same values.
+0 in any of them means `default_acceleration`. Travel moves on the first layer use
+`initial_layer_travel_acceleration` (default: `travel_acceleration`). The time estimate uses the same
+values.
+
+With **Set accel_to_decel** (`accel_to_decel_enable`, Klipper) every acceleration command also sets
+`ACCEL_TO_DECEL` = `accel_to_decel_factor` × acceleration and `MINIMUM_CRUISE_RATIO` = 1 − factor
+(as OrcaSlicer does): `SET_VELOCITY_LIMIT ACCEL=5000 ACCEL_TO_DECEL=2500 MINIMUM_CRUISE_RATIO=0.5`.
+The time estimate then uses this cruise ratio.
+
+### Jerk per feature
+
+With **Default jerk** (`default_jerk`, process) > 0 the jerk is set per line type like the
+acceleration – the same rules as OrcaSlicer: `initial_layer_jerk` for every line of the first layer,
+`outer_wall_jerk`, `inner_wall_jerk`, `top_surface_jerk`, `infill_jerk` (sparse and solid infill,
+bridges, ironing), `default_jerk` for everything else; travel moves use `travel_jerk`, except short
+travels (shorter than `retract_before_travel`) to an outer wall, which use `outer_wall_jerk`. 0 in a
+line type means `default_jerk`. Commands: Marlin, Prusa and RepRapFirmware `M205 X… Y…` (Bambu adds
+`Z… E…` from the machine limits); Klipper `SQUARE_CORNER_VELOCITY=` in the same `SET_VELOCITY_LIMIT`
+as the acceleration:
+
+```gcode
+SET_VELOCITY_LIMIT ACCEL=5000 SQUARE_CORNER_VELOCITY=9
+```
+
+With machine limits written to the G-code the jerk is capped by `machine_max_jerk_x` /
+`machine_max_jerk_y`. The time estimate uses the jerk (Klipper: square corner velocity) set before
+each move.
+
+**Junction deviation** (Marlin): `default_junction_deviation` > 0 writes `M205 J…` at the start of the
+first layer, capped by `machine_max_junction_deviation`; like OrcaSlicer only with the `marlin2`
+flavor, machine limits written to the G-code and `machine_max_junction_deviation` > 0.
+
+### Speeds on the first layer, skirt and small perimeters
+
+- On the first layer walls and brim are capped by `initial_layer_speed`, all other lines (infill,
+  gap fill, supports, prime tower) by `initial_layer_infill_speed` (default: the same value); travel
+  moves use `initial_layer_travel_speed` (default: `travel_speed`).
+- `skirt_speed` > 0 prints the skirt at that speed on every layer (0 = first layer speed).
+- **Small perimeters**: wall loops no longer than a circle with the radius `small_perimeter_threshold`
+  (0 = off) – holes, small details – print at `small_perimeter_speed` (default: half of the outer
+  wall speed). Overhanging and bridging parts of such a loop keep their own speeds. Importing a
+  PrusaSlicer profile sets the threshold to its fixed 6.5 mm.
+- **Resonance avoidance** (`resonance_avoidance`, printer): an outer wall slower than
+  `max_resonance_avoidance_speed` drops to `min_resonance_avoidance_speed` when its speed is in the
+  lower half of the band, or rises to the upper speed in the upper half (if the filament's maximum
+  volumetric speed allows) – the OrcaSlicer rule. Walls faster than the band, overhangs and the first
+  layer (where the speed must stay at or below the first layer speed) are not changed.
+- `travel_speed_z` > 0 sets the speed of Z moves (layer change, z-hop); 0 = `machine_max_speed_z`.
+
+All of them show as slowdown reasons in the [preview](preview.md#why-is-a-layer-slower).
 
 ### Machine limits
 
 With **Emit limits to G-code** (`emit_machine_limits_to_gcode`, printer, on by default) the printer
 limits are written at the start: for Klipper `SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=…
 MINIMUM_CRUISE_RATIO=…` after the start G-code (from `machine_square_corner_velocity` and
-`machine_min_cruise_ratio`); for Marlin and Prusa `M201` / `M203` / `M205` (accelerations, speeds,
-jerk – `machine_max_*`) before the start G-code; for RepRapFirmware `M201`, `M203` and `M566` (mm/min).
-Nothing is written for Bambu.
+`machine_min_cruise_ratio`); for Marlin and Prusa `M201` / `M203` / `M204 P… R… T…` / `M205`
+(accelerations, speeds, print / retract / travel acceleration – `machine_max_acceleration_retracting`
+for `R` –, jerk – `machine_max_*`) before the start G-code, plus `M205 J…` when
+`machine_max_junction_deviation` > 0 and `M205 S… T…` when `machine_min_extruding_rate` or
+`machine_min_travel_rate` > 0 (as PrusaSlicer); for RepRapFirmware `M201`, `M203`, `M204 P… T…` and
+`M566` (mm/min). Nothing is written for Bambu.
 
 ### Moving off the print at the end
 
@@ -144,7 +196,8 @@ already moves the nozzle away.
 With **Wipe while retracting** (`wipe`, per extruder, a filament can override it) every retraction
 after a printed line moves the nozzle back along that line by `wipe_distance` (default 1 mm) at
 `wipe_speed` (% of the travel speed, lowered if the filament would otherwise be pulled back faster than
-`retraction_speed`). `retract_before_wipe` (default 100%) of the retraction is done in place first,
+`retraction_speed`; with `role_based_wipe_speed` – at the speed of the line printed just before, as
+in OrcaSlicer). `retract_before_wipe` (default 100%) of the retraction is done in place first,
 the rest during the wipe move – as in PrusaSlicer and OrcaSlicer. If the last line is shorter, the
 wipe is shorter and the remaining retraction is done in place. The wipe never moves back over a
 wall stretch that hangs in the air (more than half of the line beyond the layer below, or a short
@@ -542,7 +595,8 @@ deceleration (forward and backward passes), using the printer's machine limits:
 
 - speeds per axis (`machine_max_speed_x/y/z/e`), accelerations (`machine_max_acceleration_*`,
   including *extruding* and *travel*), and the `M204` accelerations from the process;
-- **Marlin-style junctions** (jerk, `machine_max_jerk_x/y/z/e`) for all flavors except `klipper`;
+- **Marlin-style junctions** (jerk, `machine_max_jerk_x/y/z/e`, or the per-feature jerk set in the
+  G-code) for all flavors except `klipper`;
 - **Klipper's model** for the `klipper` flavor: junction speed from
   **Square corner velocity** (`machine_square_corner_velocity`) via junction deviation, the
   **Minimum cruise ratio** (`machine_min_cruise_ratio`, formerly `max_accel_to_decel`), XY speed

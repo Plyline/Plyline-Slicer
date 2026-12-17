@@ -233,6 +233,8 @@ pub struct Params {
     pub outer_wall_width: f64,
     pub inner_wall_width: f64,
     pub infill_width: f64,
+    /// Pełne wypełnienie wewnętrzne (`internal_solid_infill_line_width`).
+    pub solid_width: f64,
     pub top_width: f64,
     pub wall_loops: usize,
     pub wall_sequence: WallSequence,
@@ -1100,6 +1102,7 @@ impl Params {
             outer_wall_width: num(cfg, "outer_wall_line_width"),
             inner_wall_width: num(cfg, "inner_wall_line_width"),
             infill_width: num(cfg, "infill_line_width"),
+            solid_width: num(cfg, "internal_solid_infill_line_width"),
             top_width: num(cfg, "top_surface_line_width"),
             wall_loops: num(cfg, "wall_loops").max(0.0) as usize,
             wall_sequence,

@@ -686,7 +686,9 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
 - Speeds per feature: `outer_wall_speed`, `inner_wall_speed`, `sparse_infill_speed`,
   `solid_infill_speed`, `top_surface_speed`, `bridge_speed`, `internal_bridge_speed`,
   `gap_fill_speed`, `support_speed`,
-  `support_interface_speed`, `ironing_speed`, `initial_layer_speed`, `travel_speed`.
+  `support_interface_speed`, `ironing_speed`, `initial_layer_speed`, `initial_layer_infill_speed`,
+  `skirt_speed`, `small_perimeter_speed`, `travel_speed` – see [G-code → Speeds on the first layer,
+  skirt and small perimeters](gcode.md#speeds-on-the-first-layer-skirt-and-small-perimeters).
 - **Max volumetric speed** (`filament_max_volumetric_speed`) caps the speed of every line so the
   hotend is never asked for more mm³/s than it can melt.
 - Accelerations: `default_acceleration` (0 = do not emit acceleration commands),
@@ -694,6 +696,29 @@ is described in [G-code → Z-hop](gcode.md#z-hop).
   `bridge_acceleration`, `sparse_infill_acceleration`, `internal_solid_infill_acceleration`,
   `travel_acceleration`, `initial_layer_acceleration` – see [G-code → Accelerations per
   feature](gcode.md#accelerations-per-feature).
+- Jerk per feature: `default_jerk` and `*_jerk` – see [G-code → Jerk per
+  feature](gcode.md#jerk-per-feature).
+- **Flow ratios** (process, as OrcaSlicer's `extrusion_mm3_per_mm`): `print_flow_ratio` multiplies
+  every line except the prime tower (on top of the filament's `filament_flow_ratio` and the object's
+  flow), `top_solid_infill_flow_ratio` top surfaces, `bottom_solid_infill_flow_ratio` the bottom
+  surface (solid infill of the first layer). With **Set other flow ratios** (`set_other_flow_ratios`)
+  also `outer_wall_flow_ratio`, `inner_wall_flow_ratio`, `overhang_flow_ratio` (walls hanging in the
+  air, on top of `bridge_flow`), `sparse_infill_flow_ratio`, `internal_solid_infill_flow_ratio`,
+  `gap_fill_flow_ratio`, `support_flow_ratio`, `support_interface_flow_ratio` and
+  `first_layer_flow_ratio` (every first-layer line except skirt and brim).
+- **Line widths**: internal solid infill has its own `internal_solid_infill_line_width` (default:
+  `line_width`); sparse infill and bridges use `infill_line_width`.
+- **Adaptive pressure advance** (filament, OrcaSlicer keys): with `adaptive_pressure_advance` the
+  pressure advance follows each line's volumetric flow (mm³/s, after all slowdowns) and acceleration,
+  interpolated from `adaptive_pressure_advance_model` – rows `PA,flow,acceleration` separated by `;`
+  or new lines. As in Orca: a monotone cubic (PCHIP) curve flow → PA for every acceleration with at
+  least two measurements, then between the accelerations; outside the measurements the nearest value;
+  rounded to 0.001. It is recalculated when the line type changes (with
+  `adaptive_pressure_advance_overhangs` also when the speed or flow changes within one type) and
+  written with the flavor's pressure advance command (`SET_PRESSURE_ADVANCE`, `M900 K`, `M572`).
+  `adaptive_pressure_advance_bridges` > 0 is a fixed value for bridges and walls hanging in the air.
+  Without enough measurements the fixed `pressure_advance` is used (with a warning); layers whose
+  pressure advance comes from a height range or the PA calibration keep that value.
 - Cooling (filament): `fan_min_speed`, `fan_max_speed`, `overhang_fan_speed`,
   `disable_fan_first_layers`; layers shorter than **Slow down if layer time below**
   (`slow_down_layer_time`) are slowed down (not below `slow_down_min_speed`) and get the maximum fan.

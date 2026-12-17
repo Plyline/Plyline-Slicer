@@ -108,6 +108,9 @@ pub struct ExtrusionPath {
     /// Ruch bez wytłaczania do tego punktu po końcu ścieżki (Orca `wipe_on_loops`: „move
     /// inwards before travel”).
     pub exit: Option<Point>,
+    /// Długość całej pętli ściany [mm], z której pochodzi ścieżka (przed podziałem na odcinki
+    /// nawisów i szerokości); 0 – nie pętla. Do prędkości małych obwodów (`small_perimeter_speed`).
+    pub loop_len: f64,
 }
 
 /// Atrybut punktu ścieżki.
@@ -167,6 +170,7 @@ impl ExtrusionPath {
             flush: 0.0,
             approach: None,
             exit: None,
+            loop_len: 0.0,
         }
     }
 

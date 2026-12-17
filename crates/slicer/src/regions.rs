@@ -697,6 +697,7 @@ pub(crate) mod tests {
             outer_wall_width: 0.45,
             inner_wall_width: 0.45,
             infill_width: 0.45,
+            solid_width: 0.45,
             top_width: 0.45,
             wall_loops: 2,
             wall_sequence: WallSequence::InnerOuter,
