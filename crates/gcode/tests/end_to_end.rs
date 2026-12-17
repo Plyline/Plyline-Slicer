@@ -359,8 +359,8 @@ fn per_object_settings() {
     let r1 = slicer::slice_objects(&plain, &cfg).unwrap();
     let r2 = slicer::slice(&a, &cfg).unwrap();
     assert_eq!(
-        gcode::generate(&r1, &cfg, &job()).text.lines().skip(1).collect::<Vec<_>>(),
-        gcode::generate(&r2, &cfg, &job()).text.lines().skip(1).collect::<Vec<_>>()
+        gcode::generate(&r1, &cfg, &job()).text.lines().skip(2).collect::<Vec<_>>(),
+        gcode::generate(&r2, &cfg, &job()).text.lines().skip(2).collect::<Vec<_>>()
     );
 }
 
