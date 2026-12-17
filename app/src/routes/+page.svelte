@@ -77,6 +77,7 @@
   import type { Bed, PlateObject } from "$lib/scene";
   import { arrange, bedRect, emptyChannel, fitsBed, freeSpot, maxColorState, newPaint, paintCount, paintFromSets, paintToSets, placement } from "$lib/scene";
   import type { ObjectPaint } from "$lib/scene";
+  import { bestObjectPos, importRotation } from "$lib/objectPlacement";
   import type { ColorMode, PreviewGeometry } from "$lib/preview";
   import { buildPreview, nozzleAt } from "$lib/preview";
   import type { LayerAction } from "$lib/layerActions";
@@ -605,7 +606,7 @@
       plate: activePlate,
     }));
     const all = [...plateObjects, ...added];
-    const spots = arrange(all, bed, arrangeGap());
+    const spots = arrange(all, bed, arrangeGap(), bestObjectPos(value("best_object_pos")));
     all.forEach((o, i) => Object.assign(o, spots[i]));
     objects = [...objects.filter((o) => plateOf(o) !== activePlate), ...all];
     selected = added.map((o) => o.id);
@@ -1038,7 +1039,8 @@
             volume_cm3: l.volume_cm3,
             x: 0,
             y: 0,
-            rot: [0, 0, 0],
+            // Orca `preferred_orientation`: modele (nie projekty 3MF) obrócone wokół Z.
+            rot: [0, 0, importRotation(path, value("preferred_orientation"))],
             scale: [1, 1, 1],
             paint: paintFromSets(l.paint, l.triangles),
             layer_profile: l.layer_profile?.length ? l.layer_profile : undefined,
@@ -1268,7 +1270,7 @@
   /** Obiekty z rozmieszczoną płytą `p` (pozostałe bez zmian). */
   function arrangeIn(list: PlateObject[], p: number): PlateObject[] {
     const idx = list.flatMap((o, i) => (plateOf(o) === p ? [i] : []));
-    const spots = arrange(idx.map((i) => list[i]), bed, arrangeGap());
+    const spots = arrange(idx.map((i) => list[i]), bed, arrangeGap(), bestObjectPos(value("best_object_pos")));
     const out = [...list];
     idx.forEach((i, k) => (out[i] = { ...list[i], ...spots[k] }));
     return out;

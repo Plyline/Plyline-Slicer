@@ -62,12 +62,12 @@
       "path_mm": 384.31
     },
     "Wipe tower": {
-      "filament_mm": 761.053,
-      "path_mm": 22483.848
+      "filament_mm": 772.299,
+      "path_mm": 22816.224
     }
   },
-  "travel_mm": 3835.14,
-  "retractions": 121,
+  "travel_mm": 5029.8,
+  "retractions": 91,
   "tool_changes": 31,
   "extrusion_bbox": {
     "min": [
@@ -81,8 +81,8 @@
       6.0
     ]
   },
-  "time_s": 660.1,
-  "filament_mm": 1095.11,
-  "filament_g": 3.306,
+  "time_s": 695.2,
+  "filament_mm": 1106.36,
+  "filament_g": 3.34,
   "slice_warnings": 0
 }

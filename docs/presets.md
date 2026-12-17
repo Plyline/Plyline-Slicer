@@ -512,6 +512,36 @@ What the importer handles:
   the last object may be taller), `between_objects_gcode` → `printing_by_object_gcode`,
   `extruder_clearance_radius`.
 
+- printer and machine features ([details](gcode.md#machine-features-orcaslicer)): `timelapse_type`
+  (`0`/`2` → traditional, `1` → smooth), `farthest_point_timelapse`, `scan_first_layer`,
+  `enable_power_loss_recovery` (also the old `1`/`0`), `enable_wrapping_detection`,
+  `wrapping_detection_gcode`, `wrapping_exclude_area` and `head_wrap_detect_zone` (moved with the bed
+  like `bed_exclude_area`), `preheat_time`, `preheat_steps`, `hotend_heating_rate` /
+  `hotend_cooling_rate`, `exclude_object_tolerance`, `best_object_pos` (where Arrange puts the
+  objects), `preferred_orientation` (rotation of loaded models), `time_cost`, `notes`,
+  `filament_notes`, `filament_printable`, `filament_extruder_compatibility`, `pellet_modded_printer`,
+  `pellet_flow_coefficient`, `machine_bed_mass_Y`, `machine_max_force_Y`, `machine_max_printed_mass`,
+  `belt_printer`, `support_parallel_printheads` and `parallel_printheads_count` keep their keys.
+- printer connections: for **your own** Orca / PrusaSlicer printers with a network connection
+  (`host_type`, `print_host`; Klipper printers with "Octo/Klipper" become Moonraker, `crealityprint`
+  becomes Creality) the import summary offers **Add to My printers**. API keys and passwords
+  (`printhost_apikey`, `printhost_password`, `user:password@` in the address) are never imported – only
+  the PrusaLink user name; only `http(s)://` or plain `host[:port]` addresses are accepted, and
+  connections already in My printers are not offered again;
+  bundled system presets never give connections, and connection settings are never written into
+  presets. Bambu Lab printers are offered only with `bbl_use_printhost`.
+- skipped on purpose: the bed texture and model files (`bed_custom_texture`, `bed_custom_model` –
+  files of Orca's vendor folders), the H2C nozzle rack planning (`enable_pre_heating`,
+  `machine_prepare_compensation_time`, `machine_hotend_change_time`, `filament_preheat_temperature_delta`,
+  `group_algo_with_time`, `extruder_max_nozzle_count`), extruder variants and flush data sets
+  (`extruder_type`, `extruder_variant_list`, `filament_extruder_variant`, `print_extruder_id`,
+  `print_extruder_variant`, `default_nozzle_volume_type`, `nozzle_flush_dataset`), `extruder_colour`,
+  `filament_adhesiveness_category` (Bambu wipe tower blocks), `wrapping_detection_layers` (forced
+  prime tower), AMS drying (`filament_dev_*`), `use_3mf`, `upward_compatible_machine`,
+  `calib_flowrate_topinfill_special_order`, `printer_agent` and the belt / parallel printhead geometry
+  (`belt_slice_rotation*`, `belt_printer_infinite_y`, `build_plate_tilt_*`, `gcode_remap_*`,
+  `parallel_printheads_bed_exclude_areas`).
+
 Imported presets get ids `orca.*` / `prusa.*` and tags `source:orca` / `source:prusaslicer`. Settings
 without an equivalent are skipped (the report lists them) and missing values are taken from the
 generic presets. Importing the same printer again updates its presets.

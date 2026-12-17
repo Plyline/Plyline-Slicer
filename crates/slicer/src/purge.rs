@@ -155,7 +155,10 @@ pub fn plan_layer(blocks: &mut [Block], cur: Option<usize>, ctx: &LayerCtx) -> O
         };
         let p = ctx.purge;
         let total = p.flush_volume(from, to);
-        let can_wipe = ctx.tower && !p.is_soluble(from) && !p.is_soluble(to);
+        // Orca: filament rozpuszczalny i podporowy (`filament_is_support`) nie jest płukany
+        // w obiekty ani nic nie jest w nie płukane.
+        let can_wipe =
+            ctx.tower && !p.is_soluble(from) && !p.is_soluble(to) && !p.is_support(from) && !p.is_support(to);
         let b = &mut blocks[k];
         b.change = true;
         match p.mode {
@@ -176,14 +179,17 @@ pub fn plan_layer(blocks: &mut [Block], cur: Option<usize>, ctx: &LayerCtx) -> O
                 let b = &mut blocks[k];
                 b.wiped = wiped;
                 b.flush = p.printer_flush(to, total - wiped);
-                b.tower = p.prime_volume;
+                b.tower = p.prime_for(to);
             }
             PurgeMode::Printer => {
                 b.flush = p.printer_flush(to, total);
                 b.tower = p.prime_volume;
             }
-            PurgeMode::MultiNozzle => b.tower = p.prime_volume,
+            PurgeMode::MultiNozzle => b.tower = p.prime_for(to),
         }
+        // Orca `enable_tower_interface_features` (wieża typu 2): każda zmiana płucze na wieży
+        // dodatkowo `filament_tower_interface_purge_volume` nowego filamentu.
+        blocks[k].tower += p.extra_for(to);
         prev = Some(to);
     }
     prev
@@ -339,6 +345,9 @@ mod tests {
             flow_ratio: vec![1.0; 2],
             matrix_bad: false,
             grab: vec![0.0; 2],
+            prime: Vec::new(),
+            support: vec![false; 2],
+            tower_extra: Vec::new(),
         }
     }
 
@@ -542,5 +551,37 @@ mod tests {
         assert!(b.wipe.is_empty() && b.wiped == 0.0);
         assert!((b.flush - 176.0).abs() < 1e-9, "{}", b.flush);
         assert_eq!(b.tower, 45.0);
+    }
+
+    #[test]
+    fn type1_tower_primes_with_filament_prime_volume() {
+        // Orca wieża typu 1: na wieży `filament_prime_volume` nowego filamentu.
+        let p = PurgeParams { mode: PurgeMode::Bambu, prime: vec![30.0, 60.0], ..purge("0, 200, 200, 0", 15.0) };
+        let g = info(FlushInto::default());
+        let mut blocks = two_blocks(5.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        assert_eq!(blocks[1].tower, 60.0);
+        assert!((blocks[1].flush - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn support_filament_is_not_wiped_into_objects() {
+        // Orca `filament_is_support`: jak filament rozpuszczalny – bez płukania w obiekty.
+        let p = PurgeParams { support: vec![false, true], ..purge("0, 200, 200, 0", 15.0) };
+        let g = info(FlushInto { infill: true, ..Default::default() });
+        let mut blocks = two_blocks(40.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        assert!(blocks[1].wipe.is_empty());
+        assert_eq!(blocks[1].tower, 200.0);
+    }
+
+    #[test]
+    fn interface_features_add_tower_purge() {
+        // Orca `enable_tower_interface_features`: + `filament_tower_interface_purge_volume` × pole.
+        let p = PurgeParams { tower_extra: vec![5.0, 48.0], ..purge("0, 200, 200, 0", 15.0) };
+        let g = info(FlushInto::default());
+        let mut blocks = two_blocks(5.0);
+        plan_layer(&mut blocks, Some(0), &ctx(&p, &g));
+        assert_eq!(blocks[1].tower, 248.0);
     }
 }

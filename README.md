@@ -57,7 +57,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   (outer / inner walls, infill, solid infill, top and bottom surfaces, painted colour depth),
   colour painting on the model (brush or smart fill, PrusaSlicer / Orca compatible 3MF), ramming
   before filament changes on MMU printers (with optional high extruder current), manual filament
-  changes, prime tower line flow / spacing / speed and bed exclude areas, optional interlocking structure between touching
+  changes, prime tower line flow / spacing / speed and bed exclude areas, OrcaSlicer tower types 1 / 2 with
+  cone / rib walls, rotation, entry gaps, no sparse layers, wall filament and material interface
+  temperatures, priming all filaments, cyclic change order, stamping and multi-tool ramming, optional interlocking structure between touching
   materials, IDEX / IQEX copy and mirror modes (OrcaSlicer-compatible mode table, zones and preview
   copies), extruder offsets and per-nozzle reach checks (Bambu Lab H2D). → [Multi-material printing](docs/multi-material.md)
 - **G-code preview** – layer and toolpath sliders, colouring by feature, speed, volumetric flow,
@@ -70,7 +72,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   `square_corner_velocity` / `minimum_cruise_ratio`. → [G-code](docs/gcode.md#print-time-estimation)
 - **G-code features** – flavors for Marlin, Klipper, Prusa, RepRapFirmware and Bambu; PrusaSlicer/Orca
   compatible start/end G-code templates (`{if}`, expressions, variables) and OrcaSlicer hooks
-  (file start, time-lapse and extrusion role change G-code, adaptive bed mesh variables); a
+  (file start, time-lapse and extrusion role change G-code, adaptive bed mesh variables); Orca
+  machine features – time-lapse type and farthest-point photo, power loss recovery, Bambu first
+  layer scan, clumping detection, preheating the next nozzle, printer cost per hour; a
   **file name template** for saving and sending (`filename_format`); PNG/QOI thumbnails;
   PrusaSlicer-style metadata; **Bambu Lab `.gcode.3mf`** packages (thumbnails, slice info, AMS
   mapping when sent over LAN); Prusa **`M862` printer checks**, `M73` progress and **binary

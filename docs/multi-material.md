@@ -124,7 +124,39 @@ the models instead of in the model.
 | Maximum purge speed | `wipe_tower_max_purge_speed` | mm/s (default 90, as in OrcaSlicer). The tower is printed at the sparse infill speed but not faster than this. |
 | Excluded bed area | `bed_exclude_area` | Printer setting: polygon `XxY,…` (e.g. the Bambu waste chute) in the bed's coordinates (with the bed origin in the centre, negative values for the left / front half). Imported points move with the bed when OrcaSlicer's `printable_area` starts elsewhere. The automatic tower placement avoids its bounding box; objects whose first layer touches the polygon give a warning. |
 
-Layers without a change get a sparse tower layer so the tower keeps growing.
+Layers without a change get a sparse tower layer so the tower keeps growing: the outline of the
+unused part plus straight lines at most `wipe_tower_bridging` apart (OrcaSlicer `finish_layer`).
+
+### Tower shape and details
+
+The tower settings follow OrcaSlicer's `WipeTower2` (and `WipeTower` for type 1); PrusaSlicer uses
+the same names.
+
+| Setting | Key | Notes |
+|---|---|---|
+| Prime tower type | `wipe_tower_type` | Printer setting. `type2` (default, PrusaSlicer-style) purges the matrix volume on the tower. `type1` (Bambu Lab, always used with the `bambu` flavor) leaves the flush volume to the printer (`flush_length` in the tool change G-code) and only primes `filament_prime_volume` of the new filament on the tower; `purge_in_prime_tower` is ignored, and line spacing comes from `prime_tower_infill_gap` (%) instead of `wipe_tower_extra_spacing` / `wipe_tower_extra_flow`. |
+| Wall type | `wipe_tower_wall_type` | `rectangle` (default in Plyline; OrcaSlicer's default is `rib`), `cone` – a stabilization cone, radius tan(`wipe_tower_cone_angle` / 2) × tower height at the bottom, shrinking to the top and filled on the first layer (when the cone doesn't fit on the bed the tower is printed without it, with a warning), `rib` – diagonal ribs `wipe_tower_rib_width` wide reaching `wipe_tower_extra_rib_length` past the corners at the bottom; the tower becomes square with the same area and the rib corners are rounded (`wipe_tower_fillet_wall`, 2 mm). |
+| Rotation | `wipe_tower_rotation_angle` | Degrees around the tower's front-left corner; placement and the skirt use the rotated outline. |
+| Gaps at entry points | `prime_tower_skip_points` | On by default: the wall has a 2.5-line gap where each change enters the tower (not with the cone wall). |
+| No sparse layers | `wipe_tower_no_sparse_layers` | The tower is printed only on layers with a change, each tower layer directly on the previous one – the nozzle moves down to it (slicing warns). It retracts before rising from the tower and the tool change G-code runs at the layer height. Not used in IDEX copy / mirror modes. |
+| Tower wall filament | `wipe_tower_filament` | 1, 2, … – the change to this filament also prints the wall, brim and sparse part; 0 = the first change to a non-soluble, non-support filament. PrusaSlicer's `wipe_tower_extruder` is imported as this. |
+| Material interface | `enable_tower_interface_features` | Tower type 2: on every layer with a change (OrcaSlicer `WipeTower2`); type 1: when the new filament's type (`filament_type`) was not printed on the layer below (OrcaSlicer `Contact` layers). There the new filament purges at `filament_tower_interface_print_temp` (−1 = top of the filament's range, `M109`), `filament_tower_interface_purge_volume` mm longer, after a pre-extrusion of `filament_tower_interface_pre_extrusion_length` mm over `…_dist` mm at F600; then back to the print temperature – `M104`, or `M109` when the interface temperature is lower (immediately with `enable_tower_interface_cooldown_during_tower`). The interface temperature is capped at `nozzle_temperature_range_high`; the pre-extrusion runs along the first purge line, inside the tower. The next tower layer prints at most 20 mm/s. |
+| Priming all filaments | `single_extruder_multi_material_priming` | Type 2 only: before the first layer every used filament is primed in a short zigzag on the front edge of the bed (sections min(0.9 × bed width / filaments, 60 mm) wide), ending with the first filament of the print. Skipped with a warning when the lines would overlap the objects (with skirt, brim and margin) or the tower, or don't fit on the bed, and in IDEX copy / mirror modes. When the printer purges (`purge_in_prime_tower` off) the last filament only primes and the flush goes to the tool change G-code. |
+| Change order | `toolchange_ordering` | `cyclic`: every layer except the first starts with filament 1 – the same order on every layer at the cost of extra changes. |
+| Interface shells | `interface_shells` | Solid top / bottom shells where painted regions or modifier regions of different filaments meet inside the object. |
+| Support filament | `filament_is_support` | Never purged into infill or objects and avoided for the tower wall and "any filament" parts. |
+
+Imported, no effect yet: `prime_tower_enable_framework` (the Plyline tower already has the full depth
+on every layer), `prime_tower_flat_ironing` and `filament_tower_ironing_area`. Not imported on
+purpose (no slicing effect in OrcaSlicer, or Bambu-firmware / rotary-hotend specific):
+`wiping_volumes_extruders` (PrusaSlicer files: converted to the purge matrix),
+`filament_flush_temp_fast`, `support_fast_purge_mode`, `filament_preheat_temperature_delta`,
+`support_object_skip_flush`, `deretract_speed_extruder_change` and the `*_nc` variants.
+
+Tool change G-code variables (as in OrcaSlicer): `is_prime_tower_interface`,
+`filament_tower_interface_purge_volume`, `filament_tower_interface_print_temp`,
+`filament_cooling_before_tower` (per filament, 0 on the first layer and at an interface) and the
+global `has_single_extruder_multi_material_priming`.
 
 ## Purge volumes
 
@@ -211,9 +243,10 @@ G-code as `flush_length` (the whole matrix volume minus `grab_length` × 2.4 mm�
 firmware or the vendor's G-code must purge – e.g. into a chute next to the filament cutter. The tower
 only gets `prime_volume` and nothing is purged into infill or objects (as in OrcaSlicer). When the
 print changes filament but neither the tool change G-code (`toolchange_gcode`) nor the filament start
-/ end G-code uses `flush_length`, slicing warns that colours may mix. OrcaSlicer's `wipe_tower_type`
-is not imported: with `type1` on a non-Bambu printer OrcaSlicer ignores `purge_in_prime_tower` and
-purges on the tower, so set **Purge in the prime tower** on for such imported printers.
+/ end G-code uses `flush_length`, slicing warns that colours may mix. With `wipe_tower_type` = `type1`
+the printer always purges this way (OrcaSlicer ignores `purge_in_prime_tower` for type 1) and the
+tower gets `filament_prime_volume` of each new filament (`prime_volume` when the filament doesn't set it). This
+also applies to non-Bambu printers set to `type1`, as in OrcaSlicer (`Print::_make_wipe_tower`).
 
 ### Printers with separate nozzles
 
@@ -338,6 +371,19 @@ sequence (`WipeTower::toolchange_Unload` / `toolchange_Load`):
 With **High extruder current on filament swap** (`high_current_on_filament_swap`, as in PrusaSlicer)
 the extruder motor current is raised for the ramming (`M907 E750`, RepRapFirmware `M906 E750`) and
 restored (`550`) once the new filament has been purged; not for Klipper.
+
+**Stamping** (`filament_stamping_distance`, `filament_stamping_loading_speed`, OrcaSlicer): between
+the cooling moves (from the second one) the filament tip is pushed back `filament_stamping_distance`
++ `cooling_tube_length` / 2 towards the nozzle (the last 5 mm fast) and pulled out again; the unload
+still ends exactly at the parking position.
+
+On printers with **separate nozzles** the old filament can be rammed on the tower before the tool is
+parked: with tower type 2 `filament_multitool_ramming` (`filament_multitool_ramming_volume` at
+`filament_multitool_ramming_flow`, double-width line, OrcaSlicer `WipeTower2::set_extruder`), with
+type 1 `filament_change_length` mm at `filament_ramming_volumetric_speed` (−1 = max volumetric speed),
+cooling to `filament_pre_cooling_temperature` during the ramming (the nozzle is always reheated with `M109` when it is used again) and travelling back for
+`filament_ramming_travel_time` seconds. There is no unload to a cooling tube – just the normal
+tool change retraction.
 
 Ramming needs the prime tower; it is not used with the `bambu` G-code flavor (the AMS cuts the
 filament itself). Details of the G-code: [G-code](gcode.md#ramming-before-a-filament-change).
