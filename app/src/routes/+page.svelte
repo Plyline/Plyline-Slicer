@@ -20,6 +20,7 @@
   import DevicePanel from "$lib/DevicePanel.svelte";
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
+  import FlushDialog from "$lib/FlushDialog.svelte";
   import MeasureDialog from "$lib/MeasureDialog.svelte";
   import { AUTO, systemLanguageName, i18n, label, t, tn, setLanguage, addLanguages } from "$lib/i18n.svelte";
   import type { SettingInfo } from "$lib/slowdown";
@@ -99,6 +100,8 @@
   let error = $state("");
   let processTab = $state("quality");
   let dialog = $state<"printer" | "filament" | null>(null);
+  /** Okno objętości płukania (macierz z → na). */
+  let flushOpen = $state(false);
   let saveName = $state("");
   let saveMessage = $state("");
 
@@ -1866,6 +1869,9 @@
         {/each}
         <div class="sub fil-sub">
           <span>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(value("bed_temperature") ?? "") })} · {String(value("filament_type") ?? "")}</span>
+          {#if filaments.length > 1}
+            <button class="link" title={t("Purge volume after each filament change (from → to), in mm³ or mm of filament")} onclick={() => (flushOpen = true)}>{t("Purge volumes…")}</button>
+          {/if}
           <button class="link" title={t("Multicolour printing: another filament (AMS, CFS, MMU). Choose an object's filament in the object list.")} onclick={addExtra}>{t("+ filament")}</button>
         </div>
       </section>
@@ -2217,6 +2223,22 @@
     onapply={(vals) => {
       changes = { ...changes, ...Object.fromEntries(vals) };
       limitsFor = null;
+    }}
+  />
+{/if}
+
+{#if flushOpen}
+  <FlushDialog
+    colours={filamentColors}
+    diameters={filaments.map((_, i) => Number(at(config?.entries["filament_diameter"], i)?.value ?? 1.75))}
+    soluble={filaments.map((_, i) => at(config?.entries["filament_soluble"], i)?.value === true)}
+    matrix={String(value("flush_volumes_matrix") ?? "")}
+    multiplier={Number(value("flush_multiplier") ?? 1)}
+    primeVolume={Number(value("prime_volume") ?? 45)}
+    onclose={() => (flushOpen = false)}
+    onapply={(vals) => {
+      for (const [k, v] of vals) setValue(k, v);
+      flushOpen = false;
     }}
   />
 {/if}

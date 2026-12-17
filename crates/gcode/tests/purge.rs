@@ -280,6 +280,10 @@ fn soluble_support_without_tower_warns() {
     let bad = config("creality.k1.0.4", &[("flush_volumes_matrix", json!("0, 1, 2"))], &[]);
     let r = slicer::slice(&cube(10.0, (100.0, 100.0)), &bad).unwrap();
     assert!(r.warnings.iter().any(|w| w.contains("purge volume matrix")), "{:?}", r.warnings);
+    // Numer filamentu podpór spoza listy filamentów.
+    let beyond = config("creality.k1.0.4", &[("enable_support", json!(true)), ("support_filament", json!(3))], &[]);
+    let r = slicer::slice(&mushroom(), &beyond).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("higher than the number of filaments")), "{:?}", r.warnings);
 }
 
 #[test]

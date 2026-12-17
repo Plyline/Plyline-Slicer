@@ -73,6 +73,26 @@ Spiral vase mode ignores colour paint (with a warning).
 Within a layer the islands are grouped by filament: the filament currently loaded is printed first,
 then the others in ascending order, which keeps the number of changes low.
 
+## Soluble supports
+
+Mark a filament as soluble (`filament_soluble`, e.g. PVA or BVOH) and use it for supports in one of
+two ways:
+
+- **Soluble interface only** – `support_interface_filament` = the soluble filament, the support base
+  stays in the model's (cheaper) filament. Needs at least one interface layer
+  (`support_interface_layers`).
+- **Whole support soluble** – `support_filament` = the soluble filament. The interface follows it
+  unless `support_interface_filament` is set to another filament.
+
+As in OrcaSlicer, a soluble interface touches the model without a gap and is printed solid: the top
+Z distance and the interface spacing are ignored, with no need to edit them by hand. When the whole
+support is soluble the bottom Z distance (support standing on the model) is zero as well.
+
+Warnings are shown when the support filament number is beyond the filament list (the last filament
+is used), when a soluble
+support is used on a single-nozzle printer with the prime tower off (the soluble filament would mix
+into the model), and when the interface filament is soluble but there are no interface layers.
+
 ## Prime tower
 
 After every filament change the new filament purges the rest of the previous one in a tower next to
@@ -81,12 +101,71 @@ the models instead of in the model.
 | Setting | Key | Notes |
 |---|---|---|
 | Prime tower | `enable_prime_tower` | On by default. |
-| Purge volume per filament change | `prime_volume` | mm³. Dark → light colour changes need more (100–300 mm³); Bambu printers flush the nozzle themselves, so less is enough. |
+| Purge volume per filament change | `prime_volume` | mm³. Used when no purge matrix is set (and by Bambu printers and printers with separate nozzles, see below). 45 mm³ ≈ 19 mm of 1.75 mm filament. |
 | Prime tower width | `prime_tower_width` | Depth follows from the purge volume. |
 | Prime tower brim width | `prime_tower_brim_width` | |
 | Prime tower X / Y | `wipe_tower_x`, `wipe_tower_y` | −1 = automatic: as close to the models as possible in free space. |
 
 Layers without a change get a sparse tower layer so the tower keeps growing.
+
+## Purge volumes
+
+How much has to be purged depends on the pair of filaments: going from black to white needs several
+times more than from white to black. The **purge volume matrix** (`flush_volumes_matrix`, as in
+OrcaSlicer) holds one volume for each pair *from → to*. Edit it with **Purge volumes…** on the
+Filament card (shown with two or more filaments):
+
+- the table shows the volumes in **mm³** or in **mm of filament** (using each filament's diameter);
+- **Calculate from colours** fills it with OrcaSlicer's formula (`calc_flush_vol_rgb`: hue/saturation
+  distance and luminance difference of the two colours, at least 60 mm³). As in OrcaSlicer, a change
+  *to* a soluble filament gets 230 mm³ and a change *from* it at least 700 mm³;
+- **Multiplier** (`flush_multiplier`) scales the whole matrix;
+- **No matrix** clears it – every change then purges `prime_volume`.
+
+A matrix that does not match the number of filaments is ignored (with a warning).
+
+| Setting | Key | Notes |
+|---|---|---|
+| Purge volumes | `flush_volumes_matrix` | mm³, row by row (row = previous filament). Empty = `prime_volume`. |
+| Purge volume multiplier | `flush_multiplier` | |
+| Minimal purge on the prime tower | `filament_minimal_purge_on_wipe_tower` | Filament setting, mm³ (default 15). |
+| Purge into infill | `flush_into_infill` | Per object. |
+| Purge into supports | `flush_into_support` | Plate-wide; on by default (as in OrcaSlicer). |
+| Purge into this object (sacrificial) | `flush_into_objects` | Per object. |
+
+### Purging into infill, supports and objects
+
+Instead of printing the whole purge on the tower, part of it can go where the mixed colour is not
+seen. The order follows OrcaSlicer / PrusaSlicer: right after a change the minimal purge of the new
+filament is printed on the tower, then sacrificial objects (`flush_into_objects`), then the sparse
+infill of objects with `flush_into_infill`, then supports printed with the current filament
+(`flush_into_support`, support filament 0), and whatever is left goes to the tower. Whole infill
+areas / objects are taken, so the purge may be slightly larger than the matrix value. The purge
+extrusions are printed right after the change, before the rest of the layer.
+
+Only infill that cannot be seen from the outside is used: the object needs at least two walls and
+the walls of the layer must be printed earlier (in another filament), so the mixed colour cannot
+show through a thin wall. Solid infill and top/bottom surfaces are never used. Soluble filaments are
+never purged into objects, and nothing is purged into objects without the prime tower.
+
+The per-object options are in the object's settings (**+ setting → Multi-material**). In the preview
+the purge extrusions are a separate line type, **Purge into objects**, and the summary shows how much
+filament was purged on the tower, into objects and by the printer.
+
+### Bambu Lab printers
+
+Bambu printers flush the nozzle themselves in the change G-code. The `flush_length` variable of the
+tool change G-code is the matrix volume (in mm of filament) minus what was purged into infill,
+supports and objects, and `flush_length_1` … `flush_length_4`, `old_filament_e_feedrate` and
+`new_filament_e_feedrate` are filled as in OrcaSlicer. The tower then gets `prime_volume`.
+
+### Printers with separate nozzles
+
+On printers with several toolheads (IDEX, tool changer – **Single extruder multi-material** off) the
+filaments do not mix: the matrix is not used and the tower (if on) only primes the nozzle with
+`prime_volume` after each change. **Ooze prevention** (`ooze_prevention`) sets the idle nozzle to its
+temperature plus `standby_temperature_delta` (−5 °C by default, as in PrusaSlicer); the nozzle is
+heated back and waited for after the change.
 
 ## Ramming (MMU)
 

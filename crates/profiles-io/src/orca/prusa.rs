@@ -341,7 +341,8 @@ pub fn parse_ini(
     // PrusaSlicer 2.7.3+: bez własnej macierzy (`wiping_volumes_use_custom_matrix` = 0) zapisana
     // macierz to tylko wartości domyślne – nie przenosimy jej (u nas zostaje `prime_volume`).
     for m in sections.iter_mut().map(|(_, m)| m).chain(std::iter::once(&mut flat)) {
-        if m.shift_remove("wiping_volumes_use_custom_matrix").is_some_and(|v| super::first_str(Some(&v)).trim() == "0") {
+        if m.shift_remove("wiping_volumes_use_custom_matrix").is_some_and(|v| super::first_str(Some(&v)).trim() == "0")
+        {
             m.shift_remove("flush_volumes_matrix");
         }
     }

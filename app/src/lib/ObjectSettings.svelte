@@ -38,9 +38,12 @@
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    // Płukanie przy zmianie filamentu w wypełnienie tego obiektu albo w cały obiekt (ofiarny).
+    "flush_into_infill",
+    "flush_into_objects",
   ]);
   /** Grupy listy dodawania ustawień. */
-  const GROUPS = [...CATEGORIES, "process.speed"];
+  const GROUPS = [...CATEGORIES, "process.speed", "process.multimaterial"];
   const allowed = (inRange: boolean) =>
     schema.filter(
       (d) =>

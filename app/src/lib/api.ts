@@ -289,7 +289,10 @@ export type Role =
   | "bridge_infill"
   | "internal_bridge_infill"
   | "support"
-  | "support_interface" | "ironing" | "wipe_tower";
+  | "support_interface" | "ironing" | "wipe_tower"
+  /** Płukanie przy zmianie filamentu w wypełnienie / podpory / obiekt ofiarny (tylko podgląd:
+   *  backend zwraca rodzaj ścieżki z `purge: true`, `markPurge` zamienia go na tę rolę). */
+  | "purge";
 
 export interface PreviewPath {
   role: Role;
@@ -306,6 +309,8 @@ export interface PreviewPath {
   nominal: number;
   /** Co ograniczyło prędkość: 0 nic, 1 pierwsza warstwa, 2 czas warstwy, 3 przepływ, 4 nawis (`slowdown.ts`). */
   reason: number;
+  /** Płukanie przy zmianie filamentu poza wieżą (wypełnienie, podpory, obiekt ofiarny). */
+  purge?: boolean;
 }
 
 export interface PreviewLayer {
@@ -344,6 +349,9 @@ export interface PrintStats {
   /** Zużycie każdego filamentu (puste przy jednym). */
   extruders: { filament_mm: number; filament_g: number; cost: number }[];
   tool_changes: number;
+  /** Płukanie przy zmianach filamentu [mm filamentu / g]: na wieży, w obiektach (wypełnienie,
+   *  podpory, obiekty ofiarne) i w drukarce (Bambu: `flush_length` w G-code zmiany). */
+  purge?: { tower_mm: number; tower_g: number; objects_mm: number; objects_g: number; nozzle_mm: number; nozzle_g: number };
 }
 
 export interface SliceSummary {
@@ -377,7 +385,14 @@ export const ROLE_INFO: Record<Role, { label: string; color: string }> = {
   skirt: { get label() { return t("Skirt"); }, color: "#5ac878" },
   brim: { get label() { return t("Brim"); }, color: "#3ca064" },
   wipe_tower: { get label() { return t("Wipe tower"); }, color: "#9aa4b0" },
+  purge: { get label() { return t("Purge into objects"); }, color: "#e0e070" },
 };
+
+/** Ścieżki płukania (`purge: true`) jako osobny rodzaj linii w podglądzie. */
+export function markPurge(s: SliceSummary): SliceSummary {
+  for (const l of s.layers) for (const p of l.paths) if (p.purge) p.role = "purge";
+  return s;
+}
 
 export function formatTime(s: number): string {
   const r = Math.round(s);
@@ -466,7 +481,10 @@ export const api = {
     changes: Changes,
     objects: PlacedObject[],
     slotChanges: Changes[] = [],
-  ) => invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }),
+  ) =>
+    invoke<SliceSummary>("slice_model", { plate, key, printer, filaments, process, changes, objects, slotChanges }).then(
+      markPurge,
+    ),
   /** Automatyczny profil wysokości warstw obiektu (edytor zmiennej wysokości warstw). */
   adaptiveLayerProfile: (
     id: number,
