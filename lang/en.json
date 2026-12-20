@@ -2126,6 +2126,7 @@
   "Unknown key (skipped)": "Unknown key (skipped)",
   "Unknown key `{key}`": "Unknown key `{key}`",
   "Unknown key in overrides": "Unknown key in overrides",
+  "Unknown printer `{id}`": "Unknown printer `{id}`",
   "Unknown variable `{name}`": "Unknown variable `{name}`",
   "Unlock the plate": "Unlock the plate",
   "Unlock the plate (“Arrange all plates” may change it)": "Unlock the plate (“Arrange all plates” may change it)",

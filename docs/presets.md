@@ -157,9 +157,12 @@ Loading all 69 packages takes about half a second at every start and fills every
 presets you never use. You can choose the **manufacturers** whose presets Plyline loads:
 
 - The **setup wizard** does it for you: finishing it turns on exactly the manufacturers of the
-  printers you picked (plus `generic`). If you pick no printer, nothing changes. The printer picker
-  in the wizard and in *Add or remove printers…* always offers **every** installed manufacturer; a
-  printer of a manufacturer that is turned off turns that manufacturer on.
+  printers you picked and of the filament and process it selects (plus `generic`). Nothing is saved
+  before you press *Start slicing* – skipping or closing the wizard changes nothing, and so does
+  finishing it without a printer from the vendor library (none, or only imported printers). The
+  printer picker in the wizard and in *Add or remove printers…* always offers **every** installed
+  manufacturer; saving *Add or remove printers…* with a printer of a manufacturer that is off turns
+  that manufacturer on.
 - **Preset manager → Manufacturers** lists all installed packages (name from `_vendor.json`, number of
   printers, size, version) with search and *Select all*. *Apply* saves the choice and reloads the
   preset library without restarting. Checking every manufacturer means “all” (also packages added
@@ -184,8 +187,8 @@ Turning a manufacturer off never breaks anything you use:
 [Preset updates](#preset-updates) follow the choice: updates are offered only for loaded packages,
 so manufacturers that are off do not remind you of updates (the updates panel marks them *off*;
 an installed update stays installed and is used again when you turn the manufacturer back on).
-New packages from the update index that are not installed at all are offered only when every
-manufacturer is on.
+New packages from the update index that are not installed at all are offered only while no
+manufacturer choice is saved (they would not be loaded otherwise).
 
 Startup time, measured on the bundled library (release build, warm disk cache, Windows 11,
 `cargo test -p plyline --release vendor_selection_timing -- --ignored --nocapture`):

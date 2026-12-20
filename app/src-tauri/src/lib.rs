@@ -1045,9 +1045,15 @@ fn load_library(
 pub(crate) fn reload_library(state: &AppState) -> CmdResult<()> {
     let enabled = state.settings.lock().map_err(|e| e.to_string())?.data.enabled_vendors.clone();
     let (lib, vendors, diags) = load_library(&state.system_dir, &state.vendor_cache, &state.user_dir, enabled.as_ref());
-    *state.library.write().map_err(|e| e.to_string())? = lib;
-    *state.vendors.write().map_err(|e| e.to_string())? = vendors;
-    *state.load_diagnostics.write().map_err(|e| e.to_string())? = diags;
+    // Wszystkie trzy blokady naraz (w kolejności używanej też przez czytelników: biblioteka,
+    // pakiety) – nikt nie zobaczy nowej biblioteki ze starą listą pakietów.
+    let mut lib_w = state.library.write().map_err(|e| e.to_string())?;
+    let mut vendors_w = state.vendors.write().map_err(|e| e.to_string())?;
+    let mut diags_w = state.load_diagnostics.write().map_err(|e| e.to_string())?;
+    *lib_w = lib;
+    *vendors_w = vendors;
+    *diags_w = diags;
+    drop((lib_w, vendors_w, diags_w));
     state.system_rev.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     state.library_changed();
     Ok(())
@@ -1214,6 +1220,7 @@ pub fn run() {
             vendor_selection::vendor_packages,
             vendor_selection::set_enabled_vendors,
             vendor_selection::enable_printer_vendors,
+            vendor_selection::setup_preview,
             printer_catalog::printer_catalog,
             printer_catalog::printer_cover,
             preset_git::git_backup_info,

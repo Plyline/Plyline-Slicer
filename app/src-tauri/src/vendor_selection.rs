@@ -158,37 +158,152 @@ pub(crate) fn store_enabled(state: &AppState, set: Option<BTreeSet<String>>) -> 
         if s.data.enabled_vendors == set {
             return Ok(false);
         }
-        s.data.enabled_vendors = set;
-        s.save()?;
+        // W pamięci zostaje nowy wybór tylko po udanym zapisie.
+        let old = std::mem::replace(&mut s.data.enabled_vendors, set);
+        if let Err(e) = s.save() {
+            s.data.enabled_vendors = old;
+            return Err(e);
+        }
     }
     crate::reload_library(state)?;
     Ok(true)
 }
 
-/// Producenci presetów `ids` wczytanych do biblioteki (preset użytkownika – producent jego
-/// presetu bazowego).
-fn packages_in_use(state: &AppState, ids: &[String]) -> CmdResult<BTreeSet<String>> {
+/// Producenci presetów `ids`: preset wczytany do `lib` – pakiet jego (albo jego presetu
+/// bazowego, dla presetu użytkownika); niewczytany – pakiet, który ma jego plik.
+pub(crate) fn packages_of(lib: &PresetLibrary, sources: &[VendorSource], ids: &[String]) -> BTreeSet<String> {
+    ids.iter()
+        .filter_map(|id| {
+            bundles::package_of(lib, sources, id)
+                .or_else(|| lib.get(id).is_none().then(|| bundles::package_with_preset(sources, id, false)).flatten())
+        })
+        .map(|i| sources[i].vendor.clone())
+        .collect()
+}
+
+pub(crate) fn packages_in_use(state: &AppState, ids: &[String]) -> CmdResult<BTreeSet<String>> {
     let lib = state.library.read().map_err(|e| e.to_string())?;
     let sources = state.vendors.read().map_err(|e| e.to_string())?;
-    Ok(ids.iter().filter_map(|id| bundles::package_of(&lib, &sources, id)).map(|i| sources[i].vendor.clone()).collect())
+    Ok(packages_of(&lib, &sources, ids))
 }
 
 /// Producenci drukarek `ids` – systemowych z katalogu (wszyscy producenci, także wyłączeni)
-/// albo drukarek użytkownika (producent presetu bazowego).
-pub(crate) fn packages_of_printers(state: &AppState, ids: &[String]) -> CmdResult<BTreeSet<String>> {
-    let data = catalog_data(state)?;
+/// albo drukarek użytkownika z `lib` (producent presetu bazowego; drukarka samodzielna – żaden).
+pub(crate) fn printer_packages(
+    catalog: &CatalogData,
+    lib: &PresetLibrary,
+    sources: &[VendorSource],
+    ids: &[String],
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let mut rest = Vec::new();
     for id in ids {
-        match bundles::package_of(&data.lib, &data.sources, id) {
+        match bundles::package_of(&catalog.lib, &catalog.sources, id) {
             Some(i) => {
-                out.insert(data.sources[i].vendor.clone());
+                out.insert(catalog.sources[i].vendor.clone());
             }
-            None => rest.push(id.clone()),
+            None => out.extend(packages_of(lib, sources, std::slice::from_ref(id))),
         }
     }
-    out.extend(packages_in_use(state, &rest)?);
-    Ok(out)
+    out
+}
+
+pub(crate) fn packages_of_printers(state: &AppState, ids: &[String]) -> CmdResult<BTreeSet<String>> {
+    let data = catalog_data(state)?;
+    let lib = state.library.read().map_err(|e| e.to_string())?;
+    let sources = state.vendors.read().map_err(|e| e.to_string())?;
+    Ok(printer_packages(&data, &lib, &sources, ids))
+}
+
+/// Wybór producentów po zakończeniu kreatora: producenci wybranych drukarek i presetów
+/// `in_use` (wybór, który kreator ustawi). `None` – bez zmian: nie wybrano żadnej drukarki
+/// producenta (np. tylko drukarki zaimportowane, samodzielne albo oparte na wspólnych presetach
+/// bazowych `generic`) – zawężenie do samego `generic` zabrałoby wszystko.
+pub(crate) fn setup_selection(
+    catalog: &CatalogData,
+    lib: &PresetLibrary,
+    sources: &[VendorSource],
+    printers: &[String],
+    in_use: &[String],
+) -> Option<BTreeSet<String>> {
+    let mut set = printer_packages(catalog, lib, sources, printers);
+    set.remove(ALWAYS_ENABLED);
+    if set.is_empty() {
+        return None;
+    }
+    set.extend(packages_of(lib, sources, in_use));
+    Some(set)
+}
+
+/// Kreator zakończony: zapisuje wybór producentów według [`setup_selection`] i wczytuje
+/// bibliotekę od nowa. Wywoływane z blokadą `update_lock`.
+pub(crate) fn finish_setup_vendors(state: &AppState, printers: &[String], in_use: &[String]) -> CmdResult<bool> {
+    let data = catalog_data(state)?;
+    let set = {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        let sources = state.vendors.read().map_err(|e| e.to_string())?;
+        setup_selection(&data, &lib, &sources, printers, in_use)
+    };
+    match set {
+        Some(set) => store_enabled(state, Some(set)),
+        None => Ok(false),
+    }
+}
+
+/// Preset w podglądzie kreatora.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PresetBrief {
+    pub id: String,
+    pub name: String,
+    pub origin: Origin,
+}
+
+/// Podgląd kreatora dla drukarki: zgodne filamenty i procesy.
+#[derive(Serialize, Debug)]
+pub struct SetupPreview {
+    pub filaments: Vec<PresetBrief>,
+    pub processes: Vec<PresetBrief>,
+}
+
+fn preview_of(lib: &PresetLibrary, printer: &str) -> SetupPreview {
+    let schema = config::Schema::builtin();
+    let list = |kind| {
+        let mut v: Vec<PresetBrief> = lib
+            .compatible_presets(schema, kind, printer)
+            .iter()
+            .map(|p| PresetBrief { id: p.file.id.clone(), name: p.file.name.clone(), origin: p.file.origin })
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    };
+    SetupPreview { filaments: list(PresetType::Filament), processes: list(PresetType::Process) }
+}
+
+/// Zgodne filamenty i procesy drukarki wybranej w kreatorze – także drukarki wyłączonego
+/// producenta: wtedy z tymczasowej biblioteki z jej producentem, bez zapisywania wyboru
+/// (producentów włącza dopiero zakończenie kreatora).
+#[tauri::command]
+pub async fn setup_preview(state: State<'_, AppState>, printer: String) -> CmdResult<SetupPreview> {
+    {
+        let lib = state.library.read().map_err(|e| e.to_string())?;
+        if lib.get(&printer).is_some() {
+            return Ok(preview_of(&lib, &printer));
+        }
+    }
+    let Some(mut set) = state.settings.lock().map_err(|e| e.to_string())?.data.enabled_vendors.clone() else {
+        return Err(i18n::tr!("Unknown printer `{id}`", id = printer));
+    };
+    set.extend(packages_of_printers(&state, std::slice::from_ref(&printer))?);
+    let (system, cache, user) = (state.system_dir.clone(), state.vendor_cache.clone(), state.user_dir.clone());
+    tokio::task::spawn_blocking(move || {
+        let required = crate::preset_manager::my_printers(&user);
+        let (lib, ..) = bundles::load_library_selected(&system, Some(&cache), Some(&user), Some(&set), &required);
+        if lib.get(&printer).is_none() {
+            return Err(i18n::tr!("Unknown printer `{id}`", id = printer));
+        }
+        Ok(preview_of(&lib, &printer))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn current_packages(state: &AppState, in_use: &[String]) -> CmdResult<VendorPackages> {
@@ -307,6 +422,40 @@ mod tests {
         assert_eq!(v("vendor01").needed_by, ["Vendor 01 Model 00 0.4 nozzle"]);
         assert_eq!(v("vendor02").needed_by, ["My PLA"]);
         assert_eq!(v("vendor02").used_by, ["My PLA"]);
+    }
+
+    #[test]
+    fn setup_never_narrows_to_nothing_and_keeps_selection_vendors() {
+        let tmp = Tmp::new("setup");
+        let root = tmp.0.join("profiles");
+        crate::printer_catalog::tests::synthetic_profiles(&root, 3, 2);
+        let user = tmp.0.join("user");
+        // Drukarka zaimportowana, samodzielna (bez presetu systemowego w łańcuchu).
+        let mut imported = config::PresetFile::new("user.printer.orca", PresetType::Printer, "Imported");
+        imported.inherits = Some("fdm.printer.common".into());
+        config::write_preset(&user, &imported).unwrap();
+        let (lib, sources, _) = bundles::load_library_selected(&root, None, Some(&user), None, &[]);
+        let catalog = catalog_for(&root, sources.clone(), 0);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Tylko drukarka zaimportowana – bez zmian (nie zawężamy do samego generic).
+        assert_eq!(setup_selection(&catalog, &lib, &sources, &s(&["user.printer.orca"]), &[]), None);
+        assert_eq!(setup_selection(&catalog, &lib, &sources, &[], &s(&["vendor01.m00.0.4"])), None);
+        // Producent drukarki i producenci wyboru, który kreator ustawi.
+        assert_eq!(
+            setup_selection(
+                &catalog,
+                &lib,
+                &sources,
+                &s(&["vendor00.m00.0.4", "user.printer.orca"]),
+                &s(&["vendor00.m00.0.4", "vendor02.filament.f01", "generic.process.0.20.0.4"])
+            ),
+            Some(set(&["generic", "vendor00", "vendor02"]))
+        );
+        // Wybór presetu spoza wczytanej biblioteki – po pliku w pakiecie.
+        let enabled = set(&["vendor00"]);
+        let (small, sources, _) = bundles::load_library_selected(&root, None, Some(&user), Some(&enabled), &[]);
+        assert_eq!(packages_of(&small, &sources, &s(&["vendor01.filament.f00"])), set(&["vendor01"]));
+        assert_eq!(normalize(Some(set(&["generic", "vendor00"]))), Some(set(&["vendor00"])));
     }
 
     /// Czas startu: biblioteka z wszystkimi producentami i z kilkoma (wbudowane `profiles/`)

@@ -696,23 +696,24 @@ pub fn load_system(
 
 /// Najwięcej brakujących presetów szukanych w pakietach wyłączonych producentów w jednym
 /// przebiegu (ochrona przed długim szukaniem przy wielu zepsutych odwołaniach).
-const MAX_LOOKUPS: usize = 256;
+pub const MAX_LOOKUPS: usize = 256;
 
-/// Pakiet spośród `sources` (z `only_unloaded` – tylko niewczytanych), który zawiera preset
-/// `id`: najpierw po przedrostku identyfikatora (`prusa.…` → `prusa`, tak nazywa presety
-/// `presets build-library`), potem po nazwie pliku `<id>.json` w katalogu pakietu lub jego
-/// podkatalogach typów.
+/// Pakiet spośród `sources` (z `only_unloaded` – tylko niewczytanych), który zawiera plik
+/// presetu `id` (`<id>.json` w katalogu pakietu albo w jego podkatalogach typów – tak zapisuje
+/// presety `presets build-library` i instalacja pakietów). Najpierw sprawdzany jest pakiet
+/// z przedrostka identyfikatora (`prusa.…` → `prusa`), potem pozostałe. Identyfikator, którego
+/// pliku nie ma w żadnym pakiecie, nie wskazuje niczego (nie jest wczytywany „na zapas”).
 pub fn package_with_preset(sources: &[VendorSource], id: &str, only_unloaded: bool) -> Option<usize> {
-    let candidate = |s: &VendorSource| !only_unloaded || !s.loaded;
-    if let Some((prefix, _)) = id.split_once('.')
-        && let Some(i) = sources.iter().position(|s| candidate(s) && s.vendor == prefix)
-    {
-        return Some(i);
-    }
     let file = format!("{}.json", crate::preset_file_stem(id));
-    sources.iter().position(|s| {
-        candidate(s) && (s.dir.join(&file).is_file() || subdirs(&s.dir).iter().any(|(_, d)| d.join(&file).is_file()))
-    })
+    let holds = |s: &VendorSource| {
+        (!only_unloaded || !s.loaded)
+            && (s.dir.join(&file).is_file() || subdirs(&s.dir).iter().any(|(_, d)| d.join(&file).is_file()))
+    };
+    let prefix = id.split_once('.').map(|(p, _)| p);
+    sources
+        .iter()
+        .position(|s| Some(s.vendor.as_str()) == prefix && holds(s))
+        .or_else(|| sources.iter().position(|s| Some(s.vendor.as_str()) != prefix && holds(s)))
 }
 
 /// Pakiet, z którego pochodzi preset `id` wczytany do `lib`; dla presetu użytkownika –
@@ -742,20 +743,23 @@ pub fn package_of(lib: &PresetLibrary, sources: &[VendorSource], id: &str) -> Op
 /// Odwołania do presetów, których nie ma w bibliotece: (brakujący preset, kto go potrzebuje).
 /// Rodzic `inherits` i model `printer_model` każdego presetu oraz presety `required`.
 fn missing_refs(lib: &PresetLibrary, required: &[String]) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+    let mut refs = Vec::new();
     for p in lib.iter() {
         for r in [&p.file.inherits, &p.file.printer_model].into_iter().flatten() {
             if lib.get(r).is_none() {
-                out.push((r.clone(), p.file.id.clone()));
+                refs.push((r.clone(), p.file.id.clone()));
             }
         }
     }
-    out.extend(required.iter().filter(|id| lib.get(id).is_none()).map(|id| (id.clone(), id.clone())));
-    // Najpierw presety użytkownika (czytelniejsze `needed_by`), potem po identyfikatorach.
-    out.sort_by(|a, b| {
-        let user = |id: &str| lib.get(id).is_none_or(|p| p.file.origin != Origin::User);
-        user(&a.1).cmp(&user(&b.1)).then_with(|| a.cmp(b))
+    // Presety użytkownika przed systemowymi (czytelniejsze `needed_by`), potem po identyfikatorach.
+    refs.sort_by(|a, b| {
+        let system = |id: &str| lib.get(id).is_none_or(|p| p.file.origin != Origin::User);
+        system(&a.1).cmp(&system(&b.1)).then_with(|| a.cmp(b))
     });
+    // Presety `required` zawsze pierwsze.
+    let mut out: Vec<(String, String)> =
+        required.iter().filter(|id| lib.get(id).is_none()).map(|id| (id.clone(), id.clone())).collect();
+    out.extend(refs);
     out
 }
 
@@ -772,11 +776,18 @@ pub fn load_needed(
     for _ in 0..sources.len() {
         let mut found: BTreeMap<String, Option<usize>> = BTreeMap::new();
         let mut add: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        // Szukanie presetów `required` nie liczy się do limitu (zepsute odwołania presetów
+        // użytkownika nie mogą zablokować „Moich drukarek”).
+        let mut lookups = 0;
         for (id, by) in missing_refs(lib, required) {
             let pkg = match found.get(&id) {
                 Some(p) => *p,
-                None if found.len() >= MAX_LOOKUPS => continue,
                 None => {
+                    let is_required = required.contains(&id);
+                    if !is_required && lookups >= MAX_LOOKUPS {
+                        continue;
+                    }
+                    lookups += usize::from(!is_required);
                     let p = package_with_preset(sources, &id, true);
                     found.insert(id, p);
                     p

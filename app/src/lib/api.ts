@@ -557,8 +557,12 @@ export const api = {
   gitPush: (dir: string) => invoke<void>("git_push", { dir }),
   gitRestore: (dir: string) => invoke<PresetImportResult>("git_restore", { dir }),
   setupState: () => invoke<SetupInfo>("setup_state"),
-  /** `vendors` – zakończenie kreatora: włącza dokładnie producentów wybranych drukarek. */
-  finishSetup: (printers: string[], vendors = false) => invoke<void>("finish_setup", { printers, vendors }),
+  /** `vendors` – zakończenie kreatora: włącza dokładnie producentów wybranych drukarek i presetów
+   *  `inUse` (wybór, który kreator ustawi). */
+  finishSetup: (printers: string[], vendors = false, inUse: string[] = []) =>
+    invoke<void>("finish_setup", { printers, vendors, inUse }),
+  /** Zgodne filamenty i procesy drukarki z kreatora (także wyłączonego producenta, bez zapisywania). */
+  setupPreview: (printer: string) => invoke<SetupPreview>("setup_preview", { printer }),
   vendorPackages: (inUse: string[]) => invoke<VendorPackages>("vendor_packages", { inUse }),
   /** `null` – wszyscy producenci. */
   setEnabledVendors: (vendors: string[] | null, inUse: string[]) =>
@@ -924,6 +928,17 @@ export interface VendorSource {
   loaded: boolean;
   /** Wyłączony, ale wczytany dla tych presetów (identyfikatory). */
   needed_by?: string[];
+}
+
+export interface PresetBrief {
+  id: string;
+  name: string;
+  origin: Origin;
+}
+
+export interface SetupPreview {
+  filaments: PresetBrief[];
+  processes: PresetBrief[];
 }
 
 /** Zainstalowany pakiet producenta w sekcji „Producenci” menedżera presetów. */

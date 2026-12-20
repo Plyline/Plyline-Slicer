@@ -708,3 +708,42 @@ fn printers_only_library_covers_all_vendors() {
     assert!(lib.iter().any(|p| p.file.id.starts_with("bambu.") && p.file.kind == config::PresetType::PrinterModel));
     assert!(lib.iter().all(|p| !matches!(p.file.kind, config::PresetType::Filament | config::PresetType::Process)));
 }
+
+#[test]
+fn dangling_ids_do_not_load_packages_by_prefix() {
+    let tmp = Tmp::new("sel-dangling");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    // Przedrostek pakietu creality, ale takiego presetu w nim nie ma.
+    write_json(
+        &user.join("filament/x.json"),
+        serde_json::json!({"schema": 1, "id": "user.x", "type": "filament", "name": "X", "inherits": "creality.filament.gone"}),
+    );
+    let (_, sources, _) = bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &[]);
+    let creality = vendor(&sources, "creality");
+    assert!(!creality.loaded && creality.needed_by.is_empty());
+    assert_eq!(bundles::package_with_preset(&sources, "creality.filament.gone", true), None);
+    assert_eq!(
+        bundles::package_with_preset(&sources, "creality.k1.0.4", true).map(|i| sources[i].vendor.as_str()),
+        Some("creality")
+    );
+}
+
+#[test]
+fn required_presets_are_not_starved_by_broken_references() {
+    let tmp = Tmp::new("sel-starve");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    for i in 0..bundles::MAX_LOOKUPS + 10 {
+        write_json(
+            &user.join(format!("filament/b{i}.json")),
+            serde_json::json!({"schema": 1, "id": format!("user.b{i}"), "type": "filament", "name": format!("B{i}"),
+                "inherits": format!("aaa.missing{i:04}")}),
+        );
+    }
+    let required = vec!["creality.k1.0.4".to_string()];
+    let (lib, sources, _) =
+        bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &required);
+    assert!(vendor(&sources, "creality").loaded);
+    assert!(lib.get("creality.k1.0.4").is_some());
+}

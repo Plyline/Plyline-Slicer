@@ -63,14 +63,22 @@
     error = "";
     message = "";
     const wanted = selectionPayload(list, checked);
+    let d: VendorPackages;
     try {
-      const d = await api.setEnabledVendors(wanted, inUse);
-      show(d);
+      d = await api.setEnabledVendors(wanted, inUse);
+    } catch (e) {
+      error = String(e);
+      busy = false;
+      return;
+    }
+    show(d);
+    const stay = d.vendors.filter((v) => !v.always && wanted !== null && !wanted.includes(v.id) && (v.enabled || v.loaded));
+    message = stay.length
+      ? t("Saved. Still loaded because presets in use need them: {list}", { list: stay.map((v) => v.name).join(", ") })
+      : t("Saved – the preset library was reloaded.");
+    // Zapis się udał; błąd odświeżenia okna głównego to osobny komunikat.
+    try {
       await onchanged();
-      const stay = d.vendors.filter((v) => !v.always && wanted !== null && !wanted.includes(v.id) && (v.enabled || v.loaded));
-      message = stay.length
-        ? t("Saved. Still loaded because presets in use need them: {list}", { list: stay.map((v) => v.name).join(", ") })
-        : t("Saved – the preset library was reloaded.");
     } catch (e) {
       error = String(e);
     } finally {

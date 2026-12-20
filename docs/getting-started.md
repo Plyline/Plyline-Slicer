@@ -41,8 +41,8 @@ magic-wand button in the header (*Setup wizard…*).
    printers you picked so far. Long result lists show the first models with a *Show more* button.
    The chosen printers form the **My printers** group of the printer list. The picker always shows
    every bundled manufacturer, and finishing the wizard loads only the presets of the manufacturers
-   you picked printers from (plus the generic ones) – a faster start and shorter lists. Pick no printer
-   to keep all manufacturers. Change it later in the preset manager under *Manufacturers*
+   you picked printers from (plus the generic ones) – a faster start and shorter lists. Nothing is
+   saved before *Start slicing*; pick no printer (or skip the wizard) to keep all manufacturers. Change it later in the preset manager under *Manufacturers*
    (see [Choosing manufacturers](presets.md#choosing-manufacturers)).
 3. **Import** – optionally import printers, filaments and processes from OrcaSlicer / PrusaSlicer
    (installations are found automatically) or from a Bambu Studio data folder – the same import

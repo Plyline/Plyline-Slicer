@@ -515,6 +515,11 @@ pub(crate) mod tests {
         let cat = build(&lib, &sources);
         let build_ms = t.elapsed().as_millis();
         assert!(cat.iter().all(|v| v.name.is_some()), "printers without a vendor");
+        // Katalog z samych plików drukarek i modeli (wybór producentów) = katalog z pełnej biblioteki.
+        let t = Instant::now();
+        let slim = catalog_for(&root, sources.clone(), 0);
+        let slim_ms = t.elapsed().as_millis();
+        assert!(*slim.vendors == cat, "catalog from printer files differs from the full-library catalog");
         let models: Vec<&CatalogModel> = cat.iter().flat_map(|v| &v.models).collect();
         let printers: usize = models.iter().map(|m| m.nozzles.len()).sum();
         let mut covers = 0;
@@ -535,7 +540,8 @@ pub(crate) mod tests {
         }
         assert!(models.iter().filter(|m| m.cover).count() == covers && covers > 300, "{covers} covers");
         eprintln!(
-            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms",
+            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms, \
+             catalog from printer files only {slim_ms} ms",
             cat.len(),
             models.len()
         );
