@@ -192,7 +192,9 @@ fn lightning_supports_only_the_top() {
     assert_inside(&r, "lightning");
     // Deterministycznie.
     let (again, _) = sliced("lightning", &[]);
-    assert_eq!(gcode::generate(&r, &cfg, &job()).text, gcode::generate(&again, &cfg, &job()).text);
+    // Bez wierszy z datą wygenerowania (dwa przebiegi mogą wypaść w różnych sekundach).
+    let body = |t: String| t.lines().filter(|l| !l.ends_with(" UTC")).collect::<Vec<_>>().join("\n");
+    assert_eq!(body(gcode::generate(&r, &cfg, &job()).text), body(gcode::generate(&again, &cfg, &job()).text));
 }
 
 #[test]
