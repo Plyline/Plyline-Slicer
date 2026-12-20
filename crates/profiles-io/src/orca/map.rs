@@ -323,6 +323,8 @@ const PERCENT_SPEEDS: &[(&str, &str)] = &[
     ("initial_layer_travel_speed", "travel_speed"),
     ("initial_layer_travel_acceleration", "travel_acceleration"),
     ("initial_layer_infill_speed", "sparse_infill_speed"),
+    // Orca: mosty wewnętrzne jako procent prędkości mostów (domyślnie 150%).
+    ("internal_bridge_speed", "bridge_speed"),
 ];
 
 fn enum_value(key: &str, v: &str) -> Option<&'static str> {
@@ -367,6 +369,9 @@ fn enum_value(key: &str, v: &str) -> Option<&'static str> {
         ("ironing_type", "solid") => "all",
         ("seam_slope_type", "none" | "external" | "all") => return enum_value_same(v),
         ("fuzzy_skin", "none" | "external" | "all" | "allwalls") => return enum_value_same(v),
+        // Orca: „Disabled” (domyślne) – bez fuzzy skin także na pomalowanych miejscach; „none” to
+        // „Painted only”. Plyline nie ma malowania fuzzy skin, więc oba znaczą to samo.
+        ("fuzzy_skin", "disabled_fuzzy") => "none",
         ("support_type", t) if t.starts_with("normal") => "normal",
         ("support_type", "grid" | "snug") => "normal",
         ("support_type", "organic") => "tree",
@@ -1081,11 +1086,16 @@ pub(crate) fn process(
             .find(|(k, _)| RENAMES.iter().find(|(o, _)| o == k).map(|(_, n)| *n).unwrap_or(k.as_str()) == *key);
         if let Some((_, raw)) = raw
             && let Some((pct, true)) = number(&first_str(Some(raw)))
-            && let Some(b) = file.settings.get(*base).and_then(Value::as_f64)
         {
-            let x = b * pct / 100.0;
-            let x = if key.ends_with("height") { (x * 1000.0).round() / 1000.0 } else { (x * 10.0).round() / 10.0 };
-            set(&mut file, key, json!(x));
+            if let Some(b) = file.settings.get(*base).and_then(Value::as_f64) {
+                let x = b * pct / 100.0;
+                let x = if key.ends_with("height") { (x * 1000.0).round() / 1000.0 } else { (x * 10.0).round() / 10.0 };
+                set(&mut file, key, json!(x));
+            } else {
+                // Podstawa dziedziczona (nie w tym pliku): formuła liczona z wartości po
+                // dziedziczeniu – tak jak procent w Orce.
+                set(&mut file, key, json!(format!("={base} * {}", pct / 100.0)));
+            }
         }
     }
     // PrusaSlicer: małe obwody to pętle krótsze niż okrąg o promieniu 6,5 mm (stała
@@ -2369,6 +2379,25 @@ mod tests {
         assert_eq!(pr.settings["imex_parallel_mode"], json!("mirror"));
         // Tylko ostrzeżenia o obszarze stołu (stół Orki od X = 10, drukarka bez stołu).
         assert!(report.warnings.iter().all(|w| w.contains("print area")), "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn internal_bridge_speed_percent_and_disabled_fuzzy_skin() {
+        let imp = |pairs: &[(&str, &str)]| {
+            let flat: IndexMap<String, Value> = pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+            let mut report = ImportReport::default();
+            let f = process(Schema::builtin(), App::Orca, "p", &flat, 0.4, &mut report);
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            f
+        };
+        // Podstawa w tym samym pliku – liczba; dziedziczona – formuła.
+        let f = imp(&[("bridge_speed", "40"), ("internal_bridge_speed", "150%"), ("fuzzy_skin", "disabled_fuzzy")]);
+        assert_eq!(f.settings.get("internal_bridge_speed"), Some(&json!(60.0)));
+        assert_eq!(f.settings.get("fuzzy_skin"), Some(&json!("none")));
+        let f = imp(&[("internal_bridge_speed", "150%")]);
+        assert_eq!(f.settings.get("internal_bridge_speed"), Some(&json!("=bridge_speed * 1.5")));
+        let f = imp(&[("internal_bridge_speed", "70")]);
+        assert_eq!(f.settings.get("internal_bridge_speed"), Some(&json!(70.0)));
     }
 
     #[test]

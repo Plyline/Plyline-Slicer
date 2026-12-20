@@ -138,7 +138,7 @@ starts venting; the chamber is not heated and nothing waits for it.
 
 ```sh
 plyline-cli presets build-library --orca "C:/Program Files/OrcaSlicer/resources/profiles" \
-    --package-version 2.2.0 --source-name "OrcaSlicer 2.5.0" -o profiles
+    --package-version 2.3.0 --source-name "OrcaSlicer 2.5.0" -o profiles
 ```
 
 `--vendor <name>` limits the build to some vendors, `--prusa <dir>` adds PrusaSlicer's vendor bundles
@@ -643,7 +643,10 @@ What the importer handles:
   `machine_max_acceleration_retracting` / `machine_min_*_rate`, `internal_solid_infill_line_width`,
   `print_flow_ratio` and the other `*_flow_ratio` keys and `adaptive_pressure_advance*` keep their
   keys; percentages (small perimeters of the outer wall speed, first-layer travel of the travel
-  speed / acceleration) become values. Adaptive pressure advance is turned off for filaments with
+  speed / acceleration, internal bridges of the bridge speed) become values – or a formula such as
+  `=bridge_speed * 1.5` when the base value is inherited from a parent preset. Orca's
+  `fuzzy_skin = disabled_fuzzy` ("Disabled", also for painted areas) becomes `none` (Plyline has no
+  fuzzy skin painting). Adaptive pressure advance is turned off for filaments with
   `enable_pressure_advance` off. From PrusaSlicer: `first_layer_infill_speed`,
   `solid_infill_extrusion_width`, `small_perimeter_speed` (a percentage of `perimeter_speed`; the
   threshold is set to PrusaSlicer's fixed 6.5 mm radius), `travel_speed_z` and the machine limits.
