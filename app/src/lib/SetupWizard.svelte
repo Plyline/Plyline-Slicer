@@ -54,10 +54,20 @@
   /** Kierunek przejścia (1 – dalej, −1 – wstecz) do animacji. */
   let dir = $state(1);
 
-  function go(n: number) {
+  async function go(n: number) {
     if (n < 0 || n >= STEPS.length || n === step) return;
+    // Po wyborze drukarek: ich producenci muszą być włączeni (katalog ma wszystkich producentów,
+    // biblioteka – tylko włączonych), żeby podsumowanie znalazło drukarki i ich presety.
+    if (step === 1 && chosen.length) await ensureVendors();
     dir = n > step ? 1 : -1;
     step = n;
+  }
+  async function ensureVendors() {
+    try {
+      if (await api.enablePrinterVendors(chosen)) await onlibrary();
+    } catch (e) {
+      error = String(e);
+    }
   }
 
   // ---------- drukarki systemowe ----------
@@ -135,7 +145,8 @@
     finishing = true;
     error = "";
     try {
-      await api.finishSetup(valid);
+      // Włącza dokładnie producentów wybranych drukarek (bez drukarek – wybór bez zmian).
+      await api.finishSetup(valid, true);
       onfinish({ ...match, printers: valid });
     } catch (e) {
       error = String(e);

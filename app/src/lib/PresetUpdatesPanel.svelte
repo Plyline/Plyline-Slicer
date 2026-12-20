@@ -183,6 +183,11 @@
             {#if v.from_cache}
               <span class="badge" title={t("Bundled with the app: {version}", { version: v.bundled_version ?? "–" })}>{t("updated")}</span>
             {/if}
+            {#if !v.loaded}
+              <span class="badge off" title={t("Turned off in Manufacturers – not loaded, no update reminders")}>{t("off")}</span>
+            {:else if !v.enabled}
+              <span class="badge" title={(v.needed_by ?? []).join(", ")}>{t("loaded – presets need it")}</span>
+            {/if}
             {#if v.cache_error}
               <span class="badge bad" title={v.cache_error}>{t("installed update ignored")}</span>
             {/if}
@@ -355,6 +360,10 @@
     border-radius: 8px;
     background: var(--chip);
     font-size: 12px;
+  }
+  .badge.off {
+    background: var(--chip);
+    color: var(--muted);
   }
   .badge.bad {
     background: rgba(239, 107, 107, 0.16);

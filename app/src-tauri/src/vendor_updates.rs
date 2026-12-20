@@ -33,7 +33,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
 
-/// Domyślny indeks: wydania repozytorium aplikacji.
+/// Domyślny indeks: wydania repozytorium aplikacji. Jedyne miejsce adresu domyślnego źródła –
+/// przeniesienie pakietów do osobnego repozytorium presetów to zmiana tej stałej.
 pub const DEFAULT_INDEX_URL: &str =
     "https://github.com/damian5602/plyline/releases/latest/download/profiles-index.json";
 /// Zaufane klucze publiczne wbudowane w aplikację.
@@ -423,9 +424,24 @@ pub async fn download_and_install(
         .map_err(|e| e.to_string())?
 }
 
-/// Pakiety z indeksu nowsze od zainstalowanych.
+/// Czy aktualizacja pakietu `id` jest oferowana przy wyborze producentów: dla zainstalowanego
+/// pakietu – gdy jest wczytany (włączony albo potrzebny presetom użytkownika); wyłączone nie
+/// przypominają o sobie. Pakiet spoza zainstalowanych – tylko bez wyboru producentów (wszyscy
+/// włączeni), jak dotąd; z wyborem pojawi się w etapie 2 jako „do pobrania” w sekcji Producenci.
+pub fn offered(id: &str, installed: &[VendorSource]) -> bool {
+    match installed.iter().find(|s| s.vendor == id) {
+        Some(s) => s.loaded,
+        None => installed.iter().all(|s| s.enabled),
+    }
+}
+
+/// Pakiety z indeksu nowsze od zainstalowanych (tylko oferowane – [`offered`]).
 fn newer(index: &ProfilesIndex, installed: &[VendorSource]) -> Vec<IndexEntry> {
-    bundles::available_updates(index, installed, env!("CARGO_PKG_VERSION")).into_iter().cloned().collect()
+    bundles::available_updates(index, installed, env!("CARGO_PKG_VERSION"))
+        .into_iter()
+        .filter(|e| offered(&e.id, installed))
+        .cloned()
+        .collect()
 }
 
 /// Wpisy indeksu dokładnie odpowiadające zgodzie użytkownika `refs` (id, wersja, SHA-256).
@@ -993,6 +1009,32 @@ mod tests {
         assert_eq!(file_url_path("file:///C:/m/%zz.json"), None);
         assert_eq!(file_url_path("file:///C:/m/%00.json"), None);
         assert_eq!(file_url_path("https://x"), None);
+    }
+
+    #[test]
+    fn disabled_vendors_are_not_offered_updates() {
+        let src = |id: &str, enabled: bool, loaded: bool| VendorSource {
+            vendor: id.into(),
+            name: None,
+            dir: PathBuf::from(id),
+            version: Some("1.0.0".into()),
+            bundled_version: Some("1.0.0".into()),
+            cached_version: None,
+            from_cache: false,
+            cache_error: None,
+            enabled,
+            loaded,
+            needed_by: Vec::new(),
+        };
+        // Bez wyboru producentów: wszyscy, także nowy pakiet spoza zainstalowanych.
+        let all = [src("prusa", true, true), src("bambu", true, true)];
+        assert!(offered("bambu", &all) && offered("newco", &all));
+        // Z wyborem: wyłączony nie, wyłączony-ale-potrzebny tak, nowy pakiet nie.
+        let some = [src("prusa", true, true), src("bambu", false, false), src("creality", false, true)];
+        assert!(offered("prusa", &some));
+        assert!(!offered("bambu", &some));
+        assert!(offered("creality", &some));
+        assert!(!offered("newco", &some));
     }
 
     #[test]

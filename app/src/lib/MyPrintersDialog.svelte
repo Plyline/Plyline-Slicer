@@ -20,10 +20,12 @@
     /** Bieżąca drukarka. */
     current: string;
     onclose: () => void;
+    /** Po włączeniu producentów wybranych drukarek – przeładowanie biblioteki okna głównego. */
+    onlibrary: () => Promise<void>;
     /** Po zapisaniu: nowa lista i drukarki dodane teraz. */
     onsave: (printers: string[], added: string[]) => void;
   }
-  let { presets, initial, current, onclose, onsave }: Props = $props();
+  let { presets, initial, current, onclose, onlibrary, onsave }: Props = $props();
 
   let catalog = $state.raw<PrinterCatalog | null>(null);
   let error = $state("");
@@ -51,6 +53,9 @@
     saving = true;
     error = "";
     try {
+      // Drukarki wyłączonych producentów: producent jest włączany, biblioteka wczytana od nowa
+      // (dopiero wtedy drukarki są w `presets`).
+      if (chosen.length && (await api.enablePrinterVendors(chosen))) await onlibrary();
       await api.finishSetup(valid);
       onsave(valid, added);
     } catch (e) {

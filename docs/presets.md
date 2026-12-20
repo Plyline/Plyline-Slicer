@@ -151,6 +151,54 @@ nozzle diameter.
 
 Newer versions of these packages can be installed online – see [Preset updates](#preset-updates).
 
+### Choosing manufacturers
+
+Loading all 69 packages takes about half a second at every start and fills every list with
+presets you never use. You can choose the **manufacturers** whose presets Plyline loads:
+
+- The **setup wizard** does it for you: finishing it turns on exactly the manufacturers of the
+  printers you picked (plus `generic`). If you pick no printer, nothing changes. The printer picker
+  in the wizard and in *Add or remove printers…* always offers **every** installed manufacturer; a
+  printer of a manufacturer that is turned off turns that manufacturer on.
+- **Preset manager → Manufacturers** lists all installed packages (name from `_vendor.json`, number of
+  printers, size, version) with search and *Select all*. *Apply* saves the choice and reloads the
+  preset library without restarting. Checking every manufacturer means “all” (also packages added
+  later).
+
+The choice is stored as `enabled_vendors` in `settings.json` in the app data directory. Without it –
+a new installation before the wizard finishes, or an upgrade from an older version – every
+manufacturer is loaded, so nothing changes until you choose. `generic` (shared bases and generic
+filaments and processes) is always loaded.
+
+Turning a manufacturer off never breaks anything you use:
+
+- A package that one of **your presets** is based on (a saved or imported preset inheriting from one
+  of its presets, also through another package) or that holds a printer from **My printers** is
+  still loaded. The Manufacturers list marks it *loaded – presets need it* and names the presets;
+  delete or change those presets and it stops loading at the next start or reload.
+- Manufacturers of the presets **selected right now** (printer, filaments, process) stay turned on
+  when you apply – the list shows a note before you apply and names them afterwards.
+- Presets of other manufacturers simply disappear from the lists; turning the manufacturer back on
+  brings them back unchanged.
+
+[Preset updates](#preset-updates) follow the choice: updates are offered only for loaded packages,
+so manufacturers that are off do not remind you of updates (the updates panel marks them *off*;
+an installed update stays installed and is used again when you turn the manufacturer back on).
+New packages from the update index that are not installed at all are offered only when every
+manufacturer is on.
+
+Startup time, measured on the bundled library (release build, warm disk cache, Windows 11,
+`cargo test -p plyline --release vendor_selection_timing -- --ignored --nocapture`):
+
+| Manufacturers loaded | Presets | Library load |
+|---|---|---|
+| all 69 | 11,286 | 564 ms |
+| Prusa, Bambu Lab, Creality | 3,833 | 199 ms |
+| Prusa | 826 | 44 ms |
+
+The printer catalog of the wizard is built from the printer and model files of all packages only
+(2,033 presets, about 150 ms the first time it is opened), not from the whole library.
+
 ## Saving your own presets
 
 Changing a value in the settings panel or a preset dialog creates an *unsaved* change that is used
@@ -195,6 +243,7 @@ the number of stored settings and the date of the last change; presets selected 
   taken get a new one, and presets whose base preset is missing are reported and skipped.
 - **Show folder** opens the user presets folder in the file manager.
 - **Git backup** versions your presets in a Git repository (see below).
+- **Manufacturers** chooses whose presets are loaded (see [Choosing manufacturers](#choosing-manufacturers)).
 - **Updates & snapshots** checks for and installs newer vendor presets and takes or restores
   configuration snapshots (see [Preset updates](#preset-updates) and
   [Configuration snapshots](#configuration-snapshots)).

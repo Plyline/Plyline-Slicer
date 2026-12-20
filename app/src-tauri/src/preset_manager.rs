@@ -471,12 +471,26 @@ pub fn setup_state(state: State<AppState>) -> CmdResult<SetupInfo> {
     })
 }
 
+/// „Moje drukarki” zapisane w kreatorze (pakiety ich producentów są zawsze wczytywane).
+pub(crate) fn my_printers(user_dir: &Path) -> Vec<String> {
+    read_setup(&setup_path(user_dir)).printers
+}
+
+/// Zapisuje stan kreatora. `vendors = true` (zakończenie kreatora): włącza dokładnie
+/// producentów wybranych drukarek (i `generic`) i wczytuje bibliotekę od nowa; bez wybranych
+/// drukarek wybór producentów zostaje bez zmian.
 #[tauri::command]
-pub fn finish_setup(state: State<AppState>, printers: Vec<String>) -> CmdResult<()> {
+pub fn finish_setup(state: State<AppState>, printers: Vec<String>, vendors: Option<bool>) -> CmdResult<()> {
     let path = setup_path(&state.user_dir);
+    let chosen = printers.clone();
     let s = SetupState { done: true, printers };
     std::fs::write(&path, serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if vendors == Some(true) && !chosen.is_empty() {
+        let set = crate::vendor_selection::packages_of_printers(&state, &chosen)?;
+        crate::vendor_selection::store_enabled(&state, Some(set))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -258,6 +258,9 @@ pub fn diff_bundle(staged: &Path, vendor: &str, bundled: &Path, cache: &Path, us
         cached_version: None,
         from_cache: true,
         cache_error: None,
+        enabled: true,
+        loaded: true,
+        needed_by: Vec::new(),
     });
     let load = |srcs: &[VendorSource]| {
         let mut lib = PresetLibrary::new();

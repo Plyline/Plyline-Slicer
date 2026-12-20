@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ustawienia aplikacji poza presetami (`settings.json` w danych aplikacji): zatwierdzone
-//! skrypty przetwarzania końcowego, folder kopii presetów w Git i aktualizacje presetów producentów.
+//! skrypty przetwarzania końcowego, folder kopii presetów w Git, aktualizacje presetów producentów
+//! i wybór producentów, których presety są wczytywane.
 
 use config::bundles::IndexSeen;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -31,6 +32,10 @@ pub struct AppSettings {
     /// podsunięciem starszego indeksu.
     #[serde(default)]
     pub preset_index_seen: BTreeMap<String, IndexSeen>,
+    /// Producenci (identyfikatory pakietów), których presety są wczytywane; `None` – wszyscy
+    /// (domyślnie, także po aktualizacji ze starszej wersji). `generic` zawsze.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_vendors: Option<BTreeSet<String>>,
 }
 
 fn enabled() -> bool {
@@ -47,6 +52,7 @@ impl Default for AppSettings {
             preset_updates_last_check: None,
             preset_updates_allow_unsigned: false,
             preset_index_seen: BTreeMap::new(),
+            enabled_vendors: None,
         }
     }
 }
@@ -89,6 +95,7 @@ mod tests {
             "https://x/i.json".into(),
             IndexSeen { generated: 5, versions: BTreeMap::from([("prusa".into(), "1.0.1".into())]) },
         );
+        s.data.enabled_vendors = Some(BTreeSet::from(["prusa".to_string()]));
         s.save().unwrap();
         assert_eq!(SettingsStore::load(path).data, s.data);
         let _ = std::fs::remove_dir_all(&dir);
@@ -100,5 +107,7 @@ mod tests {
         assert!(old.preset_updates_auto);
         assert!(!old.preset_updates_allow_unsigned);
         assert!(AppSettings::default().preset_updates_auto);
+        // Starszy plik bez wyboru producentów – wszyscy włączeni.
+        assert_eq!(old.enabled_vendors, None);
     }
 }
