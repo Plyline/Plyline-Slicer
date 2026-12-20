@@ -2,7 +2,9 @@
 <!-- Wybór drukarek z katalogu producentów (kreator i okno „Moje drukarki”): lista producentów
      z licznikami, modele wybranego producenta albo wyniki wyszukiwania (producent + model + dysza),
      przyciski dysz wybierające presety drukarek, obrazki modeli wczytywane, gdy karta jest widoczna.
-     Na ekranie najwyżej PAGE modeli naraz („Pokaż więcej”) – katalog ma ponad tysiąc drukarek. -->
+     Na ekranie najwyżej PAGE modeli naraz („Pokaż więcej”) – katalog ma ponad tysiąc drukarek.
+     Modele z katalogu wydania (pakiet niezainstalowany, `download`) mają znacznik „pobierz”
+     i obrazek zastępczy. -->
 <script lang="ts" module>
   import { api } from "./api";
 
@@ -210,6 +212,9 @@
                   </span>
                   <span class="txt">
                     <b title={m.model}>{m.model}</b>
+                    {#if m.download}
+                      <span class="dl" title={t("Presets not installed yet – downloaded when you finish")}><Icon name="import" size={11} />{t("download")}</span>
+                    {/if}
                     <span class="nozzles" role="group" aria-label={t("Nozzle")}>
                       {#each m.nozzles as n (n.printer)}
                         <button
@@ -393,6 +398,14 @@
   }
   .card.on .pic {
     color: var(--accent);
+  }
+  .dl {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    width: fit-content;
+    color: var(--muted);
+    font-size: 11px;
   }
   .pic img {
     position: absolute;

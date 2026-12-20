@@ -1086,6 +1086,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             for e in &index.vendors {
                 println!("{:<12} {:<10} {:>9} B  {}", e.id, e.version, e.size, e.url);
             }
+            if let Some(c) = &index.catalog {
+                println!("{:<12} {:<10} {:>9} B  {}", tr!("catalog"), "", c.size, c.url);
+            }
             println!("{}", out.join(config::bundles::INDEX_FILE).display());
             match key {
                 Some(key) => {

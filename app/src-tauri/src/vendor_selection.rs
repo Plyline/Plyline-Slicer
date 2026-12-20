@@ -11,9 +11,10 @@
 //! proces – trzymanego w interfejsie) zachowuje [`set_enabled_vendors`], dopisując ich do
 //! ustawienia.
 //!
-//! Etap 2 (pobieranie pakietów z wydań GitHub) doda trzeci stan obok „zainstalowany
-//! i włączony” / „zainstalowany, wyłączony”: „dostępny w indeksie, niezainstalowany” – włączenie
-//! takiego producenta pobierze pakiet mechanizmem aktualizacji presetów.
+//! Trzeci stan obok „zainstalowany i włączony” / „zainstalowany, wyłączony” – „dostępny
+//! w wydaniu presetów, niezainstalowany” (mały instalator) – obsługuje
+//! [`crate::vendor_download`]: zaznaczenie takiego producenta pobiera pakiet podpisaną ścieżką
+//! aktualizacji presetów i go włącza.
 
 use crate::printer_catalog::{CatalogData, catalog_data};
 use crate::{AppState, CmdResult};
@@ -42,6 +43,8 @@ pub struct VendorPackage {
     pub always: bool,
     /// Używana jest zainstalowana aktualizacja.
     pub from_cache: bool,
+    /// Pakiet jest wbudowany w aplikację (inaczej pobrany z wydania presetów – mały instalator).
+    pub bundled: bool,
     /// Wyłączony, a wczytany, bo potrzebują go te presety (nazwy).
     pub needed_by: Vec<String>,
     /// Presety w użyciu pochodzące z pakietu (wybór, „Moje drukarki”, presety użytkownika
@@ -133,6 +136,7 @@ pub(crate) fn packages(
                 loaded: s.loaded,
                 always: s.vendor == ALWAYS_ENABLED,
                 from_cache: s.from_cache,
+                bundled: s.bundled_version.is_some(),
                 needed_by: s.needed_by.iter().map(name).collect(),
                 used_by: used.get(&s.vendor).cloned().unwrap_or_default(),
                 printers,

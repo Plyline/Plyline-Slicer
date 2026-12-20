@@ -40,8 +40,14 @@ magic-wand button in the header (*Setup wizard…*).
    0.6 mm nozzle (`0,6` and `0.6mm` work too); *Escape* clears the search. *Selected* lists the
    printers you picked so far. Long result lists show the first models with a *Show more* button.
    The chosen printers form the **My printers** group of the printer list. The picker always shows
-   every bundled manufacturer, and finishing the wizard loads only the presets of the manufacturers
-   you picked printers from (plus the generic ones) – a faster start and shorter lists. Nothing is
+   every manufacturer – with the default (slim) installer also those whose presets are not
+   installed yet: their printers come from the printer catalog of the signed preset release, carry a
+   *download* mark and a placeholder picture, and the note under the picker names the packages that
+   will be downloaded (with their size). Finishing the wizard loads only the presets of the
+   manufacturers you picked printers from (plus the generic ones) – a faster start and shorter lists.
+   **Without a connection** the picker shows only what is installed (on a slim installation: none
+   of the vendor printers) and says so; import your profiles from another slicer in the next step,
+   or finish without a printer and download manufacturers later in the preset manager. Nothing is
    saved before *Start slicing*; pick no printer (or skip the wizard) to keep all manufacturers. Change it later in the preset manager under *Manufacturers*
    (see [Choosing manufacturers](presets.md#choosing-manufacturers)).
 3. **Import** – optionally import printers, filaments and processes from OrcaSlicer / PrusaSlicer
@@ -52,7 +58,11 @@ magic-wand button in the header (*Setup wizard…*).
    the network* or *Test connection* yourself.
 5. **Done** – a summary; with several printers chosen, pick the one to start with. *Start slicing*
    selects that printer with a matching filament (generic PLA if available) and process (0.20 mm if
-   available).
+   available). If presets of chosen printers still have to be downloaded, the button reads
+   *Download and start slicing*: the packages are downloaded and checked first (with progress), then
+   the filament and process are chosen. A package that fails is reported and its printers are
+   unselected, so you can retry or pick others. With no printer chosen the button reads *Finish
+   without a printer*.
 
 Finishing or skipping the wizard is remembered in `setup.json` in the app data directory, so it does
 not open again by itself.

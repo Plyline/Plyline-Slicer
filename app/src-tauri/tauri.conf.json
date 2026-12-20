@@ -41,7 +41,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../profiles/": "profiles/",
+      "../../profiles/generic/": "profiles/generic/",
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
       "../../THIRD-PARTY-LICENSES.md": "THIRD-PARTY-LICENSES.md"

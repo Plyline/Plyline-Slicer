@@ -180,7 +180,9 @@
           <div class="vendor">
             <b>{v.name ?? v.vendor}</b>
             <span class="mono">{v.version ?? "–"}</span>
-            {#if v.from_cache}
+            {#if v.from_cache && !v.bundled_version}
+              <span class="badge" title={t("Not bundled with the app – downloaded from the preset release")}>{t("downloaded")}</span>
+            {:else if v.from_cache}
               <span class="badge" title={t("Bundled with the app: {version}", { version: v.bundled_version ?? "–" })}>{t("updated")}</span>
             {/if}
             {#if !v.loaded}
@@ -191,7 +193,7 @@
             {#if v.cache_error}
               <span class="badge bad" title={v.cache_error}>{t("installed update ignored")}</span>
             {/if}
-            {#if v.from_cache || v.cache_error}
+            {#if v.bundled_version && (v.from_cache || v.cache_error)}
               <button class="link" disabled={busy} onclick={() => resetVendor(v)} title={t("Remove the installed update and use the presets bundled with the app")}>
                 {t("Reset to bundled")}
               </button>

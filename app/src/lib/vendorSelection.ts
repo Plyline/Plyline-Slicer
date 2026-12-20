@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Sekcja „Producenci” menedżera presetów: wyszukiwanie, zaznaczanie, co zostanie zapisane
-// i które wyłączane pakiety zostaną mimo to wczytane (używane presety).
+// i które wyłączane pakiety zostaną mimo to wczytane (używane presety); pakiety z wydania
+// presetów do pobrania (mały instalator) i brakujące pakiety po przejściu z pełnego instalatora.
 // Bez importów wartości – testowane bezpośrednio w Node.
-import type { VendorPackage } from "./api";
+import type { MissingVendorPackage, OnlinePackage, PresetUpdateRef, VendorPackage } from "./api";
 
 /** Producenci pasujący do zapytania (każde słowo w nazwie albo identyfikatorze). */
-export function searchVendors(list: VendorPackage[], query: string): VendorPackage[] {
+export function searchVendors<T extends { name: string; id: string }>(list: T[], query: string): T[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return list;
   return list.filter((v) => {
@@ -65,4 +66,50 @@ export function checkedTotals(list: VendorPackage[], checked: Iterable<string>):
 export function formatSize(bytes: number): string {
   if (bytes < 1000 * 1000) return `${Math.max(1, Math.round(bytes / 1000))} kB`;
   return `${(bytes / 1000 / 1000).toFixed(1)} MB`;
+}
+
+/** Pakiety z wydania, których nie ma wśród zainstalowanych i które pasują do tej wersji
+ *  aplikacji – do pobrania. */
+export function downloadable(online: OnlinePackage[], local: VendorPackage[]): OnlinePackage[] {
+  const have = new Set(local.map((v) => v.id));
+  return online.filter((p) => p.installed === null && p.compatible && !have.has(p.id));
+}
+
+/** Nowsze wersje zainstalowanych pakietów w wydaniu: id → wersja. */
+export function availableUpdates(online: OnlinePackage[], local: VendorPackage[]): Map<string, string> {
+  const have = new Set(local.map((v) => v.id));
+  return new Map(online.filter((p) => p.update && have.has(p.id)).map((p) => [p.id, p.version]));
+}
+
+/** Zgoda na pobranie zaznaczonych pakietów: dokładnie wpisy z listy, którą widzi użytkownik. */
+export function downloadRefs(list: OnlinePackage[], checked: Iterable<string>): PresetUpdateRef[] {
+  const set = new Set(checked);
+  return list.filter((p) => set.has(p.id)).map((p) => ({ id: p.id, version: p.version, sha256: p.sha256 }));
+}
+
+/** Liczba, rozmiar archiwów i liczba drukarek (gdy znana) zaznaczonych do pobrania. */
+export function downloadTotals(list: OnlinePackage[], checked: Iterable<string>): { count: number; size: number; printers: number } {
+  const set = new Set(checked);
+  const on = list.filter((p) => set.has(p.id));
+  return { count: on.length, size: on.reduce((s, p) => s + p.size, 0), printers: on.reduce((s, p) => s + (p.printers ?? 0), 0) };
+}
+
+/** Brakujący pakiet do pokazania: z wpisem wydania (do pobrania) albo bez (wydanie niedostępne). */
+export interface MissingRow {
+  id: string;
+  name: string;
+  chosen: boolean;
+  needed_by: string[];
+  pkg: OnlinePackage | null;
+}
+
+/** Brakujące pakiety z wpisami wydania. `online = null` – wydanie niedostępne (brak sieci):
+ *  wszyscy kandydaci, bez wpisów. Z wydaniem – tylko pakiety, które ono ma (przedrostek
+ *  identyfikatora presetu, który nie jest pakietem, znika). */
+export function missingRows(missing: MissingVendorPackage[], online: OnlinePackage[] | null): MissingRow[] {
+  return missing.flatMap((m): MissingRow[] => {
+    if (online === null) return [{ ...m, name: m.id, pkg: null }];
+    const pkg = online.find((p) => p.id === m.id && p.installed === null && p.compatible);
+    return pkg ? [{ ...m, name: pkg.name, pkg }] : [];
+  });
 }

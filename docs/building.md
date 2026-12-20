@@ -44,9 +44,24 @@ Notes:
 - `cargo run` alone does not work from the workspace root because the workspace has two binaries.
   Start the app with `npx tauri dev` / `npx tauri build`, which also build the frontend.
   `cargo run -p plyline` in debug mode expects the Vite dev server to be running.
-- `npx tauri build` without `--no-bundle` additionally produces installers for the platform.
+- `npx tauri build` without `--no-bundle` additionally produces installers for the platform – see
+  [Installers](#installers).
 - Frontend checks: `npm run check` (svelte-check) in `app/`.
 - Translation files: `npm run lang` / `npm run lang:check` in `app/` (see [Translations](translations.md)).
+
+## Installers
+
+Two variants, both from `app/`:
+
+| Command | Bundled presets | Use |
+|---|---|---|
+| `npm run tauri:build` (`tauri build`) | only `profiles/generic` (≈ 5 KB, 13 files) | default **slim** installer; vendor packages are downloaded from the signed preset release in the setup wizard or under *Manufacturers* |
+| `npm run tauri:build:full` (`tauri build --config src-tauri/tauri.full.conf.json`) | all of `profiles/` (≈ 19 MB, 11,800 files; ≈ 11.5 MB as zip archives) | **full offline** installer, works without any download |
+
+`src-tauri/tauri.full.conf.json` is a config overlay that replaces the `bundle.resources` entry
+for `profiles/generic` with the whole `profiles/` folder. The public key for preset updates
+(`profiles/update-keys.pub`) is compiled into the app in both variants. `npx tauri dev` always reads
+the repository's `profiles/` directly.
 
 ## Tests, golden G-code snapshots and benchmarks
 

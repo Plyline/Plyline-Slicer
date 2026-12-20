@@ -92,6 +92,14 @@ ABS, ASA, TPU** filaments and **0.12 / 0.16 / 0.20 / 0.28 mm** processes for 0.4
 `plyline-cli presets validate` checks all presets; `$SLICER_PROFILES` (or `--profiles` in the CLI)
 points to another system preset folder.
 
+**What the installer contains.** The default (**slim**) installer ships only `profiles/generic`
+(about 5 KB instead of 19 MB in 11,800 files); the vendor packages are downloaded on demand from the
+signed preset release – in the setup wizard and under *Manufacturers* (see
+[Downloading manufacturers](#downloading-manufacturers-slim-installer)). The **full offline
+installer** bundles every package as before (`npm run tauri:build:full`, see
+[Building](building.md#installers)). Development builds (`npx tauri dev`) always read the repository's
+`profiles/`.
+
 The vendor packages – **69 vendors, 446 printer models, 1,174 printers** (one per nozzle size),
 **4,832 filaments** and **2,547 processes**, about 15 MB in 11,400 files – are generated from the
 vendor profiles shipped with **OrcaSlicer 2.5.0** (AGPL-3.0; see `NOTICE`): all Bambu Lab models
@@ -161,12 +169,17 @@ presets you never use. You can choose the **manufacturers** whose presets Plylin
   before you press *Start slicing* – skipping or closing the wizard changes nothing, and so does
   finishing it without a printer from the vendor library (none, or only imported printers). The
   printer picker in the wizard and in *Add or remove printers…* always offers **every** installed
-  manufacturer; saving *Add or remove printers…* with a printer of a manufacturer that is off turns
+  manufacturer (the wizard also the ones not installed yet – see
+  [Downloading manufacturers](#downloading-manufacturers-slim-installer)); saving *Add or remove printers…* with a printer of a manufacturer that is off turns
   that manufacturer on.
 - **Preset manager → Manufacturers** lists all installed packages (name from `_vendor.json`, number of
-  printers, size, version) with search and *Select all*. *Apply* saves the choice and reloads the
-  preset library without restarting. Checking every manufacturer means “all” (also packages added
-  later).
+  printers, size, version; *downloaded* for a package that is not bundled with the app, *update …
+  available* when the preset release has a newer version – install it under *Updates & snapshots*)
+  with search and *Select all*, and below them the manufacturers of the preset release that are
+  **not installed** (number of printers when the release publishes a printer catalog, download
+  size, version). *Apply* downloads the checked not-installed packages, turns them on, saves the
+  choice and reloads the preset library without restarting. Checking every installed manufacturer
+  means “all” (also packages added later).
 
 The choice is stored as `enabled_vendors` in `settings.json` in the app data directory. Without it –
 a new installation before the wizard finishes, or an upgrade from an older version – every
@@ -187,8 +200,9 @@ Turning a manufacturer off never breaks anything you use:
 [Preset updates](#preset-updates) follow the choice: updates are offered only for loaded packages,
 so manufacturers that are off do not remind you of updates (the updates panel marks them *off*;
 an installed update stays installed and is used again when you turn the manufacturer back on).
-New packages from the update index that are not installed at all are offered only while no
-manufacturer choice is saved (they would not be loaded otherwise).
+Packages of the release that are not installed at all are never offered as updates – they are
+listed under *Manufacturers* as *not installed* (on a slim installation that is every
+manufacturer).
 
 Startup time, measured on the bundled library (release build, warm disk cache, Windows 11,
 `cargo test -p plyline --release vendor_selection_timing -- --ignored --nocapture`):
@@ -201,6 +215,45 @@ Startup time, measured on the bundled library (release build, warm disk cache, W
 
 The printer catalog of the wizard is built from the printer and model files of all packages only
 (2,033 presets, about 150 ms the first time it is opened), not from the whole library.
+
+### Downloading manufacturers (slim installer)
+
+The slim installer contains only `generic`. Everything else comes from the same signed preset
+release as [preset updates](#preset-updates) and is installed into the vendor cache with the same
+checks (signed index, SHA-256 and size of every archive from the index, network rules, archive
+safety checks, schema validation, manifest). There is no other download path.
+
+- **Package list.** Opening *Manufacturers* or the setup wizard downloads the release index
+  (`profiles-index.json` + signature) – metadata only, kept for 10 minutes – and shows every package
+  as *installed*, *update available* or *not installed*. Without a connection (or with a server
+  error) the installed packages stay fully manageable and a note says the others cannot be listed
+  right now (*Refresh* tries again).
+- **Printer catalog.** A release built by this version also publishes `printer-catalog.json`
+  (about 150 KB for 69 manufacturers, 446 models and 1,174 printers): the printer models of every
+  package (vendor, model id and name, nozzles with their printer preset ids and names) without
+  pictures. The signed index lists its SHA-256 and size; a catalog that does not match is ignored.
+  It lets the wizard show **every** manufacturer's printers without downloading any package. Models
+  of packages that are not installed show a placeholder picture and a *download* mark; pictures of
+  installed packages are shown as usual. A release without a catalog (such as `profiles-2026.12.20`)
+  still works: the Manufacturers list has no printer counts and the wizard offers the
+  not-installed manufacturers as buttons that download the package right away.
+- **Downloading.** Packages are downloaded only after you act – *Download and apply* under
+  *Manufacturers*, *Download and start slicing* in the wizard, *Download* in the missing-presets
+  bar – and only exactly the entries you saw (id, version and checksum): the app downloads the
+  signed index again and refuses if any of them changed. Progress is shown per package; a failed
+  package is reported by name and the others are installed. New packages replace nothing, so no
+  snapshot is taken. A downloaded package has no bundled copy, so *Reset to bundled* is not offered
+  for it – turn the manufacturer off instead.
+- **Upgrading from a full installation.** After an update from a build that bundled every package,
+  the packages that are not in the vendor cache disappear from the app folder. Packages installed
+  earlier as updates are still in the vendor cache and are used directly. At startup the app checks
+  which packages are still needed – manufacturers in your choice, packages your own presets are
+  based on, *My printers* and the current selection (the id prefix, `prusa.…` → `prusa`) – and, if
+  any is missing, downloads the release index and shows a bar **“Presets for X, Y are missing”**
+  with a **Download** button. Nothing is downloaded until you press it. Your presets are never
+  changed or removed meanwhile: a preset whose base preset is missing stays in the library and the
+  load diagnostics name it (“Your preset … is based on `…`, which is not installed”); it works again
+  as soon as the package is downloaded.
 
 ## Saving your own presets
 
@@ -380,9 +433,11 @@ configuration updates.
   the app ignore the installed package (marked *installed update ignored*) and use the bundled one. A
   cached package replaces the bundled one of the same vendor **only while its version is newer**;
   after an app update that bundles a newer version, the bundled one is used again. Packages of other
-  vendors are not affected. An index entry can require a minimum app version (`min_app_version`);
+  vendors are not affected. A cached package of a vendor that is not bundled at all (slim installer)
+  is used directly. An index entry can require a minimum app version (`min_app_version`);
   older apps skip it. **Reset to bundled** next to an updated vendor removes the installed package
-  (after a snapshot) and goes back to the presets shipped with the app.
+  (after a snapshot) and goes back to the presets shipped with the app; it is not offered for a
+  downloaded package without a bundled copy.
 
 The **Updates & snapshots** button in the preset manager shows the package versions in use (marked
 *updated* when it comes from the vendor cache), **Check for updates**, the list of available updates
@@ -421,7 +476,8 @@ PLYLINE_UPDATE_KEY_FILE=~/.plyline-keys/plyline-update.key scripts/publish-profi
 ```
 
 The script validates the presets (`presets validate --strict`), copies `profiles/` into the clone and
-commits the changes, builds one archive per vendor and the index with absolute addresses for the tag
+commits the changes, builds one archive per vendor, the printer catalog (`printer-catalog.json`) and
+the index with absolute addresses for the tag
 (`presets bundle --base-url https://github.com/damian5602/plyline-profiles/releases/download/<tag>`),
 signs the index, pushes the commit and tag and creates the GitHub release (as a draft, uploads the
 files, then publishes it). It refuses a tag that already has a release – published files are never
@@ -459,18 +515,58 @@ bytes of the SHA-256 of the public key, hex). Ed25519 is implemented with the pu
       "changelog": "New values for the MK4S",
       "min_app_version": "0.2.0"
     }
+  ],
+  "catalog": {
+    "url": "printer-catalog.json",
+    "sha256": "…64 hex digits…",
+    "size": 146866
+  }
+}
+```
+
+`generated` is the time the index was built (Unix seconds, required). `catalog` (optional, added
+for the slim installer) points to the printer catalog with its SHA-256 and size, covered by the
+index signature; older apps ignore the field, and the app works without it. The archive contains the vendor
+folder's files (`_vendor.json`, `printer/…json`, …) at its root. Versions are dotted numbers (`1.2.3`,
+a leading `v` and a `-suffix` are ignored).
+
+The printer catalog (compact JSON, at most 8 MB):
+
+```json
+{
+  "format": "plyline-printer-catalog",
+  "version": 1,
+  "packages": [
+    {
+      "id": "creality",
+      "version": "2.2.0",
+      "vendors": [
+        {
+          "name": "Creality",
+          "models": [
+            {
+              "id": "creality.model.k1max",
+              "model": "K1 Max",
+              "cover": false,
+              "nozzles": [{ "nozzle": 0.4, "printer": "creality.k1max.0.4", "name": "Creality K1 Max 0.4 nozzle" }]
+            }
+          ]
+        }
+      ]
+    }
   ]
 }
 ```
 
-`generated` is the time the index was built (Unix seconds, required). The archive contains the vendor
-folder's files (`_vendor.json`, `printer/…json`, …) at its root. Versions are dotted numbers (`1.2.3`,
-a leading `v` and a `-suffix` are ignored).
+Package ids follow the vendor id rules, model and printer ids may only use `A–Z a–z 0–9 . _ -`,
+names are at most 200 characters (control and invisible characters are removed before display),
+every model needs 1–64 nozzles of 0–10 mm, and a catalog has at most 20,000 models; anything else
+rejects the whole catalog.
 
 ## Configuration snapshots
 
 A snapshot stores your presets (the `.json` files of the user preset folder), the installed vendor
-packages (the vendor cache, with their manifests) and the selected printer, filaments and process,
+packages (the vendor cache with their model pictures and manifests) and the selected printer, filaments and process,
 with the time, the reason and the package versions. Snapshots are taken automatically before
 installing preset updates, before resetting a vendor to the bundled presets and before restoring
 another snapshot, and by hand with **Take snapshot** (preset manager → **Updates & snapshots**). The

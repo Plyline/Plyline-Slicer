@@ -30,6 +30,7 @@
   import SendDialog from "$lib/SendDialog.svelte";
   import UpdateBanner from "$lib/UpdateBanner.svelte";
   import PresetUpdateBanner from "$lib/PresetUpdateBanner.svelte";
+  import MissingVendorsBanner from "$lib/MissingVendorsBanner.svelte";
   import Icon from "$lib/Icon.svelte";
   import type { IconName } from "$lib/Icon.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
@@ -1824,6 +1825,7 @@
 <div class="app">
   <UpdateBanner />
   <PresetUpdateBanner selection={{ printer, filaments, process }} oninstalled={presetsChanged} />
+  <MissingVendorsBanner inUse={[printer, ...filaments, process]} onchanged={presetsChanged} />
   <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
   <header data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>

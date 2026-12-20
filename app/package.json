@@ -11,6 +11,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
+    "tauri:build": "tauri build",
+    "tauri:build:full": "tauri build --config src-tauri/tauri.full.conf.json",
     "lang": "node scripts/lang-sync.mjs",
     "lang:check": "node scripts/lang-sync.mjs --check",
     "licenses": "node scripts/third-party-licenses.mjs",

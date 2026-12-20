@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Publikuje pakiety presetów producentów w repozytorium presetów (domyślnie damian5602/plyline-profiles):
-# kopiuje profiles/ do jego klonu, commit + tag, buduje podpisane archiwa i indeks
-# (`plyline-cli presets bundle`) i tworzy wydanie z tymi plikami. Klucz podpisu nie opuszcza komputera.
+# kopiuje profiles/ do jego klonu, commit + tag, buduje podpisane archiwa, katalog drukarek
+# (printer-catalog.json – kreator małego instalatora) i indeks (`plyline-cli presets bundle`)
+# i tworzy wydanie z tymi plikami. Klucz podpisu nie opuszcza komputera.
 #
 #   PLYLINE_UPDATE_KEY_FILE=~/.plyline-keys/plyline-update.key scripts/publish-profiles.sh profiles-2026.12.20
 #   scripts/publish-profiles.sh --dry-run profiles-test     # tylko lokalnie: kopia, archiwa w dist/, bez push i wydania
@@ -60,6 +61,7 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 [ -f "$DIST/profiles-index.json.sig" ] || { echo "Index was not signed" >&2; exit 1; }
+[ -f "$DIST/printer-catalog.json" ] || { echo "Printer catalog was not built" >&2; exit 1; }
 
 echo "== Pushing and creating release $TAG in $GH_REPO"
 git -C "$REPO_DIR" tag -a "$TAG" -m "Vendor presets $TAG"
