@@ -15,6 +15,11 @@
 //! dowiązań i zbyt dużych plików), tylko pliki `.json`, każdy preset przechodzi walidację
 //! względem schematu. Katalog producenta jest podmieniany w całości, a obok zapisywany jest
 //! manifest ([`CacheManifest`]) sprawdzany przy każdym wczytaniu.
+//!
+//! Wybór producentów ([`load_library_selected`]): wczytywane są tylko pakiety włączonych
+//! producentów (i zawsze [`ALWAYS_ENABLED`]) oraz pakiety, od których zależą wczytane presety
+//! użytkownika albo wskazane presety (np. „Moje drukarki”) – wyłączenie producenta nie psuje
+//! presetów, które z niego dziedziczą.
 
 use crate::diag::{Diagnostic, Severity};
 use crate::library::PresetLibrary;
@@ -23,7 +28,7 @@ use crate::schema::Schema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -192,6 +197,24 @@ pub struct VendorSource {
     /// Pakiet w pamięci nie przeszedł sprawdzenia manifestu (używany jest wbudowany).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_error: Option<String>,
+    /// Producent wybrany przez użytkownika (ustawienie „Producenci”; bez ustawienia – wszyscy).
+    pub enabled: bool,
+    /// Pakiet wczytany do biblioteki: włączony albo potrzebny presetom użytkownika / drukarkom.
+    pub loaded: bool,
+    /// Wyłączony, ale wczytany, bo potrzebują go te presety (identyfikatory, najwyżej
+    /// [`MAX_NEEDED_BY`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needed_by: Vec<String>,
+}
+
+/// Pakiet zawsze włączony (wspólne presety bazowe `fdm.*.common` i generyczne).
+pub const ALWAYS_ENABLED: &str = "generic";
+/// Najwięcej presetów zapamiętanych w [`VendorSource::needed_by`].
+pub const MAX_NEEDED_BY: usize = 20;
+
+/// Czy producent `vendor` jest włączony w wyborze `enabled` (`None` – wszyscy).
+pub fn vendor_enabled(enabled: Option<&BTreeSet<String>>, vendor: &str) -> bool {
+    vendor == ALWAYS_ENABLED || enabled.is_none_or(|e| e.contains(vendor))
 }
 
 // ---------- wersje ----------
@@ -550,6 +573,9 @@ pub fn system_sources_checked(bundled: &Path, cache: Option<&Path>) -> (Vec<Vend
                 cached_version: None,
                 from_cache: false,
                 cache_error: None,
+                enabled: true,
+                loaded: true,
+                needed_by: Vec::new(),
             }
         })
         .collect();
@@ -588,6 +614,9 @@ pub fn system_sources_checked(bundled: &Path, cache: Option<&Path>) -> (Vec<Vend
                 cached_version: Some(meta.version),
                 from_cache: true,
                 cache_error: None,
+                enabled: true,
+                loaded: true,
+                needed_by: Vec::new(),
             }),
         }
     }
@@ -595,9 +624,8 @@ pub fn system_sources_checked(bundled: &Path, cache: Option<&Path>) -> (Vec<Vend
     (out, problems)
 }
 
-/// Wczytuje pliki z głównego katalogu `bundled` i katalogi producentów `sources`.
-pub fn load_sources(lib: &mut PresetLibrary, bundled: &Path, sources: &[VendorSource]) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+/// Pliki presetów z głównego katalogu `bundled` (poza katalogami producentów).
+fn root_files(bundled: &Path) -> Vec<PathBuf> {
     let mut root: Vec<PathBuf> = std::fs::read_dir(bundled)
         .into_iter()
         .flatten()
@@ -607,15 +635,48 @@ pub fn load_sources(lib: &mut PresetLibrary, bundled: &Path, sources: &[VendorSo
         .filter(|p| p.file_name().is_some_and(|n| n != VENDOR_META))
         .collect();
     root.sort();
-    for p in root {
+    root
+}
+
+fn load_root(lib: &mut PresetLibrary, bundled: &Path, diags: &mut Vec<Diagnostic>) {
+    for p in root_files(bundled) {
         if let Err(e) = lib.load_file(&p, Origin::System) {
             diags.push(Diagnostic::error(None, None, e.to_string()));
         }
     }
-    for s in sources {
+}
+
+/// Wczytuje pliki z głównego katalogu `bundled` i katalogi producentów `sources` (tylko
+/// [`VendorSource::loaded`]).
+pub fn load_sources(lib: &mut PresetLibrary, bundled: &Path, sources: &[VendorSource]) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    load_root(lib, bundled, &mut diags);
+    for s in sources.iter().filter(|s| s.loaded) {
         diags.extend(lib.load_dir(&s.dir, Origin::System));
     }
     diags
+}
+
+/// Pakiety do wczytania z ostrzeżeniami o odrzuconych aktualizacjach; `None` – katalog
+/// `bundled` nie istnieje (błąd w `diags`).
+fn checked_sources(bundled: &Path, cache: Option<&Path>, diags: &mut Vec<Diagnostic>) -> Option<Vec<VendorSource>> {
+    if let Err(e) = std::fs::read_dir(bundled) {
+        diags.push(Diagnostic::error(
+            None,
+            None,
+            i18n::tr!("Cannot read {path}: {err}", path = bundled.display(), err = e),
+        ));
+        return None;
+    }
+    let (sources, problems) = system_sources_checked(bundled, cache);
+    for (vendor, err) in problems {
+        diags.push(Diagnostic::warning(
+            None,
+            None,
+            i18n::tr!("Installed preset update `{vendor}` is ignored: {err}", vendor = vendor, err = err),
+        ));
+    }
+    Some(sources)
 }
 
 /// Wczytuje presety systemowe: pliki z głównego katalogu `bundled` i katalogi producentów
@@ -626,24 +687,184 @@ pub fn load_system(
     cache: Option<&Path>,
 ) -> (Vec<VendorSource>, Vec<Diagnostic>) {
     let mut diags = Vec::new();
-    if let Err(e) = std::fs::read_dir(bundled) {
-        diags.push(Diagnostic::error(
-            None,
-            None,
-            i18n::tr!("Cannot read {path}: {err}", path = bundled.display(), err = e),
-        ));
-        return (Vec::new(), diags);
-    }
-    let (sources, problems) = system_sources_checked(bundled, cache);
-    for (vendor, err) in problems {
-        diags.push(Diagnostic::warning(
-            None,
-            None,
-            i18n::tr!("Installed preset update `{vendor}` is ignored: {err}", vendor = vendor, err = err),
-        ));
-    }
+    let Some(sources) = checked_sources(bundled, cache, &mut diags) else { return (Vec::new(), diags) };
     diags.extend(load_sources(lib, bundled, &sources));
     (sources, diags)
+}
+
+// ---------- wybór producentów ----------
+
+/// Najwięcej brakujących presetów szukanych w pakietach wyłączonych producentów w jednym
+/// przebiegu (ochrona przed długim szukaniem przy wielu zepsutych odwołaniach).
+pub const MAX_LOOKUPS: usize = 256;
+
+/// Pakiet spośród `sources` (z `only_unloaded` – tylko niewczytanych), który zawiera plik
+/// presetu `id` (`<id>.json` w katalogu pakietu albo w jego podkatalogach typów – tak zapisuje
+/// presety `presets build-library` i instalacja pakietów). Najpierw sprawdzany jest pakiet
+/// z przedrostka identyfikatora (`prusa.…` → `prusa`), potem pozostałe. Identyfikator, którego
+/// pliku nie ma w żadnym pakiecie, nie wskazuje niczego (nie jest wczytywany „na zapas”).
+pub fn package_with_preset(sources: &[VendorSource], id: &str, only_unloaded: bool) -> Option<usize> {
+    let file = format!("{}.json", crate::preset_file_stem(id));
+    let holds = |s: &VendorSource| {
+        (!only_unloaded || !s.loaded)
+            && (s.dir.join(&file).is_file() || subdirs(&s.dir).iter().any(|(_, d)| d.join(&file).is_file()))
+    };
+    let prefix = id.split_once('.').map(|(p, _)| p);
+    sources
+        .iter()
+        .position(|s| Some(s.vendor.as_str()) == prefix && holds(s))
+        .or_else(|| sources.iter().position(|s| Some(s.vendor.as_str()) != prefix && holds(s)))
+}
+
+/// Pakiet, z którego pochodzi preset `id` wczytany do `lib`; dla presetu użytkownika –
+/// pakiet najbliższego presetu systemowego w łańcuchu `inherits`. `None` – preset samodzielny,
+/// nieznany albo z głównego katalogu presetów.
+pub fn package_of(lib: &PresetLibrary, sources: &[VendorSource], id: &str) -> Option<usize> {
+    let mut seen = HashSet::new();
+    let mut cur = id.to_string();
+    loop {
+        if !seen.insert(cur.clone()) {
+            return None;
+        }
+        let p = lib.get(&cur)?;
+        if p.file.origin == Origin::System {
+            let path = p.path.as_deref()?;
+            return sources
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| path.starts_with(&s.dir))
+                .max_by_key(|(_, s)| s.dir.as_os_str().len())
+                .map(|(i, _)| i);
+        }
+        cur = p.file.inherits.clone()?;
+    }
+}
+
+/// Odwołania do presetów, których nie ma w bibliotece: (brakujący preset, kto go potrzebuje).
+/// Rodzic `inherits` i model `printer_model` każdego presetu oraz presety `required`.
+fn missing_refs(lib: &PresetLibrary, required: &[String]) -> Vec<(String, String)> {
+    let mut refs = Vec::new();
+    for p in lib.iter() {
+        for r in [&p.file.inherits, &p.file.printer_model].into_iter().flatten() {
+            if lib.get(r).is_none() {
+                refs.push((r.clone(), p.file.id.clone()));
+            }
+        }
+    }
+    // Presety użytkownika przed systemowymi (czytelniejsze `needed_by`), potem po identyfikatorach.
+    refs.sort_by(|a, b| {
+        let system = |id: &str| lib.get(id).is_none_or(|p| p.file.origin != Origin::User);
+        system(&a.1).cmp(&system(&b.1)).then_with(|| a.cmp(b))
+    });
+    // Presety `required` zawsze pierwsze.
+    let mut out: Vec<(String, String)> =
+        required.iter().filter(|id| lib.get(id).is_none()).map(|id| (id.clone(), id.clone())).collect();
+    out.extend(refs);
+    out
+}
+
+/// Dowczytuje pakiety wyłączonych producentów, od których zależą presety w `lib` albo które
+/// zawierają presety `required` – aż nic więcej nie brakuje (albo braków nie ma w żadnym
+/// pakiecie). Zaznacza je w `sources` jako wczytane z listą [`VendorSource::needed_by`].
+pub fn load_needed(
+    lib: &mut PresetLibrary,
+    sources: &mut [VendorSource],
+    required: &[String],
+    diags: &mut Vec<Diagnostic>,
+) {
+    // Każdy przebieg wczytuje co najmniej jeden pakiet.
+    for _ in 0..sources.len() {
+        let mut found: BTreeMap<String, Option<usize>> = BTreeMap::new();
+        let mut add: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        // Szukanie presetów `required` nie liczy się do limitu (zepsute odwołania presetów
+        // użytkownika nie mogą zablokować „Moich drukarek”).
+        let mut lookups = 0;
+        for (id, by) in missing_refs(lib, required) {
+            let pkg = match found.get(&id) {
+                Some(p) => *p,
+                None => {
+                    let is_required = required.contains(&id);
+                    if !is_required && lookups >= MAX_LOOKUPS {
+                        continue;
+                    }
+                    lookups += usize::from(!is_required);
+                    let p = package_with_preset(sources, &id, true);
+                    found.insert(id, p);
+                    p
+                }
+            };
+            if let Some(i) = pkg {
+                add.entry(i).or_default().push(by);
+            }
+        }
+        if add.is_empty() {
+            return;
+        }
+        for (i, by) in add {
+            let s = &mut sources[i];
+            s.loaded = true;
+            for b in by {
+                if s.needed_by.len() < MAX_NEEDED_BY && !s.needed_by.contains(&b) {
+                    s.needed_by.push(b);
+                }
+            }
+            diags.extend(lib.load_dir(&s.dir, Origin::System));
+        }
+    }
+}
+
+/// Biblioteka presetów z wyborem producentów: presety systemowe włączonych producentów
+/// (`enabled`; `None` – wszyscy, [`ALWAYS_ENABLED`] zawsze), presety użytkownika z `user`
+/// oraz – żeby wyłączenie producenta niczego nie zepsuło – pakiety wyłączonych producentów, od
+/// których zależą wczytane presety (np. preset użytkownika dziedziczący z ich presetu) albo
+/// które zawierają presety `required` (np. „Moje drukarki”), zob. [`load_needed`].
+/// Zwraca wszystkie zainstalowane pakiety z [`VendorSource::enabled`] i [`VendorSource::loaded`].
+pub fn load_library_selected(
+    bundled: &Path,
+    cache: Option<&Path>,
+    user: Option<&Path>,
+    enabled: Option<&BTreeSet<String>>,
+    required: &[String],
+) -> (PresetLibrary, Vec<VendorSource>, Vec<Diagnostic>) {
+    let mut lib = PresetLibrary::new();
+    let mut diags = Vec::new();
+    let checked = checked_sources(bundled, cache, &mut diags);
+    let readable = checked.is_some();
+    let mut sources = checked.unwrap_or_default();
+    for s in &mut sources {
+        s.enabled = vendor_enabled(enabled, &s.vendor);
+        s.loaded = s.enabled;
+    }
+    if readable {
+        diags.extend(load_sources(&mut lib, bundled, &sources));
+    }
+    if let Some(u) = user {
+        diags.extend(lib.load_dir(u, Origin::User));
+    }
+    if enabled.is_some() {
+        load_needed(&mut lib, &mut sources, required, &mut diags);
+    }
+    (lib, sources, diags)
+}
+
+/// Same drukarki i modele drukarek (`printer/`, `printer_model/`) wszystkich pakietów
+/// `sources` – włączonych czy nie – oraz pliki z głównego katalogu i wspólne presety bazowe:
+/// katalog drukarek w kreatorze i liczby drukarek producentów bez wczytywania filamentów
+/// i procesów. Pakiet bez tych podkatalogów jest wczytywany w całości.
+pub fn load_printers(lib: &mut PresetLibrary, bundled: &Path, sources: &[VendorSource]) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    load_root(lib, bundled, &mut diags);
+    for s in sources {
+        let kinds: Vec<PathBuf> =
+            ["printer", "printer_model"].iter().map(|k| s.dir.join(k)).filter(|d| d.is_dir()).collect();
+        if kinds.is_empty() {
+            diags.extend(lib.load_dir(&s.dir, Origin::System));
+        }
+        for d in kinds {
+            diags.extend(lib.load_dir(&d, Origin::System));
+        }
+    }
+    diags
 }
 
 // ---------- archiwa ----------

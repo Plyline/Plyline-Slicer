@@ -100,7 +100,9 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   `plyline-cli presets build-library`; printer / filament / process presets with inheritance, formulas, compatibility
   conditions and per-filament overrides; import of printers, filaments and processes from
   **OrcaSlicer** and **PrusaSlicer**, and of **Cura** profiles (`.curaprofile`, `.inst.cfg`) and
-  printer definitions (`.def.json`); a **preset manager** (rename, duplicate, delete, export/import,
+  printer definitions (`.def.json`); **choice of manufacturers** – only the vendors you use are
+  loaded (set by the setup wizard, changeable in the preset manager; presets you rely on keep their
+  vendor loaded); a **preset manager** (rename, duplicate, delete, export/import,
   **backup to a Git repository** with commit-on-change, push and restore – in an empty or
   Plyline-created folder, with repository hooks and unsafe Git settings blocked), **online updates of
   the vendor presets** (Ed25519-signed index with rollback protection, opt-out daily check, a

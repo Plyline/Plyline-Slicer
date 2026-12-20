@@ -2455,6 +2455,7 @@
     {presets}
     initial={myPrinters}
     current={printer}
+    onlibrary={loadLibrary}
     onclose={() => (myPrintersOpen = false)}
     onsave={(list, added) => {
       myPrintersOpen = false;

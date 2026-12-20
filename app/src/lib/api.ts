@@ -557,7 +557,18 @@ export const api = {
   gitPush: (dir: string) => invoke<void>("git_push", { dir }),
   gitRestore: (dir: string) => invoke<PresetImportResult>("git_restore", { dir }),
   setupState: () => invoke<SetupInfo>("setup_state"),
-  finishSetup: (printers: string[]) => invoke<void>("finish_setup", { printers }),
+  /** `vendors` – zakończenie kreatora: włącza dokładnie producentów wybranych drukarek i presetów
+   *  `inUse` (wybór, który kreator ustawi). */
+  finishSetup: (printers: string[], vendors = false, inUse: string[] = []) =>
+    invoke<void>("finish_setup", { printers, vendors, inUse }),
+  /** Zgodne filamenty i procesy drukarki z kreatora (także wyłączonego producenta, bez zapisywania). */
+  setupPreview: (printer: string) => invoke<SetupPreview>("setup_preview", { printer }),
+  vendorPackages: (inUse: string[]) => invoke<VendorPackages>("vendor_packages", { inUse }),
+  /** `null` – wszyscy producenci. */
+  setEnabledVendors: (vendors: string[] | null, inUse: string[]) =>
+    invoke<VendorPackages>("set_enabled_vendors", { vendors, inUse }),
+  /** Włącza producentów drukarek (gdy jest wybór producentów); `true` – biblioteka wczytana od nowa. */
+  enablePrinterVendors: (printers: string[]) => invoke<boolean>("enable_printer_vendors", { printers }),
   printerCatalog: () => invoke<PrinterCatalog>("printer_catalog"),
   /** Obrazek modelu drukarki (bajty PNG/JPEG/WebP). */
   printerCover: (model: string) => invoke<ArrayBuffer>("printer_cover", { model }),
@@ -911,6 +922,49 @@ export interface VendorSource {
   from_cache: boolean;
   /** Zainstalowana aktualizacja nie zgadza się ze swoim manifestem (używany jest pakiet wbudowany). */
   cache_error?: string | null;
+  /** Producent włączony w wyborze producentów. */
+  enabled: boolean;
+  /** Pakiet wczytany (włączony albo potrzebny presetom użytkownika). */
+  loaded: boolean;
+  /** Wyłączony, ale wczytany dla tych presetów (identyfikatory). */
+  needed_by?: string[];
+}
+
+export interface PresetBrief {
+  id: string;
+  name: string;
+  origin: Origin;
+}
+
+export interface SetupPreview {
+  filaments: PresetBrief[];
+  processes: PresetBrief[];
+}
+
+/** Zainstalowany pakiet producenta w sekcji „Producenci” menedżera presetów. */
+export interface VendorPackage {
+  id: string;
+  name: string;
+  version: string | null;
+  enabled: boolean;
+  loaded: boolean;
+  /** Zawsze włączony (generic). */
+  always: boolean;
+  from_cache: boolean;
+  /** Wyłączony, ale wczytany dla tych presetów (nazwy). */
+  needed_by: string[];
+  /** Presety w użyciu z tego pakietu (nazwy). */
+  used_by: string[];
+  printers: number;
+  models: number;
+  /** Bajty. */
+  size: number;
+}
+
+export interface VendorPackages {
+  /** Brak wyboru – wszyscy producenci. */
+  all: boolean;
+  vendors: VendorPackage[];
 }
 
 export interface PresetUpdatesInfo {

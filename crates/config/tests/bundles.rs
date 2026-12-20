@@ -576,3 +576,174 @@ fn reserved_windows_names() {
         assert!(!bundles::reserved_windows_name(n), "{n}");
     }
 }
+
+// ---------- wybór producentów ----------
+
+fn set(ids: &[&str]) -> std::collections::BTreeSet<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+fn write_json(path: &Path, v: serde_json::Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+}
+
+fn vendor<'a>(sources: &'a [bundles::VendorSource], id: &str) -> &'a bundles::VendorSource {
+    sources.iter().find(|s| s.vendor == id).unwrap()
+}
+
+#[test]
+fn no_vendor_setting_loads_everything() {
+    let tmp = Tmp::new("sel-all");
+    let bundled = small_profiles(&tmp);
+    let (lib, sources, diags) = bundles::load_library_selected(&bundled, None, None, None, &[]);
+    assert!(diags.iter().all(|d| d.severity != config::Severity::Error), "{diags:?}");
+    assert_eq!(sources.len(), 4);
+    assert!(sources.iter().all(|s| s.enabled && s.loaded && s.needed_by.is_empty()));
+    let mut all = PresetLibrary::new();
+    load_system(&mut all, &bundled, None);
+    assert_eq!(lib.len(), all.len(), "same as loading every package");
+}
+
+#[test]
+fn only_enabled_vendors_are_loaded() {
+    let tmp = Tmp::new("sel-some");
+    let bundled = small_profiles(&tmp);
+    let (lib, sources, diags) = bundles::load_library_selected(&bundled, None, None, Some(&set(&["prusa"])), &[]);
+    assert!(diags.iter().all(|d| d.severity != config::Severity::Error), "{diags:?}");
+    // Wszystkie zainstalowane pakiety są na liście, wczytane tylko prusa i generic (zawsze).
+    assert_eq!(sources.len(), 4);
+    for (id, on) in [("generic", true), ("prusa", true), ("bambu", false), ("creality", false)] {
+        let s = vendor(&sources, id);
+        assert_eq!((s.enabled, s.loaded), (on, on), "{id}");
+    }
+    assert!(lib.iter().any(|p| p.file.id.starts_with("prusa.")));
+    assert!(lib.get("fdm.printer.common").is_some());
+    assert!(!lib.iter().any(|p| p.file.id.starts_with("bambu.") || p.file.id.starts_with("creality.")));
+    // Puste ustawienie – tylko generic.
+    let (lib, ..) = bundles::load_library_selected(&bundled, None, None, Some(&set(&[])), &[]);
+    assert!(lib.iter().all(|p| !p.file.id.starts_with("prusa.")));
+    assert!(lib.get("generic.filament.pla").is_some());
+}
+
+#[test]
+fn user_presets_keep_their_disabled_vendor_loaded() {
+    let tmp = Tmp::new("sel-user");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    write_json(
+        &user.join("filament/my.json"),
+        serde_json::json!({"schema": 1, "id": "user.filament.my", "type": "filament", "name": "My ABS",
+            "inherits": "bambu.filament.bambu_abs_base", "settings": {"nozzle_temperature": 250}}),
+    );
+    // „Moje drukarki”: drukarka wyłączonego producenta.
+    let required = vec!["creality.k1.0.4".to_string()];
+    let (lib, sources, diags) =
+        bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &required);
+    assert!(diags.iter().all(|d| d.severity != config::Severity::Error), "{diags:?}");
+    let bambu = vendor(&sources, "bambu");
+    assert!(!bambu.enabled && bambu.loaded);
+    assert_eq!(bambu.needed_by, ["user.filament.my"]);
+    let creality = vendor(&sources, "creality");
+    assert!(!creality.enabled && creality.loaded);
+    assert_eq!(creality.needed_by, ["creality.k1.0.4"]);
+    assert!(vendor(&sources, "prusa").needed_by.is_empty());
+    // Preset użytkownika działa (pełny łańcuch dziedziczenia).
+    let flat = lib.flatten("user.filament.my").unwrap();
+    assert!(flat.settings.contains_key("nozzle_temperature"));
+    assert!(lib.flatten("creality.k1.0.4").is_ok());
+    assert_eq!(
+        bundles::package_of(&lib, &sources, "user.filament.my").map(|i| sources[i].vendor.as_str()),
+        Some("bambu")
+    );
+    assert_eq!(
+        bundles::package_of(&lib, &sources, "creality.k1.0.4").map(|i| sources[i].vendor.as_str()),
+        Some("creality")
+    );
+    // Bez wyboru producentów (wszyscy) nic nie jest oznaczane jako „potrzebne”.
+    let (_, sources, _) = bundles::load_library_selected(&bundled, None, Some(&user), None, &required);
+    assert!(sources.iter().all(|s| s.needed_by.is_empty()));
+}
+
+#[test]
+fn needed_packages_found_by_file_name_and_transitively() {
+    let tmp = Tmp::new("sel-chain");
+    let bundled = small_profiles(&tmp);
+    // Pakiet z identyfikatorami bez przedrostka producenta, dziedziczący z innego pakietu.
+    let acme = bundled.join("acme");
+    write_json(&acme.join("_vendor.json"), serde_json::json!({"vendor": "acme", "version": "1.0.0"}));
+    write_json(
+        &acme.join("filament/widget.abs.json"),
+        serde_json::json!({"schema": 1, "id": "widget.abs", "type": "filament", "name": "Widget ABS",
+            "inherits": "bambu.filament.bambu_abs_base", "origin": "system"}),
+    );
+    let user = tmp.0.join("user");
+    write_json(
+        &user.join("filament/w.json"),
+        serde_json::json!({"schema": 1, "id": "user.w", "type": "filament", "name": "My Widget", "inherits": "widget.abs"}),
+    );
+    // Odwołanie do presetu, którego nie ma nigdzie – bez błędu wczytania, bez dodatkowych pakietów.
+    write_json(
+        &user.join("filament/orphan.json"),
+        serde_json::json!({"schema": 1, "id": "user.orphan", "type": "filament", "name": "Orphan", "inherits": "nowhere.x"}),
+    );
+    let (lib, sources, _) = bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &[]);
+    assert_eq!(vendor(&sources, "acme").needed_by, ["user.w"]);
+    assert!(vendor(&sources, "bambu").loaded, "parent of acme's preset");
+    assert_eq!(vendor(&sources, "bambu").needed_by, ["widget.abs"]);
+    assert!(!vendor(&sources, "creality").loaded);
+    assert!(lib.flatten("user.w").is_ok());
+    assert!(lib.flatten("user.orphan").is_err());
+}
+
+#[test]
+fn printers_only_library_covers_all_vendors() {
+    let tmp = Tmp::new("sel-printers");
+    let bundled = small_profiles(&tmp);
+    let sources = system_sources(&bundled, None);
+    let mut lib = PresetLibrary::new();
+    let diags = bundles::load_printers(&mut lib, &bundled, &sources);
+    assert!(diags.iter().all(|d| d.severity != config::Severity::Error), "{diags:?}");
+    assert!(lib.flatten("creality.k1.0.4").is_ok());
+    assert!(lib.iter().any(|p| p.file.id.starts_with("bambu.") && p.file.kind == config::PresetType::PrinterModel));
+    assert!(lib.iter().all(|p| !matches!(p.file.kind, config::PresetType::Filament | config::PresetType::Process)));
+}
+
+#[test]
+fn dangling_ids_do_not_load_packages_by_prefix() {
+    let tmp = Tmp::new("sel-dangling");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    // Przedrostek pakietu creality, ale takiego presetu w nim nie ma.
+    write_json(
+        &user.join("filament/x.json"),
+        serde_json::json!({"schema": 1, "id": "user.x", "type": "filament", "name": "X", "inherits": "creality.filament.gone"}),
+    );
+    let (_, sources, _) = bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &[]);
+    let creality = vendor(&sources, "creality");
+    assert!(!creality.loaded && creality.needed_by.is_empty());
+    assert_eq!(bundles::package_with_preset(&sources, "creality.filament.gone", true), None);
+    assert_eq!(
+        bundles::package_with_preset(&sources, "creality.k1.0.4", true).map(|i| sources[i].vendor.as_str()),
+        Some("creality")
+    );
+}
+
+#[test]
+fn required_presets_are_not_starved_by_broken_references() {
+    let tmp = Tmp::new("sel-starve");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    for i in 0..bundles::MAX_LOOKUPS + 10 {
+        write_json(
+            &user.join(format!("filament/b{i}.json")),
+            serde_json::json!({"schema": 1, "id": format!("user.b{i}"), "type": "filament", "name": format!("B{i}"),
+                "inherits": format!("aaa.missing{i:04}")}),
+        );
+    }
+    let required = vec!["creality.k1.0.4".to_string()];
+    let (lib, sources, _) =
+        bundles::load_library_selected(&bundled, None, Some(&user), Some(&set(&["prusa"])), &required);
+    assert!(vendor(&sources, "creality").loaded);
+    assert!(lib.get("creality.k1.0.4").is_some());
+}

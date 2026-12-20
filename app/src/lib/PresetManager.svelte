@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Menedżer presetów użytkownika: lista drukarek / filamentów / procesów, zmiana nazwy, kopia,
      usuwanie, eksport i import pakietu (.json), folder presetów, kopia w Git; grupowanie i sortowanie;
-     aktualizacje presetów producentów i migawki konfiguracji (PresetUpdatesPanel). -->
+     aktualizacje presetów producentów i migawki konfiguracji (PresetUpdatesPanel), wybór producentów
+     (ManufacturersPanel). -->
 <script lang="ts">
   import { onMount } from "svelte";
   import { flip } from "svelte/animate";
@@ -9,6 +10,7 @@
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import PresetDialog from "./PresetDialog.svelte";
   import PresetUpdatesPanel from "./PresetUpdatesPanel.svelte";
+  import ManufacturersPanel from "./ManufacturersPanel.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "./api";
   import type { GitBackupInfo, PresetSelection, PresetType, UserPresetInfo } from "./api";
@@ -36,6 +38,8 @@
   let { names, inUse, printers, onclose, onchanged, selection, onrestore }: Props = $props();
   /** Widok aktualizacji presetów i migawek zamiast listy. */
   let updatesOpen = $state(false);
+  /** Widok wyboru producentów zamiast listy. */
+  let vendorsOpen = $state(false);
 
   let list = $state<UserPresetInfo[]>([]);
   let loading = $state(true);
@@ -315,7 +319,10 @@
       <button class="small with-icon" class:active={gitOpen} onclick={toggleGit} aria-expanded={gitOpen} title={t("Version and back up your presets in a Git repository")}>
         <Icon name="history" size={14} />{t("Git backup")}
       </button>
-      <button class="small with-icon" class:active={updatesOpen} onclick={() => (updatesOpen = !updatesOpen)} aria-expanded={updatesOpen} title={t("Online updates of vendor presets and snapshots of your configuration")}>
+      <button class="small with-icon" class:active={vendorsOpen} onclick={() => { vendorsOpen = !vendorsOpen; updatesOpen = false; }} aria-expanded={vendorsOpen} title={t("Choose which printer manufacturers' presets are loaded")}>
+        <Icon name="printer" size={14} />{t("Manufacturers")}
+      </button>
+      <button class="small with-icon" class:active={updatesOpen} onclick={() => { updatesOpen = !updatesOpen; vendorsOpen = false; }} aria-expanded={updatesOpen} title={t("Online updates of vendor presets and snapshots of your configuration")}>
         <Icon name="refresh" size={14} />{t("Updates & snapshots")}
       </button>
     </div>
@@ -342,7 +349,15 @@
       </div>
     {/if}
 
-    {#if updatesOpen}
+    {#if vendorsOpen}
+      <ManufacturersPanel
+        {inUse}
+        onchanged={async () => {
+          await load();
+          await onchanged();
+        }}
+      />
+    {:else if updatesOpen}
       <PresetUpdatesPanel
         {selection}
         onchanged={async () => {

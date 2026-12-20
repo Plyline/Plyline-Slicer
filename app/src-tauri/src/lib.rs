@@ -14,6 +14,7 @@ mod printers;
 mod project;
 mod snapshots;
 mod updater;
+mod vendor_selection;
 mod vendor_updates;
 
 use config::{
@@ -41,7 +42,8 @@ pub(crate) struct AppState {
     pub(crate) vendor_cache: PathBuf,
     /// Migawki konfiguracji.
     pub(crate) snapshots_dir: PathBuf,
-    /// Pakiety producentów użyte przy ostatnim wczytaniu biblioteki.
+    /// Wszystkie zainstalowane pakiety producentów przy ostatnim wczytaniu biblioteki (także
+    /// wyłączone – [`config::bundles::VendorSource::loaded`] mówi, które wczytano).
     pub(crate) vendors: RwLock<Vec<config::bundles::VendorSource>>,
     /// Folder dodatkowych języków (dane aplikacji).
     lang_dir: PathBuf,
@@ -57,7 +59,8 @@ pub(crate) struct AppState {
     pub(crate) farm: farm::Store,
     /// Szereguje instalację aktualizacji presetów, migawki, przywracanie i automatyczne sprawdzanie.
     pub(crate) update_lock: tokio::sync::Mutex<()>,
-    /// Katalog drukarek systemowych dla kreatora (liczony raz na wersję biblioteki).
+    /// Katalog drukarek systemowych wszystkich producentów dla kreatora (liczony raz na wersję
+    /// biblioteki systemowej).
     pub(crate) printer_catalog: printer_catalog::CatalogCache,
     /// Wersja biblioteki systemowej: rośnie tylko przy jej ponownym wczytaniu (aktualizacje,
     /// migawki) – klucz katalogu drukarek.
@@ -1023,24 +1026,34 @@ impl AppState {
     }
 }
 
-/// Presety systemowe (wbudowane albo nowsze z pamięci producentów) i presety użytkownika.
+/// Presety systemowe (wbudowane albo nowsze z pamięci producentów) włączonych producentów
+/// (`enabled`, `None` – wszyscy) i presety użytkownika. Pakiety wyłączonych producentów, od
+/// których zależą presety użytkownika albo „Moje drukarki”, są wczytywane mimo to
+/// ([`config::bundles::load_library_selected`]).
 fn load_library(
     system: &std::path::Path,
     cache: &std::path::Path,
     user: &std::path::Path,
+    enabled: Option<&std::collections::BTreeSet<String>>,
 ) -> (PresetLibrary, Vec<config::bundles::VendorSource>, Vec<Diagnostic>) {
-    let mut lib = PresetLibrary::new();
-    let (vendors, mut diags) = config::bundles::load_system(&mut lib, system, Some(cache));
-    diags.extend(lib.load_dir(user, Origin::User));
-    (lib, vendors, diags)
+    let required = preset_manager::my_printers(user);
+    config::bundles::load_library_selected(system, Some(cache), Some(user), enabled, &required)
 }
 
-/// Wczytuje bibliotekę od nowa (po instalacji aktualizacji presetów albo przywróceniu migawki).
+/// Wczytuje bibliotekę od nowa (po instalacji aktualizacji presetów, przywróceniu migawki albo
+/// zmianie wyboru producentów).
 pub(crate) fn reload_library(state: &AppState) -> CmdResult<()> {
-    let (lib, vendors, diags) = load_library(&state.system_dir, &state.vendor_cache, &state.user_dir);
-    *state.library.write().map_err(|e| e.to_string())? = lib;
-    *state.vendors.write().map_err(|e| e.to_string())? = vendors;
-    *state.load_diagnostics.write().map_err(|e| e.to_string())? = diags;
+    let enabled = state.settings.lock().map_err(|e| e.to_string())?.data.enabled_vendors.clone();
+    let (lib, vendors, diags) = load_library(&state.system_dir, &state.vendor_cache, &state.user_dir, enabled.as_ref());
+    // Wszystkie trzy blokady naraz (w kolejności używanej też przez czytelników: biblioteka,
+    // pakiety) – nikt nie zobaczy nowej biblioteki ze starą listą pakietów.
+    let mut lib_w = state.library.write().map_err(|e| e.to_string())?;
+    let mut vendors_w = state.vendors.write().map_err(|e| e.to_string())?;
+    let mut diags_w = state.load_diagnostics.write().map_err(|e| e.to_string())?;
+    *lib_w = lib;
+    *vendors_w = vendors;
+    *diags_w = diags;
+    drop((lib_w, vendors_w, diags_w));
     state.system_rev.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     state.library_changed();
     Ok(())
@@ -1158,7 +1171,9 @@ pub fn run() {
             let _ = std::fs::write(lang_dir.join("example.json"), EXAMPLE_LANG);
             let vendor_cache = data_dir.join("vendor-cache");
             config::bundles::clean_cache(&vendor_cache);
-            let (lib, vendors, diags) = load_library(&system, &vendor_cache, &user_dir);
+            let settings = app_settings::SettingsStore::load(data_dir.join("settings.json"));
+            let (lib, vendors, diags) =
+                load_library(&system, &vendor_cache, &user_dir, settings.data.enabled_vendors.as_ref());
             app.manage(AppState {
                 library: RwLock::new(lib),
                 user_dir,
@@ -1171,7 +1186,7 @@ pub fn run() {
                 objects: Mutex::new(ObjectStore::default()),
                 plate_gcode: Default::default(),
                 library_rev: Default::default(),
-                settings: Mutex::new(app_settings::SettingsStore::load(data_dir.join("settings.json"))),
+                settings: Mutex::new(settings),
                 printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                 farm: Mutex::new(farm::Farm::load(data_dir.clone())),
                 update_lock: tokio::sync::Mutex::new(()),
@@ -1202,6 +1217,10 @@ pub fn run() {
             preset_manager::reveal_presets_folder,
             preset_manager::setup_state,
             preset_manager::finish_setup,
+            vendor_selection::vendor_packages,
+            vendor_selection::set_enabled_vendors,
+            vendor_selection::enable_printer_vendors,
+            vendor_selection::setup_preview,
             printer_catalog::printer_catalog,
             printer_catalog::printer_cover,
             preset_git::git_backup_info,

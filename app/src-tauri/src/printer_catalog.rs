@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Katalog drukarek systemowych do wyboru w kreatorze: producent → model (`printer_model`) →
-//! dysze (preset drukarki dla każdej średnicy). Liczony raz na wersję biblioteki i trzymany
-//! w pamięci – biblioteka producentów ma ponad tysiąc drukarek.
+//! dysze (preset drukarki dla każdej średnicy). Obejmuje wszystkich zainstalowanych producentów,
+//! także wyłączonych w wyborze producentów – budowany z samych plików drukarek i modeli
+//! (bez filamentów i procesów), raz na wersję biblioteki systemowej, i trzymany w pamięci.
 //!
 //! Kontrakt danych presetu `printer_model` (pakiety producentów):
 //! `metadata.vendor` (nazwa producenta), `metadata.model` (nazwa modelu), `metadata.nozzles`
@@ -56,8 +57,42 @@ pub struct PrinterCatalog {
     pub vendors: Arc<Vec<CatalogVendor>>,
 }
 
-/// Ostatnio zbudowany katalog (wersja biblioteki systemowej w `rev`).
-pub(crate) type CatalogCache = Mutex<Option<PrinterCatalog>>;
+/// Drukarki wszystkich zainstalowanych producentów (także wyłączonych): osobna mała biblioteka
+/// samych drukarek i modeli ([`config::bundles::load_printers`]) – katalog, obrazki modeli,
+/// liczby drukarek producentów i producent wybranej w kreatorze drukarki.
+pub(crate) struct CatalogData {
+    /// Wersja biblioteki systemowej, z której zbudowano dane.
+    pub rev: u64,
+    pub lib: PresetLibrary,
+    pub sources: Vec<VendorSource>,
+    pub vendors: Arc<Vec<CatalogVendor>>,
+}
+
+/// Ostatnio zbudowane dane katalogu.
+pub(crate) type CatalogCache = Mutex<Option<Arc<CatalogData>>>;
+
+/// Dane katalogu dla pakietów `sources` (wszystkie, włączone czy nie).
+pub(crate) fn catalog_for(bundled: &Path, sources: Vec<VendorSource>, rev: u64) -> CatalogData {
+    let mut lib = PresetLibrary::new();
+    config::bundles::load_printers(&mut lib, bundled, &sources);
+    let vendors = Arc::new(build(&lib, &sources));
+    CatalogData { rev, lib, sources, vendors }
+}
+
+/// Dane katalogu (z pamięci, gdy biblioteka systemowa się nie zmieniła – zmiany presetów
+/// użytkownika ich nie unieważniają).
+pub(crate) fn catalog_data(state: &AppState) -> CmdResult<Arc<CatalogData>> {
+    let rev = state.system_rev.load(Ordering::SeqCst);
+    let cached = state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(c) = cached.filter(|c| c.rev == rev) {
+        return Ok(c);
+    }
+    // Budowa poza blokadą pamięci (równoległe wywołania najwyżej zbudują ją dwa razy).
+    let sources = state.vendors.read().map_err(|e| e.to_string())?.clone();
+    let data = Arc::new(catalog_for(&state.system_dir, sources, rev));
+    *state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner) = Some(data.clone());
+    Ok(data)
+}
 
 fn meta_text<'a>(lib: &'a PresetLibrary, model: Option<&str>, key: &str) -> Option<&'a str> {
     lib.get(model?)?.file.metadata.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty())
@@ -115,24 +150,12 @@ pub fn build(lib: &PresetLibrary, vendors: &[VendorSource]) -> Vec<CatalogVendor
     out
 }
 
-/// Katalog drukarek systemowych (z pamięci, gdy biblioteka systemowa się nie zmieniła –
-/// zmiany presetów użytkownika go nie unieważniają).
+/// Katalog drukarek systemowych wszystkich zainstalowanych producentów – także wyłączonych,
+/// żeby w kreatorze można było wybrać dowolną drukarkę (jej producent jest wtedy włączany).
 #[tauri::command]
 pub fn printer_catalog(state: State<AppState>) -> CmdResult<PrinterCatalog> {
-    let rev = state.system_rev.load(Ordering::SeqCst);
-    let cached = state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if let Some(c) = cached.filter(|c| c.rev == rev) {
-        return Ok(c);
-    }
-    // Budowa poza blokadą pamięci (równoległe wywołania najwyżej zbudują go dwa razy).
-    let vendors = {
-        let lib = state.library.read().map_err(|e| e.to_string())?;
-        let sources = state.vendors.read().map_err(|e| e.to_string())?;
-        build(&lib, &sources)
-    };
-    let catalog = PrinterCatalog { rev, vendors: Arc::new(vendors) };
-    *state.printer_catalog.lock().unwrap_or_else(PoisonError::into_inner) = Some(catalog.clone());
-    Ok(catalog)
+    let data = catalog_data(&state)?;
+    Ok(PrinterCatalog { rev: data.rev, vendors: data.vendors.clone() })
 }
 
 /// Bezpieczna ścieżka względna obrazka: części `[A-Za-z0-9._-]` (bez `..`, bez ukrytych, bez
@@ -199,16 +222,13 @@ pub fn read_cover(path: &Path) -> Result<Vec<u8>, String> {
 /// Obrazek modelu drukarki (bajty pliku) – tylko z `metadata.cover` presetu systemowego.
 #[tauri::command]
 pub fn printer_cover(state: State<AppState>, model: String) -> CmdResult<tauri::ipc::Response> {
-    let path = {
-        let lib = state.library.read().map_err(|e| e.to_string())?;
-        let vendors = state.vendors.read().map_err(|e| e.to_string())?;
-        cover_path(&lib, &vendors, &model)?
-    };
+    let data = catalog_data(&state)?;
+    let path = cover_path(&data.lib, &data.sources, &model)?;
     Ok(tauri::ipc::Response::new(read_cover(&path)?))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Instant;
 
@@ -495,6 +515,11 @@ mod tests {
         let cat = build(&lib, &sources);
         let build_ms = t.elapsed().as_millis();
         assert!(cat.iter().all(|v| v.name.is_some()), "printers without a vendor");
+        // Katalog z samych plików drukarek i modeli (wybór producentów) = katalog z pełnej biblioteki.
+        let t = Instant::now();
+        let slim = catalog_for(&root, sources.clone(), 0);
+        let slim_ms = t.elapsed().as_millis();
+        assert!(*slim.vendors == cat, "catalog from printer files differs from the full-library catalog");
         let models: Vec<&CatalogModel> = cat.iter().flat_map(|v| &v.models).collect();
         let printers: usize = models.iter().map(|m| m.nozzles.len()).sum();
         let mut covers = 0;
@@ -515,7 +540,8 @@ mod tests {
         }
         assert!(models.iter().filter(|m| m.cover).count() == covers && covers > 300, "{covers} covers");
         eprintln!(
-            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms",
+            "bundled library: {} vendors, {} models, {printers} printers, {covers} covers; load {load_ms} ms, catalog {build_ms} ms, \
+             catalog from printer files only {slim_ms} ms",
             cat.len(),
             models.len()
         );

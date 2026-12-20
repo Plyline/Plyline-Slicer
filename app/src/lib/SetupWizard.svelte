@@ -23,7 +23,7 @@
   import PrinterDialog from "./PrinterDialog.svelte";
   import PrinterPicker from "./PrinterPicker.svelte";
   import { api, PRINTER_KINDS } from "./api";
-  import type { PresetSummary, PrinterCatalog, PrinterView } from "./api";
+  import type { PresetBrief, PresetSummary, PrinterCatalog, PrinterView } from "./api";
   import { toggleId } from "./printerCatalog";
   import { AUTO, i18n, setLanguage, systemLanguageName, t, tn } from "./i18n.svelte";
 
@@ -100,9 +100,16 @@
   let printerOpen = $state(false);
 
   // ---------- podsumowanie ----------
+  // Drukarki wyłączonych producentów nie są w `presets` (biblioteka ma tylko włączonych
+  // producentów) – nazwy z katalogu, zgodne presety z podglądu; producentów włącza dopiero
+  // zakończenie kreatora.
   const byId = $derived(new Map(presets.map((p) => [p.id, p])));
-  const name = (id: string) => byId.get(id)?.name ?? id;
-  const valid = $derived(chosen.filter((id) => byId.get(id)?.kind === "printer"));
+  const catalogNames = $derived(
+    new Map((catalog?.vendors ?? []).flatMap((v) => v.models.flatMap((m) => m.nozzles.map((z) => [z.printer, z.name] as const)))),
+  );
+  let previewNames = $state<Map<string, string>>(new Map());
+  const name = (id: string) => byId.get(id)?.name ?? catalogNames.get(id) ?? previewNames.get(id) ?? id;
+  const valid = $derived(chosen.filter((id) => byId.get(id)?.kind === "printer" || catalogNames.has(id)));
   let primary = $state("");
   $effect(() => {
     if (!valid.includes(primary)) primary = valid[0] ?? (byId.get(current)?.kind === "printer" ? current : "");
@@ -115,17 +122,18 @@
       return;
     }
     api
-      .compatible(p)
+      .setupPreview(p)
       .then((c) => {
         if (p !== primary) return;
+        previewNames = new Map([...c.filaments, ...c.processes].map((x) => [x.id, x.name]));
         match = { printer: p, filament: pick(c.filaments, /\bpla\b/i), process: pick(c.processes, /0\.20/) };
       })
       .catch(() => (match = { printer: p, filament: "", process: "" }));
   });
   /** Preferuje preset systemowy pasujący do wzorca (generyczny PLA, warstwa 0.20 mm). */
-  function pick(ids: string[], re: RegExp): string {
-    const sys = ids.filter((id) => byId.get(id)?.origin === "system");
-    return sys.find((id) => re.test(name(id))) ?? ids.find((id) => re.test(name(id))) ?? sys[0] ?? ids[0] ?? "";
+  function pick(list: PresetBrief[], re: RegExp): string {
+    const sys = list.filter((x) => x.origin === "system");
+    return (sys.find((x) => re.test(x.name)) ?? list.find((x) => re.test(x.name)) ?? sys[0] ?? list[0])?.id ?? "";
   }
 
   let finishing = $state(false);
@@ -135,7 +143,9 @@
     finishing = true;
     error = "";
     try {
-      await api.finishSetup(valid);
+      // Włącza dokładnie producentów wybranych drukarek i ustawianego wyboru (bez drukarek
+      // producentów – wybór bez zmian) i wczytuje bibliotekę od nowa.
+      await api.finishSetup(valid, true, [match.printer, match.filament, match.process].filter(Boolean));
       onfinish({ ...match, printers: valid });
     } catch (e) {
       error = String(e);

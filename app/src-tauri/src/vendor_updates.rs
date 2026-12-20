@@ -34,6 +34,7 @@ use std::time::Duration;
 use tauri::State;
 
 /// Domyślny indeks: najnowsze wydanie osobnego repozytorium presetów (damian5602/plyline-profiles).
+/// Jedyne miejsce adresu domyślnego źródła.
 pub const DEFAULT_INDEX_URL: &str =
     "https://github.com/damian5602/plyline-profiles/releases/latest/download/profiles-index.json";
 /// Zaufane klucze publiczne wbudowane w aplikację.
@@ -423,18 +424,40 @@ pub async fn download_and_install(
         .map_err(|e| e.to_string())?
 }
 
-/// Pakiety z indeksu nowsze od zainstalowanych.
-fn newer(index: &ProfilesIndex, installed: &[VendorSource]) -> Vec<IndexEntry> {
-    bundles::available_updates(index, installed, env!("CARGO_PKG_VERSION")).into_iter().cloned().collect()
+/// Czy aktualizacja pakietu `id` jest oferowana. `selection` – jest zapisany wybór producentów
+/// (`enabled_vendors`). Zainstalowany pakiet – gdy jest wczytany (włączony albo potrzebny
+/// presetom użytkownika); wyłączone nie przypominają o sobie. Pakiet spoza zainstalowanych –
+/// tylko bez wyboru producentów (jak dotąd); z wyborem nie jest oferowany, bo po instalacji
+/// i tak nie byłby wczytany – w etapie 2 pojawi się jako „do pobrania” w sekcji Producenci.
+pub fn offered(id: &str, installed: &[VendorSource], selection: bool) -> bool {
+    match installed.iter().find(|s| s.vendor == id) {
+        Some(s) => s.loaded,
+        None => !selection,
+    }
+}
+
+/// Pakiety z indeksu nowsze od zainstalowanych (tylko oferowane – [`offered`]).
+fn newer(index: &ProfilesIndex, installed: &[VendorSource], selection: bool) -> Vec<IndexEntry> {
+    bundles::available_updates(index, installed, env!("CARGO_PKG_VERSION"))
+        .into_iter()
+        .filter(|e| offered(&e.id, installed, selection))
+        .cloned()
+        .collect()
+}
+
+/// Czy zapisany jest wybór producentów.
+fn has_selection(state: &AppState) -> Result<bool, String> {
+    Ok(state.settings.lock().map_err(|e| e.to_string())?.data.enabled_vendors.is_some())
 }
 
 /// Wpisy indeksu dokładnie odpowiadające zgodzie użytkownika `refs` (id, wersja, SHA-256).
 fn bind_consent(
     index: &ProfilesIndex,
     installed: &[VendorSource],
+    selection: bool,
     refs: &[UpdateRef],
 ) -> Result<Vec<IndexEntry>, String> {
-    let available = newer(index, installed);
+    let available = newer(index, installed, selection);
     refs.iter()
         .map(|r| {
             available
@@ -730,7 +753,10 @@ pub async fn check_preset_updates(state: State<'_, AppState>, manual: bool) -> C
     Ok(match fetch_index(&src, seen(&state, &src.url)?.as_ref()).await {
         Ok((index, signed)) => {
             remember(&state, &src.url, &index)?;
-            let updates = newer(&index, &installed).iter().map(|e| to_update(e, &installed, signed)).collect();
+            let updates = newer(&index, &installed, has_selection(&state)?)
+                .iter()
+                .map(|e| to_update(e, &installed, signed))
+                .collect();
             CheckResult { checked: true, updates, error: None }
         }
         Err(e) => CheckResult { checked: true, updates: Vec::new(), error: Some(e) },
@@ -749,7 +775,7 @@ pub async fn preview_preset_updates(
     let installed = vendors(&state)?;
     let (index, signed) = fetch_index(&src, seen(&state, &src.url)?.as_ref()).await?;
     remember(&state, &src.url, &index)?;
-    let todo = bind_consent(&index, &installed, &updates)?;
+    let todo = bind_consent(&index, &installed, has_selection(&state)?, &updates)?;
     let policy = src.policy();
     let mut out = Vec::new();
     for e in &todo {
@@ -791,7 +817,7 @@ pub async fn install_preset_updates(
     let installed = vendors(&state)?;
     let (index, signed) = fetch_index(&src, seen(&state, &src.url)?.as_ref()).await?;
     remember(&state, &src.url, &index)?;
-    let todo = bind_consent(&index, &installed, &updates)?;
+    let todo = bind_consent(&index, &installed, has_selection(&state)?, &updates)?;
     let detail = todo.iter().map(|e| format!("{} {}", e.id, e.version)).collect::<Vec<_>>().join(", ");
     let snapshot = snapshots::take(&state, "before_update", &detail, selection)?;
     let policy = src.policy();
@@ -996,6 +1022,35 @@ mod tests {
     }
 
     #[test]
+    fn disabled_vendors_are_not_offered_updates() {
+        let src = |id: &str, enabled: bool, loaded: bool| VendorSource {
+            vendor: id.into(),
+            name: None,
+            dir: PathBuf::from(id),
+            version: Some("1.0.0".into()),
+            bundled_version: Some("1.0.0".into()),
+            cached_version: None,
+            from_cache: false,
+            cache_error: None,
+            enabled,
+            loaded,
+            needed_by: Vec::new(),
+        };
+        // Bez wyboru producentów: wszyscy, także nowy pakiet spoza zainstalowanych.
+        let all = [src("prusa", true, true), src("bambu", true, true)];
+        assert!(offered("bambu", &all, false) && offered("newco", &all, false));
+        // Wybór obejmujący wszystkich zainstalowanych to nadal wybór: nowy pakiet nie byłby
+        // wczytany, więc nie jest oferowany.
+        assert!(offered("bambu", &all, true) && !offered("newco", &all, true));
+        // Z wyborem: wyłączony nie, wyłączony-ale-potrzebny tak, nowy pakiet nie.
+        let some = [src("prusa", true, true), src("bambu", false, false), src("creality", false, true)];
+        assert!(offered("prusa", &some, true));
+        assert!(!offered("bambu", &some, true));
+        assert!(offered("creality", &some, true));
+        assert!(!offered("newco", &some, true));
+    }
+
+    #[test]
     fn untrusted_text_is_cleaned() {
         assert_eq!(clean_text("Prusa\u{202E}Research\u{7}", 200, false), "PrusaResearch");
         assert_eq!(clean_text("a\nb\u{200B}", 200, true), "a\nb");
@@ -1074,7 +1129,7 @@ mod tests {
         let installed = bundles::system_sources(&repo_profiles(&tmp), None);
         let (index, signed) = fetch_index(&src, None).await.unwrap();
         assert!(signed);
-        let ups = newer(&index, &installed);
+        let ups = newer(&index, &installed, false);
         assert_eq!(ups.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["prusa"]);
         let u = to_update(&ups[0], &installed, signed);
         assert_eq!(u.current.as_deref(), Some("1.0.0"));
@@ -1082,13 +1137,13 @@ mod tests {
         assert_eq!(u.changelog, "Better MK4S values");
 
         // Zgoda dokładnie na te wpisy; inna suma albo wersja – odmowa.
-        assert!(bind_consent(&index, &installed, &refs(&ups)).is_ok());
+        assert!(bind_consent(&index, &installed, false, &refs(&ups)).is_ok());
         let mut wrong = refs(&ups);
         wrong[0].sha256 = "0".repeat(64);
-        assert!(bind_consent(&index, &installed, &wrong).is_err());
+        assert!(bind_consent(&index, &installed, false, &wrong).is_err());
         let mut wrong = refs(&ups);
         wrong[0].version = "1.0.2".into();
-        assert!(bind_consent(&index, &installed, &wrong).is_err());
+        assert!(bind_consent(&index, &installed, false, &wrong).is_err());
 
         let cache = tmp.0.join("cache");
         let policy = src.policy();
@@ -1102,7 +1157,7 @@ mod tests {
         assert_eq!(meta.version, "1.0.1");
         let now = bundles::system_sources(&repo_profiles(&tmp), Some(&cache));
         assert!(now.iter().any(|s| s.vendor == "prusa" && s.from_cache && s.version.as_deref() == Some("1.0.1")));
-        assert!(newer(&fetch_index(&src, None).await.unwrap().0, &now).is_empty());
+        assert!(newer(&fetch_index(&src, None).await.unwrap().0, &now, false).is_empty());
     }
 
     #[tokio::test]
@@ -1157,7 +1212,7 @@ mod tests {
         assert!(policy.allow_http);
         let installed = bundles::system_sources(&repo_profiles(&tmp), None);
         let (index, _) = fetch_index(&src, None).await.unwrap();
-        let ups = newer(&index, &installed);
+        let ups = newer(&index, &installed, false);
         let cache = tmp.0.join("cache");
         download_and_install(&url, &ups[0], &policy, &cache, &repo_profiles(&tmp)).await.unwrap();
 

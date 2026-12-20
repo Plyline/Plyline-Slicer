@@ -39,7 +39,11 @@ magic-wand button in the header (*Setup wizard…*).
    field matches vendor, model and nozzle together, e.g. `k1 max 0.6` shows only the K1 Max with its
    0.6 mm nozzle (`0,6` and `0.6mm` work too); *Escape* clears the search. *Selected* lists the
    printers you picked so far. Long result lists show the first models with a *Show more* button.
-   The chosen printers form the **My printers** group of the printer list.
+   The chosen printers form the **My printers** group of the printer list. The picker always shows
+   every bundled manufacturer, and finishing the wizard loads only the presets of the manufacturers
+   you picked printers from (plus the generic ones) – a faster start and shorter lists. Nothing is
+   saved before *Start slicing*; pick no printer (or skip the wizard) to keep all manufacturers. Change it later in the preset manager under *Manufacturers*
+   (see [Choosing manufacturers](presets.md#choosing-manufacturers)).
 3. **Import** – optionally import printers, filaments and processes from OrcaSlicer / PrusaSlicer
    (installations are found automatically) or from a Bambu Studio data folder – the same import
    dialog as on the *Printer* card (see [Presets](presets.md#importing-from-orcaslicer-and-prusaslicer)).
@@ -58,7 +62,8 @@ not open again by itself.
 The printer list on the *Printer* card shows only **your** printers – the ones chosen in the wizard,
 your own saved printer presets and imported printers (plus the currently selected one) – never the
 whole vendor library. Its last entry, **Add or remove printers…**, opens the same printer picker in a
-window: change the selection and press *Save*; a newly added printer becomes the selected one. A
+window: change the selection and press *Save*; a newly added printer becomes the selected one (a
+printer of a manufacturer that is turned off turns that manufacturer on). A
 printer you remove while it is selected stays in the list until you switch to another one. The
 preset manager and the network printer dialog use the same list.
 
