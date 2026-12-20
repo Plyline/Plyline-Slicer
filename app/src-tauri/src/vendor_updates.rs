@@ -44,8 +44,8 @@ const CHECK_INTERVAL_S: u64 = 24 * 3600;
 /// Najwięcej przekierowań.
 const MAX_REDIRECTS: usize = 3;
 /// Limity tekstów z indeksu i pakietów pokazywanych w interfejsie.
-const MAX_NAME: usize = 200;
-const MAX_CHANGELOG: usize = 4000;
+pub(crate) const MAX_NAME: usize = 200;
+pub(crate) const MAX_CHANGELOG: usize = 4000;
 const MAX_VALUE: usize = 2000;
 
 /// Klucze z `profiles/update-keys.pub` (błędny plik – brak kluczy, aktualizacje wyłączone).
@@ -138,7 +138,7 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn is_file_url(url: &str) -> bool {
+pub(crate) fn is_file_url(url: &str) -> bool {
     url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"))
 }
 
@@ -424,16 +424,12 @@ pub async fn download_and_install(
         .map_err(|e| e.to_string())?
 }
 
-/// Czy aktualizacja pakietu `id` jest oferowana. `selection` – jest zapisany wybór producentów
-/// (`enabled_vendors`). Zainstalowany pakiet – gdy jest wczytany (włączony albo potrzebny
-/// presetom użytkownika); wyłączone nie przypominają o sobie. Pakiet spoza zainstalowanych –
-/// tylko bez wyboru producentów (jak dotąd); z wyborem nie jest oferowany, bo po instalacji
-/// i tak nie byłby wczytany – w etapie 2 pojawi się jako „do pobrania” w sekcji Producenci.
-pub fn offered(id: &str, installed: &[VendorSource], selection: bool) -> bool {
-    match installed.iter().find(|s| s.vendor == id) {
-        Some(s) => s.loaded,
-        None => !selection,
-    }
+/// Czy aktualizacja pakietu `id` jest oferowana: tylko zainstalowany pakiet, gdy jest wczytany
+/// (włączony albo potrzebny presetom użytkownika); wyłączone nie przypominają o sobie. Pakiety
+/// spoza zainstalowanych nie są „aktualizacjami” – sekcja Producenci pokazuje je jako „do
+/// pobrania” ([`crate::vendor_download`]), także w małym instalatorze, gdzie byłyby to wszystkie.
+pub fn offered(id: &str, installed: &[VendorSource], _selection: bool) -> bool {
+    installed.iter().find(|s| s.vendor == id).is_some_and(|s| s.loaded)
 }
 
 /// Pakiety z indeksu nowsze od zainstalowanych (tylko oferowane – [`offered`]).
@@ -512,9 +508,9 @@ pub struct PresetUpdate {
 /// Wskazanie aktualizacji zaakceptowanej przez użytkownika.
 #[derive(Deserialize, Clone, Debug)]
 pub struct UpdateRef {
-    id: String,
-    version: String,
-    sha256: String,
+    pub(crate) id: String,
+    pub(crate) version: String,
+    pub(crate) sha256: String,
 }
 
 #[derive(Serialize)]
@@ -625,7 +621,7 @@ pub fn diff_view(d: PackageDiff) -> DiffView {
     }
 }
 
-fn source(state: &AppState) -> Result<Source, String> {
+pub(crate) fn source(state: &AppState) -> Result<Source, String> {
     let s = state.settings.lock().map_err(|e| e.to_string())?;
     let custom = s.data.preset_updates_url.clone().filter(|u| !u.trim().is_empty());
     Ok(Source {
@@ -636,12 +632,12 @@ fn source(state: &AppState) -> Result<Source, String> {
     })
 }
 
-fn seen(state: &AppState, url: &str) -> Result<Option<IndexSeen>, String> {
+pub(crate) fn seen(state: &AppState, url: &str) -> Result<Option<IndexSeen>, String> {
     Ok(state.settings.lock().map_err(|e| e.to_string())?.data.preset_index_seen.get(url).cloned())
 }
 
 /// Zapamiętuje przyjęty indeks (ochrona przed cofnięciem).
-fn remember(state: &AppState, url: &str, index: &ProfilesIndex) -> Result<(), String> {
+pub(crate) fn remember(state: &AppState, url: &str, index: &ProfilesIndex) -> Result<(), String> {
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
     let next = bundles::remember_index(index, s.data.preset_index_seen.get(url));
     if s.data.preset_index_seen.get(url) != Some(&next) {
@@ -651,7 +647,7 @@ fn remember(state: &AppState, url: &str, index: &ProfilesIndex) -> Result<(), St
     Ok(())
 }
 
-fn vendors(state: &AppState) -> Result<Vec<VendorSource>, String> {
+pub(crate) fn vendors(state: &AppState) -> Result<Vec<VendorSource>, String> {
     Ok(state.vendors.read().map_err(|e| e.to_string())?.clone())
 }
 
@@ -721,6 +717,8 @@ pub fn preset_updates_settings(
         s.data.preset_updates_allow_unsigned = allow_unsigned;
         s.save()?;
     }
+    // Dane wydania z poprzedniego źródła / zaufania nie mogą zostać użyte.
+    *state.online.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     info(&state)
 }
 
@@ -850,6 +848,14 @@ pub async fn reset_vendor_presets(
         state.vendor_cache.join(&vendor).exists() || bundles::manifest_path(&state.vendor_cache, &vendor).exists();
     if !in_cache {
         return Err(i18n::tr!("No installed update for `{id}`", id = vendor));
+    }
+    // Pakiet pobrany bez wbudowanego odpowiednika (mały instalator): usunięcie zabrałoby presety
+    // producenta razem z presetami użytkownika, które z nich dziedziczą.
+    if bundles::read_vendor_meta(&state.system_dir.join(&vendor)).is_none() {
+        return Err(i18n::tr!(
+            "`{id}` was downloaded and has no copy bundled with the app – turn the manufacturer off under Manufacturers instead",
+            id = vendor
+        ));
     }
     let snapshot = snapshots::take(&state, "before_reset", &vendor, selection)?;
     bundles::remove_cached(&state.vendor_cache, &vendor)?;
@@ -1036,11 +1042,10 @@ mod tests {
             loaded,
             needed_by: Vec::new(),
         };
-        // Bez wyboru producentów: wszyscy, także nowy pakiet spoza zainstalowanych.
+        // Bez wyboru producentów: wszyscy zainstalowani; pakiet spoza zainstalowanych nigdy (jest
+        // „do pobrania” w sekcji Producenci, w małym instalatorze byłyby to wszystkie).
         let all = [src("prusa", true, true), src("bambu", true, true)];
-        assert!(offered("bambu", &all, false) && offered("newco", &all, false));
-        // Wybór obejmujący wszystkich zainstalowanych to nadal wybór: nowy pakiet nie byłby
-        // wczytany, więc nie jest oferowany.
+        assert!(offered("bambu", &all, false) && !offered("newco", &all, false));
         assert!(offered("bambu", &all, true) && !offered("newco", &all, true));
         // Z wyborem: wyłączony nie, wyłączony-ale-potrzebny tak, nowy pakiet nie.
         let some = [src("prusa", true, true), src("bambu", false, false), src("creality", false, true)];

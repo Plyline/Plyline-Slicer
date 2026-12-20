@@ -66,10 +66,12 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Kopiuje drzewo plików `.json`; zwraca liczbę plików. Ukryte wpisy, dowiązania i pliki inne
-/// niż `.json` są pomijane i dopisywane do `skipped` (ścieżki względne). Brak folderu `from`
-/// to pusta kopia; każdy inny błąd odczytu i zbyt duży plik `.json` przerywają kopię.
-fn copy_json_tree(from: &Path, to: &Path, rel: &str, skipped: &mut Vec<String>) -> Result<usize, String> {
+/// Kopiuje drzewo plików `.json` (z `images` także obrazków modeli pakietów producentów – bez
+/// nich pakiet z pamięci producentów nie zgadzałby się ze swoim manifestem); zwraca liczbę plików
+/// `.json`. Ukryte wpisy, dowiązania i inne pliki są pomijane i dopisywane do `skipped` (ścieżki
+/// względne). Brak folderu `from` to pusta kopia; każdy inny błąd odczytu i zbyt duży plik
+/// przerywają kopię.
+fn copy_json_tree(from: &Path, to: &Path, rel: &str, skipped: &mut Vec<String>, images: bool) -> Result<usize, String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let rd = match std::fs::read_dir(from) {
         Ok(rd) => rd,
@@ -87,7 +89,7 @@ fn copy_json_tree(from: &Path, to: &Path, rel: &str, skipped: &mut Vec<String>) 
         if shown.starts_with('.') || ty.is_symlink() {
             skipped.push(rel_name);
         } else if ty.is_dir() {
-            n += copy_json_tree(&src, &dst, &rel_name, skipped)?;
+            n += copy_json_tree(&src, &dst, &rel_name, skipped, images)?;
         } else if ty.is_file() && src.extension().is_some_and(|x| x.eq_ignore_ascii_case("json")) {
             let len = e.metadata().map_err(|err| format!("{}: {err}", src.display()))?.len();
             if len > MAX_FILE {
@@ -98,6 +100,15 @@ fn copy_json_tree(from: &Path, to: &Path, rel: &str, skipped: &mut Vec<String>) 
             }
             std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
             n += 1;
+        } else if images && ty.is_file() && config::bundles::is_image_path(&src) {
+            let len = e.metadata().map_err(|err| format!("{}: {err}", src.display()))?.len();
+            if len > config::bundles::MAX_IMAGE_SIZE {
+                return Err(i18n::tr!(
+                    "{path}: the preset file is too large to be included in a snapshot",
+                    path = src.display()
+                ));
+            }
+            std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
         } else {
             skipped.push(rel_name);
         }
@@ -130,9 +141,9 @@ pub fn create(
     let tmp = temp_name(p.snapshots, "new");
     let result = (|| {
         let mut not_included = Vec::new();
-        let presets = copy_json_tree(p.user_dir, &tmp.join("profiles"), "", &mut not_included)?;
+        let presets = copy_json_tree(p.user_dir, &tmp.join("profiles"), "", &mut not_included, false)?;
         // W pamięci producentów ukryte wpisy to pozostałości operacji – pomijane bez wzmianki.
-        copy_json_tree(p.vendor_cache, &tmp.join("vendor-cache"), "", &mut Vec::new())?;
+        copy_json_tree(p.vendor_cache, &tmp.join("vendor-cache"), "", &mut Vec::new(), true)?;
         not_included.sort();
         not_included.truncate(MAX_LISTED);
         let meta = SnapshotMeta {
@@ -206,12 +217,12 @@ fn backups(parent: &Path, base: &str) -> Vec<((u64, u32), PathBuf)> {
 /// Zastępuje katalog `target` kopią `source` (kopia obok, potem zamiana nazw). Bieżący katalog
 /// nie jest usuwany, tylko przemianowany na `<target>.bak-<stamp>`; zostają [`KEEP_BACKUPS`]
 /// najnowsze kopie. Zwraca ścieżkę kopii (brak – nie było czego zachować).
-fn replace_dir(source: &Path, target: &Path, stamp: u64) -> Result<Option<PathBuf>, String> {
+fn replace_dir(source: &Path, target: &Path, stamp: u64, images: bool) -> Result<Option<PathBuf>, String> {
     let parent = target.parent().ok_or_else(|| target.display().to_string())?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let base = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let staging = temp_name(parent, &format!("{base}-restore"));
-    if let Err(e) = copy_json_tree(source, &staging, "", &mut Vec::new()) {
+    if let Err(e) = copy_json_tree(source, &staging, "", &mut Vec::new(), images) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
@@ -259,8 +270,8 @@ pub fn restore(p: &Paths, id: &str, stamp: u64) -> Result<(SnapshotMeta, Vec<Pat
         }
     }
     let mut kept = Vec::new();
-    kept.extend(replace_dir(&profiles, p.user_dir, stamp)?);
-    kept.extend(replace_dir(&cache, p.vendor_cache, stamp)?);
+    kept.extend(replace_dir(&profiles, p.user_dir, stamp, false)?);
+    kept.extend(replace_dir(&cache, p.vendor_cache, stamp, true)?);
     Ok((meta, kept))
 }
 
@@ -359,6 +370,9 @@ mod tests {
         write(&user.join("process/user.process.b.json"), "{\"b\":1}");
         write(&user.join("notes.txt"), "not copied");
         write(&cache.join("prusa/_vendor.json"), "{\"vendor\":\"prusa\",\"version\":\"1.0.1\"}");
+        // Obrazek modelu w pakiecie producenta – bez niego pakiet nie zgadzałby się z manifestem.
+        write(&cache.join("prusa/cover/mk4s.png"), "png");
+        write(&cache.join("prusa/notes.txt"), "not copied");
         let sel = serde_json::json!({"printer": "prusa.mk4s.0.4", "filaments": ["user.filament.a"], "process": "p"});
         let vendors = BTreeMap::from([("prusa".to_string(), "1.0.1".to_string())]);
         let meta = create(&p, "before_update", "prusa 1.0.2", sel.clone(), vendors.clone(), 1000).unwrap();
@@ -389,6 +403,8 @@ mod tests {
         assert!(!user.join("printer/user.printer.c.json").exists());
         assert!(user.join("process/user.process.b.json").exists());
         assert!(cache.join("prusa/_vendor.json").exists());
+        assert_eq!(std::fs::read_to_string(cache.join("prusa/cover/mk4s.png")).unwrap(), "png");
+        assert!(!cache.join("prusa/notes.txt").exists());
         // Bez pozostałości w katalogu nadrzędnym.
         let names: Vec<String> = std::fs::read_dir(&tmp.0)
             .unwrap()

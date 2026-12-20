@@ -20,6 +20,11 @@
 //! producentów (i zawsze [`ALWAYS_ENABLED`]) oraz pakiety, od których zależą wczytane presety
 //! użytkownika albo wskazane presety (np. „Moje drukarki”) – wyłączenie producenta nie psuje
 //! presetów, które z niego dziedziczą.
+//!
+//! Mały instalator ma tylko pakiet `generic`; pozostałe pakiety są pobierane do pamięci
+//! producentów tą samą podpisaną ścieżką co aktualizacje. Pakiet z pamięci bez wbudowanego
+//! odpowiednika jest używany wprost ([`system_sources`]); brakujące pakiety, od których zależą
+//! presety użytkownika, wskazuje [`missing_packages`].
 
 use crate::diag::{Diagnostic, Severity};
 use crate::library::PresetLibrary;
@@ -157,6 +162,19 @@ pub struct ProfilesIndex {
     /// starszy od ostatnio przyjętego jest odrzucany (ochrona przed cofnięciem/zamrożeniem).
     pub generated: u64,
     pub vendors: Vec<IndexEntry>,
+    /// Katalog drukarek wydania ([`crate::catalog::CATALOG_FILE`]); opcjonalny – starsze wydania
+    /// go nie mają, starsze aplikacje pomijają to pole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<CatalogRef>,
+}
+
+/// Plik katalogu drukarek wskazany w indeksie: adres (względny – obok indeksu), SHA-256 i rozmiar.
+/// Podpis indeksu obejmuje sumę, więc katalog jest tak samo wiarygodny jak archiwa pakietów.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogRef {
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 /// Jeden pakiet w indeksie.
@@ -301,6 +319,16 @@ pub fn parse_index(text: &str) -> Result<ProfilesIndex, String> {
         }
         if e.url.trim().is_empty() {
             return Err(bad(&i18n::tr!("missing address")));
+        }
+    }
+    if let Some(c) = &index.catalog {
+        let valid = c.sha256.len() == 64
+            && c.sha256.chars().all(|c| c.is_ascii_hexdigit())
+            && c.size > 0
+            && c.size <= crate::catalog::MAX_CATALOG_SIZE
+            && !c.url.trim().is_empty();
+        if !valid {
+            return Err(i18n::tr!("Preset update index: invalid printer catalog entry"));
         }
     }
     Ok(index)
@@ -844,7 +872,116 @@ pub fn load_library_selected(
     if enabled.is_some() {
         load_needed(&mut lib, &mut sources, required, &mut diags);
     }
+    diags.extend(unresolved_user_presets(&lib));
     (lib, sources, diags)
+}
+
+/// Najwięcej presetów użytkownika wymienionych z nazwy w ostrzeżeniach o brakującym presecie
+/// bazowym (reszta – jedno podsumowanie).
+pub const MAX_UNRESOLVED_LISTED: usize = 5;
+
+/// Ostrzeżenia o presetach użytkownika, których preset bazowy (gdzieś w łańcuchu `inherits`) nie
+/// jest wczytany – np. po przejściu z pełnego instalatora na mały, zanim pakiet producenta
+/// zostanie pobrany. Presety zostają w bibliotece (nic nie jest usuwane ani zmieniane).
+pub fn unresolved_user_presets(lib: &PresetLibrary) -> Vec<Diagnostic> {
+    let mut broken: Vec<(String, String, String)> = Vec::new();
+    for p in lib.iter().filter(|p| p.file.origin == Origin::User) {
+        let mut seen = HashSet::new();
+        let mut cur = p.file.inherits.clone();
+        while let Some(parent) = cur {
+            if !seen.insert(parent.clone()) {
+                break;
+            }
+            match lib.get(&parent) {
+                Some(next) => cur = next.file.inherits.clone(),
+                None => {
+                    // Brak presetu użytkownika (np. usuniętego) to nie brak pakietu producenta.
+                    let prefix = parent.split('.').next().unwrap_or_default();
+                    if !NOT_PACKAGES.contains(&prefix) {
+                        broken.push((p.file.id.clone(), p.file.name.clone(), parent));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    broken.sort();
+    let mut out: Vec<Diagnostic> = broken
+        .iter()
+        .take(MAX_UNRESOLVED_LISTED)
+        .map(|(id, name, parent)| {
+            Diagnostic::warning(
+                Some(id),
+                None,
+                i18n::tr!(
+                    "Your preset “{name}” is based on `{parent}`, which is not installed – download the manufacturer's presets (Preset manager → Manufacturers). The preset is kept unchanged.",
+                    name = name,
+                    parent = parent
+                ),
+            )
+        })
+        .collect();
+    if broken.len() > MAX_UNRESOLVED_LISTED {
+        out.push(Diagnostic::warning(
+            None,
+            None,
+            i18n::trn!(
+                broken.len() - MAX_UNRESOLVED_LISTED,
+                "…and {n} more preset based on presets that are not installed|…and {n} more presets based on presets that are not installed"
+            ),
+        ));
+    }
+    out
+}
+
+/// Przedrostki identyfikatorów, które nie są pakietami producentów (presety użytkownika, wspólne
+/// presety bazowe, biblioteka zaimportowana z OrcaSlicera).
+const NOT_PACKAGES: [&str; 3] = ["user", "fdm", "orca"];
+
+/// Pakiet producenta, którego brakuje: wybrany przez użytkownika albo potrzebny presetom.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MissingPackage {
+    pub id: String,
+    /// Jest w wyborze producentów (`enabled_vendors`).
+    pub chosen: bool,
+    /// Presety, które go potrzebują (identyfikatory, najwyżej [`MAX_NEEDED_BY`]).
+    pub needed_by: Vec<String>,
+}
+
+/// Pakiety producentów, których nie ma ani wbudowanych, ani w pamięci producentów (np. po
+/// przejściu z pełnego instalatora na mały): z wyboru producentów `enabled` oraz z przedrostka
+/// (`prusa.…` → `prusa`) brakujących presetów, od których zależą presety `lib` albo presety
+/// `required` („Moje drukarki”, bieżący wybór). To kandydaci – czy pakiet istnieje, rozstrzyga
+/// indeks wydania.
+pub fn missing_packages(
+    lib: &PresetLibrary,
+    sources: &[VendorSource],
+    enabled: Option<&BTreeSet<String>>,
+    required: &[String],
+) -> Vec<MissingPackage> {
+    let installed: HashSet<&str> = sources.iter().map(|s| s.vendor.as_str()).collect();
+    let candidate = |id: &str| valid_vendor_id(id) && !installed.contains(id) && !NOT_PACKAGES.contains(&id);
+    let mut out: BTreeMap<String, MissingPackage> = BTreeMap::new();
+    for v in enabled.into_iter().flatten() {
+        if v != ALWAYS_ENABLED && candidate(v) {
+            out.insert(v.clone(), MissingPackage { id: v.clone(), chosen: true, needed_by: Vec::new() });
+        }
+    }
+    for (id, by) in missing_refs(lib, required) {
+        let Some((prefix, _)) = id.split_once('.') else { continue };
+        if prefix == ALWAYS_ENABLED || !candidate(prefix) {
+            continue;
+        }
+        let e = out.entry(prefix.to_string()).or_insert_with(|| MissingPackage {
+            id: prefix.to_string(),
+            chosen: false,
+            needed_by: Vec::new(),
+        });
+        if e.needed_by.len() < MAX_NEEDED_BY && !e.needed_by.contains(&by) {
+            e.needed_by.push(by);
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Same drukarki i modele drukarek (`printer/`, `printer_model/`) wszystkich pakietów
@@ -1237,7 +1374,8 @@ pub fn pack_vendor_dir(dir: &Path) -> Result<Vec<u8>, String> {
     Ok(buf.into_inner())
 }
 
-/// Buduje archiwa wszystkich producentów z `profiles` i indeks w `out`. Każdy katalog
+/// Buduje archiwa wszystkich producentów z `profiles`, katalog drukarek
+/// ([`crate::catalog::CATALOG_FILE`]) i indeks w `out`. Każdy katalog
 /// producenta musi mieć `_vendor.json` z identyfikatorem równym nazwie katalogu. Adresy
 /// archiwów w indeksie są względne, chyba że podano `base_url`. `generated` – czas wydania
 /// (sekundy od epoki Unix), musi rosnąć między kolejnymi wydaniami.
@@ -1284,7 +1422,17 @@ pub fn build_bundles(
             min_app_version: None,
         });
     }
-    let index = ProfilesIndex { format: INDEX_FORMAT.into(), version: INDEX_VERSION, generated, vendors };
+    // Katalog drukarek wszystkich pakietów (kreator małego instalatora).
+    let catalog = crate::catalog::package_catalog(profiles);
+    let bytes = serde_json::to_vec(&catalog).map_err(|e| e.to_string())?;
+    let file = crate::catalog::CATALOG_FILE;
+    std::fs::write(out.join(file), &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    let url = match base_url {
+        Some(b) => format!("{}/{file}", b.trim_end_matches('/')),
+        None => file.to_string(),
+    };
+    let catalog = Some(CatalogRef { url, sha256: sha256_hex(&bytes), size: bytes.len() as u64 });
+    let index = ProfilesIndex { format: INDEX_FORMAT.into(), version: INDEX_VERSION, generated, vendors, catalog };
     let text = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(out.join(INDEX_FILE), text + "\n").map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(index)

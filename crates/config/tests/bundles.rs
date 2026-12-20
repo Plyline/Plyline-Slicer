@@ -139,6 +139,24 @@ fn index_parsing() {
     assert!(bad(&v("prusa", "1.0", &sha, 0)));
     assert!(bad(&v("prusa", "1.0", &sha, 1 << 40)));
 
+    // Katalog drukarek w indeksie: opcjonalny (starsze wydania go nie mają), sprawdzany jak
+    // archiwa; nieznane pola są pomijane (starsze aplikacje czytają nowsze indeksy).
+    assert_eq!(index.catalog, None);
+    let with_catalog = |extra: &str| {
+        format!(
+            r#"{{"format":"plyline-profiles-index","version":2,"generated":1700000000,"future_field":1,"vendors":[],{extra}}}"#
+        )
+    };
+    let parsed = parse_index(&with_catalog(&format!(
+        r#""catalog":{{"url":"printer-catalog.json","sha256":"{sha}","size":1234}}"#
+    )))
+    .unwrap();
+    assert_eq!(parsed.catalog.as_ref().map(|c| c.size), Some(1234));
+    assert!(bad(&with_catalog(r#""catalog":{"url":"c.json","sha256":"abc","size":10}"#)));
+    assert!(bad(&with_catalog(&format!(r#""catalog":{{"url":"c.json","sha256":"{sha}","size":0}}"#))));
+    assert!(bad(&with_catalog(&format!(r#""catalog":{{"url":"c.json","sha256":"{sha}","size":1099511627776}}"#))));
+    assert!(bad(&with_catalog(&format!(r#""catalog":{{"url":" ","sha256":"{sha}","size":10}}"#))));
+
     // Dostępne aktualizacje: nowsze od zainstalowanej wersji, z pominięciem zbyt nowych dla aplikacji.
     let tmp = Tmp::new("index");
     let installed = system_sources(&small_profiles(&tmp), None);
@@ -365,10 +383,138 @@ fn bundle_tool_output() {
         let cache = tmp.0.join("cache");
         install_bundle(&cache, &bundled, e, &bytes, Schema::builtin()).unwrap();
     }
+    // Katalog drukarek wskazany w indeksie (suma i rozmiar zgodne z plikiem).
+    let c = index.catalog.as_ref().expect("catalog in the index");
+    assert_eq!(c.url, config::catalog::CATALOG_FILE);
+    let bytes = std::fs::read(out.join(&c.url)).unwrap();
+    assert_eq!((bytes.len() as u64, sha256_hex(&bytes)), (c.size, c.sha256.clone()));
+    config::catalog::verify_catalog(&bytes, c).unwrap();
     // Deterministyczne archiwa.
     let again = build_bundles(&bundled, &tmp.0.join("again"), Some("https://x/y/"), 1_700_000_001).unwrap();
     assert_eq!(again.vendors[0].sha256, index.vendors[0].sha256);
     assert_eq!(again.vendors[0].url, format!("https://x/y/{}", index.vendors[0].url));
+    assert_eq!(again.catalog.as_ref().unwrap().url, "https://x/y/printer-catalog.json");
+    assert_eq!(again.catalog.as_ref().unwrap().sha256, index.catalog.as_ref().unwrap().sha256);
+}
+
+#[test]
+fn release_catalog_lists_printer_models_per_package() {
+    use config::catalog::{merge, package_catalog, parse_catalog};
+    let tmp = Tmp::new("catalog");
+    let bundled = small_profiles(&tmp);
+    let file = package_catalog(&bundled);
+    let ids: Vec<&str> = file.packages.iter().map(|p| p.id.as_str()).collect();
+    // generic nie ma drukarek do wybrania.
+    assert_eq!(ids, ["bambu", "creality", "prusa"]);
+    // Liczby drukarek = drukarki do wybrania w pakiecie.
+    let sources = system_sources(&bundled, None);
+    let mut lib = PresetLibrary::new();
+    bundles::load_printers(&mut lib, &bundled, &sources);
+    for p in &file.packages {
+        let n = lib
+            .of_kind(config::PresetType::Printer)
+            .filter(|x| x.file.instantiable && x.file.id.starts_with(&format!("{}.", p.id)))
+            .count();
+        assert_eq!(p.counts().0, n, "{}", p.id);
+        assert_eq!(p.version, "1.0.0");
+    }
+    // Po wczytaniu: każdy model wskazuje pakiet do pobrania, bez obrazków.
+    let parsed = parse_catalog(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let creality = parsed.packages.iter().find(|p| p.id == "creality").unwrap();
+    let k1 = creality
+        .vendors
+        .iter()
+        .flat_map(|v| &v.models)
+        .find(|m| m.nozzles.iter().any(|n| n.printer == "creality.k1.0.4"));
+    let k1 = k1.expect("K1 in the catalog");
+    assert_eq!((k1.download.as_deref(), k1.cover), (Some("creality"), false));
+    // Scalenie z zainstalowanymi: model już zainstalowany ma pierwszeństwo.
+    let installed = vec![config::catalog::CatalogVendor {
+        name: creality.vendors[0].name.clone(),
+        models: vec![config::catalog::CatalogModel { download: None, ..k1.clone() }],
+    }];
+    let merged = merge(&installed, creality.vendors.clone());
+    let same: Vec<_> = merged.iter().flat_map(|v| &v.models).filter(|m| m.id == k1.id).collect();
+    assert_eq!(same.len(), 1);
+    assert_eq!(same[0].download, None);
+    assert_eq!(merged.iter().flat_map(|v| &v.models).count(), creality.counts().1);
+}
+
+#[test]
+fn catalog_validation_rejects_bad_files() {
+    use config::catalog::{parse_catalog, verify_catalog};
+    let doc = |pkg: &str, model: &str, nozzle: &str| {
+        format!(
+            r#"{{"format":"plyline-printer-catalog","version":1,"packages":[{{"id":"{pkg}","version":"1.0.0","vendors":[
+                {{"name":"Acme","models":[{{"id":"{model}","model":"Acme One","cover":true,"nozzles":[{nozzle}]}}]}}]}}]}}"#
+        )
+    };
+    let good_nozzle = r#"{"nozzle":0.4,"printer":"acme.one.0.4","name":"Acme One 0.4"}"#;
+    let ok = parse_catalog(doc("acme", "acme.model.one", good_nozzle).as_bytes()).unwrap();
+    let m = &ok.packages[0].vendors[0].models[0];
+    // Obrazek z katalogu nie jest znany (pakiet niezainstalowany).
+    assert!(!m.cover && m.download.as_deref() == Some("acme"));
+    let bad = |s: String| parse_catalog(s.as_bytes()).is_err();
+    assert!(bad(doc("../acme", "acme.model.one", good_nozzle)));
+    assert!(bad(doc("acme", "../../etc/passwd", good_nozzle)));
+    assert!(bad(doc("acme", "acme model", good_nozzle)));
+    assert!(bad(doc("acme", "acme.model.one", "")));
+    assert!(bad(doc("acme", "acme.model.one", r#"{"nozzle":-1,"printer":"a.b","name":"x"}"#)));
+    assert!(bad(doc("acme", "acme.model.one", r#"{"nozzle":0.4,"printer":"a/b","name":"x"}"#)));
+    assert!(bad(doc(
+        "acme",
+        "acme.model.one",
+        &format!(r#"{{"nozzle":0.4,"printer":"a.b","name":"{}"}}"#, "x".repeat(300))
+    )));
+    assert!(bad(doc("acme", "acme.model.one", good_nozzle).replace("plyline-printer-catalog", "other")));
+    assert!(bad(doc("acme", "acme.model.one", good_nozzle).replace(r#""version":1"#, r#""version":2"#)));
+    assert!(bad("not json".into()));
+    let twice = doc("acme", "acme.model.one", good_nozzle)
+        .replace(r#""packages":["#, r#""packages":[{"id":"acme","version":"1.0.0","vendors":[]},"#);
+    assert!(bad(twice));
+    // Suma i rozmiar z indeksu.
+    let bytes = doc("acme", "acme.model.one", good_nozzle).into_bytes();
+    let r = bundles::CatalogRef { url: "c.json".into(), sha256: sha256_hex(&bytes), size: bytes.len() as u64 };
+    assert!(verify_catalog(&bytes, &r).is_ok());
+    assert!(verify_catalog(&bytes, &bundles::CatalogRef { size: r.size + 1, ..r.clone() }).is_err());
+    let err = verify_catalog(&bytes, &bundles::CatalogRef { sha256: "0".repeat(64), ..r }).unwrap_err();
+    assert!(err.contains("SHA-256"), "{err}");
+}
+
+#[test]
+fn unresolved_user_presets_get_a_warning_not_removed() {
+    let tmp = Tmp::new("unresolved");
+    let bundled = small_profiles(&tmp);
+    let user = tmp.0.join("user");
+    for i in 0..bundles::MAX_UNRESOLVED_LISTED + 3 {
+        write_json(
+            &user.join(format!("filament/u{i}.json")),
+            serde_json::json!({"schema": 1, "id": format!("user.u{i}"), "type": "filament", "name": format!("Mine {i}"),
+                "inherits": "elegoo.filament.pla"}),
+        );
+    }
+    let (lib, _, diags) = bundles::load_library_selected(&bundled, None, Some(&user), None, &[]);
+    assert_eq!(
+        lib.iter().filter(|p| p.file.origin == config::Origin::User).count(),
+        bundles::MAX_UNRESOLVED_LISTED + 3
+    );
+    let warnings: Vec<_> = diags.iter().filter(|d| d.severity == config::Severity::Warning).collect();
+    assert_eq!(warnings.len(), bundles::MAX_UNRESOLVED_LISTED + 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("elegoo.filament.pla") && warnings[0].message.contains("Mine 0"));
+    assert!(warnings.last().unwrap().message.contains('3'));
+    let missing = bundles::missing_packages(&lib, &system_sources(&bundled, None), None, &[]);
+    assert_eq!(missing.len(), 1);
+    assert_eq!((missing[0].id.as_str(), missing[0].needed_by.len()), ("elegoo", bundles::MAX_UNRESOLVED_LISTED + 3));
+    // Przedrostki, które nie są pakietami producentów, nie są brakującymi pakietami.
+    write_json(
+        &user.join("filament/o.json"),
+        serde_json::json!({"schema": 1, "id": "user.o", "type": "filament", "name": "O", "inherits": "orca.filament.gone"}),
+    );
+    let (lib, _, diags) = bundles::load_library_selected(&bundled, None, Some(&user), None, &[]);
+    let missing = bundles::missing_packages(&lib, &system_sources(&bundled, None), None, &[]);
+    assert_eq!(missing.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["elegoo"]);
+    // …i nie dostają ostrzeżenia „pobierz presety producenta”.
+    assert!(!diags.iter().any(|d| d.message.contains("orca.filament.gone")), "{diags:?}");
 }
 
 #[test]
@@ -433,6 +579,7 @@ fn freshness_blocks_rollback() {
         version: bundles::INDEX_VERSION,
         generated,
         vendors,
+        catalog: None,
     };
     let first = index(100, vec![entry("prusa", "1.0.2"), entry("bambu", "1.0.0")]);
     assert!(bundles::check_fresh(&first, None).is_ok());

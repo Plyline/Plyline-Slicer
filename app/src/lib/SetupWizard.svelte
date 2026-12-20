@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Kreator pierwszego uruchomienia: język → drukarki (presety systemowe) → import z innych slicerów
-     → drukarka w sieci → podsumowanie (wybór drukarki, filamentu i procesu). -->
+     → drukarka w sieci → podsumowanie (wybór drukarki, filamentu i procesu). W małym instalatorze
+     drukarki producentów bez pakietu pochodzą z katalogu wydania presetów; ich pakiety są pobierane
+     (podpisane, z postępem) dopiero przy zakończeniu. Bez sieci: generic + import, zakończenie
+     także bez drukarki. -->
 <script lang="ts" module>
   export interface SetupChoice {
     printer: string;
@@ -13,6 +16,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import Logo from "./Logo.svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
@@ -23,8 +27,19 @@
   import PrinterDialog from "./PrinterDialog.svelte";
   import PrinterPicker from "./PrinterPicker.svelte";
   import { api, PRINTER_KINDS } from "./api";
-  import type { PresetBrief, PresetSummary, PrinterCatalog, PrinterView } from "./api";
-  import { toggleId } from "./printerCatalog";
+  import type {
+    OnlinePackage,
+    OnlineVendors,
+    PresetBrief,
+    PresetSummary,
+    PresetUpdateRef,
+    PrinterCatalog,
+    PrinterView,
+    VendorDownloadProgress,
+    VendorInstallResult,
+  } from "./api";
+  import { downloadsFor, printersOfPackages, toggleId } from "./printerCatalog";
+  import { downloadRefs, downloadTotals, formatSize } from "./vendorSelection";
   import { AUTO, i18n, setLanguage, systemLanguageName, t, tn } from "./i18n.svelte";
 
   interface Props {
@@ -64,16 +79,77 @@
   let catalog = $state.raw<PrinterCatalog | null>(null);
   let catalogError = $state("");
   let chosen = $state<string[]>((() => [...initial])());
-  async function loadCatalog() {
-    catalogError = "";
+  /** Wydanie presetów: pakiety do pobrania i katalog ich drukarek (`null` – jeszcze nie wiadomo). */
+  let online = $state.raw<OnlineVendors | null>(null);
+  /** Trwające wczytywanie katalogu (zakończenie kreatora na nie czeka) i numer ostatniego. */
+  let catalogLoad: Promise<void> | null = null;
+  let catalogSeq = 0;
+  function loadCatalog(refresh = false): Promise<void> {
+    const seq = ++catalogSeq;
+    const run = async () => {
+      catalogError = "";
+      let local: PrinterCatalog;
+      try {
+        local = await api.printerCatalog();
+      } catch (e) {
+        if (seq === catalogSeq) catalogError = String(e);
+        return;
+      }
+      if (seq !== catalogSeq) return;
+      catalog = local;
+      // Drukarki producentów, których pakietów nie ma (katalog wydania); błąd sieci – same zainstalowane.
+      let next: OnlineVendors;
+      try {
+        next = await api.onlineVendors(refresh, true);
+      } catch (e) {
+        next = { packages: [], error: String(e), has_catalog: false, catalog_error: null, vendors: null, rev: 0 };
+      }
+      // Starsza odpowiedź nie nadpisuje nowszej (np. po pobraniu pakietu).
+      if (seq !== catalogSeq) return;
+      online = next;
+      if (next.vendors) catalog = { rev: next.rev, vendors: next.vendors };
+    };
+    const p = run();
+    catalogLoad = p;
+    return p;
+  }
+  /** Pakiety z wydania, których nie ma (lista zastępcza, gdy wydanie nie publikuje katalogu drukarek). */
+  const notInstalled = $derived((online?.packages ?? []).filter((p) => p.installed === null && p.compatible));
+  /** Pakiety do pobrania dla wybranych drukarek. */
+  const pending = $derived(catalog ? downloadsFor(catalog.vendors, chosen) : []);
+  const pendingInfo = $derived(downloadTotals(online?.packages ?? [], pending));
+  const pendingNames = $derived(pending.map((id) => online?.packages.find((p) => p.id === id)?.name ?? id));
+
+  // ---------- pobieranie pakietów ----------
+  let progress = $state<VendorDownloadProgress | null>(null);
+  let downloading = $state(false);
+  async function download(refs: PresetUpdateRef[]): Promise<VendorInstallResult> {
+    downloading = true;
+    let stop = () => {};
     try {
-      catalog = await api.printerCatalog();
+      stop = await listen<VendorDownloadProgress>("vendor-download", (e) => (progress = e.payload));
+      return await api.installVendorPackages(refs, false);
+    } finally {
+      stop();
+      progress = null;
+      downloading = false;
+    }
+  }
+  /** Lista zastępcza: pobiera pakiet producenta od razu (wydanie bez katalogu drukarek). */
+  let fallbackError = $state("");
+  async function downloadNow(p: OnlinePackage) {
+    fallbackError = "";
+    try {
+      const r = await download(downloadRefs([p], [p.id]));
+      if (r.errors.length) fallbackError = r.errors.join("; ");
+      await onlibrary();
+      await loadCatalog();
     } catch (e) {
-      catalogError = String(e);
+      fallbackError = String(e);
     }
   }
   onMount(async () => {
-    await loadCatalog();
+    loadCatalog();
     try {
       physical = await api.listPrinters();
     } catch {
@@ -128,7 +204,9 @@
         previewNames = new Map([...c.filaments, ...c.processes].map((x) => [x.id, x.name]));
         match = { printer: p, filament: pick(c.filaments, /\bpla\b/i), process: pick(c.processes, /0\.20/) };
       })
-      .catch(() => (match = { printer: p, filament: "", process: "" }));
+      .catch(() => {
+        if (p === primary) match = { printer: p, filament: "", process: "" };
+      });
   });
   /** Preferuje preset systemowy pasujący do wzorca (generyczny PLA, warstwa 0.20 mm). */
   function pick(list: PresetBrief[], re: RegExp): string {
@@ -139,14 +217,45 @@
   let finishing = $state(false);
   let error = $state("");
   async function finish() {
-    if (!match) return;
+    if (primary && !match) return;
     finishing = true;
     error = "";
     try {
+      // Lista pakietów do pobrania musi być znana (katalog wczytuje się w tle).
+      await catalogLoad;
+      // Najpierw pakiety producentów wybranych drukarek, których nie ma (dokładnie wpisy wydania).
+      const pkgs = pending;
+      if (pkgs.length) {
+        const refs = downloadRefs(online?.packages ?? [], pkgs);
+        if (refs.length !== pkgs.length) throw new Error(t("The preset release changed – go back to the printers and try again."));
+        const r = await download(refs);
+        await onlibrary();
+        if (r.errors.length) {
+          const failed = pkgs.filter((id) => !r.installed.includes(id));
+          const drop = new Set(catalog ? printersOfPackages(catalog.vendors, failed) : []);
+          chosen = chosen.filter((id) => !drop.has(id));
+          await loadCatalog();
+          error = t("Some packages could not be downloaded: {list}", { list: r.errors.join("; ") }) + " " + t("Their printers were unselected – try again or pick other printers.");
+          finishing = false;
+          return;
+        }
+        await loadCatalog();
+      }
+      if (!primary) {
+        // Bez drukarki (np. bez sieci w małym instalatorze): kreator ukończony, wybór producentów bez zmian.
+        await api.finishSetup(valid);
+        onclose();
+        return;
+      }
+      let m = match;
+      if (!m || m.printer !== primary || pkgs.length) {
+        const c = await api.setupPreview(primary);
+        m = { printer: primary, filament: pick(c.filaments, /\bpla\b/i), process: pick(c.processes, /0\.20/) };
+      }
       // Włącza dokładnie producentów wybranych drukarek i ustawianego wyboru (bez drukarek
       // producentów – wybór bez zmian) i wczytuje bibliotekę od nowa.
-      await api.finishSetup(valid, true, [match.printer, match.filament, match.process].filter(Boolean));
-      onfinish({ ...match, printers: valid });
+      await api.finishSetup(valid, true, [m.printer, m.filament, m.process].filter(Boolean));
+      onfinish({ ...m, printers: valid });
     } catch (e) {
       error = String(e);
       finishing = false;
@@ -212,9 +321,35 @@
           {:else if step === 1}
             <h2>{t("Which printers do you have?")}</h2>
             <p class="lead">{t("Pick one or more. Matching filament and process presets come with them.")}</p>
-            <PrinterPicker {catalog} bind:chosen {current} error={catalogError} onretry={loadCatalog} />
+            <PrinterPicker {catalog} bind:chosen {current} error={catalogError} onretry={() => loadCatalog(true)} />
+            {#if online?.error}
+              <div class="callout warn">
+                <Icon name="warning" size={15} />
+                <span>
+                  {t("Printers of manufacturers whose presets are not installed cannot be listed right now: {error}", { error: online.error })}
+                  {t("Import profiles from another slicer in the next step, or download manufacturers later in Preset manager → Manufacturers.")}
+                  <button class="link" onclick={() => loadCatalog(true)}>{t("Try again")}</button>
+                </span>
+              </div>
+            {:else if online && !online.has_catalog && notInstalled.length}
+              <div class="more">
+                <span class="sub">{t("More manufacturers can be downloaded (signed preset packages) – click one to download it now:")}</span>
+                <div class="chips">
+                  {#each notInstalled as p (p.id)}
+                    <button class="chip" disabled={downloading} onclick={() => downloadNow(p)} title={t("download {size}", { size: formatSize(p.size) })}>
+                      <Icon name="import" size={12} />{p.name}
+                    </button>
+                  {/each}
+                </div>
+                {#if progress?.phase === "download"}<span class="sub">{t("Downloading {name} ({n} of {total})…", { name: progress.name, n: progress.done + 1, total: progress.total })}</span>{/if}
+                {#if fallbackError}<span class="sub err-text">{fallbackError}</span>{/if}
+              </div>
+            {/if}
             <p class="sub foot-note">
               {chosen.length ? tn(chosen.length, "{n} printer selected|{n} printers selected") : t("Not on the list? Import it from another slicer in the next step.")}
+              {#if pending.length}
+                · {t("Presets of {list} ({size}) are downloaded when you finish.", { list: pendingNames.join(", "), size: formatSize(pendingInfo.size) })}
+              {/if}
             </p>
           {:else if step === 2}
             <h2>{t("Bring your profiles along")}</h2>
@@ -280,11 +415,25 @@
             {/if}
             <dl class="summary">
               <div style:animation-delay="40ms"><dt><Icon name="printer" size={15} />{t("Printer")}</dt><dd>{match ? name(match.printer) : "–"}</dd></div>
-              <div style:animation-delay="100ms"><dt><Icon name="spool" size={15} />{t("Filament")}</dt><dd>{match?.filament ? name(match.filament) : "–"}</dd></div>
-              <div style:animation-delay="160ms"><dt><Icon name="layers" size={15} />{t("Process")}</dt><dd>{match?.process ? name(match.process) : "–"}</dd></div>
+              <div style:animation-delay="100ms"><dt><Icon name="spool" size={15} />{t("Filament")}</dt><dd>{match?.filament ? name(match.filament) : pending.length ? t("chosen after the download") : "–"}</dd></div>
+              <div style:animation-delay="160ms"><dt><Icon name="layers" size={15} />{t("Process")}</dt><dd>{match?.process ? name(match.process) : pending.length ? t("chosen after the download") : "–"}</dd></div>
               <div style:animation-delay="220ms"><dt><Icon name="wifi" size={15} />{t("Network printers")}</dt><dd>{physical.length}</dd></div>
             </dl>
-            {#if !primary}<div class="callout warn"><Icon name="warning" size={15} /><span>{t("No printer chosen – go back and pick one.")}</span></div>{/if}
+            {#if pending.length}
+              <div class="callout"><Icon name="import" size={15} /><span>{t("Presets of {list} ({size}) are downloaded when you press Start slicing.", { list: pendingNames.join(", "), size: formatSize(pendingInfo.size) })}</span></div>
+            {/if}
+            {#if progress?.phase === "download"}
+              <div class="callout"><Icon name="import" size={15} /><span>{t("Downloading {name} ({n} of {total})…", { name: progress.name, n: progress.done + 1, total: progress.total })}</span></div>
+            {/if}
+            {#if !primary}
+              <div class="callout warn">
+                <Icon name="warning" size={15} />
+                <span>
+                  {t("No printer chosen – go back and pick one.")}
+                  {#if online?.error}{t("Without a connection you can finish now with the generic presets and download manufacturers later in Preset manager → Manufacturers.")}{/if}
+                </span>
+              </div>
+            {/if}
             {#if error}<div class="callout err"><Icon name="warning" size={15} /><span>{error}</span></div>{/if}
           {/if}
         </section>
@@ -302,7 +451,9 @@
         {#if step === 2 || step === 3}<button class="small" onclick={() => go(step + 1)}>{t("Skip")}</button>{/if}
         <button class="primary small with-icon" onclick={() => go(step + 1)}>{t("Next")}<Icon name="right" size={14} /></button>
       {:else}
-        <button class="primary small with-icon" onclick={finish} disabled={!match || finishing}><Icon name="check" size={14} />{t("Start slicing")}</button>
+        <button class="primary small with-icon" onclick={finish} disabled={(!!primary && !match) || finishing}>
+          <Icon name={pending.length ? "import" : "check"} size={14} />{primary ? (pending.length ? t("Download and start slicing") : t("Start slicing")) : t("Finish without a printer")}
+        </button>
       {/if}
     </footer>
   </div>
@@ -672,6 +823,42 @@
   .callout > :global(svg) {
     flex: none;
     margin-top: 1px;
+  }
+  .more {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 96px;
+    overflow: auto;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 99px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip:hover:not(:disabled) {
+    border-color: rgba(245, 165, 36, 0.5);
+  }
+  .err-text {
+    color: #f59a9a;
+  }
+  .link {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
   }
   .done-head {
     display: flex;

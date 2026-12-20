@@ -3,10 +3,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  availableUpdates,
   checkedTotals,
+  downloadable,
+  downloadRefs,
+  downloadTotals,
   formatSize,
   initialChecked,
   keptAnyway,
+  missingRows,
   searchVendors,
   selectionChanged,
   selectionPayload,
@@ -21,6 +26,7 @@ const pkg = (id, name, extra = {}) => ({
   loaded: true,
   always: false,
   from_cache: false,
+  bundled: true,
   needed_by: [],
   used_by: [],
   printers: 10,
@@ -80,4 +86,66 @@ test("select all / none in the shown list, totals and sizes", () => {
   assert.equal(formatSize(20_000), "20 kB");
   assert.equal(formatSize(300), "1 kB");
   assert.equal(formatSize(8_400_000), "8.4 MB");
+});
+
+const online = (id, name, extra = {}) => ({
+  id,
+  name,
+  version: "1.1.0",
+  size: 300_000,
+  sha256: id.padEnd(64, "0"),
+  installed: null,
+  update: false,
+  compatible: true,
+  printers: 4,
+  models: 1,
+  signed: true,
+  ...extra,
+});
+
+const release = [
+  online("generic", "Generic", { installed: "1.0.0" }),
+  online("bambu", "Bambu Lab", { installed: "1.0.0", update: true }),
+  online("prusa", "Prusa Research", { installed: "1.1.0" }),
+  online("elegoo", "Elegoo", { printers: 12 }),
+  online("voron", "Voron", { printers: null, size: 50_000 }),
+  online("future", "Future Co", { compatible: false }),
+];
+
+test("not-installed packages are offered for download, incompatible ones are not", () => {
+  assert.deepEqual(downloadable(release, list).map((p) => p.id), ["elegoo", "voron"]);
+  // Wpis „niezainstalowany” z wydania, ale pakiet jest lokalnie (np. lista sprzed wczytania) – pomijany.
+  assert.deepEqual(downloadable([online("creality", "Creality")], list), []);
+  assert.deepEqual([...availableUpdates(release, list)], [["bambu", "1.1.0"]]);
+});
+
+test("download consent carries exactly the listed version and checksum", () => {
+  const refs = downloadRefs(release, ["elegoo", "prusa-not-listed", "voron"]);
+  assert.deepEqual(refs, [
+    { id: "elegoo", version: "1.1.0", sha256: "elegoo".padEnd(64, "0") },
+    { id: "voron", version: "1.1.0", sha256: "voron".padEnd(64, "0") },
+  ]);
+  assert.deepEqual(downloadTotals(release, ["elegoo", "voron"]), { count: 2, size: 350_000, printers: 12 });
+  assert.deepEqual(downloadTotals(release, []), { count: 0, size: 0, printers: 0 });
+});
+
+test("search covers packages from the release too", () => {
+  assert.deepEqual(searchVendors(downloadable(release, list), "vor").map((p) => p.id), ["voron"]);
+});
+
+test("missing packages: offline shows every candidate, online only real packages", () => {
+  const missing = [
+    { id: "elegoo", chosen: true, needed_by: [] },
+    { id: "acme", chosen: false, needed_by: ["My PLA"] },
+    { id: "bambu", chosen: false, needed_by: ["X"] },
+  ];
+  assert.deepEqual(missingRows(missing, null).map((r) => [r.id, r.name, r.pkg]), [
+    ["elegoo", "elegoo", null],
+    ["acme", "acme", null],
+    ["bambu", "bambu", null],
+  ]);
+  const rows = missingRows(missing, release);
+  // acme nie istnieje w wydaniu; bambu jest zainstalowany według wydania – nie do pobrania.
+  assert.deepEqual(rows.map((r) => [r.id, r.name, r.chosen]), [["elegoo", "Elegoo", true]]);
+  assert.equal(rows[0].pkg?.sha256, "elegoo".padEnd(64, "0"));
 });

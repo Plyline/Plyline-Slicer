@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import {
   chosenCount,
   chosenOnly,
+  downloadsFor,
   existingPrinters,
   initialVendor,
   limitModels,
   modelCount,
   myPrinterIds,
   nozzleLabel,
+  printersOfPackages,
   queryWords,
   searchCatalog,
   toggleId,
@@ -148,4 +150,21 @@ test("my printers: wizard choice, user printers and the current one only", () =>
   assert.deepEqual(toggleId(["a", "b"], "a"), ["b"]);
   assert.deepEqual(toggleId(["a"], "b"), ["a", "b"]);
   assert.deepEqual(existingPrinters(["user.f", "sys.c", "gone", "user.p"], presets), ["sys.c", "user.p"]);
+});
+
+test("printers of not-installed packages name the packages to download", () => {
+  const remote = (vendor, name, id, pkg) => ({ ...model(vendor, name, id), download: pkg });
+  const cat = [
+    { name: "Creality", models: [model("Creality", "K1", "creality.k1"), remote("Creality", "K2", "creality.k2", "creality")] },
+    { name: "Elegoo", models: [remote("Elegoo", "Neptune 4", "elegoo.n4", "elegoo")] },
+    { name: "Voron", models: [remote("Voron", "2.4", "voron.v24", "voron")] },
+  ];
+  assert.deepEqual(downloadsFor(cat, ["creality.k1.0.4"]), []);
+  assert.deepEqual(downloadsFor(cat, ["voron.v24.0.6", "creality.k1.0.4", "creality.k2.0.4", "elegoo.n4.0.4", "elegoo.n4.0.6"]), [
+    "creality",
+    "elegoo",
+    "voron",
+  ]);
+  assert.deepEqual(printersOfPackages(cat, ["elegoo"]), ["elegoo.n4.0.2", "elegoo.n4.0.4", "elegoo.n4.0.6", "elegoo.n4.0.8"]);
+  assert.deepEqual(printersOfPackages(cat, []), []);
 });

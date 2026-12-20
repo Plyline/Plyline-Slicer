@@ -82,6 +82,8 @@ export interface CatalogModel {
   /** Model ma obrazek (`metadata.cover`) – bajty z `printerCover`. */
   cover: boolean;
   nozzles: CatalogNozzle[];
+  /** Pakiet producenta do pobrania (model z katalogu wydania, pakiet niezainstalowany). */
+  download?: string;
 }
 
 export interface CatalogVendor {
@@ -570,6 +572,15 @@ export const api = {
   /** Włącza producentów drukarek (gdy jest wybór producentów); `true` – biblioteka wczytana od nowa. */
   enablePrinterVendors: (printers: string[]) => invoke<boolean>("enable_printer_vendors", { printers }),
   printerCatalog: () => invoke<PrinterCatalog>("printer_catalog"),
+  /** Pakiety producentów z indeksu wydania ze stanem; `catalog` – także katalog drukarek
+   *  (zainstalowane + do pobrania). Błąd sieci w `error`. */
+  onlineVendors: (refresh: boolean, catalog = false) => invoke<OnlineVendors>("online_vendors", { refresh, catalog }),
+  /** Pobiera, sprawdza i instaluje niezainstalowane pakiety (dokładnie te wpisy); postęp w zdarzeniu
+   *  `vendor-download`. `enable` – dopisuje je do wyboru producentów. */
+  installVendorPackages: (packages: PresetUpdateRef[], enable: boolean) =>
+    invoke<VendorInstallResult>("install_vendor_packages", { packages, enable }),
+  /** Pakiety producentów, których brakuje (wybrane albo potrzebne presetom). */
+  missingVendorPackages: (inUse: string[]) => invoke<MissingVendorPackage[]>("missing_vendor_packages", { inUse }),
   /** Obrazek modelu drukarki (bajty PNG/JPEG/WebP). */
   printerCover: (model: string) => invoke<ArrayBuffer>("printer_cover", { model }),
   // ---------- import z innych slicerów ----------
@@ -951,6 +962,8 @@ export interface VendorPackage {
   /** Zawsze włączony (generic). */
   always: boolean;
   from_cache: boolean;
+  /** Wbudowany w aplikację (inaczej pobrany z wydania presetów). */
+  bundled: boolean;
   /** Wyłączony, ale wczytany dla tych presetów (nazwy). */
   needed_by: string[];
   /** Presety w użyciu z tego pakietu (nazwy). */
@@ -965,6 +978,60 @@ export interface VendorPackages {
   /** Brak wyboru – wszyscy producenci. */
   all: boolean;
   vendors: VendorPackage[];
+}
+
+/** Pakiet producenta z indeksu wydania presetów. */
+export interface OnlinePackage {
+  id: string;
+  name: string;
+  version: string;
+  /** Rozmiar archiwum (bajty). */
+  size: number;
+  sha256: string;
+  /** Zainstalowana wersja; `null` – niezainstalowany. */
+  installed: string | null;
+  /** Zainstalowany, a wydanie ma nowszą wersję. */
+  update: boolean;
+  /** Pasuje do tej wersji aplikacji. */
+  compatible: boolean;
+  /** Z katalogu wydania (starsze wydania go nie mają – `null`). */
+  printers: number | null;
+  models: number | null;
+  signed: boolean;
+}
+
+export interface OnlineVendors {
+  packages: OnlinePackage[];
+  /** Indeks niedostępny (brak sieci…). */
+  error: string | null;
+  has_catalog: boolean;
+  catalog_error: string | null;
+  /** Katalog drukarek zainstalowanych i do pobrania (tylko z `catalog`). */
+  vendors: CatalogVendor[] | null;
+  rev: number;
+}
+
+export interface VendorInstallResult {
+  installed: string[];
+  errors: string[];
+}
+
+/** Postęp pobierania pakietów (zdarzenie `vendor-download`). */
+export interface VendorDownloadProgress {
+  id: string;
+  name: string;
+  done: number;
+  total: number;
+  phase: "download" | "finished";
+}
+
+/** Brakujący pakiet producenta (np. po przejściu z pełnego instalatora na mały). */
+export interface MissingVendorPackage {
+  id: string;
+  /** W wyborze producentów. */
+  chosen: boolean;
+  /** Presety, które go potrzebują (nazwy). */
+  needed_by: string[];
 }
 
 export interface PresetUpdatesInfo {

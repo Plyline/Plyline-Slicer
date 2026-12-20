@@ -4,6 +4,7 @@
 
 pub mod bundle_diff;
 pub mod bundles;
+pub mod catalog;
 pub mod diag;
 pub mod expr;
 pub mod library;

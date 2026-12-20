@@ -14,6 +14,7 @@ mod printers;
 mod project;
 mod snapshots;
 mod updater;
+mod vendor_download;
 mod vendor_selection;
 mod vendor_updates;
 
@@ -36,7 +37,7 @@ struct ObjectStore {
 pub(crate) struct AppState {
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
-    /// Wbudowane presety systemowe (`profiles/`).
+    /// Wbudowane presety systemowe (`profiles/`; mały instalator – sam `profiles/generic`).
     pub(crate) system_dir: PathBuf,
     /// Pamięć pakietów producentów zainstalowanych z aktualizacji.
     pub(crate) vendor_cache: PathBuf,
@@ -65,6 +66,8 @@ pub(crate) struct AppState {
     /// Wersja biblioteki systemowej: rośnie tylko przy jej ponownym wczytaniu (aktualizacje,
     /// migawki) – klucz katalogu drukarek.
     pub(crate) system_rev: std::sync::atomic::AtomicU64,
+    /// Ostatnio pobrany indeks wydania presetów z katalogiem drukarek (pakiety do pobrania).
+    pub(crate) online: vendor_download::OnlineCache,
 }
 
 #[derive(Serialize)]
@@ -1192,6 +1195,7 @@ pub fn run() {
                 update_lock: tokio::sync::Mutex::new(()),
                 printer_catalog: Default::default(),
                 system_rev: Default::default(),
+                online: Default::default(),
             });
             farm::start(app.handle().clone());
             Ok(())
@@ -1241,6 +1245,9 @@ pub fn run() {
             vendor_updates::preview_preset_updates,
             vendor_updates::install_preset_updates,
             vendor_updates::reset_vendor_presets,
+            vendor_download::online_vendors,
+            vendor_download::install_vendor_packages,
+            vendor_download::missing_vendor_packages,
             snapshots::list_snapshots,
             snapshots::take_snapshot,
             snapshots::restore_snapshot,

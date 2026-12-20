@@ -4,17 +4,16 @@
 //! także wyłączonych w wyborze producentów – budowany z samych plików drukarek i modeli
 //! (bez filamentów i procesów), raz na wersję biblioteki systemowej, i trzymany w pamięci.
 //!
-//! Kontrakt danych presetu `printer_model` (pakiety producentów):
-//! `metadata.vendor` (nazwa producenta), `metadata.model` (nazwa modelu), `metadata.nozzles`
-//! (średnice – informacyjnie; wybieralne są dysze, dla których istnieje preset drukarki)
-//! i opcjonalnie `metadata.cover` – ścieżka małego obrazka PNG/JPEG/WebP względem katalogu
-//! pakietu producenta (np. `covers/k1max.png`), podawana przez [`printer_cover`].
+//! Typy i budowa katalogu – [`config::catalog`] (kontrakt `printer_model`: `metadata.vendor`,
+//! `metadata.model`, `metadata.nozzles`); `metadata.cover` – ścieżka małego obrazka
+//! PNG/JPEG/WebP względem katalogu pakietu producenta (np. `covers/k1max.png`), podawana przez
+//! [`printer_cover`]. Drukarki producentów, których pakietów nie ma (mały instalator), dokłada
+//! z katalogu wydania [`crate::vendor_download`].
 
 use crate::{AppState, CmdResult};
 use config::bundles::VendorSource;
 use config::{Origin, PresetLibrary, PresetType};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,32 +22,7 @@ use tauri::State;
 /// Największy obrazek modelu (miniatura do karty w kreatorze).
 const MAX_COVER_SIZE: u64 = 1024 * 1024;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct CatalogNozzle {
-    /// Średnica dyszy (mm).
-    pub nozzle: f64,
-    /// Preset drukarki.
-    pub printer: String,
-    pub name: String,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct CatalogModel {
-    /// Preset `printer_model` (albo drukarki, gdy nie ma modelu).
-    pub id: String,
-    pub model: String,
-    /// Czy model ma obrazek (`metadata.cover` o poprawnej postaci).
-    pub cover: bool,
-    pub nozzles: Vec<CatalogNozzle>,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct CatalogVendor {
-    /// Producent z `metadata.vendor`; `None` – drukarki bez producenta („Inne”, tłumaczone
-    /// w interfejsie i zawsze na końcu).
-    pub name: Option<String>,
-    pub models: Vec<CatalogModel>,
-}
+pub use config::catalog::CatalogVendor;
 
 /// Katalog z wersją biblioteki systemowej (klucz pamięci obrazków w interfejsie).
 #[derive(Serialize, Clone, Debug)]
@@ -94,60 +68,10 @@ pub(crate) fn catalog_data(state: &AppState) -> CmdResult<Arc<CatalogData>> {
     Ok(data)
 }
 
-fn meta_text<'a>(lib: &'a PresetLibrary, model: Option<&str>, key: &str) -> Option<&'a str> {
-    lib.get(model?)?.file.metadata.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty())
-}
-
-/// Średnica dyszy z ustawienia (liczba albo lista na ekstrudery).
-fn nozzle_of(v: &serde_json::Value) -> Option<f64> {
-    v.as_f64().or_else(|| v.as_array()?.first()?.as_f64())
-}
-
-/// Natural-ish order: case-insensitive, then exact.
-fn name_key(s: &str) -> (String, String) {
-    (s.to_lowercase(), s.to_string())
-}
-
 /// Buduje katalog z wybieralnych drukarek systemowych biblioteki; `vendors` – katalogi pakietów
 /// (obrazek modelu oznaczany tylko, gdy plik istnieje w pakiecie).
 pub fn build(lib: &PresetLibrary, vendors: &[VendorSource]) -> Vec<CatalogVendor> {
-    // (producent, klucz modelu) → model
-    type Key = (Option<String>, String);
-    let mut models: HashMap<Key, CatalogModel> = HashMap::new();
-    for p in lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable && p.file.origin == Origin::System) {
-        let Ok(flat) = lib.flatten(&p.file.id) else { continue };
-        let model_id = flat.printer_model.as_deref().filter(|m| lib.get(m).is_some());
-        let vendor = meta_text(lib, model_id, "vendor").map(str::to_string);
-        let nozzle = flat.settings.get("nozzle_diameter").and_then(|d| nozzle_of(&d.raw)).unwrap_or(0.4);
-        let id = model_id.unwrap_or(&p.file.id).to_string();
-        let entry = models.entry((vendor, id.clone())).or_insert_with(|| CatalogModel {
-            model: meta_text(lib, model_id, "model").map(str::to_string).unwrap_or_else(|| p.file.name.clone()),
-            cover: model_id.is_some_and(|m| cover_path(lib, vendors, m).is_ok()),
-            id,
-            nozzles: Vec::new(),
-        });
-        entry.nozzles.push(CatalogNozzle { nozzle, printer: p.file.id.clone(), name: p.file.name.clone() });
-    }
-    let mut by_vendor: HashMap<Option<String>, Vec<CatalogModel>> = HashMap::new();
-    for ((vendor, _), mut m) in models {
-        m.nozzles.sort_by(|a, b| a.nozzle.total_cmp(&b.nozzle).then_with(|| name_key(&a.name).cmp(&name_key(&b.name))));
-        by_vendor.entry(vendor).or_default().push(m);
-    }
-    let mut out: Vec<CatalogVendor> = by_vendor
-        .into_iter()
-        .map(|(name, mut models)| {
-            models.sort_by(|a, b| name_key(&a.model).cmp(&name_key(&b.model)).then_with(|| a.id.cmp(&b.id)));
-            CatalogVendor { name, models }
-        })
-        .collect();
-    // Bez producenta na końcu.
-    out.sort_by(|a, b| {
-        a.name
-            .is_none()
-            .cmp(&b.name.is_none())
-            .then_with(|| a.name.as_deref().map(name_key).cmp(&b.name.as_deref().map(name_key)))
-    });
-    out
+    config::catalog::build(lib, |m| cover_path(lib, vendors, m).is_ok())
 }
 
 /// Katalog drukarek systemowych wszystkich zainstalowanych producentów – także wyłączonych,
@@ -230,6 +154,7 @@ pub fn printer_cover(state: State<AppState>, model: String) -> CmdResult<tauri::
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use config::catalog::CatalogModel;
     use std::time::Instant;
 
     struct Tmp(PathBuf);

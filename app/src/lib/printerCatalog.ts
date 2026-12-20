@@ -153,3 +153,19 @@ export function myPrinterIds(setup: string[], presets: PresetLike[], current: st
   if (current && printers.has(current)) out.add(current);
   return [...out];
 }
+
+/** Pakiety producentów do pobrania dla wybranych drukarek (modele z katalogu wydania). */
+export function downloadsFor(vendors: CatalogVendor[], chosen: Iterable<string>): string[] {
+  const set = new Set(chosen);
+  const out = new Set<string>();
+  for (const v of vendors)
+    for (const m of v.models) if (m.download && m.nozzles.some((n) => set.has(n.printer))) out.add(m.download);
+  return [...out].sort();
+}
+
+/** Presety drukarek z pakietów `packages` (do pobrania) – np. do odznaczenia, gdy pobranie się
+ *  nie udało. */
+export function printersOfPackages(vendors: CatalogVendor[], packages: Iterable<string>): string[] {
+  const set = new Set(packages);
+  return vendors.flatMap((v) => v.models.filter((m) => m.download && set.has(m.download)).flatMap((m) => m.nozzles.map((n) => n.printer)));
+}
