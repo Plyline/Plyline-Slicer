@@ -4,3 +4,4 @@
 # ("updates not configured"). Generate a key pair with `plyline-cli presets keygen --out <dir>`
 # (outside the repository) and paste the line from plyline-update.pub below. Keep an old key
 # listed while releases signed with it are still current (key rotation). See docs/presets.md.
+plyline-ed25519-pub fjY4V1FVs3X76Q/X4gXw2kK/abhk4FQJBFvhNAsf0qo= plyline preset updates

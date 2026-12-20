@@ -259,9 +259,10 @@ configuration updates.
 
 - **Where updates come from.** An index file, `profiles-index.json`, lists the packages with version,
   SHA-256 checksum, size, change notes and the address of a `.zip` archive. The default source is the
-  latest release of this project
-  (`https://github.com/damian5602/plyline/releases/latest/download/profiles-index.json`); while no
-  release publishes it, a check simply reports that nothing is published (HTTP 404). **Update
+  latest release of the separate presets repository
+  [damian5602/plyline-profiles](https://github.com/damian5602/plyline-profiles)
+  (`https://github.com/damian5602/plyline-profiles/releases/latest/download/profiles-index.json`);
+  while no release publishes it, a check simply reports that nothing is published (HTTP 404). **Update
   source** in the panel below accepts your own `https://` server or a local folder
   (`file:///C:/mirror/profiles-index.json`; on Windows only drive-letter paths, no network shares).
   The release workflow builds these files with `plyline-cli presets bundle` (see
@@ -345,36 +346,43 @@ setup for the maintainer:
    repository and never overwrites files):
 
    ```sh
-   cargo run -q -p cli -- presets keygen --out ~/plyline-keys
+   cargo run -q -p cli -- presets keygen --out ~/.plyline-keys
    ```
 
    This writes `plyline-update.key` (secret) and `plyline-update.pub` (public).
 2. **Add the public key** – copy the `plyline-ed25519-pub …` line from `plyline-update.pub` into
    `profiles/update-keys.pub` and commit it. The file may list several keys (one per line, `#`
    comments).
-3. **Store the secret key in GitHub** – *Settings → Environments → New environment* `release`
-   (optionally with required reviewers / tag protection), then *Add environment secret*
-   `PLYLINE_UPDATE_KEY` with the **whole text** of `plyline-update.key`. With the GitHub CLI:
+3. **Keep the secret key on the maintainer's computer only** – releases are signed locally (below),
+   so the key is never uploaded to GitHub. Keep an offline backup of `plyline-update.key` (password
+   manager / encrypted drive) and never commit it.
 
-   ```sh
-   gh secret set PLYLINE_UPDATE_KEY --env release < ~/plyline-keys/plyline-update.key
-   ```
+### Publishing vendor presets
 
-   A repository secret with the same name works too.
-4. **Keep an offline backup** of `plyline-update.key` (password manager / encrypted drive) and delete
-   other copies. Never commit it.
+The vendor packages are published from the separate presets repository
+[damian5602/plyline-profiles](https://github.com/damian5602/plyline-profiles) (`profiles/<vendor>/`
+plus README, LICENSE and NOTICE). With a local clone next to this repository (`../plyline-profiles`)
+and the signing key, one command publishes a release:
 
-The release workflow (`.github/workflows/release.yml`, on tags `v*`) validates the presets, builds
-the archives with absolute addresses for the tag, signs the index with `PLYLINE_UPDATE_KEY` and
-publishes the archives, `profiles-index.json` and `profiles-index.json.sig` (as a draft release, then
-published). Without the secret the archives are still built, but **the index is not published**. The
-index time is the tag commit's time (`SOURCE_DATE_EPOCH`), so it grows from release to release.
+```sh
+PLYLINE_UPDATE_KEY_FILE=~/.plyline-keys/plyline-update.key scripts/publish-profiles.sh profiles-2026.12.20
+```
+
+The script validates the presets (`presets validate --strict`), copies `profiles/` into the clone and
+commits the changes, builds one archive per vendor and the index with absolute addresses for the tag
+(`presets bundle --base-url https://github.com/damian5602/plyline-profiles/releases/download/<tag>`),
+signs the index, pushes the commit and tag and creates the GitHub release (as a draft, uploads the
+files, then publishes it). It refuses a tag that already has a release – published files are never
+replaced. The index time is the commit's time (`SOURCE_DATE_EPOCH`), so it grows from release to
+release. `--dry-run` does everything locally without a key (unsigned files in `../plyline-profiles/dist`)
+and pushes nothing. `PLYLINE_PROFILES_DIR` and `PLYLINE_PROFILES_REPO` override the clone and the
+GitHub repository.
 
 **Key rotation:** generate a new pair, add the new public line to `profiles/update-keys.pub` next to
-the old one, release the app, then switch the secret to the new key. Remove the old public key once
+the old one, release the app, then sign new releases with the new key. Remove the old public key once
 no supported app version needs it. If the secret key leaks, remove its public line and release a new
 app version immediately. To sign by hand: `plyline-cli presets bundle --out dist --sign-key
-~/plyline-keys/plyline-update.key`.
+~/.plyline-keys/plyline-update.key`.
 
 Formats (text): public key `plyline-ed25519-pub <base64 32 bytes> [comment]`; signature
 `plyline-ed25519-sig <key id> <base64 64 bytes>` (one line per signing key; the key id is the first 8

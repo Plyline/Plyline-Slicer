@@ -33,9 +33,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
 
-/// Domyślny indeks: wydania repozytorium aplikacji.
+/// Domyślny indeks: najnowsze wydanie osobnego repozytorium presetów (damian5602/plyline-profiles).
 pub const DEFAULT_INDEX_URL: &str =
-    "https://github.com/damian5602/plyline/releases/latest/download/profiles-index.json";
+    "https://github.com/damian5602/plyline-profiles/releases/latest/download/profiles-index.json";
 /// Zaufane klucze publiczne wbudowane w aplikację.
 const EMBEDDED_KEYS: &str = include_str!("../../../profiles/update-keys.pub");
 /// Najczęstsze automatyczne sprawdzanie.
