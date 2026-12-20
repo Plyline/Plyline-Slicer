@@ -352,6 +352,14 @@
     library = await api.presets();
   }
 
+  /** Chowa ekran startowy z app.html (widoczny od uruchomienia do wczytania biblioteki presetów). */
+  function hideSplash() {
+    const s = document.getElementById("splash");
+    if (!s) return;
+    s.classList.add("gone");
+    setTimeout(() => s.remove(), 250);
+  }
+
   onMount(async () => {
     try {
       [schema] = await Promise.all([api.schema(), loadLibrary(), loadPrinters(), loadLanguages()]);
@@ -359,6 +367,8 @@
       printer = saved.printer && byId.get(saved.printer)?.kind === "printer" ? saved.printer : (printers[0]?.id ?? "");
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
       if (saved.process && byId.has(saved.process)) process = saved.process;
+      await tick();
+      hideSplash();
       const args = await api.startupArgs();
       // Kreator przy pierwszym uruchomieniu: bez presetów użytkownika i bez zapisanego „ukończono”.
       const setup = await api.setupState().catch(() => null);
@@ -375,6 +385,8 @@
       }
     } catch (e) {
       error = String(e);
+    } finally {
+      hideSplash();
     }
   });
 
