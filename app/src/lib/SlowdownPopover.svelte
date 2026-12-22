@@ -121,6 +121,16 @@
     left: 100%;
     width: 24px;
   }
+  @media (max-width: 1330px) {
+    .pop {
+      position: relative;
+      right: auto;
+      width: 100%;
+      max-height: 25vh;
+      overflow: auto;
+    }
+    .pop::after { display: none; }
+  }
   @keyframes pop-in {
     from {
       opacity: 0;

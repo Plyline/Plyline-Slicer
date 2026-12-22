@@ -9,6 +9,7 @@
          presetów; usuwa go strona główna (hideSplash w +page.svelte). -->
     <style>
       html, body { margin: 0; background: #0e1014; }
+      #app { display: contents; }
       #splash {
         position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
         align-items: center; justify-content: center; gap: 18px; background: #0e1014;
@@ -17,6 +18,11 @@
       }
       #splash.gone { opacity: 0; pointer-events: none; }
       #splash rect { animation: splash-rise 0.5s ease-out both; }
+      #splash rect[y="163"] { animation-delay: 70ms; }
+      #splash rect[y="133"] { animation-delay: 140ms; }
+      #splash rect[y="103"] { animation-delay: 210ms; }
+      #splash rect[y="73"] { animation-delay: 280ms; }
+      #splash rect[y="43"] { animation-delay: 350ms; }
       #splash .bar { width: 140px; height: 3px; border-radius: 2px; background: #1d232c; overflow: hidden; }
       #splash .bar::after {
         content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #22c4d8;
@@ -35,17 +41,17 @@
     <div id="splash" data-tauri-drag-region role="status" aria-label="Plyline Slicer">
       <svg width="72" height="72" viewBox="56 36 144 184" aria-hidden="true">
         <rect x="64" y="193" width="40" height="20" rx="10" fill="#22C4D8" />
-        <rect x="64" y="163" width="40" height="20" rx="10" fill="#22C4D8" style="animation-delay: 70ms" />
-        <rect x="64" y="133" width="112" height="20" rx="10" fill="#22C4D8" style="animation-delay: 140ms" />
-        <rect x="64" y="103" width="40" height="20" rx="10" fill="#22C4D8" style="animation-delay: 210ms" />
-        <rect x="148" y="103" width="44" height="20" rx="10" fill="#22C4D8" style="animation-delay: 210ms" />
-        <rect x="64" y="73" width="40" height="20" rx="10" fill="#22C4D8" style="animation-delay: 280ms" />
-        <rect x="148" y="73" width="44" height="20" rx="10" fill="#22C4D8" style="animation-delay: 280ms" />
-        <rect x="64" y="43" width="112" height="20" rx="10" fill="#F5B731" style="animation-delay: 350ms" />
+        <rect x="64" y="163" width="40" height="20" rx="10" fill="#22C4D8" />
+        <rect x="64" y="133" width="112" height="20" rx="10" fill="#22C4D8" />
+        <rect x="64" y="103" width="40" height="20" rx="10" fill="#22C4D8" />
+        <rect x="148" y="103" width="44" height="20" rx="10" fill="#22C4D8" />
+        <rect x="64" y="73" width="40" height="20" rx="10" fill="#22C4D8" />
+        <rect x="148" y="73" width="44" height="20" rx="10" fill="#22C4D8" />
+        <rect x="64" y="43" width="112" height="20" rx="10" fill="#F5B731" />
       </svg>
       <span>Plyline Slicer</span>
       <div class="bar"></div>
     </div>
-    <div style="display: contents">%sveltekit.body%</div>
+    <div id="app">%sveltekit.body%</div>
   </body>
 </html>

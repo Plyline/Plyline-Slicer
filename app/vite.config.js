@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+  // Czcionki pozostają lokalnymi plikami, bo CSP WebView blokuje fonty data:.
+  build: { assetsInlineLimit: (path) => /\.woff2?$/i.test(path) ? false : undefined },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

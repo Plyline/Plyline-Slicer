@@ -485,6 +485,7 @@ export interface MachineLimits {
 }
 
 export const api = {
+  waitForStartup: () => invoke<void>("wait_for_startup"),
   /** Dodatkowe języki z folderu `lang` (dane aplikacji i obok programu). */
   listLanguages: () =>
     invoke<{ dir: string; files: { path: string; content: Record<string, string> }[]; errors: string[] }>("list_languages"),

@@ -126,15 +126,16 @@
     move = -1;
   });
 
-  // Zwinięcie legendy: wybór użytkownika, a bez niego – zwinięta w niskim oknie.
+  // Po odjęciu obu paneli bocznych i legendy środek stołu musi pozostać widoczny.
   const LEGEND_KEY = "plyline.legendOpen";
   let winH = $state(900);
+  let winW = $state(1400);
   let legendChoice = $state<boolean | null>(
     typeof localStorage !== "undefined" && localStorage.getItem(LEGEND_KEY) !== null
       ? localStorage.getItem(LEGEND_KEY) === "1"
       : null,
   );
-  const legendOpen = $derived(legendChoice ?? winH >= 820);
+  const legendOpen = $derived(legendChoice ?? (winH >= 820 && winW >= 1640));
   function toggleLegend() {
     legendChoice = !legendOpen;
     try {
@@ -227,7 +228,7 @@
       ? localStorage.getItem(CARD_KEY) === "1"
       : null,
   );
-  const cardOpen = $derived(cardChoice ?? winH >= 820);
+  const cardOpen = $derived(cardChoice ?? (winH >= 820 && winW >= 1400));
   function toggleCard() {
     cardChoice = !cardOpen;
     try {
@@ -307,10 +308,11 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={winH} onkeydown={onKey} onpointerdown={onPointerDown} />
+<svelte:window bind:innerHeight={winH} bind:innerWidth={winW} onkeydown={onKey} onpointerdown={onPointerDown} />
 
 <!-- Legendę można zwinąć do jednego wiersza (zapamiętywane), żeby nie zasłaniała modelu. -->
 
+<div class="controls">
 <div class="side">
 <div class="legend glass" class:collapsed={!legendOpen}>
   <div class="mode">
@@ -477,30 +479,32 @@
       <div class="unslowed">{t("Printed at the configured speeds")}</div>
     {/if}
     {#if cardOpen}
-      <div class="lc-stats">
-        <div><span>{t("without slowdown")}</span><b>{secs(cur.time_unslowed_s ?? cur.time_s)}</b></div>
-        <div><span>{t("after slowdown")}</span><b>{secs(cur.time_s)}</b></div>
-        <div><span>{t("fan")}</span><b>{Math.round(cur.fan ?? 0)}%</b></div>
-        {#if cur.aux_fan != null}
-          <div><span>{t("side fan")}</span><b>{Math.round(cur.aux_fan)}%</b></div>
+      <div class="layer-details">
+        <div class="lc-stats">
+          <div><span>{t("without slowdown")}</span><b>{secs(cur.time_unslowed_s ?? cur.time_s)}</b></div>
+          <div><span>{t("after slowdown")}</span><b>{secs(cur.time_s)}</b></div>
+          <div><span>{t("fan")}</span><b>{Math.round(cur.fan ?? 0)}%</b></div>
+          {#if cur.aux_fan != null}
+            <div><span>{t("side fan")}</span><b>{Math.round(cur.aux_fan)}%</b></div>
+          {/if}
+        </div>
+        {#if curReason.roles.length}
+          <table class="lc-roles">
+            <thead><tr><th>{t("Line type")}</th><th>{t("configured")}</th><th>{t("actual")}</th></tr></thead>
+            <tbody>
+              {#each curReason.roles as r (r.role)}
+                {@const slow = r.reason !== 0 && r.actual < r.nominal - 0.05}
+                <tr>
+                  <td><i class="chip" style:background={ROLE_INFO[r.role as Role]?.color}></i>{ROLE_INFO[r.role as Role]?.label ?? r.role}</td>
+                  <td>{fmtValue(r.nominal)}</td>
+                  <td class:slow style:--c={REASON_COLOR[r.reason]} title={slow ? reasonLabel(r.reason) : ""}>{fmtValue(r.actual)} mm/s</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         {/if}
+        {#if explain}<p class="why">{explain}</p>{/if}
       </div>
-      {#if curReason.roles.length}
-        <table class="lc-roles">
-          <thead><tr><th>{t("Line type")}</th><th>{t("configured")}</th><th>{t("actual")}</th></tr></thead>
-          <tbody>
-            {#each curReason.roles as r (r.role)}
-              {@const slow = r.reason !== 0 && r.actual < r.nominal - 0.05}
-              <tr>
-                <td><i class="chip" style:background={ROLE_INFO[r.role as Role]?.color}></i>{ROLE_INFO[r.role as Role]?.label ?? r.role}</td>
-                <td>{fmtValue(r.nominal)}</td>
-                <td class:slow style:--c={REASON_COLOR[r.reason]} title={slow ? reasonLabel(r.reason) : ""}>{fmtValue(r.actual)} mm/s</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-      {#if explain}<p class="why">{explain}</p>{/if}
     {/if}
   </section>
 {/if}
@@ -602,7 +606,7 @@
 {/if}
 
 <div class="hslider glass">
-  <input type="range" min="0" max={pathsInTop} step="1"
+  <input type="range" min="0" max={pathsInTop} step="1" aria-label={t("Path")}
     value={move < 0 ? pathsInTop : move}
     oninput={(e) => { const v = Number(e.currentTarget.value); move = v >= pathsInTop ? -1 : v; }} />
   <span>{tn(pathsInTop, "{cur} / {n} path|{cur} / {n} paths", { cur: move < 0 ? pathsInTop : move })} · {t("layer {time}", { time: formatTime(sliced.layers[layerHi]?.time_s ?? 0) })}</span>
@@ -627,7 +631,21 @@
   </div>
 {/if}
 
+</div>
+
 <style>
+  .controls {
+    position: absolute;
+    inset: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 8px;
+    pointer-events: none;
+  }
+  .controls > :not(.side), .side > * {
+    pointer-events: auto;
+  }
   .glass {
     background: rgba(22, 25, 32, 0.86);
     border: 1px solid #262b34;
@@ -638,25 +656,17 @@
   }
   /* Legenda i karta warstwy jedna pod drugą po lewej od suwaka warstw. */
   .side {
-    position: absolute;
-    right: 64px;
-    top: 12px;
-    bottom: 60px;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 8px;
-    pointer-events: none;
-  }
-  .side > :global(*) {
-    pointer-events: auto;
   }
   .legend {
     flex: 0 1 auto;
-    min-height: 0;
+    min-height: 80px;
     width: 380px;
+    max-width: 100%;
     overflow-y: auto;
-    overflow-x: hidden;
     padding: 10px 12px 12px;
     font-size: 12px;
   }
@@ -742,13 +752,14 @@
     margin-bottom: 8px;
     color: var(--muted);
   }
-  .mode :global(svg) {
+  .mode > :global(svg) {
     position: absolute;
     left: 10px;
     pointer-events: none;
   }
   .mode select {
-    width: 100%;
+    min-width: 0;
+    flex: 1;
     padding-left: 32px;
     font-weight: 500;
     cursor: pointer;
@@ -964,12 +975,20 @@
     position: relative;
     flex: none;
     width: 300px;
+    max-width: 100%;
+    max-height: calc(100% - 88px);
     display: flex;
     flex-direction: column;
     gap: 9px;
     padding: 11px 12px 12px;
     font-size: 12px;
     animation-delay: 0.06s;
+  }
+  .layer-details {
+    overflow: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
   }
   .lc-head {
     display: flex;
@@ -1087,6 +1106,7 @@
   }
   .lc-roles td:first-child {
     width: auto;
+    white-space: normal;
   }
   .lc-roles td:nth-child(n + 2) {
     text-align: right;
@@ -1131,10 +1151,6 @@
     background: var(--c);
   }
   .vslider {
-    position: absolute;
-    right: 12px;
-    top: 12px;
-    bottom: 60px;
     width: 44px;
     display: flex;
     flex-direction: column;
@@ -1280,8 +1296,8 @@
   }
   .act-menu {
     position: absolute;
-    right: 64px;
-    top: 12px;
+    right: 52px;
+    top: 0;
     width: 250px;
     padding: 10px;
     display: flex;
@@ -1351,9 +1367,7 @@
     flex: none;
   }
   .act-stale {
-    position: absolute;
-    right: 64px;
-    bottom: 60px;
+    grid-column: 1 / -1;
     padding: 6px 10px;
     font-size: 12px;
     color: #ffcc80;
@@ -1369,13 +1383,13 @@
     padding-left: 14px;
   }
   .nozzle {
-    position: absolute;
-    left: 50%;
-    bottom: 60px;
-    translate: -50% 0;
+    grid-column: 1 / -1;
+    justify-self: center;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 12px;
+    gap: 4px 12px;
     padding: 6px 14px;
     border-radius: 10px;
     font-size: 12px;
@@ -1401,11 +1415,10 @@
     background: #2c313b;
   }
   .hslider {
-    position: absolute;
-    left: 50%;
-    bottom: 12px;
-    translate: -50% 0;
-    width: min(720px, calc(100% - 420px));
+    grid-column: 1 / -1;
+    order: 1;
+    justify-self: center;
+    width: min(720px, 100%);
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1415,6 +1428,7 @@
   }
   .hslider input {
     flex: 1;
+    min-width: 0;
     accent-color: var(--accent);
     cursor: pointer;
   }

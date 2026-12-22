@@ -13,6 +13,7 @@
     /** Liczba obiektów na płycie. */
     objects: number;
     canDelete: boolean;
+    canSlice: boolean;
     disabled?: boolean;
     onselect: () => void;
     onslice: () => void;
@@ -20,7 +21,7 @@
     onlock: () => void;
     ondelete: () => void;
   }
-  let { index, name, active, locked, objects, canDelete, disabled = false, onselect, onslice, onarrange, onlock, ondelete }: Props = $props();
+  let { index, name, active, locked, objects, canDelete, canSlice, disabled = false, onselect, onslice, onarrange, onlock, ondelete }: Props = $props();
   const label = $derived(name || t("Plate {n}", { n: index + 1 }));
 </script>
 
@@ -28,7 +29,7 @@
   <button class="name" onclick={onselect} title={active ? t("Active plate: slicing, preview and export use it") : t("Make this plate active")}>
     {label}<span class="count">{objects}</span>
   </button>
-  <button onclick={onslice} disabled={disabled || !objects} title={t("Slice this plate")} aria-label={t("Slice this plate")}><Icon name="slice" size={14} /></button>
+  <button onclick={onslice} disabled={disabled || !canSlice || !objects} title={t("Slice this plate")} aria-label={t("Slice this plate")}><Icon name="slice" size={14} /></button>
   <button onclick={onarrange} disabled={disabled || !objects} title={t("Arrange this plate")} aria-label={t("Arrange this plate")}><Icon name="arrange" size={14} /></button>
   <button class:on={locked} onclick={onlock} title={locked ? t("Unlock the plate (“Arrange all plates” may change it)") : t("Lock the plate (“Arrange all plates” leaves it as it is)")} aria-label={locked ? t("Unlock the plate") : t("Lock the plate")}>
     <Icon name={locked ? "lock" : "unlock"} size={14} />

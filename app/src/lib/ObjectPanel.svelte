@@ -200,6 +200,8 @@
   .grid input {
     width: 100%;
     min-width: 0;
+    background: var(--field);
+    border: 1px solid var(--card-line);
     padding: 4px 7px;
     border-radius: 7px;
     text-align: right;
@@ -210,8 +212,19 @@
   .grid input:disabled {
     opacity: 0.45;
   }
+  @media (max-width: 1399px), (max-height: 740px) {
+    .grid {
+      grid-template-columns: 54px repeat(3, minmax(0, 1fr)) 17px;
+      column-gap: 3px;
+    }
+    .grid input {
+      padding-inline: 2px;
+      font-size: 11px;
+    }
+  }
   .foot {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     margin-top: 10px;
@@ -221,7 +234,6 @@
   .foot .muted {
     font-family: var(--mono);
     font-size: 11px;
-    white-space: nowrap;
   }
   .switch {
     display: flex;

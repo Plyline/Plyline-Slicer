@@ -1186,6 +1186,13 @@ fn migrate_old_identifier() {
     }
 }
 
+#[tauri::command]
+async fn wait_for_startup(ready: State<'_, tokio::sync::watch::Receiver<bool>>) -> CmdResult<()> {
+    let mut ready = ready.inner().clone();
+    ready.wait_for(|done| *done).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     migrate_old_identifier();
@@ -1202,34 +1209,42 @@ pub fn run() {
             // Wzór pliku tłumaczenia – zawsze aktualny (nie jest wczytywany jako język).
             let _ = std::fs::write(lang_dir.join("example.json"), EXAMPLE_LANG);
             let vendor_cache = data_dir.join("vendor-cache");
-            config::bundles::clean_cache(&vendor_cache);
-            let settings = app_settings::SettingsStore::load(data_dir.join("settings.json"));
-            let (lib, vendors, diags) =
-                load_library(&system, &vendor_cache, &user_dir, settings.data.enabled_vendors.as_ref());
-            app.manage(AppState {
-                library: RwLock::new(lib),
-                user_dir,
-                system_dir: system,
-                vendor_cache,
-                snapshots_dir: data_dir.join("snapshots"),
-                vendors: RwLock::new(vendors),
-                lang_dir,
-                load_diagnostics: RwLock::new(diags),
-                objects: Mutex::new(ObjectStore::default()),
-                plate_gcode: Default::default(),
-                library_rev: Default::default(),
-                settings: Mutex::new(settings),
-                printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
-                farm: Mutex::new(farm::Farm::load(data_dir.clone())),
-                update_lock: tokio::sync::Mutex::new(()),
-                printer_catalog: Default::default(),
-                system_rev: Default::default(),
-                online: Default::default(),
+            // WebView może od razu wyświetlić ekran startowy, także z pełną biblioteką.
+            let (ready, receiver) = tokio::sync::watch::channel(false);
+            app.manage(receiver);
+            let app = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                config::bundles::clean_cache(&vendor_cache);
+                let settings = app_settings::SettingsStore::load(data_dir.join("settings.json"));
+                let (lib, vendors, diags) =
+                    load_library(&system, &vendor_cache, &user_dir, settings.data.enabled_vendors.as_ref());
+                app.manage(AppState {
+                    library: RwLock::new(lib),
+                    user_dir,
+                    system_dir: system,
+                    vendor_cache,
+                    snapshots_dir: data_dir.join("snapshots"),
+                    vendors: RwLock::new(vendors),
+                    lang_dir,
+                    load_diagnostics: RwLock::new(diags),
+                    objects: Mutex::new(ObjectStore::default()),
+                    plate_gcode: Default::default(),
+                    library_rev: Default::default(),
+                    settings: Mutex::new(settings),
+                    printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
+                    farm: Mutex::new(farm::Farm::load(data_dir.clone())),
+                    update_lock: tokio::sync::Mutex::new(()),
+                    printer_catalog: Default::default(),
+                    system_rev: Default::default(),
+                    online: Default::default(),
+                });
+                farm::start(app);
+                ready.send_replace(true);
             });
-            farm::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            wait_for_startup,
             get_schema,
             list_presets,
             compatible_presets,

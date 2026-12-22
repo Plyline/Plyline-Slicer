@@ -42,6 +42,7 @@
     showSeams?: boolean;
     showRetracts?: boolean;
     onselect: (id: number | null, additive: boolean) => void;
+    onwebglerror: () => void;
     onchange: (id: number, change: ObjectChange) => void;
     /** Zakończone pociągnięcie pędzlem: nowe malowanie obiektu (jeden krok cofania). */
     onpaint?: (id: number, paint: ObjectPaint | undefined) => void;
@@ -81,6 +82,7 @@
     showSeams = false,
     showRetracts = false,
     onselect,
+    onwebglerror,
     onchange,
     onpaint,
     modelColors = [],
@@ -900,7 +902,13 @@
   // ---------- cykl życia ----------
   $effect(() => {
     // Przezroczyste tło: poświatę pod stołem rysuje CSS kontenera.
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch (error) {
+      console.error(error);
+      onwebglerror();
+      return;
+    }
     renderer.setPixelRatio(window.devicePixelRatio);
     host.appendChild(renderer.domElement);
     scene = new THREE.Scene();
@@ -1027,7 +1035,7 @@
   {#if plateHeader && mode === "prepare"}
     {#each heads as p, i (i)}
       {#if p}
-        <div class="plate-head" style:left="{p.x}px" style:top="{p.y}px">{@render plateHeader(i)}</div>
+        <div class="plate-head" style:left="{p.x >= 0 ? Math.max(66, p.x) : p.x}px" style:top="{p.y}px">{@render plateHeader(i)}</div>
       {/if}
     {/each}
   {/if}

@@ -2,6 +2,7 @@
 <!-- Główne okno: zakładki „Przygotuj” i „Podgląd” (układ jak w OrcaSlicer). -->
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import Logo from "$lib/Logo.svelte";
   import { ask, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -274,6 +275,7 @@
   let lastDir = "";
 
   const selectedObject = $derived(selected.length === 1 ? objects.find((o) => o.id === selected[0]) : undefined);
+  const dockObjectTools = new MediaQuery("(max-width: 1399px), (max-height: 740px)");
   /** Obiekty poza stołem swojej płyty (wszystkie płyty / płyta aktywna). */
   const outsideAll = $derived(objects.filter((o) => !fitsPrint(o)).map((o) => o.name));
   const outside = $derived(plateObjects.filter((o) => !fitsPrint(o)).map((o) => o.name));
@@ -340,6 +342,7 @@
   /** Płyta geometrii podglądu: po przełączeniu płyty stary podgląd nie jest rysowany przy nowej płycie. */
   let previewPlate = $state(0);
   let viewport: Viewport | undefined = $state();
+  let webglUnavailable = $state(false);
 
   // ---------- zapamiętany wybór ----------
   const SELECTION_KEY = "slicer.selection";
@@ -394,7 +397,7 @@
       if (args.device) tab = "device";
       if (args.help != null) help = args.help;
       if (args.files.length) {
-        await waitForConfig();
+        if (printer) await waitForConfig();
         await addFiles(args.files);
         if (args.slice) await slice();
       }
@@ -407,7 +410,10 @@
 
   $effect(() => {
     const p = printer;
-    if (!p) return;
+    if (!p) {
+      compatible = { filaments: [], processes: [] };
+      return;
+    }
     api.compatible(p).then((c) => {
       if (p !== printer) return;
       compatible = c;
@@ -421,8 +427,11 @@
   $effect(() => {
     const p = printer, fs = filaments, pr = process, sc = slotChanges;
     void library?.rev; // zmienione presety – konfiguracja od nowa
-    if (!p) return;
     const id = ++baseRequest;
+    if (!p) {
+      baseConfig = null;
+      return;
+    }
     api
       .resolve(p, fs, pr || null, {}, sc)
       .then((c) => {
@@ -438,8 +447,11 @@
     const p = printer, fs = filaments, pr = process, sc = slotChanges;
     const ch = $state.snapshot(changes);
     void library?.rev;
-    if (!p) return;
     const id = ++request;
+    if (!p) {
+      config = null;
+      return;
+    }
     api
       .resolve(p, fs, pr || null, ch, sc)
       .then((c) => {
@@ -1460,7 +1472,8 @@
   }
 
   // ---------- cięcie ----------
-  const canSlice = $derived(plateObjects.length > 0 && !busy && errors.length === 0 && outside.length === 0);
+  const sliceReady = $derived(!!printer && !busy && errors.length === 0);
+  const canSlice = $derived(sliceReady && plateObjects.length > 0 && outside.length === 0);
 
   /** Obiekty płyty `p` dla backendu (współrzędne względem stołu płyty). */
   function placedFor(p: number) {
@@ -1503,7 +1516,7 @@
   }
 
   async function slice() {
-    if (!canSlice || !printer) return;
+    if (!canSlice) return;
     busy = t("Slicing…");
     slicing = true;
     notice = "";
@@ -1570,7 +1583,7 @@
 
   /** Tnie kolejne płyty (wyniki zostają zapamiętane); `each` – np. zapis G-code płyty. */
   async function slicePlates(each?: (p: number, key: string) => Promise<boolean>): Promise<number> {
-    if (busy || !printer || errors.length) return 0;
+    if (!sliceReady) return 0;
     const skipped: string[] = [];
     const list = sliceablePlates(skipped);
     let done = 0;
@@ -1852,6 +1865,43 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet objectTools()}
+  {#if selectedObject}
+    {#if tool !== "paint" && lhObject && lhParams}
+      {#key lhObject.id}
+        <LayerHeightPanel
+          name={lhObject.name}
+          top={lhParams.top}
+          profile={lhObject.layer_profile}
+          base={lhParams.base}
+          first={lhParams.first}
+          min={lhParams.min}
+          max={lhParams.max}
+          quality={lhParams.quality}
+          onchange={(p) => changeObject(lhObject.id, { layer_profile: p?.length ? p : undefined })}
+          onpreview={(s) => (lhPreview = s)}
+          onadaptive={adaptiveProfile}
+          onclose={() => (lhOpen = null)}
+        />
+      {/key}
+    {:else if tool !== "paint"}
+      <ObjectPanel
+        object={selectedObject}
+        onchange={(ch) => changeObject(selectedObject.id, ch)}
+        oncenter={centerSelected}
+        onlayers={() => (lhOpen = selectedObject.id)}
+      />
+    {/if}
+    <ObjectSettings
+      object={selectedObject}
+      {schema}
+      plateValue={value}
+      onchange={(ch) => changeObject(selectedObject.id, ch)}
+      onhelp={(k) => (help = k)}
+    />
+  {/if}
+{/snippet}
+
 <div class="app">
   <UpdateBanner />
   <PresetUpdateBanner selection={{ printer, filaments, process }} oninstalled={presetsChanged} />
@@ -1898,13 +1948,13 @@
         <span>{slicing ? (progress ? `${t("Slicing…")} ${progress.percent}%` : t("Slicing…")) : t("Slice plate")}</span>
       </button>
       {#if plates.length > 1}
-        <button class="hbtn" onclick={sliceAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Slice all plates")} aria-label={t("Slice all plates")}><Icon name="layers" /></button>
+        <button class="hbtn" onclick={sliceAllPlates} disabled={!objects.length || !sliceReady} title={t("Slice all plates")} aria-label={t("Slice all plates")}><Icon name="layers" /></button>
       {/if}
       <button class="hbtn" onclick={exportGcode} disabled={!slicedActive || !!busy} title={t("Export G-code…")} aria-label={t("Export G-code…")}><Icon name="export" /></button>
       {#if plates.length > 1}
-        <button class="hbtn" onclick={exportAllPlates} disabled={!objects.length || !!busy || errors.length > 0} title={t("Export all plates (one G-code file per plate)…")} aria-label={t("Export all plates…")}><Icon name="folder" /></button>
+        <button class="hbtn" onclick={exportAllPlates} disabled={!objects.length || !sliceReady} title={t("Export all plates (one G-code file per plate)…")} aria-label={t("Export all plates…")}><Icon name="folder" /></button>
       {/if}
-      <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!slicedActive || !!busy} title={t("Send to printer…")}><Icon name="send" size={16} stroke={2} />{t("Send")}</button>
+      <button class="send-btn" onclick={() => (sendOpen = true)} disabled={!slicedActive || !!busy} title={t("Send to printer…")} aria-label={t("Send")}><Icon name="send" size={16} stroke={2} /><span>{t("Send")}</span></button>
     </div>
     <div class="winctl">
       <button onclick={() => appWindow.minimize()} title={t("Minimize")} aria-label={t("Minimize")}><Icon name="winMin" size={16} stroke={1.4} /></button>
@@ -1915,6 +1965,9 @@
     </div>
   </header>
 
+  {#if webglUnavailable}
+    <div class="banner" role="alert">{t("3D view unavailable. Check WebGL 2 support and your graphics driver, then restart Plyline.")}</div>
+  {/if}
   {#if error || library?.diagnostics.length || errors.length}
     <div class="banner">
       {#if error}<div>{error}</div>{/if}
@@ -1985,7 +2038,7 @@
     </div>
   {/if}
   <!-- Ukryte, nie usuwane: widok 3D zachowuje stan przy przełączaniu zakładek. -->
-  <main style:display={tab === "device" ? "none" : null}>
+  <main class:no-printer={!printer} style:display={tab === "device" ? "none" : null}>
     <aside class="left">
       <section class="card rise">
         <div class="card-head">
@@ -1993,28 +2046,35 @@
           <span class="head-btns">
             <button class="icon" title={t("Import a printer with filaments and processes from OrcaSlicer or PrusaSlicer")} onclick={() => (orcaOpen = true)} aria-label={t("Import")}><Icon name="import" size={15} /></button>
             <button class="icon" title={t("Preset manager: rename, duplicate, delete, export and import your presets")} onclick={() => (managerOpen = true)} aria-label={t("Preset manager")}><Icon name="presets" size={15} /></button>
-            <button class="icon" title={t("Edit printer settings")} onclick={() => (dialog = "printer")} aria-label={t("Edit printer settings")}><Icon name="edit" size={15} /></button>
+            <button class="icon" disabled={!printer} title={t("Edit printer settings")} onclick={() => (dialog = "printer")} aria-label={t("Edit printer settings")}><Icon name="edit" size={15} /></button>
           </span>
         </div>
-        <select
-          value={printer}
-          onchange={(e) => {
-            const v = e.currentTarget.value;
-            if (v === ADD_PRINTER) {
-              e.currentTarget.value = printer;
-              myPrintersOpen = true;
-            } else printer = v;
-          }}
-        >
-          {#each grouped(mine) as [group, items] (group)}
-            <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
-          {/each}
-          <option disabled>──────────</option>
-          <option value={ADD_PRINTER}>{t("Add or remove printers…")}</option>
-        </select>
-        <div class="sub">
-          {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · {t("nozzle {size} mm", { size: String(value("nozzle_diameter") ?? "") })}
-        </div>
+        {#if !printer}
+          <div class="sub" role="status">{t("Choose a printer in the setup wizard to slice a model.")}</div>
+          <button class="primary" onclick={() => (wizardOpen = true)} disabled={!!busy}>{t("Setup wizard…")}</button>
+        {:else}
+          <select
+            value={printer}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === ADD_PRINTER) {
+                e.currentTarget.value = printer;
+                myPrintersOpen = true;
+              } else printer = v;
+            }}
+          >
+            {#each grouped(mine) as [group, items] (group)}
+              <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+            {/each}
+            <option disabled>──────────</option>
+            <option value={ADD_PRINTER}>{t("Add or remove printers…")}</option>
+          </select>
+          {#if config}
+            <div class="sub">
+              {bed.shape === "circle" ? `Ø ${bed.x}` : `${bed.x} × ${bed.y}`} × {bed.h} mm · {String(value("gcode_flavor") ?? "")} · {t("nozzle {size} mm", { size: String(value("nozzle_diameter") ?? "") })}
+            </div>
+          {/if}
+        {/if}
         {#if multiPlate}
           <label class="plate-type">
             <span class="sub">{t("Build plate")}</span>
@@ -2041,42 +2101,46 @@
         {/if}
       </section>
 
-      <section class="card rise" style:animation-delay="60ms">
-        <div class="card-head">
-          <h3>{t("Filament")}{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
-          <button class="icon" title={t("Edit filament settings")} onclick={() => (dialog = "filament")} aria-label={t("Edit filament settings")}><Icon name="edit" size={15} /></button>
-        </div>
-        <div class="filament-row">
-          <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title={t("Filament {n} colour", { n: 1 })}>
-            1<input type="color" value={filamentColors[0] ?? "#f2efe9"} onchange={(e) => setValue("filament_colour", e.currentTarget.value.toUpperCase())} />
-          </label>
-          <select bind:value={filament}>
-            {#each grouped(compatible.filaments) as [group, items] (group)}
-              <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
-            {/each}
-          </select>
-        </div>
-        {#each extra as e, i (i)}
+      {#if printer}
+        <section class="card rise" style:animation-delay="60ms">
+          <div class="card-head">
+            <h3>{t("Filament")}{#if changedIn("filament").length}<b class="dot">•</b>{/if}</h3>
+            <button class="icon" title={t("Edit filament settings")} onclick={() => (dialog = "filament")} aria-label={t("Edit filament settings")}><Icon name="edit" size={15} /></button>
+          </div>
           <div class="filament-row">
-            <label class="swatch" style:background={filamentColors[i + 1]} style:color={ink(filamentColors[i + 1])} title={t("Filament {n} colour", { n: i + 2 })}>
-              {i + 2}<input type="color" value={filamentColors[i + 1] ?? "#f2efe9"} onchange={(ev) => setExtra(i, { colour: ev.currentTarget.value.toUpperCase() })} />
+            <label class="swatch" style:background={filamentColors[0]} style:color={ink(filamentColors[0])} title={t("Filament {n} colour", { n: 1 })}>
+              1<input type="color" value={filamentColors[0] ?? "#f2efe9"} onchange={(e) => setValue("filament_colour", e.currentTarget.value.toUpperCase())} />
             </label>
-            <select value={e.preset} onchange={(ev) => setExtra(i, { preset: ev.currentTarget.value, colour: "" })}>
+            <select bind:value={filament}>
               {#each grouped(compatible.filaments) as [group, items] (group)}
                 <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
               {/each}
             </select>
-            <button class="icon" title={t("Remove filament {n}", { n: i + 2 })} onclick={() => removeExtra(i)} aria-label={t("Remove")}><Icon name="close" size={14} /></button>
           </div>
-        {/each}
-        <div class="sub fil-sub">
-          <span class:bad={!plateBed.supported} title={plateBed.supported ? undefined : t("The filament does not support this build plate (bed temperature 0)")}>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(plateBed.temp) })} · {String(value("filament_type") ?? "")}</span>
-          {#if filaments.length > 1}
-            <button class="link" title={t("Purge volume after each filament change (from → to), in mm³ or mm of filament")} onclick={() => (flushOpen = true)}>{t("Purge volumes…")}</button>
-          {/if}
-          <button class="link" title={t("Multicolour printing: another filament (AMS, CFS, MMU). Choose an object's filament in the object list.")} onclick={addExtra}>{t("+ filament")}</button>
-        </div>
-      </section>
+          {#each extra as e, i (i)}
+            <div class="filament-row">
+              <label class="swatch" style:background={filamentColors[i + 1]} style:color={ink(filamentColors[i + 1])} title={t("Filament {n} colour", { n: i + 2 })}>
+                {i + 2}<input type="color" value={filamentColors[i + 1] ?? "#f2efe9"} onchange={(ev) => setExtra(i, { colour: ev.currentTarget.value.toUpperCase() })} />
+              </label>
+              <select value={e.preset} onchange={(ev) => setExtra(i, { preset: ev.currentTarget.value, colour: "" })}>
+                {#each grouped(compatible.filaments) as [group, items] (group)}
+                  <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+                {/each}
+              </select>
+              <button class="icon" title={t("Remove filament {n}", { n: i + 2 })} onclick={() => removeExtra(i)} aria-label={t("Remove")}><Icon name="close" size={14} /></button>
+            </div>
+          {/each}
+          <div class="sub fil-sub">
+            {#if config}
+              <span class:bad={!plateBed.supported} title={plateBed.supported ? undefined : t("The filament does not support this build plate (bed temperature 0)")}>{t("nozzle {temp} °C · bed {bed} °C", { temp: String(value("nozzle_temperature") ?? ""), bed: String(plateBed.temp) })} · {String(value("filament_type") ?? "")}</span>
+            {/if}
+            {#if filaments.length > 1}
+              <button class="link" title={t("Purge volume after each filament change (from → to), in mm³ or mm of filament")} onclick={() => (flushOpen = true)}>{t("Purge volumes…")}</button>
+            {/if}
+            <button class="link" title={t("Multicolour printing: another filament (AMS, CFS, MMU). Choose an object's filament in the object list.")} onclick={addExtra}>{t("+ filament")}</button>
+          </div>
+        </section>
+      {/if}
 
       <section class="card objects rise" style:animation-delay="120ms">
         <div class="card-head">
@@ -2124,60 +2188,66 @@
         {/if}
       </section>
 
+      {#if dockObjectTools.current && tab === "prepare" && selectedObject}
+        <div class="docked">{@render objectTools()}</div>
+      {/if}
     </aside>
 
-    <aside class="right">
-      <section class="card process rise" style:animation-delay="80ms">
-        <div class="card-head">
-          <h3>{t("Process")}{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
-          {#if byId.get(process)?.origin === "system" && !byId.get(process)?.verified}
-            <span class="unverified" title={t("Approximate values, not yet verified on a printer")}>{t("unverified")}</span>
-          {/if}
-        </div>
-        <select bind:value={process}>
-          {#each grouped(compatible.processes) as [group, items] (group)}
-            <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
-          {/each}
-        </select>
-        <nav class="ptabs">
-          {#each PROCESS_TABS as pt (pt.id)}
-            <button class:active={processTab === pt.id} title={pt.label} onclick={() => (processTab = pt.id)}>{pt.label}</button>
-          {/each}
-        </nav>
-      </section>
-      {#if config}
-        <div class="process-settings">
-          <SettingsPanel
-            owner="process"
-            {schema}
-            entries={config.entries}
-            diagnostics={config.diagnostics}
-            {changes}
-            presetNames={names}
-            onchange={editValue}
-            onreset={resetValue}
-            onhelp={(k) => (help = k)}
-            categories={PROCESS_TABS.find((pt) => pt.id === processTab)?.categories}
-            focus={settingFocus}
-          />
-        </div>
-      {/if}
-      <footer class="save">
-        {#if changedIn("process").length}
-          <form onsubmit={(e) => { e.preventDefault(); save("process"); }}>
-            <input type="text" placeholder={t("New process name")} bind:value={saveName} />
-            <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save")}</button>
-            <button type="button" class="small" onclick={() => discard("process")}>{t("Discard")}</button>
-          </form>
-        {:else}
-          <span class="sub">{saveMessage || t("Change a value to save your own process.")}</span>
+    {#if printer}
+      <aside class="right">
+        <section class="card process rise" style:animation-delay="80ms">
+          <div class="card-head">
+            <h3>{t("Process")}{#if changedIn("process").length}<b class="dot">•</b>{/if}</h3>
+            {#if byId.get(process)?.origin === "system" && !byId.get(process)?.verified}
+              <span class="unverified" title={t("Approximate values, not yet verified on a printer")}>{t("unverified")}</span>
+            {/if}
+          </div>
+          <select bind:value={process}>
+            {#each grouped(compatible.processes) as [group, items] (group)}
+              <optgroup label={group}>{#each items as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>
+            {/each}
+          </select>
+          <nav class="ptabs">
+            {#each PROCESS_TABS as pt (pt.id)}
+              <button class:active={processTab === pt.id} title={pt.label} onclick={() => (processTab = pt.id)}>{pt.label}</button>
+            {/each}
+          </nav>
+        </section>
+        {#if config}
+          <div class="process-settings">
+            <SettingsPanel
+              owner="process"
+              {schema}
+              entries={config.entries}
+              diagnostics={config.diagnostics}
+              {changes}
+              presetNames={names}
+              onchange={editValue}
+              onreset={resetValue}
+              onhelp={(k) => (help = k)}
+              categories={PROCESS_TABS.find((pt) => pt.id === processTab)?.categories}
+              focus={settingFocus}
+            />
+          </div>
         {/if}
-      </footer>
-    </aside>
+        <footer class="save">
+          {#if changedIn("process").length}
+            <form onsubmit={(e) => { e.preventDefault(); save("process"); }}>
+              <input type="text" placeholder={t("New process name")} bind:value={saveName} />
+              <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save")}</button>
+              <button type="button" class="small" onclick={() => discard("process")}>{t("Discard")}</button>
+            </form>
+          {:else}
+            <span class="sub">{saveMessage || t("Change a value to save your own process.")}</span>
+          {/if}
+        </footer>
+      </aside>
+    {/if}
 
     <section class="viewport">
       <Viewport
         bind:this={viewport}
+        onwebglerror={() => (webglUnavailable = true)}
         {bed}
         {objects}
         {selected}
@@ -2213,6 +2283,7 @@
             locked={!!plates[i]?.locked}
             objects={objects.filter((o) => plateOf(o) === i).length}
             canDelete={plates.length > 1}
+            canSlice={sliceReady}
             disabled={!!busy}
             onselect={() => selectPlate(i)}
             onslice={() => slicePlate(i)}
@@ -2259,41 +2330,9 @@
             onredo={redoPaint}
           />
         {/if}
-        {#if selectedObject}
-          {#if tool !== "paint" && lhObject && lhParams}
-            {#key lhObject.id}
-              <LayerHeightPanel
-                name={lhObject.name}
-                top={lhParams.top}
-                profile={lhObject.layer_profile}
-                base={lhParams.base}
-                first={lhParams.first}
-                min={lhParams.min}
-                max={lhParams.max}
-                quality={lhParams.quality}
-                onchange={(p) => changeObject(lhObject.id, { layer_profile: p?.length ? p : undefined })}
-                onpreview={(s) => (lhPreview = s)}
-                onadaptive={adaptiveProfile}
-                onclose={() => (lhOpen = null)}
-              />
-            {/key}
-          {:else if tool !== "paint"}
-            <ObjectPanel
-              object={selectedObject}
-              onchange={(ch) => changeObject(selectedObject.id, ch)}
-              oncenter={centerSelected}
-              onlayers={() => (lhOpen = selectedObject.id)}
-            />
-          {/if}
-          <ObjectSettings
-            object={selectedObject}
-            {schema}
-            plateValue={value}
-            onchange={(ch) => changeObject(selectedObject.id, ch)}
-            onhelp={(k) => (help = k)}
-          />
+        {#if !dockObjectTools.current}
+          {@render objectTools()}
         {/if}
-
         {#if objects.length === 0 && !busy}
           <div class="empty">
             <p>{t("Drag an STL, OBJ, 3MF or STEP file onto the window")}</p>
@@ -2340,6 +2379,8 @@
         <div class="empty">
           {#if plateObjects.length === 0}
             <p>{t("The plate is empty.")}</p>
+          {:else if !printer}
+            <button class="primary" onclick={() => (wizardOpen = true)} disabled={!!busy}>{t("Setup wizard…")}</button>
           {:else if outside.length}
             <p>{t("First place all objects on the bed.")}</p>
           {:else}
@@ -2693,6 +2734,7 @@
   .project {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2707,6 +2749,8 @@
   }
   .pext {
     color: #6b7380;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .pdirty {
     width: 6px;
@@ -2862,6 +2906,26 @@
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
+  main.no-printer {
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-areas: "left view";
+  }
+  @media (max-width: 1320px) {
+    header { gap: 8px; padding-left: 8px; }
+    .tabs { --w: 86px; }
+    .brand span { display: none; }
+    .actions { gap: 1px; }
+    .hbtn { width: 30px; }
+    .winctl button { width: 36px; }
+    .slice-btn { min-width: 115px; padding: 0 8px; }
+    .send-btn { padding: 0 8px; }
+  }
+  @media (max-width: 1100px) {
+    main { grid-template-columns: 280px minmax(0, 1fr) 300px; }
+    .project .pext { display: none; }
+    .send-btn span { display: none; }
+    .slice-btn > span:last-child { max-width: 90px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  }
   aside {
     display: flex;
     flex-direction: column;
@@ -2875,6 +2939,18 @@
     border-right: 1px solid var(--line);
     overflow-y: auto;
   }
+  .docked {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .docked > :global(.panel) {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-height: none;
+  }
+  .left:has(.docked) > .card { flex: none; }
   aside.right {
     grid-area: right;
     border-left: 1px solid var(--line);
@@ -3113,6 +3189,10 @@
     font-family: var(--mono);
     font-size: 10.5px;
     white-space: nowrap;
+  }
+  @media (max-width: 1100px) {
+    .obj { flex-wrap: wrap; }
+    .obj .dims { width: 100%; }
   }
   .obj-del {
     opacity: 0;
