@@ -2,20 +2,37 @@
 
 [← README](../README.md)
 
-The **Calibration…** button on the top bar adds a ready-made test model to the plate. There are two
-kinds of tests:
+Open **Calibration…** on the top bar to choose a model. Plyline includes all nine tests.
 
-- **Calibration tests** – a model in which the tested value changes with height (or per object);
-  you pick the best section after printing.
-- **Measurement wizards** – a model you print with your normal settings and measure with
-  calipers; the wizard calculates new settings from the measurements.
+| What do you want to check? | Choose |
+|---|---|
+| Dimensions, holes, elephant foot, bridges and pressure advance in one print | [Plyline One](#plyline-one) |
+| Which temperature, flow, pressure advance or retraction value prints best | [Calibration tests](#calibration-tests) |
+| How much to correct a dimension, hole, first layer or wall thickness | [Measurement wizards](#measurement-wizards) |
 
-The app offers to remove the current objects first – a calibration model is best printed alone.
+Plyline generates the eight dedicated tests when you add them. For these tests, the app offers
+to remove existing objects from the plate. Plyline One uses a separate plate.
 
 ## Plyline One
 
-Choose **Calibration → Plyline One → Add to plate** for a single 100 × 60 × 44 mm print.
-Plyline uses an empty plate or adds one if needed. Keep the model upright at 100% scale.
+![Plyline One render with horizontal holes in the rear bar, vertical holes beside the striped P, and a marked PA tower behind two bridges](images/plyline-one.png)
+
+*The colours highlight the striped P, size labels and pressure advance (PA) scale.
+The entire 100 × 60 × 44 mm model prints with one filament.*
+
+### Files and setup
+
+Choose **Calibration → Plyline One → Add to plate** to enable the automatic settings and
+measurement wizard. Plyline uses an empty plate or adds one if needed.
+
+| Bundled file | Contents |
+|---|---|
+| [Plyline-One.3mf](../crates/slicer/assets/Plyline-One.3mf) | Model geometry and 11 PA height ranges. Opening this source file directly skips the wizard. |
+| [Plyline-One.json](../crates/slicer/assets/Plyline-One.json) | The 44 settings Plyline applies when slicing the calibration plate. No manual import is needed. |
+
+To keep the wizard for later, add the model through **Calibration…** and save your project as 3MF.
+
+Keep the model upright at 100% scale.
 Use a 0.4 mm nozzle and firmware that supports pressure advance. The test uses 0.2 mm
 layers, two walls and 15% grid infill. Select your test material as the first filament and check
 temperature and flow first. Expand **Automatic settings for this plate** in the dialog or the
@@ -32,21 +49,27 @@ the Plyline One plate, including when you reopen a saved calibration project.
   The calculator adjusts the current values. If your usual PA exceeds 0.10, use the separate
   pressure advance tower for a wider range.
 
-After cooling, choose **Enter measurements…**. You can skip groups.
+### Where to measure
 
-- Measure the base at half its thickness (100 × 60 mm) and the rear bar (46 × 12 mm).
-  Measure Z from the bottom of the base to the top of the bar (20 mm), away from the numbers.
-  Compare the first layer along X with the middle of the base for elephant foot.
-- For vertical holes (6, 10, 15 mm), enter the average of X and Y for each measured diameter.
-  Measure the width and height of all three horizontal holes (6, 10, 14 mm) from the rear.
-- Select the cleanest corner in the 20–42 mm section. PA rises from 0 to 0.10 by 0.01 every
-  2 mm. The long marks are at 20, 30 and 40 mm. The final 2 mm use the preset value.
-  Check the printer's PA afterwards. A zero preset can leave the firmware at zero.
-- Inspect the 10 and 20 mm bridges, the 0.90 mm tower wall and the striped P for print quality.
-  Use the dedicated flow test to calibrate extrusion.
+Let the print cool, then choose **Enter measurements…**. Leave unmeasured groups blank.
 
-Review the proposed changes, then save PA and shrinkage in the filament preset and compensations
-in the process preset. Saving the project as 3MF preserves the wizard and the PA ranges.
+| Feature in the render | Nominal size | How to check it |
+|---|---|---|
+| Base and rear bar | 100 × 60 mm and 46 × 12 mm | Measure X and Y halfway up each part. For elephant foot, also measure X at the first layer. |
+| Rear bar height | 20 mm | Measure from the underside of the base to the top of the bar, away from the numbers. |
+| Vertical holes beside the P | Ø6, Ø10, Ø15 mm | Measure each diameter along X and Y and enter the average. |
+| Horizontal holes in the rear bar | Ø6, Ø10, Ø14 mm | Measure from the rear. Enter width and height separately for all three holes. |
+| Bridges below the PA label | 10 and 20 mm | Look underneath for sagging strands. |
+| Tower wall and striped P | 0.90 mm wall | Check wall uniformity and the gaps between the stripes. Use the [flow test](#calibration-tests) to tune extrusion. |
+
+**Reading the PA tower.** Find the sharpest front corner without bulges or gaps. Measure its
+height from the bottom of the base. The long marks on the left face indicate 20, 30 and 40 mm.
+PA starts at 0 at 20 mm and increases by 0.01 every 2 mm. For example, a clean corner at 29 mm
+falls in the **28–30 mm** band, so select **0.04**. The last test band ends at 42 mm with PA 0.10.
+
+The final 2 mm use the preset value. Check the printer's PA afterwards. A zero preset can leave
+the firmware at zero. Review the proposed changes, then save PA and shrinkage in the filament
+preset and compensations in the process preset.
 
 ## Calibration tests
 

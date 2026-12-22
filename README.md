@@ -121,7 +121,8 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
   upload with progress, live status, cameras, console, files, macros, filament slots and Klipper machine limits. → [Printers](docs/printers.md)
 - **Print farm** – a dashboard of all printers, a job queue that only sends to idle printers with a
   confirmed clear bed, print history and system notifications. → [Print farm](docs/farm.md)
-- **Calibration** – temperature, flow, pressure advance and retraction tests, plus caliper
+- **[Calibration](#calibration-models)** – Plyline One combines dimensions, holes and pressure
+  advance in one print. Separate temperature, flow, pressure advance and retraction tests, plus caliper
   wizards for shrinkage, holes, horizontal holes, elephant foot and flow, and printer X/Y axis
   correction (Klipper `rotation_distance`, Marlin `M92`).
   → [Calibration](docs/calibration.md)
@@ -150,14 +151,43 @@ gyroid infill and skirt, built up layer by layer to mid-height.</sub>
 </tr>
 </table>
 
+## Calibration models
+
+Open **Calibration…** in the top bar. Choose **Plyline One** to check several settings in one
+print, or select a dedicated test to fine-tune one setting.
+
+<table>
+<tr>
+<td width="55%"><a href="docs/images/plyline-one.png"><img src="docs/images/plyline-one.png" alt="Plyline One with six labelled holes, a striped P, two bridges and a pressure advance tower"></a></td>
+<td>
+
+**[Plyline One](docs/calibration.md#plyline-one) · 100 × 60 × 44 mm**
+
+Measure the base, rear bar and holes with calipers. Compare the first layer with the middle of
+the base to check elephant foot. Pick the cleanest corner from 11 pressure advance bands
+(0–0.10). Inspect the 10 and 20 mm bridges and the striped P for fine detail.
+
+Use **Add to plate** for automatic settings and the measurement wizard. The colours highlight
+features in the render. The model prints with one filament.
+
+[3MF model](crates/slicer/assets/Plyline-One.3mf) · [Plate settings](crates/slicer/assets/Plyline-One.json)
+
+</td>
+</tr>
+</table>
+
+| [Compare test sections or tiles](docs/calibration.md#calibration-tests) | [Measure a cooled print](docs/calibration.md#measurement-wizards) |
+|---|---|
+| [![Temperature tower, flow tiles, pressure advance tower and retraction pillars](docs/images/calibration-tests.png)](docs/images/calibration-tests.png) | [![Dimension bars, horizontal holes, elephant foot block and wall thickness box](docs/images/calibration-wizards.png)](docs/images/calibration-wizards.png) |
+| Tune temperature, flow, pressure advance or retraction. | Calculate shrinkage, hole and first-layer compensation, or flow from wall thickness. |
+
 ## Screenshots
 
 <!-- UI screenshots of the desktop app go to docs/images/ui-*.png (e.g. ui-prepare.png,
      ui-preview.png, ui-device.png) and are referenced here once they exist. -->
 
-The images in this README and in [`docs/`](docs) are rendered from G-code and meshes produced by the
-slicer itself ([`docs/tools/make_images.py`](docs/tools/make_images.py)); they use the same feature
-colours as the app's preview.
+The [rendering tools](docs/tools/make_images.py) turn sliced G-code and model meshes into the
+illustrations in [`docs/`](docs). The Plyline One render uses the bundled 3MF geometry.
 
 ## Documentation
 
@@ -171,7 +201,7 @@ colours as the app's preview.
 | [Presets](docs/presets.md) | Printer / filament / process presets, inheritance, formulas, preset manager, Git backup, online preset updates and snapshots, import from OrcaSlicer, PrusaSlicer and Cura |
 | [Printers](docs/printers.md) | Connecting printers, sending, Device tab, cameras, machine limits |
 | [Print farm](docs/farm.md) | Dashboard, job queue, history, notifications |
-| [Calibration](docs/calibration.md) | Calibration tests and measurement wizards |
+| [Calibration](docs/calibration.md) | Plyline One files, print settings, calibration tests and measurement wizards |
 | [G-code](docs/gcode.md) | Flavors, templates, thumbnails, metadata, arc fitting, z-hop, embedded config, post-processing scripts, time estimation |
 | [Command line](docs/cli.md) | `plyline-cli` reference |
 | [Translations](docs/translations.md) | Language files and adding a new language |
