@@ -6,6 +6,7 @@
   import type { PlateObject } from "./scene";
   import { placement } from "./scene";
   import { CATEGORY } from "./help";
+  import fixed from "../../../crates/slicer/assets/Plyline-One.json";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -44,16 +45,18 @@
   ]);
   /** Grupy listy dodawania ustawień. */
   const GROUPS = [...CATEGORIES, "process.speed", "process.multimaterial"];
+  const automatic = (key: string) => object.plyline_one && Object.hasOwn(fixed, key);
   const allowed = (inRange: boolean) =>
     schema.filter(
       (d) =>
         (CATEGORIES.includes(d.category) || OBJECT_EXTRA.has(d.key)) &&
-        !PLATE_ONLY.has(d.key) &&
+        !PLATE_ONLY.has(d.key) && !automatic(d.key) &&
         (inRange || d.key !== "layer_height"),
     );
   const defs = $derived(new Map(schema.map((d) => [d.key, d])));
   const changes = $derived(object.changes ?? {});
   const ranges = $derived(object.ranges ?? []);
+  const count = $derived(Object.keys(changes).filter((key) => !automatic(key)).length + ranges.length);
   const height = $derived.by(() => {
     const pl = placement(object);
     return Math.round((pl.max.z - pl.min.z) * 100) / 100;
@@ -94,7 +97,7 @@
 {#snippet rows(ch: Changes, set: (ch: Changes) => void, inRange: boolean)}
   {#each Object.entries(ch) as [key, v] (key)}
     {@const d = defs.get(key)}
-    {#if d}
+    {#if d && !automatic(key)}
       <div class="row" data-key={key}>
         <span class="lbl" title={key}>{label(d.label)}</span>
         {#if d.type === "bool"}
@@ -135,8 +138,8 @@
 <div class="panel">
   <button class="head" onclick={() => (open = !open)} aria-expanded={open}>
     <span class="head-title"><span class="chev" class:open><Icon name="chevron" size={14} stroke={2} /></span>{t("Object modifiers")}</span>
-    {#if Object.keys(changes).length || ranges.length}
-      <span class="badge">{Object.keys(changes).length + ranges.length}</span>
+    {#if count}
+      <span class="badge">{count}</span>
     {/if}
   </button>
   <div class="collapse" class:open inert={!open}>

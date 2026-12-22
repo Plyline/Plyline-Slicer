@@ -3,7 +3,7 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import Icon from "./Icon.svelte";
-  import type { CalibKind } from "./api";
+  import type { CalibKind, CalibStep, SettingDef } from "./api";
   import { computeWizard, wizardFields } from "./wizards";
   import { t } from "./i18n.svelte";
   import {
@@ -18,19 +18,26 @@
 
   interface Props {
     kind: CalibKind;
+    steps: CalibStep[];
+    schema: SettingDef[];
     title: string;
     current: (key: string) => unknown;
     onapply: (values: [string, number][]) => void;
     onclose: () => void;
   }
-  let { kind, title, current, onapply, onclose }: Props = $props();
+  let { kind, steps, schema, title, current, onapply, onclose }: Props = $props();
 
   const fields = $derived(wizardFields(kind));
+  let review = $state<HTMLDivElement>();
   let input = $state<Record<string, number | null>>({});
   const result = $derived(computeWizard(kind, input, current));
   const show = (v: unknown) => (typeof v === "number" ? String(+v.toFixed(4)).replace(".", ",") : v == null ? "—" : String(v));
   let skip = $state<Record<string, boolean>>({});
   const chosen = $derived(result.changes.filter((c) => !skip[c.key] && Math.abs(c.to - c.from) > 1e-9));
+  const outside = $derived(chosen.find((c) => {
+    const def = schema.find((d) => d.key === c.key);
+    return !Number.isFinite(c.to) || c.to < (def?.min ?? -Infinity) || c.to > (def?.max ?? Infinity);
+  }));
 
   // Kalibracja osi drukarki (tylko wyświetlenie i kopiowanie – nic nie trafia do drukarki).
   const AXIS_KEY = "plyline.axisCalib";
@@ -83,8 +90,23 @@
 <PresetDialog title={t("Measurements: {title}", { title })} size="small" {onclose}>
   <div class="content">
     <p class="sub">{t("Enter the dimensions measured with calipers on the cooled print (mm, to 0.01).")}</p>
+    {#if kind === "plyline_one"}
+      <div class="fields card">
+        <label class="pa">
+          <span>{t("Best PA band from the bed")}</span>
+          <select bind:value={input.pa}>
+            <option value={undefined}>–</option>
+            {#each steps as s}
+              <option value={s.value}>{s.place} · PA {show(s.value)}</option>
+            {/each}
+          </select>
+        </label>
+        <span class="sub">{t("Long marks are at 20, 30 and 40 mm. Leave unmeasured groups blank.")}</span>
+      </div>
+    {/if}
     <div class="fields card">
       {#each fields as f (f.id)}
+        {#if f.section}<b>{f.section}</b>{/if}
         <label title={f.hint ?? ""}>
           <span>{f.label}</span>
           <input type="number" step="0.01" min="0" placeholder={String(f.nominal ?? "")} bind:value={input[f.id]} />
@@ -93,18 +115,18 @@
       {/each}
     </div>
     {#if result.error}
-      <div class="callout info"><Icon name="info" size={15} /><span>{result.error}</span></div>
+      <div class="callout info" bind:this={review} tabindex="-1"><Icon name="info" size={15} /><span>{result.error}</span></div>
     {:else}
       {#if result.details.length}
         <ul class="details">{#each result.details as d}<li>{d}</li>{/each}</ul>
       {/if}
-      <div class="table-card">
+      <div class="table-card" bind:this={review} tabindex="-1">
       <table>
         <thead><tr><th></th><th>{t("Setting")}</th><th>{t("Current value")}</th><th>{t("New value")}</th></tr></thead>
         <tbody>
           {#each result.changes as c (c.key)}
             <tr>
-              <td><input type="checkbox" checked={!skip[c.key]} onchange={(e) => (skip = { ...skip, [c.key]: !e.currentTarget.checked })} /></td>
+              <td><input type="checkbox" aria-label={c.label} checked={!skip[c.key]} onchange={(e) => (skip = { ...skip, [c.key]: !e.currentTarget.checked })} /></td>
               <td title={c.key}>{c.label}</td>
               <td>{show(c.from)} {c.unit}</td>
               <td class="new"><b>{show(c.to)}</b> {c.unit}</td>
@@ -113,6 +135,7 @@
         </tbody>
       </table>
       </div>
+      {#if outside}<div class="callout warn">{t("Check the measurements. The result for {field} is outside the allowed range.", { field: outside.label })}</div>{/if}
       {#each result.warnings as w}<div class="callout warn"><Icon name="warning" size={15} /><span>{w}</span></div>{/each}
       {#if axes}
         <details class="axes card">
@@ -189,14 +212,19 @@
         </details>
       {/if}
       <p class="sub">
-        {t("The new values go to the settings changes – save the filament preset (shrinkage, flow) or process preset (compensations) to keep them. Ideally print the test again and check the result.")}
+        {kind === "plyline_one"
+          ? t("Apply the selected corrections, then save the filament preset for PA and shrinkage and the process preset for compensations.")
+          : t("The new values go to the settings changes – save the filament preset (shrinkage, flow) or process preset (compensations) to keep them. Ideally print the test again and check the result.")}
       </p>
     {/if}
   </div>
   {#snippet footer()}
+    {#if kind === "plyline_one" && (result.changes.length || Object.keys(input).length)}
+      <button class="small" onclick={() => { review?.focus(); review?.scrollIntoView({ block: "center" }); }}>{t("Review changes…")}</button>
+    {/if}
     <span class="grow"></span>
     <button class="small" onclick={onclose}>{t("Cancel")}</button>
-    <button class="primary small with-icon" disabled={!!result.error || !chosen.length} onclick={() => onapply(chosen.map((c) => [c.key, c.to]))}>
+    <button class="primary small with-icon" disabled={!!result.error || !!outside || !chosen.length} onclick={() => onapply(chosen.map((c) => [c.key, c.to]))}>
       <Icon name="check" size={14} />{t("Apply")}
     </button>
   {/snippet}
@@ -221,6 +249,16 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .pa {
+    grid-template-columns: 1fr 202px;
+  }
+  .fields b {
+    font-size: 13px;
+    color: var(--accent-hi);
+  }
+  label + b {
+    margin-top: 8px;
   }
   label {
     display: grid;

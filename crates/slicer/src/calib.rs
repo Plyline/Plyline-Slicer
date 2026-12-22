@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalibKind {
+    PlylineOne,
     Temperature,
     Flow,
     PressureAdvance,
@@ -32,7 +33,7 @@ impl CalibKind {
         match self {
             CalibKind::Temperature => "nozzle_temperature",
             CalibKind::Flow => "filament_flow_ratio",
-            CalibKind::PressureAdvance => "pressure_advance",
+            CalibKind::PressureAdvance | CalibKind::PlylineOne => "pressure_advance",
             CalibKind::Retraction => "retraction_length",
             CalibKind::Dimensions => "filament_shrink",
             CalibKind::HorizontalHoles => "horizontal_hole_compensation",
@@ -45,7 +46,11 @@ impl CalibKind {
     pub fn is_wizard(self) -> bool {
         matches!(
             self,
-            CalibKind::Dimensions | CalibKind::HorizontalHoles | CalibKind::ElephantFoot | CalibKind::WallFlow
+            CalibKind::PlylineOne
+                | CalibKind::Dimensions
+                | CalibKind::HorizontalHoles
+                | CalibKind::ElephantFoot
+                | CalibKind::WallFlow
         )
     }
 }
@@ -60,7 +65,7 @@ pub struct CalibRequest {
 }
 
 /// Zakres wysokości obiektu z innymi ustawieniami.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalibRange {
     pub from_z: f64,
     pub to_z: f64,
@@ -181,6 +186,7 @@ fn range(from_z: f64, to_z: f64, key: &str, v: f64) -> CalibRange {
 /// Model kalibracji. Wartości opisują pierwszą sekcję od dołu (albo pierwszy obiekt).
 pub fn generate(r: &CalibRequest) -> Result<Calibration, String> {
     match r.kind {
+        CalibKind::PlylineOne => plyline_one(),
         CalibKind::Temperature => temperature(r),
         CalibKind::Flow => flow(r),
         CalibKind::PressureAdvance => pressure_advance(r),
@@ -190,6 +196,48 @@ pub fn generate(r: &CalibRequest) -> Result<Calibration, String> {
         CalibKind::ElephantFoot => Ok(elephant_foot()),
         CalibKind::WallFlow => Ok(wall_flow()),
     }
+}
+
+/// Stałe ustawienia płyty kalibracyjnej, wspólne z podglądem zmian w aplikacji.
+pub fn plyline_one_settings() -> serde_json::Map<String, Value> {
+    serde_json::from_str(include_str!("../assets/Plyline-One.json")).expect("Plyline-One.json")
+}
+
+/// Zatwierdzony model i odpowiadające podziałce zakresy PA z jednego pliku.
+fn plyline_one() -> Result<Calibration, String> {
+    #[derive(Deserialize)]
+    struct Project {
+        objects: [Object; 1],
+    }
+    #[derive(Deserialize)]
+    struct Object {
+        ranges: Vec<CalibRange>,
+    }
+    let archive = mesh::threemf::read(include_bytes!("../assets/Plyline-One.3mf"))?;
+    let invalid = || i18n::tr!("Invalid Plyline One calibration project.");
+    let raw = archive.extra.get("Metadata/slicer_project.json").ok_or_else(invalid)?;
+    let Project { objects: [object] } = serde_json::from_slice(raw).map_err(|_| invalid())?;
+    let [item]: [_; 1] = archive.items.try_into().map_err(|_| invalid())?;
+    let mut model = obj(item.name, item.mesh, plyline_one_settings());
+    model.ranges = object.ranges;
+    let steps = model
+        .ranges
+        .iter()
+        .map(|r| {
+            Ok(CalibStep {
+                value: r.changes.get("pressure_advance").and_then(Value::as_f64).ok_or_else(invalid)?,
+                place: format!("{}–{} mm", fmt(r.from_z), fmt(r.to_z)),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Calibration {
+        kind: CalibKind::PlylineOne,
+        objects: vec![model],
+        steps,
+        instructions: i18n::tr!(
+            "Measure the cooled base and rear bar. Pick the cleanest PA corner between 20 and 42 mm from the bed. Check the 10 and 20 mm bridges and the 0.90 mm wall visually."
+        ),
+    })
 }
 
 /// Prostopadłościan `w`×`d`×`h` z okrągłym otworem średnicy `hole` wzdłuż osi Z (środek w (0, 0)).
@@ -517,6 +565,7 @@ mod tests {
     #[test]
     fn meshes_are_closed() {
         for r in [
+            req(CalibKind::PlylineOne, 0.0, 0.0, 0.0),
             req(CalibKind::Temperature, 190.0, 230.0, 5.0),
             req(CalibKind::Flow, 0.9, 1.1, 0.05),
             req(CalibKind::PressureAdvance, 0.0, 0.1, 0.005),

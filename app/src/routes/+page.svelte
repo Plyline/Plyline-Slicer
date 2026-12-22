@@ -37,6 +37,7 @@
   import AboutDialog from "$lib/AboutDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
+  import PlylineOneSettings from "$lib/PlylineOneSettings.svelte";
   import PresetManager from "$lib/PresetManager.svelte";
   import PlateBar from "$lib/PlateBar.svelte";
   import type { PlateInfo } from "$lib/plates";
@@ -212,7 +213,20 @@
   // ---------- kalibracje ----------
   let aboutOpen = $state(false);
   let calibOpen = $state(false);
-  let calib = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
+  let activeTest = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
+  let hiddenOne = $state<number | null>(null);
+  const one = $derived(plateObjects.find((o) => o.plyline_one));
+  // Po otwarciu projektu etykiety PA odczytujemy z zapisanych zakresów obiektu.
+  const calib = $derived.by(() => {
+    if (!one) return activeTest;
+    if (one.id === hiddenOne) return null;
+    return {
+      kind: "plyline_one" as const, title: "Plyline One", key: "pressure_advance",
+      steps: (one.ranges ?? []).flatMap((r) => typeof r.changes.pressure_advance === "number"
+        ? [{ value: r.changes.pressure_advance, place: `${r.from_z}–${r.to_z} mm` }] : []),
+      instructions: t("Measure the cooled base and rear bar. Pick the cleanest PA corner between 20 and 42 mm from the bed. Check the 10 and 20 mm bridges and the 0.90 mm wall visually."),
+    };
+  });
   let measureOpen = $state(false);
   let calibValue = $state("");
   let calibHelp = $state(true);
@@ -588,7 +602,14 @@
 
   async function addCalibration(model: CalibModel, title: string) {
     calibOpen = false;
-    if (plateObjects.length) {
+    if (one || (model.kind === "plyline_one" && (plateObjects.length || actionsOf(activePlate).length || plates[activePlate].locked))) {
+      if (plates.length >= MAX_PLATES) {
+        api.removeObjects(model.objects.map((o) => o.id)).catch(() => {});
+        notice = t("The objects need more than {max} plates.", { max: MAX_PLATES });
+        return;
+      }
+      addPlate();
+    } else if (plateObjects.length) {
       const clear = await ask(t("Remove the current objects from the plate? A calibration model is best printed alone."), {
         title: t("Calibration"),
         kind: "warning",
@@ -607,6 +628,7 @@
     }
     const added: PlateObject[] = model.objects.map((l) => ({
       id: l.id,
+      plyline_one: l.state?.plyline_one,
       name: l.name,
       positions: new Float32Array(l.positions),
       triangles: l.triangles,
@@ -623,10 +645,12 @@
     const spots = arrange(all, bed, arrangeGap(), bestObjectPos(value("best_object_pos")));
     all.forEach((o, i) => Object.assign(o, spots[i]));
     objects = [...objects.filter((o) => plateOf(o) !== activePlate), ...all];
-    selected = added.map((o) => o.id);
+    // Panel z 11 zakresami PA zasłaniałby wieżę po dodaniu modelu.
+    selected = model.kind === "plyline_one" ? [] : added.map((o) => o.id);
     sliced = null;
     tab = "prepare";
-    calib = { kind: model.kind, title, key: model.key, steps: model.steps, instructions: model.instructions };
+    activeTest = model.kind === "plyline_one" ? null : { kind: model.kind, title, key: model.key, steps: model.steps, instructions: model.instructions };
+    hiddenOne = null;
     calibValue = "";
     calibHelp = true;
   }
@@ -866,6 +890,7 @@
       };
       const objs = objects.map((o) => ({
         id: o.id,
+        plyline_one: o.plyline_one,
         name: o.name,
         x: o.x,
         y: o.y,
@@ -977,11 +1002,15 @@
           selected = [];
           sliced = null;
           const missing = await applyProjectSettings(res.project);
+          activeTest = null;
+          hiddenOne = null;
+          calibHelp = true;
           if (missing.length) warnings.push(t("presets from the project are missing: {list} – using the current ones", { list: missing.join(", ") }));
           for (const l of res.objects) {
             warnings.push(...l.warnings);
             added.push({
               id: l.id,
+              plyline_one: l.state?.plyline_one,
               name: l.name,
               positions: new Float32Array(l.positions),
               triangles: l.triangles,
@@ -1092,7 +1121,7 @@
         }
       }
       objects = all;
-      selected = added.map((o) => o.id);
+      selected = added.filter((o) => !o.plyline_one).map((o) => o.id);
       tab = "prepare";
     }
     if (opened) {
@@ -1439,6 +1468,7 @@
       .filter((o) => plateOf(o) === p)
       .map((o) => ({
         id: o.id,
+        plyline_one: o.plyline_one,
         name: o.name,
         matrix: Array.from(placement(o).matrix.elements),
         changes: $state.snapshot(o.changes) ?? {},
@@ -1911,9 +1941,12 @@
         </label>
         <button class="small" onclick={applyCalibration} disabled={!calibValue}>{t("Apply")}</button>
         {/if}
-        <button class="link" onclick={() => (calib = null)} title={t("Close the calibration bar")} aria-label={t("Close")}><Icon name="close" size={14} /></button>
+        <button class="link" onclick={() => { if (one) hiddenOne = one.id; else activeTest = null; }} title={t("Close the calibration bar")} aria-label={t("Close")}><Icon name="close" size={14} /></button>
       </div>
-      {#if calibHelp}<div class="calib-help">{calib.instructions}</div>{/if}
+      {#if calibHelp}
+        <div class="calib-help">{calib.instructions}</div>
+        {#if one}<PlylineOneSettings {schema} current={value} />{/if}
+      {/if}
     </div>
   {/if}
 
@@ -2382,6 +2415,8 @@
 {#if measureOpen && calib}
   <MeasureDialog
     kind={calib.kind}
+    steps={calib.steps}
+    {schema}
     title={calib.title}
     current={value}
     onclose={() => (measureOpen = false)}
@@ -2426,7 +2461,7 @@
 {/if}
 
 {#if calibOpen}
-  <CalibrationDialog onclose={() => (calibOpen = false)} oncreated={addCalibration} current={value} />
+  <CalibrationDialog onclose={() => (calibOpen = false)} oncreated={addCalibration} current={value} {schema} />
 {/if}
 
 {#if orcaOpen}

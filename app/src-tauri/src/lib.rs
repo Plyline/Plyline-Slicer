@@ -398,6 +398,7 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
     let mut out = Vec::new();
     for o in c.objects {
         let st = project::ObjectState {
+            plyline_one: c.kind == slicer::calib::CalibKind::PlylineOne,
             placement: project::ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
             changes: o.changes.into_iter().collect(),
             ranges: o
@@ -467,6 +468,8 @@ fn remove_objects(state: State<AppState>, ids: Vec<u32>) -> CmdResult<()> {
 #[derive(serde::Deserialize)]
 struct PlacedObject {
     id: u32,
+    #[serde(default)]
+    plyline_one: bool,
     /// Nazwa do etykiet obiektów w G-code (anulowanie, KAMP).
     #[serde(default)]
     name: String,
@@ -570,6 +573,29 @@ fn placed_mesh(m: &mesh::TriangleMesh, e: &[f64; 16]) -> mesh::TriangleMesh {
     out
 }
 
+/// Modyfikujemy tylko kopię do cięcia. PA z zakresów i kompensacje z profilu pozostają aktywne.
+fn prepare_calibration(
+    objects: &mut [PlacedObject],
+    changes: &mut IndexMap<String, serde_json::Value>,
+) -> CmdResult<()> {
+    if !objects.iter().any(|o| o.plyline_one) {
+        return Ok(());
+    }
+    let [one] = objects else {
+        return Err(i18n::tr!("Print Plyline One on a separate plate. Pressure advance affects the entire layer."));
+    };
+    // Starszy projekt może mieć niepełny zestaw ustawień lub sprzeczne modyfikatory.
+    let fixed = slicer::calib::plyline_one_settings();
+    one.changes.retain(|key, _| !fixed.contains_key(key));
+    for r in &mut one.ranges {
+        r.changes.retain(|key, _| !fixed.contains_key(key));
+    }
+    changes.extend(fixed);
+    one.layer_profile.clear();
+    one.paint = project::PaintSets::default();
+    Ok(())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // argumenty komendy Tauri
 async fn slice_model(
@@ -587,6 +613,9 @@ async fn slice_model(
     actions: Option<Vec<slicer::LayerAction>>,
 ) -> CmdResult<SliceSummary> {
     let actions = actions.unwrap_or_default();
+    let mut changes = changes;
+    let mut objects = objects;
+    prepare_calibration(&mut objects, &mut changes)?;
     // Konfiguracje obiektów i zakresów: ustawienia płyty + obiektu (+ zakresu).
     struct ObjCfg {
         /// Wspólna dla obiektów bez własnych ustawień obróconych o ten sam kąt (wyrównanie
@@ -1289,4 +1318,48 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");
+}
+
+#[test]
+fn plyline_one_isolates_plate_settings_and_keeps_measurement_baseline() {
+    use serde_json::json;
+    let object = |one: bool| -> PlacedObject {
+        serde_json::from_value(json!({
+            "id": 1, "matrix": vec![0.; 16], "plyline_one": one,
+            "changes": {"enable_support": true, "fuzzy_skin": "all"},
+            "ranges": [{"from_z": 20, "to_z": 22, "changes": {"pressure_advance": 0, "layer_height": 0.3}}],
+            "paint": {"enforce": [1]}, "layer_profile": [0, 0.3]
+        }))
+        .unwrap()
+    };
+    let baseline = IndexMap::from([
+        ("filament_shrink".to_string(), json!(99.4)),
+        ("xy_hole_compensation".to_string(), json!(0.08)),
+        ("pressure_advance".to_string(), json!(0.035)),
+        ("nozzle_temperature".to_string(), json!(225)),
+        ("filament_flow_ratio".to_string(), json!(0.97)),
+        ("filament_max_volumetric_speed".to_string(), json!(12)),
+    ]);
+    let mut changes = baseline.clone();
+    changes.insert("slicing_mode".into(), json!("close_holes"));
+    changes.insert("adaptive_pressure_advance".into(), json!(true));
+    let original = changes.clone();
+    let mut ordinary = [object(false)];
+    prepare_calibration(&mut ordinary, &mut changes).unwrap();
+    assert_eq!(changes, original);
+    assert_eq!(ordinary[0].changes["enable_support"], true);
+    assert!(prepare_calibration(&mut [object(false), object(true)], &mut changes).is_err());
+    let mut plate = [object(true)];
+    prepare_calibration(&mut plate, &mut changes).unwrap();
+    for (key, value) in baseline {
+        assert_eq!(changes[&key], value);
+    }
+    assert_eq!(changes["slicing_mode"], "regular");
+    assert_eq!(changes["adaptive_pressure_advance"], false);
+    assert_eq!(changes["fuzzy_skin"], "none");
+    assert_eq!(changes["enable_support"], false);
+    assert_eq!(changes["layer_height"], 0.2);
+    assert!(plate[0].changes.is_empty() && plate[0].paint.is_empty() && plate[0].layer_profile.is_empty());
+    assert_eq!(plate[0].ranges[0].changes.len(), 1);
+    assert_eq!(plate[0].ranges[0].changes["pressure_advance"], 0);
 }

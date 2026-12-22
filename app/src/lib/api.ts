@@ -197,6 +197,7 @@ export interface RangeSettings {
 }
 
 export interface ObjectState extends ObjectPlacement {
+  plyline_one?: boolean;
   changes?: Changes;
   ranges?: RangeSettings[];
   /** Ręczny profil wysokości warstw `[z0, h0, z1, h1, …]` (z od dołu obiektu). */
@@ -250,6 +251,7 @@ export interface LoadedModel {
 }
 
 export type CalibKind =
+  | "plyline_one"
   | "temperature"
   | "flow"
   | "pressure_advance"
@@ -260,7 +262,7 @@ export type CalibKind =
   | "wall_flow";
 
 /** Kreatory z pomiarem suwmiarką (wartość liczona z pomiarów). */
-export const WIZARD_KINDS: CalibKind[] = ["dimensions", "horizontal_holes", "elephant_foot", "wall_flow"];
+export const WIZARD_KINDS: CalibKind[] = ["plyline_one", "dimensions", "horizontal_holes", "elephant_foot", "wall_flow"];
 
 export interface CalibStep {
   value: number;
@@ -384,6 +386,7 @@ export interface SliceSummary {
 
 export interface PlacedObject {
   id: number;
+  plyline_one?: boolean;
   name: string;
   matrix: number[];
   changes?: Changes;

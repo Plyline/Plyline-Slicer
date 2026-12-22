@@ -137,6 +137,8 @@ pub struct RangeSettings {
 pub struct ObjectState {
     #[serde(flatten)]
     pub placement: ObjectPlacement,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plyline_one: bool,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub changes: IndexMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -225,6 +227,7 @@ pub fn plated_states(archive: &mesh::threemf::Archive) -> Vec<Option<ObjectState
             let bb = it.placed_mesh().bounding_box()?;
             let [ox, oy] = plate_origin(plate as usize, count, w, d);
             Some(ObjectState {
+                plyline_one: false,
                 placement: ObjectPlacement {
                     x: (bb.min.x + bb.max.x) / 2.0 - ox,
                     y: (bb.min.y + bb.max.y) / 2.0 - oy,
@@ -638,6 +641,7 @@ mod tests {
         let mut obj_changes = IndexMap::new();
         obj_changes.insert("wall_loops".to_string(), serde_json::json!(5));
         let state = ObjectState {
+            plyline_one: false,
             placement: pl.clone(),
             changes: obj_changes,
             ranges: vec![RangeSettings { from_z: 2.0, to_z: 4.0, changes: IndexMap::new() }],
@@ -691,6 +695,7 @@ mod tests {
             layer_actions: Vec::new(),
         };
         let state = ObjectState {
+            plyline_one: false,
             placement: ObjectPlacement { x: 0.0, y: 0.0, rot: [0.0; 3], scale: [1.0; 3] },
             changes: IndexMap::new(),
             ranges: Vec::new(),
@@ -796,6 +801,7 @@ mod tests {
         mat[12] = x;
         mat[13] = y;
         let state = ObjectState {
+            plyline_one: false,
             placement: ObjectPlacement { x, y, rot: [0.0; 3], scale: [1.0; 3] },
             changes: IndexMap::new(),
             ranges: Vec::new(),
@@ -803,6 +809,28 @@ mod tests {
             plate,
         };
         (mat, state)
+    }
+
+    #[test]
+    fn plyline_one_project_keeps_wizard_and_pa() {
+        use slicer::calib::{CalibKind, CalibRequest, generate};
+        let c = generate(&CalibRequest { kind: CalibKind::PlylineOne, start: 0., end: 0., step: 0. }).unwrap();
+        let o = c.objects.into_iter().next().unwrap();
+        let (mat, mut state) = at(110., 110., 0);
+        state.plyline_one = true;
+        state.changes = o.changes.into_iter().collect();
+        state.ranges = o
+            .ranges
+            .into_iter()
+            .map(|r| RangeSettings { from_z: r.from_z, to_z: r.to_z, changes: r.changes.into_iter().collect() })
+            .collect();
+        let bytes =
+            build_project(&[(o.name, o.mesh, mat, state.clone(), Default::default())], &settings_with(vec![])).unwrap();
+        let archive = mesh::threemf::read(&bytes).unwrap();
+        let (_, objects) = read_project(&archive).unwrap().unwrap();
+        assert_eq!(objects[0].state, state);
+        assert_eq!(state.ranges.len(), 11);
+        assert_eq!(state.changes["layer_height"], 0.2);
     }
 
     #[test]

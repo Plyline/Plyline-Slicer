@@ -8,6 +8,7 @@ import { t } from "./i18n.svelte";
 export interface Field {
   id: string;
   label: string;
+  section?: string;
   nominal?: number;
   hint?: string;
   /** Pole opcjonalne (np. kolejne otwory). */
@@ -36,10 +37,30 @@ const SHORT = 12;
 const HEIGHT = 20;
 const HOLES = [6, 10, 15];
 const H_HOLES = [6, 10, 14];
+const ONE_X = 100;
+const ONE_BAR_X = 46;
+const verticalFields = () => HOLES.map((d) => ({
+  id: `h${d}`, label: t("Hole Ø{d} – diameter", { d }), nominal: d, optional: true,
+}));
 
 /** Pola pomiarów kreatora (funkcja – etykiety w bieżącym języku). */
 export function wizardFields(kind: CalibKind): Field[] {
   switch (kind) {
+    case "plyline_one":
+      return [
+        { id: "xl", label: t("Base X at mid-height"), nominal: ONE_X, section: t("Dimensions and elephant foot") },
+        { id: "yl", label: t("Base Y at mid-height"), nominal: LONG },
+        { id: "yw", label: t("Rear bar X"), nominal: ONE_BAR_X },
+        { id: "xw", label: t("Rear bar Y"), nominal: SHORT },
+        { id: "z", label: t("From the bed to the top of the rear bar"), nominal: HEIGHT },
+        { id: "bottom", label: t("Base X at the first layer"), nominal: ONE_X },
+        ...verticalFields().map((f, i) => ({
+          ...f, section: i === 0 ? t("Vertical holes · average of X and Y") : undefined,
+        })),
+        ...wizardFields("horizontal_holes").map((f, i) => ({
+          ...f, section: i === 0 ? t("Horizontal holes") : undefined,
+        })),
+      ].map((f) => ({ ...f, optional: true }));
     case "dimensions":
       return [
         { id: "xl", label: t("“X size” bar – length (X)"), nominal: LONG },
@@ -52,7 +73,7 @@ export function wizardFields(kind: CalibKind): Field[] {
           nominal: HEIGHT,
           hint: t("Average of both bars; measure above the first layer."),
         },
-        ...HOLES.map((d) => ({ id: `h${d}`, label: t("Hole Ø{d} – diameter", { d }), nominal: d, optional: true })),
+        ...verticalFields(),
       ];
     case "horizontal_holes":
       return H_HOLES.flatMap((d) => [
@@ -97,24 +118,67 @@ export function computeWizard(
   const change = (key: string, label: string, unit: string, from: number, to: number) =>
     out.changes.push({ key, label, unit, from, to });
 
+  const one = kind === "plyline_one";
+  const height = val("z");
+  const sz = height === null ? null : height / HEIGHT;
+  const addZ = () => {
+    const shrinkZ = cur("filament_shrinkage_compensation_z", 100);
+    if (sz !== null) change("filament_shrinkage_compensation_z", t("Shrinkage (Z)"), "%", shrinkZ, r2(shrinkZ * sz));
+  };
+  if (one) {
+    const invalid = fields.find((f) => input[f.id] != null &&
+      (val(f.id) == null || Math.abs(val(f.id)! - f.nominal!) > 0.1 * f.nominal!));
+    if (invalid) {
+      out.error = t("Check the measurement for {field}. It differs from nominal by more than 10%.", { field: invalid.label });
+      return out;
+    }
+    if (input.pa != null && Number.isFinite(input.pa)) {
+      change("pressure_advance", "Pressure advance", "", cur("pressure_advance", 0), input.pa);
+      if (current("adaptive_pressure_advance"))
+        out.warnings.push(t("Disable adaptive PA in the filament preset to use a fixed value."));
+      if (input.pa === 0) out.warnings.push(t("A preset PA of zero leaves PA to the firmware on normal prints."));
+    }
+    const include = (result: WizardResult) => {
+      out.changes.push(...result.changes);
+      out.details.push(...result.details);
+      out.warnings.push(...result.warnings);
+    };
+    if (val("bottom") && val("xl")) include(computeWizard("elephant_foot", { bottom: val("bottom"), mid: val("xl") }, current));
+    else if (val("bottom")) out.warnings.push(t("Enter base X at mid-height to calculate elephant foot."));
+    const horizontal = wizardFields("horizontal_holes");
+    if (horizontal.every((f) => val(f.id))) {
+      include(computeWizard("horizontal_holes", input, (k) => k === "layer_height" ? 0.2 : current(k)));
+    } else if (horizontal.some((f) => val(f.id))) {
+      out.warnings.push(t("Enter all three width and height pairs for horizontal holes."));
+    }
+    const xy = ["xl", "yl", "xw", "yw"];
+    if (!xy.every(val)) {
+      if (xy.some(val) || HOLES.some((d) => val(`h${d}`)))
+        out.warnings.push(t("Enter both base and rear bar dimensions for XY and vertical holes."));
+      addZ();
+      if (!out.changes.length) out.error = out.warnings[0] ?? t("Select a PA band or enter measurements.");
+      return out;
+    }
+  }
+
   switch (kind) {
+    case "plyline_one":
     case "dimensions": {
       // Dla osi: zmierzone = s·zadane + 2c (s – skala, c – przyrost na stronę). Dwie długości → s i c.
-      const axis = (l: number, w: number) => {
-        const s = (l - w) / (LONG - SHORT);
-        return { s, c: (w - s * SHORT) / 2 };
+      const axis = (l: number, w: number, long = LONG, short = SHORT) => {
+        const s = (l - w) / (long - short);
+        return { s, c: (w - s * short) / 2 };
       };
-      const x = axis(val("xl")!, val("yw")!);
+      const x = axis(val("xl")!, val("yw")!, one ? ONE_X : LONG, one ? ONE_BAR_X : SHORT);
       const y = axis(val("yl")!, val("xw")!);
       const s = (x.s + y.s) / 2;
       const c = (x.c + y.c) / 2;
-      const sz = val("z")! / HEIGHT;
       out.axisScale = { x: x.s, y: y.s };
       out.details.push(
         t("Scale X {sx}, Y {sy}, Z {sz}; contour {c} per side (X {cx}, Y {cy}).", {
           sx: pct(x.s),
           sy: pct(y.s),
-          sz: pct(sz),
+          sz: sz === null ? "–" : pct(sz),
           c: mm(c),
           cx: mm(x.c),
           cy: mm(y.c),
@@ -126,8 +190,7 @@ export function computeWizard(
         );
       const shrink = cur("filament_shrink", 100);
       change("filament_shrink", t("Shrinkage (XY)"), "%", shrink, r2(shrink * s));
-      const shrinkZ = cur("filament_shrinkage_compensation_z", 100);
-      change("filament_shrinkage_compensation_z", t("Shrinkage (Z)"), "%", shrinkZ, r2(shrinkZ * sz));
+      addZ();
       const contour = cur("xy_contour_compensation", 0);
       change("xy_contour_compensation", t("XY contour compensation"), "mm", contour, r3(contour - c));
       const holes = HOLES.filter((d) => val(`h${d}`) != null);

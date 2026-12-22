@@ -12,6 +12,42 @@ kinds of tests:
 
 The app offers to remove the current objects first – a calibration model is best printed alone.
 
+## Plyline One
+
+Choose **Calibration → Plyline One → Add to plate** for a single 100 × 60 × 44 mm print.
+Plyline uses an empty plate or adds one if needed. Keep the model upright at 100% scale.
+Use a 0.4 mm nozzle and firmware that supports pressure advance. The test uses 0.2 mm
+layers, two walls and 15% grid infill. Select your test material as the first filament and check
+temperature and flow first. Expand **Automatic settings for this plate** in the dialog or the
+calibration bar to compare the active profile with the test. The changes apply only when slicing
+the Plyline One plate, including when you reopen a saved calibration project.
+
+- The test disables supports, raft, brim, draft shield, prime tower, timelapse, vase mode,
+  ironing, fuzzy skin, hole reshaping and automatic overhang reshaping. It ignores painting
+  and manual layer heights. Your saved model and presets keep their settings.
+- The seam moves to the rear. Inspect the front corners. Adaptive PA, scarf seams and
+  extrusion rate smoothing are off. Minimum layer time can slow inner paths while the
+  outer wall follows the profile speed and volumetric limits.
+- Temperature, flow ratio, acceleration, shrinkage and dimensional compensation stay in effect.
+  The calculator adjusts the current values. If your usual PA exceeds 0.10, use the separate
+  pressure advance tower for a wider range.
+
+After cooling, choose **Enter measurements…**. You can skip groups.
+
+- Measure the base at half its thickness (100 × 60 mm) and the rear bar (46 × 12 mm).
+  Measure Z from the bottom of the base to the top of the bar (20 mm), away from the numbers.
+  Compare the first layer along X with the middle of the base for elephant foot.
+- For vertical holes (6, 10, 15 mm), enter the average of X and Y for each measured diameter.
+  Measure the width and height of all three horizontal holes (6, 10, 14 mm) from the rear.
+- Select the cleanest corner in the 20–42 mm section. PA rises from 0 to 0.10 by 0.01 every
+  2 mm. The long marks are at 20, 30 and 40 mm. The final 2 mm use the preset value.
+  Check the printer's PA afterwards. A zero preset can leave the firmware at zero.
+- Inspect the 10 and 20 mm bridges, the 0.90 mm tower wall and the striped P for print quality.
+  Use the dedicated flow test to calibrate extrusion.
+
+Review the proposed changes, then save PA and shrinkage in the filament preset and compensations
+in the process preset. Saving the project as 3MF preserves the wizard and the PA ranges.
+
 ## Calibration tests
 
 ![Calibration test models, printed layer by layer](images/calibration-tests.gif)

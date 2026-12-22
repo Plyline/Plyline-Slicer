@@ -8,6 +8,7 @@ import { pileCenter } from "./objectPlacement";
 
 export interface PlateObject {
   id: number;
+  plyline_one?: boolean;
   name: string;
   /** Trójkąty (x,y,z) w układzie obiektu: środek XY w 0, dół na z = 0. */
   positions: Float32Array;

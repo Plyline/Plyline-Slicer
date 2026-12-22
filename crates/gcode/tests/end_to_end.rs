@@ -957,7 +957,15 @@ fn r_layers(mesh: &TriangleMesh) -> usize {
 
 /// Obiekt kalibracji pocięty z zakresami wysokości i ustawieniami obiektu (jak w aplikacji).
 fn slice_calib(o: &slicer::calib::CalibObject, printer: &str, at: (f64, f64)) -> (slicer::SliceResult, String) {
-    let base = config(printer, &[]);
+    slice_calib_on(o, printer, at, &config(printer, &[]))
+}
+
+fn slice_calib_on(
+    o: &slicer::calib::CalibObject,
+    printer: &str,
+    at: (f64, f64),
+    base: &ResolvedConfig,
+) -> (slicer::SliceResult, String) {
     let set = |m: &serde_json::Map<String, serde_json::Value>, extra: &serde_json::Map<String, serde_json::Value>| {
         let v: Vec<(&str, serde_json::Value)> =
             m.iter().chain(extra.iter()).map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -980,9 +988,40 @@ fn slice_calib(o: &slicer::calib::CalibObject, printer: &str, at: (f64, f64)) ->
         paint: None,
         layer_profile: None,
     }];
-    let r = slicer::slice_objects(&objs, &base).unwrap();
-    let g = gcode::generate(&r, &base, &job()).text;
+    let r = slicer::slice_objects(&objs, base).unwrap();
+    let g = gcode::generate(&r, base, &job()).text;
     (r, g)
+}
+
+#[test]
+fn plyline_one_pa_only_above_measurements() {
+    use slicer::calib::{CalibKind, CalibRequest, generate};
+    let c = generate(&CalibRequest { kind: CalibKind::PlylineOne, start: 0., end: 0., step: 0. }).unwrap();
+    assert_eq!(c.steps.len(), 11);
+    let o = &c.objects[0];
+    assert_eq!(o.mesh.bounding_box().unwrap().size(), Vec3::new(100., 60., 44.));
+    let printer = "creality.k1max.0.4";
+    let settings = o.changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>();
+    let cfg = config(printer, &settings);
+    let (result, g) = slice_calib_on(o, printer, (150., 150.), &cfg);
+    assert!(result.layers.iter().flat_map(|l| &l.paths).any(|p| p.role == slicer::Role::BridgeInfill));
+    assert!(result.layers.iter().flat_map(|l| &l.paths).all(|p| p.extruder == 0
+        && !matches!(p.role, slicer::Role::Support | slicer::Role::SupportInterface | slicer::Role::Ironing)));
+    assert_eq!(result.layers.len(), 220);
+    let mut layer = 0;
+    let mut pa = Vec::new();
+    for line in g.lines() {
+        if line == ";LAYER_CHANGE" {
+            layer += 1;
+        }
+        if let Some(v) = line.strip_prefix("SET_PRESSURE_ADVANCE ADVANCE=") {
+            pa.push((layer, v.parse::<f64>().unwrap()));
+        }
+    }
+    let mut expected = vec![(1, 0.)];
+    expected.extend((1..=10).map(|i| (101 + i * 10, i as f64 / 100.)));
+    expected.push((211, 0.));
+    assert_eq!(pa, expected);
 }
 
 #[test]

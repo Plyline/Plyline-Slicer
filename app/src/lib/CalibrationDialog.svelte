@@ -2,9 +2,10 @@
 <!-- Kalibracje: wybór testu i zakresu wartości; model trafia na płytę z gotowymi zakresami wysokości. -->
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
+  import PlylineOneSettings from "./PlylineOneSettings.svelte";
   import Icon from "./Icon.svelte";
   import { api, WIZARD_KINDS } from "./api";
-  import type { CalibKind, CalibModel } from "./api";
+  import type { CalibKind, CalibModel, SettingDef } from "./api";
   import { t, tn } from "./i18n.svelte";
 
   interface Props {
@@ -12,8 +13,9 @@
     oncreated: (model: CalibModel, title: string) => void;
     /** Bieżąca wartość ustawienia (z wybranych presetów i zmian). */
     current: (key: string) => unknown;
+    schema: SettingDef[];
   }
-  let { onclose, oncreated, current }: Props = $props();
+  let { onclose, oncreated, current, schema }: Props = $props();
 
   const num = (key: string, fallback: number) => {
     const v = current(key);
@@ -34,6 +36,14 @@
 
   // $derived – tytuły i opisy w bieżącym języku.
   const WIZARDS: Test[] = $derived([
+    {
+      kind: "plyline_one",
+      title: "Plyline One",
+      unit: "",
+      desc: t("One print for dimensions, vertical and horizontal holes, elephant foot, bridges and PA (0–0.10 in steps of 0.01)."),
+      perStep: 2,
+      defaults: () => ({ start: 0, end: 0.1, step: 0.01 }),
+    },
     {
       kind: "dimensions",
       title: t("Dimensions and holes"),
@@ -164,19 +174,25 @@
     <div class="section-label">{t("Wizards with caliper measurement")}</div>
     <div class="tests">
       {#each WIZARDS as x (x.kind)}
-        <button class="test" class:active={kind === x.kind} aria-pressed={kind === x.kind} onclick={() => pick(x.kind)}>
+        <button class="test" class:one={x.kind === "plyline_one"} class:active={kind === x.kind} aria-pressed={kind === x.kind} onclick={() => pick(x.kind)}>
           <span class="mark" aria-hidden="true"><Icon name="check" size={11} stroke={2.6} /></span>
           <b>{x.title}</b>
           <span class="desc">{x.desc}</span>
+          {#if x.kind === "plyline_one" && kind === x.kind}
+            <span class="sub">{t("100 × 60 × 44 mm. Use a 0.4 mm nozzle and firmware with PA support. This plate uses 0.2 mm layers, two walls, 15% infill and no supports, brim or adaptive PA. Check the printer’s PA after printing, especially if the preset uses zero.")}</span>
+          {/if}
         </button>
+        {#if x.kind === "plyline_one" && kind === x.kind}
+          <PlylineOneSettings {schema} {current} />
+        {/if}
       {/each}
     </div>
-    {#if wizard}
+    {#if wizard && kind !== "plyline_one"}
       <div class="callout info">
         <Icon name="info" size={15} />
         <span>{t("The model will be placed on the plate. Print it with your usual settings, measure it with calipers and click “Enter measurements” in the calibration bar – the wizard will calculate new values and show them before applying.")}</span>
       </div>
-    {:else}
+    {:else if !wizard}
     <div class="range-card">
     <div class="range">
       <label>{t("From")} <input type="number" bind:value={start} step={step} /> {test.unit}</label>
@@ -240,6 +256,9 @@
   .test:hover {
     border-color: #313744;
     background: var(--hover);
+  }
+  .test.one {
+    grid-column: 1 / -1;
   }
   .test b {
     font-weight: 600;
