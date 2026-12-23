@@ -32,6 +32,9 @@
   {#if Number(current("pressure_advance")) > 0.1}
     <p class="warning">{t("The current PA exceeds 0.10. Use the separate PA tower to test a wider range.")}</p>
   {/if}
+  {#if current("horizontal_hole_layers")}
+    <p>{t("Horizontal hole optimization is on. Layers near the holes can be thinner than 0.2 mm. The PA tower keeps its 0.2 mm steps.")}</p>
+  {/if}
   <details>
     <summary>{t("Automatic settings for this plate")} · {rows.length}</summary>
     <div class="body">

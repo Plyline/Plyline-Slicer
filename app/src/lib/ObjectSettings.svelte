@@ -30,6 +30,7 @@
     "spiral_mode",
     "adaptive_layer_height",
     "adaptive_layer_quality",
+    "horizontal_hole_layers",
     "ironing_flow",
   ]);
   /** Ustawienia z innych kategorii, które też mogą się różnić między obiektami. */

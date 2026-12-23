@@ -217,15 +217,13 @@
   let activeTest = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
   let hiddenOne = $state<number | null>(null);
   const one = $derived(plateObjects.find((o) => o.plyline_one));
-  // Po otwarciu projektu etykiety PA odczytujemy z zapisanych zakresów obiektu.
   const calib = $derived.by(() => {
     if (!one) return activeTest;
     if (one.id === hiddenOne) return null;
     return {
       kind: "plyline_one" as const, title: "Plyline One", key: "pressure_advance",
-      steps: (one.ranges ?? []).flatMap((r) => typeof r.changes.pressure_advance === "number"
-        ? [{ value: r.changes.pressure_advance, place: `${r.from_z}–${r.to_z} mm` }] : []),
-      instructions: t("Measure the cooled base and rear bar. Pick the cleanest PA corner between 20 and 42 mm from the bed. Check the 10 and 20 mm bridges and the 0.90 mm wall visually."),
+      steps: [],
+      instructions: t("Measure the cooled base and rear bar. Measure the height of the cleanest PA corner from the top of the base where the tower starts. Inspect the 10 and 20 mm bridges and the 0.90 mm wall."),
     };
   });
   let measureOpen = $state(false);
@@ -2490,7 +2488,7 @@
 {#if measureOpen && calib}
   <MeasureDialog
     kind={calib.kind}
-    steps={calib.steps}
+    ranges={one?.ranges}
     {schema}
     title={calib.title}
     current={value}

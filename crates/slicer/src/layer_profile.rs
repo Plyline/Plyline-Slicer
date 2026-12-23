@@ -91,6 +91,10 @@ impl Profiles {
         Profiles { objects: objects.into_iter().filter(|o| !o.profile.is_empty()).collect() }
     }
 
+    pub(crate) fn overlaps(&self, from: f64, to: f64) -> bool {
+        self.objects.iter().any(|o| o.z0 < to && o.z1 > from)
+    }
+
     /// Grubość warstwy zaczynającej się na wysokości `z` płyty, jeśli `z` leży w obiekcie
     /// z profilem. Wysokość brana jest w środku warstwy (jak w PrusaSlicerze).
     pub(crate) fn at(&self, z: f64) -> Option<f64> {

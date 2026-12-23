@@ -92,7 +92,7 @@ can rename, duplicate, export and import profiles. A change to a parent profile 
 | [Overhangs](docs/slicing.md#overhangs) | Slowdown by angle, reversed walls, extra perimeters, curled perimeter detection, printable overhangs, short overhangs as bridges and teardrop ceilings |
 | [Bridges](docs/slicing.md#bridges) | Automatic direction, anchors, counterbore bridging, separate thickness and speed for internal bridges over sparse infill, extra bridge layers |
 | [Surface finish](docs/slicing.md#ironing) | Monotonic top paths, top and bottom density, line or concentric ironing with angle and inset, per-filament overrides and vase mode smoothing |
-| [Holes and fit](docs/slicing.md#dimensional-accuracy) | Separate contour and vertical hole compensation, polyholes, horizontal hole sag, first-layer expansion and XY/Z shrinkage |
+| [Holes and fit](docs/slicing.md#dimensional-accuracy) | [Thinner layers at horizontal hole arcs](docs/slicing.md#optimize-horizontal-holes), sag compensation, separate contour and vertical hole compensation, polyholes, first-layer expansion and XY/Z shrinkage |
 | [Bed adhesion](docs/slicing.md#skirt-and-brim) | Combined or per-object skirts, draft shields, minimum skirt length, inner and outer brims, ears and object gaps |
 | [Purge volumes](docs/multi-material.md#purge-volumes) | Colour-based volume matrix for each filament pair, purging into infill, supports or a sacrificial object, Bambu flush lengths |
 | [Prime tower](docs/multi-material.md#prime-tower) | Tower shape, rotation, ribs, spacing, flow, wall filament, change order and temperature at material interfaces |
@@ -156,6 +156,10 @@ can rename, duplicate, export and import profiles. A change to a parent profile 
   **From file…** also accepts [Cura](docs/presets.md#importing-from-cura) profiles and definitions.
   Search by name or setting key, press **F1** for help and inspect each value’s source.
   [Formulas](docs/presets.md#formulas) can link values such as line width and nozzle diameter.
+- [Nozzle and filament checks](docs/gcode.md#nozzle-and-filament-checks) warn about abrasive
+  materials and unsuitable temperatures. A standard PLA profile with a 3 HRC setting works
+  with a brass nozzle without a wear warning. Filled PLA marked as abrasive still triggers
+  the hardness check.
 - Review [signed vendor updates](docs/presets.md#preset-updates) before installing.
   Plyline highlights changes to G-code, temperatures and machine limits and takes a
   [configuration snapshot](docs/presets.md#configuration-snapshots) before updates.
@@ -172,7 +176,7 @@ print, or select one of eight dedicated tests below.
 <td width="55%"><a href="docs/images/plyline-one.png"><img src="docs/images/plyline-one.png" alt="Plyline One with six labelled holes, a striped P, two bridges and a pressure advance tower"></a></td>
 <td>
 
-**[Plyline One](docs/calibration.md#plyline-one) · 100 × 60 × 44 mm**
+**[Plyline One](docs/calibration.md#plyline-one) · 100 × 60 × 48 mm**
 
 Measure the base, rear bar and holes with calipers. Compare the first layer with the middle of
 the base to check elephant foot. Pick the cleanest corner from 11 pressure advance bands
@@ -191,19 +195,35 @@ with one filament. The colours highlight features in the render.
 
 1. **Check the setup.** Expand **Automatic settings for this plate** to compare the
    [test settings](docs/calibration.md#files-and-setup) with your profile. Plyline uses an
-   empty plate or adds one. It sets 0.2 mm layers, two walls and 15% grid infill and disables
+   empty plate or adds one. It sets a base layer height of 0.2 mm, two walls and 15% grid infill and disables
    supports, brim, ironing and adaptive PA on that plate. Opening the source 3MF directly
    skips the wizard.
 2. **Inspect the joint.** In Preview, compare layers **19–21**. Layer 19 carries continuous
    fill. On layer 20 (Z = 4 mm), the tower and bridge feet have closed outlines inside the
    base. Layer 21 builds the walls on those outlines. The 10 and 20 mm spans stay open.
 3. **Measure the cooled print.** Open **Enter measurements…** and leave unmeasured groups
-   blank. Measure PA height from the underside of the base. For example, a clean front corner
-   at 29 mm falls in the 28–30 mm band, so select **0.04**. See
-   [where to measure](docs/calibration.md#where-to-measure) for the holes and dimensions.
+   blank. Measure the rear bar from the underside of the base. For PA, start at the **top
+   of the base where the tower starts**. Enter the height of the cleanest front corner to
+   0.01 mm or select a band. See [where to measure](docs/calibration.md#where-to-measure).
 4. **Review and save.** Untick any correction you want to skip, then choose
    **Save to profiles**. Check the printer’s PA after the test, especially if the profile
    uses zero. Print again to check the corrections.
+
+### Reading the Plyline One PA scale
+
+The three long marks on the left wall are **20, 30 and 40 mm above the base**. Each short
+step spans 2 mm. Entering **29.35 mm** selects the **28–30 mm** band and **PA 0.04**.
+The wizard uses the value printed in that band. No need to add the 4 mm base thickness.
+
+| Height above the base | Z in Preview | PA for the next 2 mm |
+|---|---|---|
+| 20 mm | 24 mm | 0.00 |
+| 30 mm | 34 mm | 0.05 |
+| 40 mm | 44 mm | 0.10 |
+
+For an older 44 mm print, reopen its saved project. The wizard reads the original bands,
+with the first long mark 16 mm above the base. Add a new Plyline One plate to print the
+48 mm version.
 
 ### Dedicated tests
 

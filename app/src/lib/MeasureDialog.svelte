@@ -3,8 +3,8 @@
 <script lang="ts">
   import PresetDialog from "./PresetDialog.svelte";
   import Icon from "./Icon.svelte";
-  import type { CalibKind, CalibStep, SettingDef } from "./api";
-  import { computeWizard, wizardFields } from "./wizards";
+  import type { CalibKind, RangeSettings, SettingDef } from "./api";
+  import { computeWizard, paAtHeight, plylineOneBands, wizardFields } from "./wizards";
   import { t } from "./i18n.svelte";
   import {
     AXIS_THRESHOLD_PCT,
@@ -18,7 +18,7 @@
 
   interface Props {
     kind: CalibKind;
-    steps: CalibStep[];
+    ranges?: RangeSettings[];
     schema: SettingDef[];
     title: string;
     current: (key: string) => unknown;
@@ -26,11 +26,14 @@
     onsave?: (values: [string, number][]) => Promise<void>;
     onclose: () => void;
   }
-  let { kind, steps, schema, title, current, onapply, onsave, onclose }: Props = $props();
+  let { kind, ranges = [], schema, title, current, onapply, onsave, onclose }: Props = $props();
 
   const fields = $derived(wizardFields(kind));
   let review = $state<HTMLDivElement>();
   let input = $state<Record<string, number | null>>({});
+  const bands = $derived(plylineOneBands(ranges));
+  let paHeight = $state("");
+  const invalidHeight = $derived(paHeight.trim() !== "" && input.pa == null);
   const result = $derived(computeWizard(kind, input, current));
   const show = (v: unknown) => (typeof v === "number" ? String(+v.toFixed(4)).replace(".", ",") : v == null ? "—" : String(v));
   let skip = $state<Record<string, boolean>>({});
@@ -41,7 +44,7 @@
   }));
   let saving = $state(false);
   let saveError = $state("");
-  const disabled = $derived(saving || !!result.error || !!outside || !chosen.length);
+  const disabled = $derived(saving || invalidHeight || !!result.error || !!outside || !chosen.length);
   const values = () => chosen.map((c): [string, number] => [c.key, c.to]);
   async function save() {
     if (disabled || !onsave) return;
@@ -107,18 +110,34 @@
 <PresetDialog title={t("Measurements: {title}", { title })} size="small" onclose={() => { if (!saving) onclose(); }}>
   <div class="content" inert={saving}>
     <p class="sub">{t("Enter the dimensions measured with calipers on the cooled print (mm, to 0.01).")}</p>
-    {#if kind === "plyline_one"}
+    {#if kind === "plyline_one" && bands.length}
       <div class="fields card">
+        <span class="sub" id="pa-guide">{t("Measure from the top surface where the tower starts. Long marks are at {a}, {b} and {c} mm. Enter a height or choose a band.", {
+          a: bands[0].from, b: bands[5]?.from, c: bands[10]?.from,
+        })}</span>
         <label class="pa">
-          <span>{t("Best PA band from the bed")}</span>
-          <select bind:value={input.pa}>
-            <option value={undefined}>–</option>
-            {#each steps as s}
-              <option value={s.value}>{s.place} · PA {show(s.value)}</option>
+          <span>{t("Height of the best PA corner (mm)")}</span>
+          <input type="text" inputmode="decimal" aria-describedby="pa-guide" aria-invalid={invalidHeight}
+            placeholder={`${bands[0].from}–${bands[bands.length - 1].to} mm`}
+            value={paHeight} oninput={(e) => {
+              paHeight = e.currentTarget.value;
+              input.pa = paAtHeight(bands, paHeight) ?? null;
+            }} />
+        </label>
+        <label class="pa">
+          <span>{t("PA band above the base")}</span>
+          <select bind:value={input.pa} onchange={() => paHeight = ""}>
+            <option value={null}>–</option>
+            {#each bands as s}
+              <option value={s.value}>{s.from}–{s.to} mm · PA {show(s.value)}</option>
             {/each}
           </select>
         </label>
-        <span class="sub">{t("Long marks are at 20, 30 and 40 mm. Leave unmeasured groups blank.")}</span>
+        {#if invalidHeight}
+          <span role="alert" class="warn">{t("Enter a height from {min} mm up to, but below, {max} mm, with up to two decimal places.", {
+            min: bands[0].from, max: bands[bands.length - 1].to,
+          })}</span>
+        {/if}
       </div>
     {/if}
     <div class="fields card">

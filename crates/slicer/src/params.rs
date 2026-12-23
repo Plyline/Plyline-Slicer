@@ -532,6 +532,8 @@ pub struct Params {
     pub gap_fill: bool,
     /// Zmienna wysokość warstw (dla całej płyty, z ustawień globalnych).
     pub adaptive: Option<crate::adaptive::AdaptiveParams>,
+    /// Cieńsze warstwy przy dolnym i górnym łuku otworów poziomych.
+    pub horizontal_hole_layers: bool,
     pub ironing: Option<IroningParams>,
     /// Liczba filamentów (ekstruderów) płyty.
     pub extruders: usize,
@@ -1938,6 +1940,7 @@ impl Params {
                 min_height: num(cfg, "min_layer_height"),
                 max_height: num(cfg, "max_layer_height"),
             }),
+            horizontal_hole_layers: flag(cfg, "horizontal_hole_layers"),
             ironing,
             extruders: cfg.extruders.max(1),
             tools: Params::tools_from(cfg),

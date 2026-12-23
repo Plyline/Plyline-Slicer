@@ -941,6 +941,7 @@ pub(crate) mod tests {
             brick_layers: false,
             spiral: false,
             adaptive: None,
+            horizontal_hole_layers: false,
             travel: Default::default(),
             gcode: Default::default(),
             thin_walls: true,

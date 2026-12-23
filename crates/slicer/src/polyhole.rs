@@ -60,7 +60,7 @@ pub fn polygon(cx: f64, cy: f64, d: f64, n: usize, rot: f64) -> Polygon {
 }
 
 /// Okrąg (środek, promień) [mm], jeśli wielokąt jest prawie okrągły.
-fn circle(poly: &Polygon, p: &PolyholeParams) -> Option<(f64, f64, f64)> {
+pub(crate) fn circle(poly: &Polygon, margin: impl FnOnce(f64) -> f64) -> Option<(f64, f64, f64)> {
     let pts: Vec<(f64, f64)> = poly.points.iter().map(|q| (unscaled(q.x), unscaled(q.y))).collect();
     let n = pts.len();
     if n < 8 {
@@ -73,7 +73,7 @@ fn circle(poly: &Polygon, p: &PolyholeParams) -> Option<(f64, f64, f64)> {
     if r < 0.1 {
         return None;
     }
-    let m = p.margin(r);
+    let m = margin(r);
     if dist.iter().any(|d| (d - r).abs() > m + 1e-9) {
         return None;
     }
@@ -107,7 +107,7 @@ pub fn apply(layers: &mut [Vec<ExPolygon>], p: &PolyholeParams) {
     for (li, layer) in layers.iter().enumerate() {
         for (ii, ex) in layer.iter().enumerate() {
             for (hi, h) in ex.holes.iter().enumerate() {
-                if let Some((cx, cy, r)) = circle(h, p) {
+                if let Some((cx, cy, r)) = circle(h, |r| p.margin(r)) {
                     found.push(Found { layer: li, island: ii, hole: hi, cx, cy, r });
                 }
             }

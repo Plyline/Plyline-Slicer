@@ -14,7 +14,7 @@ const RULES: Record<string, Rule[]> = {
   "process.quality": [
     {
       id: "layers",
-      match: keys("layer_height", "initial_layer_height", "adaptive_layer_height", "adaptive_layer_quality", "precise_z_height"),
+      match: keys("layer_height", "initial_layer_height", "horizontal_hole_layers", "adaptive_layer_height", "adaptive_layer_quality", "precise_z_height"),
     },
     { id: "line_width", match: (k) => k === "line_width" || k.endsWith("_line_width") },
     {

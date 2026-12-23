@@ -17,6 +17,7 @@ test("every quality setting lands in a named section, none in 'other'", () => {
 
 test("sections of quality", () => {
   assert.equal(sectionOf("process.quality", "layer_height"), "process.quality/layers");
+  assert.equal(sectionOf("process.quality", "horizontal_hole_layers"), "process.quality/layers");
   assert.equal(sectionOf("process.quality", "outer_wall_line_width"), "process.quality/line_width");
   assert.equal(sectionOf("process.quality", "seam_position"), "process.quality/seam");
   assert.equal(sectionOf("process.quality", "seam_slope_type"), "process.quality/scarf");

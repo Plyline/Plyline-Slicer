@@ -18,7 +18,7 @@ to remove existing objects from the plate. Plyline One uses a separate plate.
 ![Plyline One render with horizontal holes in the rear bar, vertical holes beside the striped P, and a marked PA tower behind two bridges](images/plyline-one.png)
 
 *The colours highlight the striped P, size labels and pressure advance (PA) scale.
-The entire 100 × 60 × 44 mm model prints with one filament.*
+The entire 100 × 60 × 48 mm model prints with one filament.*
 
 ### Files and setup
 
@@ -33,8 +33,8 @@ measurement wizard. Plyline uses an empty plate or adds one if needed.
 To keep the wizard for later, add the model through **Calibration…** and save your project as 3MF.
 
 Keep the model upright at 100% scale.
-Use a 0.4 mm nozzle and firmware that supports pressure advance. The test uses 0.2 mm
-layers, two walls and 15% grid infill. Select your test material as the first filament and check
+Use a 0.4 mm nozzle and firmware that supports pressure advance. The test uses a base layer
+height of 0.2 mm, two walls and 15% grid infill. Select your test material as the first filament and check
 temperature and flow first. Expand **Automatic settings for this plate** in the dialog or the
 calibration bar to compare the active profile with the test. The changes apply only when slicing
 the Plyline One plate, including when you reopen a saved calibration project.
@@ -42,6 +42,9 @@ the Plyline One plate, including when you reopen a saved calibration project.
 - The test disables supports, raft, brim, draft shield, prime tower, timelapse, vase mode,
   ironing, fuzzy skin, hole reshaping and automatic overhang reshaping. It ignores painting
   and manual layer heights. Your saved model and presets keep their settings.
+- If [Optimize horizontal holes](slicing.md#optimize-horizontal-holes) is on, the three horizontal
+  holes in the rear bar get thinner layers where printer limits allow. The PA bands retain
+  their 0.2 mm layers.
 - The seam moves to the rear. Inspect the front corners. Adaptive PA, scarf seams and
   extrusion rate smoothing are off. Minimum layer time can slow inner paths while the
   outer wall follows the profile speed and volumetric limits.
@@ -66,13 +69,21 @@ Let the print cool, then choose **Enter measurements…**. Leave unmeasured grou
 | Bridges below the PA label | 10 and 20 mm | Look underneath for sagging strands. |
 | Tower wall and striped P | 0.90 mm wall | Check wall uniformity and the gaps between the stripes. Use the [flow test](#calibration-tests) to tune extrusion. |
 
-**Reading the PA tower.** Find the sharpest front corner without bulges or gaps. Measure its
-height from the bottom of the base. The long marks on the left face indicate 20, 30 and 40 mm.
-PA starts at 0 at 20 mm and increases by 0.01 every 2 mm. For example, a clean corner at 29 mm
-falls in the **28–30 mm** band, so select **0.04**. The last test band ends at 42 mm with PA 0.10.
+### Reading the PA tower
 
-The final 2 mm use the preset value. Check the printer's PA afterwards. A zero preset can leave
-the firmware at zero.
+1. Find the sharpest front corner without bulges or gaps. Measure straight up from the
+   **top of the 4 mm base** beside the tower. The long marks on the left wall are 20, 30 and
+   40 mm above that surface. In Preview they correspond to Z = 24, 34 and 44 mm.
+2. Enter the measured height to 0.01 mm with a decimal point or comma. Alternatively, select
+   a band. The wizard uses the PA printed at that height. For example, **29.35 mm** selects
+   **28–30 mm → 0.04**, while **30.00 mm** starts the next band at **0.05**.
+3. Use heights from **20.00 to 41.99 mm**. PA starts at 0.00 and increases by 0.01 every
+   2 mm. From 42 mm to the top, the last 2 mm use the preset value. Check the printer's PA
+   afterwards. A zero preset can leave the firmware at zero.
+
+For a saved 44 mm model, the wizard reads the original bands from the project. Its long
+marks are 16, 26 and 36 mm above the same surface. For the new scale, add a fresh Plyline One
+plate from **Calibration**.
 
 Review the proposed changes and click **Save to profiles**. Plyline saves the selected PA and
 shrinkage values in the active filament profile and the selected compensations in the active
@@ -193,7 +204,9 @@ Measure each hole's width (horizontal) and height (vertical). The top of a horiz
 like a bridge and sags, so the hole comes out lower than wide; the average difference becomes
 **Horizontal hole sag compensation** (`horizontal_hole_compensation`), which raises ceilings over
 empty space. It is applied in whole layers. Very different sag between the holes suggests checking
-bridge cooling and bridge speed.
+bridge cooling and bridge speed. Keep **Optimize horizontal holes** at the same setting for the
+test and your parts. With optimization enabled, Plyline distributes the correction along the
+upper arc of a detected opening. Check the last few layers below the bridge in Preview.
 
 ### Elephant foot
 

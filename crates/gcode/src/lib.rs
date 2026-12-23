@@ -6017,7 +6017,8 @@ fn filament_warnings(cfg: &ResolvedConfig, used: &[usize], single_nozzle: bool) 
         let hrc = if nozzle_hrc > 0 { nozzle_hrc } else { hrc_of_nozzle(&kind) };
         let abrasive = cfg.get_for("filament_abrasive", e).and_then(|r| r.value.as_bool()).unwrap_or(false);
         let required = match num("required_nozzle_HRC", e).round() as i64 {
-            r if r > 0 => r,
+            // Profile Orca/Bambu używają wartości 0–3 dla zwykłych filamentów, także PLA.
+            r if r > 3 => r,
             _ if abrasive => ABRASIVE_HRC,
             _ => 0,
         };

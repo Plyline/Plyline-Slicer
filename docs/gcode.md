@@ -409,10 +409,15 @@ filament on the first layer (`by_highest_temp`, for the first and the other laye
 names and the per-plate `bed_temperature`, `bed_temperature_initial_layer` and
 `bed_temperature_initial_layer_single`; the `.gcode.3mf` package records the plate type.
 
-**Nozzle and filament checks.** Slicing warns when a filament needs a harder nozzle than the
-printer's: `required_nozzle_HRC` (0 = 40 HRC for a `filament_abrasive` filament) against
-`nozzle_hrc` or the hardness of `nozzle_type` (hardened steel 55, stainless steel 20, tungsten
-carbide 85, brass 2; `undefine` – not checked) – Orca's values. It also warns when the print
+### Nozzle and filament checks
+
+Plyline treats `required_nozzle_HRC` values from 0 to 3 as the standard range for ordinary
+filaments. In that range, the wear check uses 40 HRC if `filament_abrasive` is enabled and
+skips the warning otherwise. A requirement above 3 HRC takes precedence. The slicer compares
+it with `nozzle_hrc` or the hardness assigned to `nozzle_type` (hardened steel 55, stainless
+steel 20, tungsten carbide 85, brass 2). An unknown hardness skips the comparison.
+
+Plyline also warns when the print
 temperature is outside `nozzle_temperature_range_low`–`_high`, and – like Orca's
 `check_multi_filaments_compatibility` – when a filament's print temperature is outside another used
 filament's range (a range not set comes from Orca's table by filament type, e.g. PLA 180–240 °C). `temperature_vitrification` feeds the template variables (0 = by

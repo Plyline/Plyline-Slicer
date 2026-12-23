@@ -2,7 +2,7 @@
 // Kreatory kalibracji: pola pomiarów i obliczenie nowych ustawień.
 // Wymiary nominalne muszą zgadzać się z modelami z `crates/slicer/src/calib.rs`.
 
-import type { CalibKind } from "./api";
+import type { CalibKind, RangeSettings } from "./api";
 import { t } from "./i18n.svelte";
 
 export interface Field {
@@ -35,6 +35,23 @@ export interface WizardResult {
 const LONG = 60;
 const SHORT = 12;
 const HEIGHT = 20;
+const ONE_BASE_HEIGHT = 4;
+
+/** Zakresy 3MF są od stołu, także w starszym modelu z pierwszą kreską 16 mm nad podstawą. */
+export function plylineOneBands(ranges: RangeSettings[]) {
+  return ranges.flatMap(({ from_z, to_z, changes }) => {
+    const value = changes.pressure_advance;
+    if (typeof value !== "number") return [];
+    return [{ from: from_z - ONE_BASE_HEIGHT, to: to_z - ONE_BASE_HEIGHT, value }];
+  });
+}
+
+export function paAtHeight(bands: ReturnType<typeof plylineOneBands>, raw: string) {
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw.trim())) return undefined;
+  const h = Number(raw.replace(",", "."));
+  return bands.find((b) => b.from <= h && h < b.to)?.value;
+}
+
 const HOLES = [6, 10, 15];
 const H_HOLES = [6, 10, 14];
 const ONE_X = 100;
@@ -218,9 +235,11 @@ export function computeWizard(
       change("horizontal_hole_compensation", t("Horizontal hole sag compensation"), "mm", now, Math.max(0, r3(now + avg)));
       const lh = cur("layer_height", 0.2);
       out.details.push(
-        t("The ceiling is raised in layer steps ({lh} mm) – the result is rounded to whole layers.", {
-          lh: String(lh).replace(".", ","),
-        }),
+        current("horizontal_hole_layers") || current("adaptive_layer_height")
+          ? t("Ceiling compensation is rounded to whole layers using the local layer heights at the top of each hole.")
+          : t("The ceiling is raised in layer steps ({lh} mm) – the result is rounded to whole layers.", {
+              lh: String(lh).replace(".", ","),
+            }),
       );
       break;
     }

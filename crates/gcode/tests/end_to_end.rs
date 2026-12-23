@@ -994,12 +994,45 @@ fn slice_calib_on(
 }
 
 #[test]
+fn plyline_one_horizontal_hole_layers_keep_pa_steps() {
+    use slicer::calib::{CalibKind, CalibRequest, generate};
+    let c = generate(&CalibRequest { kind: CalibKind::PlylineOne, start: 0., end: 0., step: 0. }).unwrap();
+    let o = &c.objects[0];
+    let printer = "creality.k1max.0.4";
+    let mut settings = o.changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>();
+    settings.push(("horizontal_hole_layers", serde_json::json!(true)));
+    let (result, _) = slice_calib_on(o, printer, (150., 150.), &config(printer, &settings));
+    for z in [5.08, 7.08, 9.08, 14.96, 16.96, 18.96] {
+        assert!(result.layers.iter().any(|l| (l.z - z).abs() < 1e-6 && (l.height - 0.08).abs() < 1e-6));
+    }
+    let pa = result.layers.iter().filter(|l| l.z > 24.0001).collect::<Vec<_>>();
+    assert_eq!(pa.len(), 120);
+    assert!(pa.iter().all(|l| l.height == 0.2));
+}
+
+#[test]
 fn plyline_one_pa_only_above_measurements() {
     use slicer::calib::{CalibKind, CalibRequest, generate};
     let c = generate(&CalibRequest { kind: CalibKind::PlylineOne, start: 0., end: 0., step: 0. }).unwrap();
     assert_eq!(c.steps.len(), 11);
     let o = &c.objects[0];
-    assert_eq!(o.mesh.bounding_box().unwrap().size(), Vec3::new(100., 60., 44.));
+    assert_eq!(o.mesh.bounding_box().unwrap().size(), Vec3::new(100., 60., 48.));
+    for (i, step) in c.steps.iter().enumerate() {
+        let height = 20 + i * 2;
+        assert_eq!(step.place, format!("{}–{} mm", height, height + 2));
+        assert_eq!(o.ranges[i].from_z, height as f64 + 4.);
+        assert_eq!(o.ranges[i].to_z, height as f64 + 6.);
+    }
+    // Długie kreski na lewej ścianie mają środek 20, 30 i 40 mm nad płytą o grubości 4 mm.
+    let mut marks: Vec<_> = o
+        .mesh
+        .vertices
+        .iter()
+        .filter(|p| (p.x - 4.6).abs() < 1e-4 && (p.y - 8.).abs() < 1e-4)
+        .map(|p| ((p.z - 4.) * 10.).round() as i32)
+        .collect();
+    marks.sort_unstable();
+    assert_eq!(marks, [198, 202, 298, 302, 398, 402]);
     let printer = "creality.k1max.0.4";
     let settings = o.changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>();
     let cfg = config(printer, &settings);
@@ -1007,7 +1040,7 @@ fn plyline_one_pa_only_above_measurements() {
     assert!(result.layers.iter().flat_map(|l| &l.paths).any(|p| p.role == slicer::Role::BridgeInfill));
     assert!(result.layers.iter().flat_map(|l| &l.paths).all(|p| p.extruder == 0
         && !matches!(p.role, slicer::Role::Support | slicer::Role::SupportInterface | slicer::Role::Ironing)));
-    assert_eq!(result.layers.len(), 220);
+    assert_eq!(result.layers.len(), 240);
     // Przekrój przez przednią ściankę wieży PA (0,90 mm). Obie pętle Arachne
     // zaczynają się w ostatniej warstwie podstawy, bez pełnego wypełnienia na ich osi.
     let tower = |layer: usize| {
@@ -1040,8 +1073,8 @@ fn plyline_one_pa_only_above_measurements() {
         }
     }
     let mut expected = vec![(1, 0.)];
-    expected.extend((1..=10).map(|i| (101 + i * 10, i as f64 / 100.)));
-    expected.push((211, 0.));
+    expected.extend((1..=10).map(|i| (121 + i * 10, i as f64 / 100.)));
+    expected.push((231, 0.));
     assert_eq!(pa, expected);
 }
 
@@ -1272,6 +1305,145 @@ fn hole_compensation() {
     let (o1, h1) = ext(&[("xy_hole_compensation", serde_json::json!(0.15))]);
     assert!((o1 - o0).abs() < 0.01, "kontur zewnętrzny bez zmian: {o0} → {o1}");
     assert!((h1 - h0 - 0.3).abs() < 0.03, "otwór: {h0} → {h1}");
+}
+
+/// Światło otworu na osi X = 120 mm, z uwzględnieniem rzeczywistej szerokości ścian.
+fn opening_widths(result: &slicer::SliceResult, y: f64) -> Vec<(f64, f64, u8)> {
+    let mid = core_geom::scaled(y);
+    let mut rows = Vec::new();
+    for layer in &result.layers {
+        let mut sides = Vec::new();
+        for path in layer.paths.iter().filter(|p| p.role == slicer::Role::OuterWall) {
+            for pair in path.points.windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                if a.x == b.x && (a.y.min(b.y)..a.y.max(b.y)).contains(&mid) {
+                    let gap = (core_geom::unscaled(a.x) - 120.).abs() - path.width / 2.;
+                    if gap < 8. {
+                        sides.push((gap, path.overhang));
+                    }
+                }
+            }
+        }
+        if !sides.is_empty() {
+            assert_eq!(sides.len(), 2);
+            rows.push((layer.z, sides[0].0 + sides[1].0, sides[0].1.max(sides[1].1)));
+        }
+    }
+    rows
+}
+
+#[test]
+fn horizontal_hole_layers_round_both_arcs_and_support_the_last_wall() {
+    use serde_json::json;
+    let hole = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Horizontal hole Ø14");
+    let set = [
+        ("initial_layer_height", json!(0.20)),
+        ("layer_height", json!(0.24)),
+        ("outer_wall_line_width", json!(0.45)),
+        ("horizontal_hole_layers", json!(true)),
+    ];
+    let cfg = config("creality.k1.0.4", &set);
+    let r = slicer::slice(&hole, &cfg).unwrap();
+    let base = slicer::slice(&hole, &config("creality.k1.0.4", &set[..3])).unwrap();
+    let a = opening_widths(&base, 120.);
+    let c = opening_widths(&r, 120.);
+    assert!((a.first().unwrap().1 - 2.556).abs() < 0.02);
+    assert!((a.last().unwrap().1 - 3.293).abs() < 0.02);
+    assert!((c.first().unwrap().1 - 1.424).abs() < 0.02);
+    assert!((c.last().unwrap().1 - 2.071).abs() < 0.02);
+    assert!((c.last().unwrap().0 - 18.96).abs() < 1e-6);
+    assert!((c.first().unwrap().0 - 5.08).abs() < 1e-6);
+    assert_eq!(a.iter().filter(|e| e.2 == 5).count(), 3);
+    assert!(c.iter().all(|e| e.2 < 5));
+    assert!(r.layers.iter().all(|l| l.height >= 0.08 - 1e-8 && l.height <= 0.24 + 1e-8));
+    assert_eq!(r.layers.last().unwrap().z, base.layers.last().unwrap().z);
+    assert!(r.layers.iter().filter(|l| (6.0..17.0).contains(&l.z)).all(|l| l.height == 0.24));
+    let g = gcode::generate(&r, &cfg, &job());
+    assert_eq!(g.text.matches(";LAYER_CHANGE").count(), r.layers.len());
+}
+
+#[test]
+fn compensated_arch_closes_progressively_beside_a_flat_bridge() {
+    use serde_json::json;
+    let hole = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Horizontal hole Ø14");
+    let mut bridge = mesh::primitives::prism(
+        &[(108., 0.), (114., 0.), (114., 19.), (126., 19.), (126., 0.), (132., 0.), (132., 24.), (108., 24.)],
+        0.,
+        10.,
+    );
+    for v in &mut bridge.vertices {
+        *v = Vec3::new(v.x, 155. - v.z, v.y);
+    }
+    let cfg = config(
+        "creality.k1max.0.4",
+        &[
+            ("layer_height", json!(0.24)),
+            ("outer_wall_line_width", json!(0.42)),
+            ("brick_layers", json!(true)),
+            ("horizontal_hole_layers", json!(true)),
+            ("horizontal_hole_compensation", json!(0.524)),
+            ("filament_shrinkage_compensation_z", json!(102.25)),
+            ("xy_contour_compensation", json!(-0.015)),
+        ],
+    );
+    let result = slicer::slice(&mesh::primitives::merge([&hole, &bridge]), &cfg).unwrap();
+    let arch = opening_widths(&result, 120.);
+    let flat = opening_widths(&result, 150.);
+    let top = 19. / 1.0225 + 0.524;
+    assert!((arch.last().unwrap().0 - (top - 0.04)).abs() < 1e-5);
+    for pair in arch.windows(2).filter(|p| p[0].0 > 17.5) {
+        let step = (pair[0].1 - pair[1].1) / 2.;
+        assert!(step > 0.01 && step < 0.42, "{pair:?}");
+    }
+    assert!((flat.last().unwrap().0 - top).abs() < 0.09);
+    assert!(flat.last().unwrap().1 > 11.);
+}
+
+#[test]
+fn horizontal_hole_layers_respect_printer_limits_and_manual_overrides() {
+    use serde_json::json;
+    let mut hole = wizard_object(slicer::calib::CalibKind::HorizontalHoles, "Horizontal hole Ø10");
+    for v in &mut hole.vertices {
+        let (x, y) = (v.x - 120., v.y - 120.);
+        v.x = 120. + 0.8 * x - 0.6 * y;
+        v.y = 120. + 0.6 * x + 0.8 * y;
+    }
+    let cfg = config(
+        "creality.k1.0.4",
+        &[
+            ("horizontal_hole_layers", json!(true)),
+            ("layer_height", json!(0.20)),
+            ("min_layer_height", json!(0.16)),
+            ("max_layer_height", json!(0.20)),
+        ],
+    );
+    let mut obj = slicer::SliceObject {
+        mesh: &hole,
+        config: None,
+        paint: None,
+        layer_profile: None,
+        ranges: vec![slicer::HeightRange { from_z: 4., to_z: 6., config: &cfg }],
+    };
+    let r = slicer::slice_objects(std::slice::from_ref(&obj), &cfg).unwrap();
+    assert!(r.layers.iter().all(|l| (0.159999..=0.200001).contains(&l.height)));
+    assert!(r.layers.iter().filter(|l| l.z < 6.).all(|l| l.height == 0.20));
+    assert!(r.layers.iter().any(|l| l.z > 14. && l.height < 0.19));
+    obj.layer_profile = Some(&[0., 0.18, 20., 0.18]);
+    let manual = slicer::slice_objects(&[obj], &cfg).unwrap();
+    assert!(manual.layers.iter().skip(1).all(|l| (l.height - 0.18).abs() < 1e-8));
+}
+
+#[test]
+fn horizontal_hole_layers_ignore_solid_cylinders() {
+    let mut cylinder = mesh::primitives::cylinder((120., 7.), 7., 10., 96);
+    for v in &mut cylinder.vertices {
+        *v = Vec3::new(v.x, 125. - v.z, v.y);
+    }
+    let layers = |enabled| {
+        let cfg = config("creality.k1.0.4", &[("horizontal_hole_layers", serde_json::json!(enabled))]);
+        slicer::slice(&cylinder, &cfg).unwrap().layers.into_iter().map(|l| l.z).collect::<Vec<_>>()
+    };
+    assert_eq!(layers(true), layers(false));
 }
 
 #[test]

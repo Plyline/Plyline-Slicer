@@ -446,6 +446,12 @@ fn nozzle_hardness_and_temperature_range_warnings() {
     let warn = |set: &[(&str, Value)]| generate(&walls(2), &config(&["generic.filament.pla"], set, &[])).warnings;
     // Dysza nieokreślona – bez sprawdzania.
     assert!(!warn(&abrasive).iter().any(|w| w.contains("HRC")));
+    let pla = [("nozzle_type", json!("brass")), ("required_nozzle_HRC", json!(3))];
+    assert!(!warn(&pla).iter().any(|w| w.contains("HRC")));
+    let filled = [pla.to_vec(), abrasive.to_vec()].concat();
+    assert!(warn(&filled).iter().any(|w| w.contains("at least 40 HRC")));
+    let explicit = [("nozzle_type", json!("brass")), ("required_nozzle_HRC", json!(20))];
+    assert!(warn(&explicit).iter().any(|w| w.contains("at least 20 HRC")));
     let brass = [abrasive.to_vec(), vec![("nozzle_type", json!("brass"))]].concat();
     assert!(warn(&brass).iter().any(|w| w.contains("at least 40 HRC") && w.contains("brass")));
     let hardened = [abrasive.to_vec(), vec![("nozzle_type", json!("hardened_steel"))]].concat();

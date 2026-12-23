@@ -53,6 +53,26 @@ transitions between layer heights.
   layer height profile (below) take precedence.
 - In the [preview](preview.md) choose the *Layer height* colour mode to see the result.
 
+### Optimize horizontal holes
+
+In advanced mode, enable **Process → Quality → Layers → Optimize horizontal holes**
+(`horizontal_hole_layers`, off by default). Plyline detects circular openings on flat vertical
+faces, even after rotation on the bed. It uses thinner layers near both arcs to shorten the
+flat sections and reduce the overhang of the last wall before the bridge. Openings on curved
+faces or with irregular rims may go undetected.
+
+The target is 0.08 mm or the printer's minimum layer height, whichever is higher. At a base
+height of 0.24 mm, the rest of the model keeps its original layers. If the printer cannot
+use thinner layers, the schedule stays unchanged. All objects printed together share the
+extra layers, so print time can increase. Check **Layer height** in Preview.
+
+The option works independently of **Adaptive layer height**. It preserves the raft, first
+object layer, manual profiles and height ranges, and is inactive in spiral vase mode.
+With **Horizontal hole sag compensation** enabled, thin layers extend to the raised roof.
+Plyline spreads the correction over the upper arc so the opening narrows progressively
+up to the bridge. Flat bridges elsewhere keep their usual compensation.
+Use the [horizontal holes test](calibration.md#horizontal-holes) to measure any remaining sag.
+
 ### Variable layer height (manual)
 
 Like the *Variable layer height* tool of PrusaSlicer and OrcaSlicer, an object can carry its own

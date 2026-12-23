@@ -205,6 +205,7 @@ pub fn plyline_one_settings() -> serde_json::Map<String, Value> {
 
 /// Zatwierdzony model i odpowiadające podziałce zakresy PA z jednego pliku.
 fn plyline_one() -> Result<Calibration, String> {
+    const BASE_HEIGHT: f64 = 4.0;
     #[derive(Deserialize)]
     struct Project {
         objects: [Object; 1],
@@ -226,7 +227,7 @@ fn plyline_one() -> Result<Calibration, String> {
         .map(|r| {
             Ok(CalibStep {
                 value: r.changes.get("pressure_advance").and_then(Value::as_f64).ok_or_else(invalid)?,
-                place: format!("{}–{} mm", fmt(r.from_z), fmt(r.to_z)),
+                place: format!("{}–{} mm", fmt(r.from_z - BASE_HEIGHT), fmt(r.to_z - BASE_HEIGHT)),
             })
         })
         .collect::<Result<_, String>>()?;
@@ -235,7 +236,7 @@ fn plyline_one() -> Result<Calibration, String> {
         objects: vec![model],
         steps,
         instructions: i18n::tr!(
-            "Measure the cooled base and rear bar. Pick the cleanest PA corner between 20 and 42 mm from the bed. Check the 10 and 20 mm bridges and the 0.90 mm wall visually."
+            "Measure the cooled base and rear bar. Measure the height of the cleanest PA corner from the top of the base where the tower starts. Inspect the 10 and 20 mm bridges and the 0.90 mm wall."
         ),
     })
 }

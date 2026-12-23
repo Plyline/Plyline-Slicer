@@ -179,7 +179,7 @@
           <b>{x.title}</b>
           <span class="desc">{x.desc}</span>
           {#if x.kind === "plyline_one" && kind === x.kind}
-            <span class="sub">{t("100 × 60 × 44 mm. Use a 0.4 mm nozzle and firmware with PA support. This plate uses 0.2 mm layers, two walls, 15% infill and no supports, brim or adaptive PA. Check the printer’s PA after printing, especially if the preset uses zero.")}</span>
+            <span class="sub">{t("100 × 60 × 48 mm. Use a 0.4 mm nozzle and firmware with PA support. This plate uses 0.2 mm layers, two walls, 15% infill and no supports, brim or adaptive PA. Check the printer’s PA after printing, especially if the preset uses zero.")}</span>
           {/if}
         </button>
         {#if x.kind === "plyline_one" && kind === x.kind}

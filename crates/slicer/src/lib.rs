@@ -10,6 +10,7 @@ pub mod anchor;
 pub mod arachne;
 pub mod calib;
 pub mod fuzzy;
+mod horizontal_holes;
 pub mod infill;
 pub mod interlock;
 pub mod layer_actions;
@@ -1106,28 +1107,6 @@ fn compensate_xy(layer: &[ExPolygon], contour: f64, hole: f64) -> Vec<ExPolygon>
     if holes.is_empty() { outer } else { clip::difference(&outer, &holes) }
 }
 
-/// Podnosi stropy nad pustką o `raise` mm: część warstwy, która nie leży na warstwie niższej
-/// (dalej niż pół linii – mosty, górna połowa otworów poziomych), pojawia się dopiero wyżej.
-/// Kompensuje opadanie stropu otworu drukowanego poziomo.
-fn raise_roofs(slices: &mut [Vec<ExPolygon>], specs: &[slice::LayerSpec], raise: f64, width: f64) {
-    let orig = slices.to_vec();
-    for i in 1..orig.len() {
-        let support = clip::offset(&orig[i - 1], scaled(width / 2.0), Join::Miter);
-        let roof = clip::opening(&clip::difference(&orig[i], &support), scaled(width / 4.0));
-        if clip::area_mm2(&roof) < 0.05 {
-            continue;
-        }
-        let bottom = specs[i].z - specs[i].height;
-        for j in i..orig.len() {
-            let jb = specs[j].z - specs[j].height;
-            if jb - bottom > raise - specs[j].height / 2.0 {
-                break;
-            }
-            slices[j] = clip::difference(&slices[j], &roof);
-        }
-    }
-}
-
 /// Postęp cięcia: etap i wykonana część tego etapu (0..=1). Wywoływany z wielu wątków
 /// naraz i często (co warstwę) – odbiorca sam ogranicza liczbę powiadomień.
 pub type Progress<'a> = &'a (dyn Fn(Stage, f32) + Sync);
@@ -1584,6 +1563,14 @@ fn slice_part(
             }
         }
     }
+    let mut holes = Vec::new();
+    if p.horizontal_hole_layers && !p.spiral {
+        let limits = layer_profile::limits(cfg, p.layer_height);
+        holes = horizontal_holes::refine(&mut specs, &groups, raft_n, p.layer_height, limits, |from, to| {
+            profiles.overlaps(from, to)
+                || groups.iter().flat_map(|g| &g.params.ranges).any(|(a, b, _)| *a < to && *b > from)
+        });
+    }
     let n = specs.len();
     timer.lap(Stage::Prepare);
 
@@ -1600,7 +1587,8 @@ fn slice_part(
     // Kontury każdej grupy i suma płyty (mosty, podpory, skirt, prasowanie).
     let mut group_slices: Vec<Vec<Vec<ExPolygon>>> = groups
         .iter()
-        .map(|g| {
+        .enumerate()
+        .map(|(gi, g)| {
             let mut gm = TriangleMesh::default();
             for m in &g.meshes {
                 let base = gm.vertices.len() as u32;
@@ -1608,26 +1596,31 @@ fn slice_part(
                 gm.triangles.extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
             }
             let gp = &g.params.base;
-            let mut s = slice::slice_mesh_with(&gm, &specs, p.resolution, gp.details.slicing_mode);
-            // Domknięcie szczelin przekroju (Orca `slice_closing_radius`, `closing_ex`): powiększenie
-            // z zaokrąglonymi narożnikami i zmniejszenie z ostrymi – narożniki wypukłe wracają
-            // dokładnie (bez ścięcia ostrych narożników przez limit miter).
-            let r = gp.details.closing_radius;
-            if r > 1e-6 {
-                s.par_iter_mut().for_each(|layer| {
-                    *layer = clip::offset(&clip::offset(layer, scaled(r), Join::Round), -scaled(r), Join::Miter);
-                });
-            }
-            if gp.contour_comp.abs() > 1e-6 || gp.hole_comp.abs() > 1e-6 {
-                for layer in s.iter_mut() {
-                    *layer = compensate_xy(layer, gp.contour_comp, gp.hole_comp);
+            let sections = |planes: &[slice::LayerSpec]| {
+                let mut s = slice::slice_mesh_with(&gm, planes, p.resolution, gp.details.slicing_mode);
+                // Domknięcie szczelin przekroju (Orca `slice_closing_radius`, `closing_ex`): powiększenie
+                // z zaokrąglonymi narożnikami i zmniejszenie z ostrymi – narożniki wypukłe wracają
+                // dokładnie (bez ścięcia ostrych narożników przez limit miter).
+                let r = gp.details.closing_radius;
+                if r > 1e-6 {
+                    s.par_iter_mut().for_each(|layer| {
+                        *layer = clip::offset(&clip::offset(layer, scaled(r), Join::Round), -scaled(r), Join::Miter);
+                    });
                 }
-            }
+                if gp.contour_comp.abs() > 1e-6 || gp.hole_comp.abs() > 1e-6 {
+                    for layer in s.iter_mut() {
+                        *layer = compensate_xy(layer, gp.contour_comp, gp.hole_comp);
+                    }
+                }
+                s
+            };
+            let mut s = sections(&specs);
             if let Some(ph) = &gp.polyhole {
                 polyhole::apply(&mut s, ph);
             }
             if gp.roof_raise > 1e-6 {
-                raise_roofs(&mut s, &specs, gp.roof_raise, gp.outer_wall_width);
+                let rims = holes.get(gi).map_or(&[][..], Vec::as_slice);
+                horizontal_holes::raise_roofs(&mut s, &specs, gp, rims, sections);
             }
             if let Some((angle, hole)) = gp.walls_ext.printable_overhangs {
                 overhang::make_printable(&mut s, &specs, angle, hole);
