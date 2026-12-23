@@ -19,6 +19,7 @@
   import { layerLimits, profileAfterTransform, resample } from "$lib/layerProfile";
   import PreviewPanel from "$lib/PreviewPanel.svelte";
   import PresetDialog from "$lib/PresetDialog.svelte";
+  import PresetSave from "$lib/PresetSave.svelte";
   import DevicePanel from "$lib/DevicePanel.svelte";
   import PrinterDialog from "$lib/PrinterDialog.svelte";
   import LimitsDialog from "$lib/LimitsDialog.svelte";
@@ -115,8 +116,7 @@
   let dialog = $state<"printer" | "filament" | null>(null);
   /** Okno objętości płukania (macierz z → na). */
   let flushOpen = $state(false);
-  let saveName = $state("");
-  let saveMessage = $state("");
+  let savedPreset = $state("");
 
   const presets = $derived(library?.presets ?? []);
   const byId = $derived(new Map(presets.map((p) => [p.id, p])));
@@ -751,25 +751,52 @@
     changes = rest;
   }
   function discard(owner: PresetType) {
+    savedPreset = "";
     changes = Object.fromEntries(Object.entries(changes).filter(([k]) => ownerOf.get(k) !== owner));
   }
-  async function save(owner: "printer" | "filament" | "process") {
+  async function save(owner: keyof typeof selectedFor, name?: string) {
     const parent = selectedFor[owner]();
     const keys = changedIn(owner);
-    if (!parent || !saveName.trim() || keys.length === 0) return;
+    if (!parent || !keys.length) return;
+    const subset = Object.fromEntries(keys.map((k) => [k, changes[k]]));
+    let id = parent;
+    if (name === undefined) await api.updateUserPreset(parent, subset);
+    else id = await api.saveUserPreset(parent, name, subset);
+    // Podczas zapisu użytkownik mógł już zmienić kolejną wartość.
+    changes = Object.fromEntries(Object.entries(changes).filter(([k, v]) => !Object.hasOwn(subset, k) || subset[k] !== v));
+    savedPreset = id;
     try {
-      const subset = Object.fromEntries(keys.map((k) => [k, changes[k]]));
-      const id = await api.saveUserPreset(parent, saveName.trim(), subset);
+      if (id === parent) {
+        await presetsChanged();
+        return;
+      }
       await loadLibrary();
+      if (parent !== selectedFor[owner]()) return;
       if (owner === "printer") printer = id;
-      if (owner === "filament") filament = id;
-      if (owner === "process") process = id;
-      if (owner !== "printer") compatible = await api.compatible(printer);
-      discard(owner);
-      saveMessage = t("Saved “{name}”", { name: saveName.trim() });
-      saveName = "";
+      else {
+        const c = await api.compatible(printer);
+        if (parent !== selectedFor[owner]()) return;
+        compatible = c;
+        if (owner === "filament") filament = id;
+        if (owner === "process") process = id;
+      }
     } catch (e) {
-      saveMessage = t("Save error: {error}", { error: String(e) });
+      notice = t("Preset saved. Could not refresh profiles: {error}", { error: String(e) });
+    }
+  }
+  async function saveCalibration(values: [string, number][]) {
+    const selected = Object.fromEntries(values);
+    const ids = await api.saveCalibration(filament, process, selected);
+    if (ids.filament) filament = ids.filament;
+    if (ids.process) process = ids.process;
+    changes = Object.fromEntries(Object.entries(changes).filter(([key]) => !Object.hasOwn(selected, key)));
+    measureOpen = false;
+    try {
+      await loadLibrary();
+      compatible = await api.compatible(printer);
+      notice = t("Calibration saved to {profiles}.", { profiles: Object.values(ids).map((id) => names[id] ?? id).join(", ") });
+    } catch (e) {
+      notice = t("Calibration saved. Could not refresh profiles: {error}", { error: String(e) });
     }
   }
   function grouped(ids: string[]): [string, PresetSummary[]][] {
@@ -1865,6 +1892,21 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet presetSave(owner: keyof typeof selectedFor)}
+  {@const preset = byId.get(selectedFor[owner]())}
+  {#if preset && changedIn(owner).length}
+    {#key preset.id}
+      <PresetSave {preset} onsave={(name) => save(owner, name)} ondiscard={() => discard(owner)} />
+    {/key}
+  {:else if preset && savedPreset === preset.id}
+    <span class="sub" role="status">{t("Saved “{name}”", { name: preset.name })}</span>
+  {:else}
+    <span class="sub">{preset?.origin === "user"
+      ? t("Change a setting to save this preset or create a copy.")
+      : t("Changes take effect immediately; save them as a new preset to keep them.")}</span>
+  {/if}
+{/snippet}
+
 {#snippet objectTools()}
   {#if selectedObject}
     {#if tool !== "paint" && lhObject && lhParams}
@@ -2231,15 +2273,7 @@
           </div>
         {/if}
         <footer class="save">
-          {#if changedIn("process").length}
-            <form onsubmit={(e) => { e.preventDefault(); save("process"); }}>
-              <input type="text" placeholder={t("New process name")} bind:value={saveName} />
-              <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save")}</button>
-              <button type="button" class="small" onclick={() => discard("process")}>{t("Discard")}</button>
-            </form>
-          {:else}
-            <span class="sub">{saveMessage || t("Change a value to save your own process.")}</span>
-          {/if}
+          {@render presetSave("process")}
         </footer>
       </aside>
     {/if}
@@ -2461,6 +2495,7 @@
     title={calib.title}
     current={value}
     onclose={() => (measureOpen = false)}
+    onsave={calib.kind === "plyline_one" ? saveCalibration : undefined}
     onapply={(vals) => {
       changes = { ...changes, ...Object.fromEntries(vals) };
       measureOpen = false;
@@ -2615,15 +2650,7 @@
       focus={settingFocus}
     />
     {#snippet footer()}
-      {#if changedIn(owner).length}
-        <form class="dialog-save" onsubmit={(e) => { e.preventDefault(); save(owner); }}>
-          <input type="text" placeholder={t("New preset name")} bind:value={saveName} />
-          <button type="submit" class="primary small" disabled={!saveName.trim()}>{t("Save as new")}</button>
-          <button type="button" class="small" onclick={() => discard(owner)}>{t("Discard changes")}</button>
-        </form>
-      {:else}
-        <span class="sub">{saveMessage || t("Changes take effect immediately; save them as a new preset to keep them.")}</span>
-      {/if}
+      {@render presetSave(owner)}
     {/snippet}
   </PresetDialog>
 {/if}
@@ -3274,17 +3301,6 @@
     min-height: 54px;
     display: flex;
     align-items: center;
-  }
-  .save form,
-  .dialog-save {
-    display: flex;
-    gap: 6px;
-    width: 100%;
-  }
-  .save input,
-  .dialog-save input {
-    flex: 1;
-    min-width: 0;
   }
 
   /* ── Widok 3D ── */

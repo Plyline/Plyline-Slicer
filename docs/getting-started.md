@@ -185,8 +185,8 @@ The **Simple / Advanced / Expert** list hides less-used options; the search fiel
 all settings and opens every section with a match. The **?** next to a setting, or **F1** while a setting field has focus, opens its
 description in the built-in help, which also has topic pages with illustrations.
 
-Unsaved changes apply immediately to slicing. To keep them, save them as a new preset
-(*Save as new*) – see [Presets](presets.md#saving-your-own-presets).
+Unsaved changes apply immediately to slicing. Use **Save** to update your own preset or
+**Save as new** to create a [new preset](presets.md#saving-your-own-presets).
 
 ## Object modifiers and height ranges
 

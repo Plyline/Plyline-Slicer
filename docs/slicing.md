@@ -574,6 +574,16 @@ above bottom surfaces of the neighbouring layers is solid (PrusaSlicer-style hor
 Imported values: OrcaSlicer `none` → off, `ensure_critical_only` / `ensure_moderate` / `ensure_all` →
 on; PrusaSlicer `disabled` → off, `partial` / `enabled` → on.
 
+At the base of a post or rib, vertical shells also close narrow pockets surrounded by solid
+infill when the pocket cannot fit one nominal sparse line spacing after the edge inset.
+This rule skips 0% infill and pockets wider than 6 mm.
+
+On the last top layer of a base, Plyline starts the outer perimeter of a raised feature one
+layer early. The closed outline replaces a strip of solid infill directly under the next wall.
+The lower layers of the base keep their continuous fill. This requires vertical shells, 100%
+top density and the same filament for the outer wall, solid infill and top surface. Plyline
+skips the outline if any part would cross a bridge, sparse infill or a wall of the base.
+
 Surface patterns:
 
 - `monotonic` – straight lines joined into a zigzag along the edge, printed row by row in one

@@ -4,8 +4,10 @@
 
 use crate::{AppState, CmdResult};
 use config::{Origin, PresetFile, PresetLibrary, PresetType, Schema, write_preset};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::State;
@@ -175,13 +177,147 @@ fn unique_name(lib: &PresetLibrary, kind: PresetType, name: &str) -> String {
 fn store(lib: &mut PresetLibrary, user_dir: &Path, file: PresetFile, old: Option<&Path>) -> Result<PathBuf, String> {
     let path = match old.filter(|p| p.starts_with(user_dir)) {
         Some(p) => {
-            std::fs::write(p, file.to_json_pretty() + "\n").map_err(|e| format!("{}: {e}", p.display()))?;
+            // Błąd zapisu nie może wyzerować istniejącego profilu.
+            let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+            let mut out = std::fs::File::create_new(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            let result = writeln!(out, "{}", file.to_json_pretty()).and_then(|_| out.sync_all());
+            drop(out);
+            result.and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                format!("{}: {e}", p.display())
+            })?;
             p.to_path_buf()
         }
         None => write_preset(user_dir, &file).map_err(|e| e.to_string())?,
     };
     lib.upsert(file, Some(path.clone()));
     Ok(path)
+}
+
+fn update_settings(
+    lib: &mut PresetLibrary,
+    dir: &Path,
+    id: &str,
+    changes: IndexMap<String, serde_json::Value>,
+) -> CmdResult<()> {
+    let preset = user_preset(lib, id)?;
+    let schema = Schema::builtin();
+    let (mut file, path) = (preset.file.clone(), preset.path.clone());
+    if changes.is_empty() {
+        return Err(i18n::tr!("No preset values change."));
+    }
+    for (key, raw) in changes {
+        let def = schema.get(&key).ok_or_else(|| i18n::tr!("Unknown key `{key}`", key = key))?;
+        if def.owner != file.kind {
+            return Err(i18n::tr!("Key belongs to a preset of type {kind}", kind = def.owner));
+        }
+        let value = schema.coerce(def, &raw).map_err(|e| i18n::tr!("`{key}`: {err}", key = key, err = e))?;
+        file.settings.insert(key, value.to_json());
+    }
+    store(lib, dir, file, path.as_deref()).map(|_| ())
+}
+
+#[tauri::command]
+pub fn update_user_preset(
+    state: State<AppState>,
+    id: String,
+    changes: IndexMap<String, serde_json::Value>,
+) -> CmdResult<()> {
+    let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    update_settings(&mut lib, &state.user_dir, &id, changes)?;
+    state.library_changed();
+    Ok(())
+}
+
+/// Zapisuje tylko zaznaczone pomiary. Presety systemowe pozostają rodzicami nowych kopii.
+fn save_measurements(
+    lib: &mut PresetLibrary,
+    dir: &Path,
+    filament: &str,
+    process: &str,
+    changes: HashMap<String, f64>,
+) -> CmdResult<HashMap<PresetType, String>> {
+    let mut files = Vec::new();
+    let schema = Schema::builtin();
+    let mut grouped = HashMap::<PresetType, Vec<_>>::new();
+    for (key, value) in changes {
+        let valid = matches!(
+            key.as_str(),
+            "pressure_advance"
+                | "filament_shrink"
+                | "filament_shrinkage_compensation_z"
+                | "xy_contour_compensation"
+                | "xy_hole_compensation"
+                | "horizontal_hole_compensation"
+                | "elephant_foot_compensation"
+        );
+        let def = schema
+            .get(&key)
+            .filter(|d| {
+                valid && value.is_finite() && d.min.is_none_or(|v| value >= v) && d.max.is_none_or(|v| value <= v)
+            })
+            .ok_or_else(|| {
+                i18n::tr!("Check the measurements. The result for {field} is outside the allowed range.", field = key)
+            })?;
+        grouped.entry(def.owner).or_default().push((key, serde_json::json!(value)));
+    }
+    // Sprawdź oba cele przed pierwszym zapisem.
+    for (kind, id) in [(PresetType::Filament, filament), (PresetType::Process, process)] {
+        let Some(values) = grouped.remove(&kind) else { continue };
+        let preset = lib
+            .get(id)
+            .filter(|p| p.file.kind == kind && p.file.instantiable)
+            .ok_or_else(|| i18n::tr!("Select a compatible preset before saving the calibration."))?;
+        let (mut file, old) = if preset.file.origin == Origin::User {
+            (preset.file.clone(), Some(preset.clone()))
+        } else {
+            let name = unique_name(lib, kind, &format!("{} · Plyline One", preset.file.name));
+            let new_id = unique_id(lib, &format!("user.{kind}.{}", slug(&name)), &HashSet::new());
+            let mut copy = PresetFile::new(new_id, kind, name);
+            copy.inherits = Some(id.to_string());
+            (copy, None)
+        };
+        file.settings.extend(values);
+        files.push((file, old));
+    }
+    if files.is_empty() {
+        return Err(i18n::tr!("No preset values change."));
+    }
+    let mut saved = HashMap::new();
+    let mut first: Option<(String, PathBuf, Option<config::Preset>)> = None;
+    for (file, old) in files {
+        let id = file.id.clone();
+        saved.insert(file.kind, id.clone());
+        match store(lib, dir, file, old.as_ref().and_then(|p| p.path.as_deref())) {
+            Ok(path) => first = Some((id, path, old)),
+            Err(error) => {
+                // Jeśli drugi zapis zawiedzie, cofnij pierwszy, również na dysku.
+                if let Some((id, path, previous)) = first {
+                    if let Some(p) = previous {
+                        store(lib, dir, p.file, Some(&path)).map_err(|e| format!("{error}\n{e}"))?;
+                    } else {
+                        std::fs::remove_file(&path).map_err(|e| format!("{error}\n{}: {e}", path.display()))?;
+                        lib.remove(&id);
+                    }
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn save_calibration(
+    state: State<AppState>,
+    filament: String,
+    process: String,
+    changes: HashMap<String, f64>,
+) -> CmdResult<HashMap<PresetType, String>> {
+    let mut lib = state.library.write().map_err(|e| e.to_string())?;
+    let saved = save_measurements(&mut lib, &state.user_dir, &filament, &process, changes)?;
+    state.library_changed();
+    Ok(saved)
 }
 
 /// Zmienia wyświetlaną nazwę (identyfikator zostaje – wybór i presety pochodne dalej działają).
@@ -502,7 +638,6 @@ pub async fn finish_setup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use indexmap::IndexMap;
 
     struct Tmp(PathBuf);
     impl Tmp {
@@ -534,6 +669,91 @@ mod tests {
         let path = write_preset(dir, &mine).unwrap();
         lib.add(mine, Some(path)).unwrap();
         lib
+    }
+
+    #[test]
+    fn update_settings_keeps_profile_identity_and_rejects_bad_edits() {
+        let tmp = Tmp::new("edit");
+        let mut lib = library(&tmp.0);
+        let id = "user.filament.my-pla";
+        let path = lib.get(id).unwrap().path.clone().unwrap();
+        let edit = || IndexMap::from([("pressure_advance".into(), serde_json::json!(0.035))]);
+        assert!(update_settings(&mut lib, &tmp.0, "sys.pla", edit()).is_err());
+        let before = std::fs::read(&path).unwrap();
+        for key in ["layer_height", "pressure_advance", "unknown"] {
+            let mut invalid = edit();
+            invalid.insert(key.into(), serde_json::json!(false));
+            assert!(update_settings(&mut lib, &tmp.0, id, invalid).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!lib.get(id).unwrap().file.settings.contains_key("pressure_advance"));
+        }
+        update_settings(&mut lib, &tmp.0, id, edit()).unwrap();
+        let mut disk = PresetLibrary::new();
+        assert!(disk.load_dir(&tmp.0, Origin::User).is_empty());
+        assert_eq!(disk.len(), 1);
+        let p = disk.get(id).unwrap();
+        assert_eq!(p.path.as_ref(), Some(&path));
+        assert_eq!(p.file.name, "My PLA");
+        assert_eq!(p.file.inherits.as_deref(), Some("sys.pla"));
+        assert_eq!(p.file.settings["nozzle_temperature"], 215);
+        assert_eq!(p.file.settings["pressure_advance"], 0.035);
+    }
+
+    #[test]
+    fn measurements_persist_in_the_selected_profiles() {
+        let tmp = Tmp::new("measurements");
+        let mut lib = library(&tmp.0);
+        let mut process = PresetFile::new("sys.process", PresetType::Process, "Draft");
+        process.origin = Origin::System;
+        lib.add(process, None).unwrap();
+        let filament = "user.filament.my-pla";
+        let values = HashMap::from([("pressure_advance".into(), 0.04), ("xy_hole_compensation".into(), 0.1)]);
+        let ids = save_measurements(&mut lib, &tmp.0, filament, "sys.process", values).unwrap();
+        assert_eq!(ids[&PresetType::Filament], filament);
+        let copy = &ids[&PresetType::Process];
+        assert_ne!(copy, "sys.process");
+        assert!(lib.get("sys.process").unwrap().file.settings.is_empty());
+
+        let mut disk = PresetLibrary::new();
+        assert!(disk.load_dir(&tmp.0, Origin::User).is_empty());
+        let settings = &disk.get(filament).unwrap().file.settings;
+        assert_eq!(settings.len(), 2);
+        assert_eq!(settings["nozzle_temperature"], 215);
+        assert_eq!(settings["pressure_advance"], 0.04);
+        let file = &disk.get(copy).unwrap().file;
+        assert_eq!(file.inherits.as_deref(), Some("sys.process"));
+        assert_eq!(file.settings.len(), 1);
+        assert_eq!(file.settings["xy_hole_compensation"], 0.1);
+
+        let update = HashMap::from([("xy_hole_compensation".into(), 0.0)]);
+        let ids = save_measurements(&mut lib, &tmp.0, "", copy, update).unwrap();
+        assert_eq!(ids, HashMap::from([(PresetType::Process, copy.clone())]));
+        assert_eq!(lib.of_kind(PresetType::Process).count(), 2);
+        assert_eq!(lib.get(copy).unwrap().file.settings["xy_hole_compensation"], 0.0);
+    }
+
+    #[test]
+    fn failed_measurements_leave_profiles_intact() {
+        let tmp = Tmp::new("measurements-fail");
+        let mut lib = library(&tmp.0);
+        let id = "user.filament.my-pla";
+        let path = lib.get(id).unwrap().path.clone().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for (key, value) in [("nozzle_temperature", 220.0), ("pressure_advance", 3.0)] {
+            assert!(save_measurements(&mut lib, &tmp.0, id, "", HashMap::from([(key.into(), value)])).is_err());
+        }
+        let mut process = PresetFile::new("sys.process", PresetType::Process, "Draft");
+        process.origin = Origin::System;
+        lib.add(process, None).unwrap();
+        std::fs::write(tmp.0.join("process"), "blocked").unwrap();
+        for filament in [id, "sys.pla"] {
+            let values = HashMap::from([("pressure_advance".into(), 0.04), ("xy_hole_compensation".into(), 0.1)]);
+            assert!(save_measurements(&mut lib, &tmp.0, filament, "sys.process", values).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!lib.get(id).unwrap().file.settings.contains_key("pressure_advance"));
+            assert_eq!(lib.of_kind(PresetType::Filament).count(), 2);
+            assert_eq!(std::fs::read_dir(tmp.0.join("filament")).unwrap().count(), 1);
+        }
     }
 
     #[test]

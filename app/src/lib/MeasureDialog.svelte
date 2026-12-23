@@ -23,9 +23,10 @@
     title: string;
     current: (key: string) => unknown;
     onapply: (values: [string, number][]) => void;
+    onsave?: (values: [string, number][]) => Promise<void>;
     onclose: () => void;
   }
-  let { kind, steps, schema, title, current, onapply, onclose }: Props = $props();
+  let { kind, steps, schema, title, current, onapply, onsave, onclose }: Props = $props();
 
   const fields = $derived(wizardFields(kind));
   let review = $state<HTMLDivElement>();
@@ -38,6 +39,22 @@
     const def = schema.find((d) => d.key === c.key);
     return !Number.isFinite(c.to) || c.to < (def?.min ?? -Infinity) || c.to > (def?.max ?? Infinity);
   }));
+  let saving = $state(false);
+  let saveError = $state("");
+  const disabled = $derived(saving || !!result.error || !!outside || !chosen.length);
+  const values = () => chosen.map((c): [string, number] => [c.key, c.to]);
+  async function save() {
+    if (disabled || !onsave) return;
+    saving = true;
+    saveError = "";
+    try {
+      await onsave(values());
+    } catch (e) {
+      saveError = t("Save error: {error}", { error: String(e) });
+    } finally {
+      saving = false;
+    }
+  }
 
   // Kalibracja osi drukarki (tylko wyświetlenie i kopiowanie – nic nie trafia do drukarki).
   const AXIS_KEY = "plyline.axisCalib";
@@ -87,8 +104,8 @@
   }
 </script>
 
-<PresetDialog title={t("Measurements: {title}", { title })} size="small" {onclose}>
-  <div class="content">
+<PresetDialog title={t("Measurements: {title}", { title })} size="small" onclose={() => { if (!saving) onclose(); }}>
+  <div class="content" inert={saving}>
     <p class="sub">{t("Enter the dimensions measured with calipers on the cooled print (mm, to 0.01).")}</p>
     {#if kind === "plyline_one"}
       <div class="fields card">
@@ -212,25 +229,44 @@
         </details>
       {/if}
       <p class="sub">
-        {kind === "plyline_one"
-          ? t("Apply the selected corrections, then save the filament preset for PA and shrinkage and the process preset for compensations.")
+        {onsave
+          ? t("Saving updates PA and shrinkage in the active filament profile and compensations in the active process profile. System profiles are copied and the copies become active.")
           : t("The new values go to the settings changes – save the filament preset (shrinkage, flow) or process preset (compensations) to keep them. Ideally print the test again and check the result.")}
       </p>
     {/if}
   </div>
   {#snippet footer()}
-    {#if kind === "plyline_one" && (result.changes.length || Object.keys(input).length)}
-      <button class="small" onclick={() => { review?.focus(); review?.scrollIntoView({ block: "center" }); }}>{t("Review changes…")}</button>
-    {/if}
-    <span class="grow"></span>
-    <button class="small" onclick={onclose}>{t("Cancel")}</button>
-    <button class="primary small with-icon" disabled={!!result.error || !!outside || !chosen.length} onclick={() => onapply(chosen.map((c) => [c.key, c.to]))}>
-      <Icon name="check" size={14} />{t("Apply")}
-    </button>
+    <div class="actions">
+      {#if saveError}<div class="callout warn" role="alert">{saveError}</div>{/if}
+      {#if kind === "plyline_one" && (result.changes.length || Object.keys(input).length)}
+        <button class="small" disabled={saving} onclick={() => { review?.focus(); review?.scrollIntoView({ block: "center" }); }}>{t("Review changes…")}</button>
+      {/if}
+      <span class="grow"></span>
+      <button class="small" disabled={saving} onclick={onclose}>{t("Cancel")}</button>
+      {#if onsave}
+        <button class="small" {disabled} onclick={() => onapply(values())}>{t("Apply only")}</button>
+      {/if}
+      <button class="primary small with-icon" {disabled} onclick={onsave ? save : () => onapply(values())}>
+        <Icon name="check" size={14} />{onsave ? t("Save to profiles") : t("Apply")}
+      </button>
+    </div>
   {/snippet}
 </PresetDialog>
 
 <style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .actions .warn {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
   .content {
     display: flex;
     flex-direction: column;

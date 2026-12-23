@@ -4,6 +4,8 @@
   "adaptive_layer_height": false,
   "wall_loops": 2,
   "top_shell_layers": 5,
+  "top_surface_density": 100,
+  "ensure_vertical_shell_thickness": true,
   "bottom_shell_layers": 3,
   "sparse_infill_density": 15,
   "sparse_infill_pattern": "grid",

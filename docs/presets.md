@@ -101,7 +101,7 @@ installer** bundles every package as before (`npm run tauri:build:full`, see
 `profiles/`.
 
 The vendor packages – **69 vendors, 446 printer models, 1,174 printers** (one per nozzle size),
-**4,832 filaments** and **2,547 processes**, about 15 MB in 11,400 files – are generated from the
+**5,136 filament presets** and **2,661 process presets** – are generated from the
 vendor profiles shipped with **OrcaSlicer 2.5.0** (AGPL-3.0; see `NOTICE`): all Bambu Lab models
 (A1, A1 mini, A2L, P1P, P1S, P2S, X1, X1 Carbon, X1E, H2C, H2D, H2D Pro, H2S, X2D), Prusa (MK3S,
 MK3.5, MK4, MK4S – also HF and MMU3 –, MINI, XL, XL 5T, CORE One, CORE One L, CORE One INDX),
@@ -257,11 +257,19 @@ safety checks, schema validation, manifest). There is no other download path.
 
 ## Saving your own presets
 
-Changing a value in the settings panel or a preset dialog creates an *unsaved* change that is used
-immediately. **Save as new** stores it as a user preset that inherits from the current one and
-contains only the values that differ (only keys owned by that preset type). Its id is
-`user.<type>.<name>`. **Discard changes** drops the unsaved changes. The app remembers the selected
-presets between sessions.
+Open the printer or filament editor with the pencil on its card. Edit the process in the right
+panel. After you change a value, the save controls appear at the bottom of that editor. With
+several filaments loaded, the editor changes the first slot.
+
+- **Save** updates your selected user preset in place, keeping its name, ID and parent.
+  Presets that inherit the changed settings also use the new values.
+- **Save as new** asks for a name and creates a user preset that inherits from the selected one.
+  It stores only the differences for that preset type. This is the save option for system presets.
+- **Discard changes** drops pending edits for that preset type. Other edits stay pending.
+
+The app remembers the selected presets between sessions. **Ctrl+S** saves a
+[3MF project](getting-started.md#projects) with pending changes. To save only the corrections
+selected in [Plyline One](calibration.md#plyline-one), use **Save to profiles** in the wizard.
 
 User presets are plain JSON files in the app data directory:
 

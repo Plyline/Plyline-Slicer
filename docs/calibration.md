@@ -28,7 +28,7 @@ measurement wizard. Plyline uses an empty plate or adds one if needed.
 | Bundled file | Contents |
 |---|---|
 | [Plyline-One.3mf](../crates/slicer/assets/Plyline-One.3mf) | Model geometry and 11 PA height ranges. Opening this source file directly skips the wizard. |
-| [Plyline-One.json](../crates/slicer/assets/Plyline-One.json) | The 44 settings Plyline applies when slicing the calibration plate. No manual import is needed. |
+| [Plyline-One.json](../crates/slicer/assets/Plyline-One.json) | Settings Plyline applies when slicing the calibration plate. No manual import is needed. |
 
 To keep the wizard for later, add the model through **Calibration…** and save your project as 3MF.
 
@@ -45,6 +45,10 @@ the Plyline One plate, including when you reopen a saved calibration project.
 - The seam moves to the rear. Inspect the front corners. Adaptive PA, scarf seams and
   extrusion rate smoothing are off. Minimum layer time can slow inner paths while the
   outer wall follows the profile speed and volumetric limits.
+- With vertical shells and 100% top density, the outlines of the tower and bridge feet start
+  inside the last layer of the base. At 0.2 mm layer height, compare layers 19–21 in Preview.
+  Layer 19 supports the outlines, layer 20 contains them at Z = 4.0 mm and layer 21 builds on
+  them. The 10 and 20 mm bridge spans stay open.
 - Temperature, flow ratio, acceleration, shrinkage and dimensional compensation stay in effect.
   The calculator adjusts the current values. If your usual PA exceeds 0.10, use the separate
   pressure advance tower for a wider range.
@@ -68,8 +72,12 @@ PA starts at 0 at 20 mm and increases by 0.01 every 2 mm. For example, a clean c
 falls in the **28–30 mm** band, so select **0.04**. The last test band ends at 42 mm with PA 0.10.
 
 The final 2 mm use the preset value. Check the printer's PA afterwards. A zero preset can leave
-the firmware at zero. Review the proposed changes, then save PA and shrinkage in the filament
-preset and compensations in the process preset.
+the firmware at zero.
+
+Review the proposed changes and click **Save to profiles**. Plyline saves the selected PA and
+shrinkage values in the active filament profile and the selected compensations in the active
+process profile. For each affected system profile, Plyline creates and selects a user copy.
+Other unsaved edits stay pending. Choose **Apply only** to try the corrections before saving.
 
 ## Calibration tests
 

@@ -8,7 +8,8 @@ yet, so it is built from source.
 ## Requirements
 
 - **Rust 1.85+** (the workspace uses edition 2024) – install with [rustup](https://rustup.rs).
-- **Node.js 20+** with npm (for the Svelte frontend and the Tauri CLI).
+- **Node.js** with npm for the Svelte frontend and Tauri CLI. Use 20.19+ on the 20.x line,
+  22.12+ on the 22.x line or 24+.
 - **Windows:** WebView2 (preinstalled on Windows 10/11) and *Build Tools for Visual Studio* with the
   MSVC C++ toolchain.
 - **Linux:** the Tauri system dependencies – see the
@@ -29,11 +30,10 @@ cargo build --release -p cli            # target/release/plyline-cli(.exe)
 
 # desktop app, development mode (Vite dev server + hot reload)
 cd app
-npm install
+npm ci
 npx tauri dev
 
-# desktop app, release build without an installer
-cd app
+# desktop app, release build without an installer (from app/)
 npx tauri build --no-bundle             # target/release/plyline.exe (Windows) / target/release/plyline (Linux)
 ```
 

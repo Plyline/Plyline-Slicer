@@ -86,6 +86,64 @@ fn thin_pillar_below_threshold_is_solid() {
 }
 
 #[test]
+fn narrow_post_starts_with_a_perimeter_in_the_last_top_layer() {
+    // Stopka mostu Plyline One. Przy ścieżce 0,42 mm rdzeń ma nieco ponad 15 mm².
+    let mesh = merge([
+        &cuboid(Vec3::new(100., 100., 0.), Vec3::new(20., 20., 4.)),
+        &cuboid(Vec3::new(108., 106., 4.), Vec3::new(4., 8., 8.)),
+    ]);
+    let mut settings = vec![
+        ("outer_wall_line_width", json!(0.42)),
+        ("inner_wall_line_width", json!(0.42)),
+        ("infill_line_width", json!(0.42)),
+        ("wall_loops", json!(2)),
+        ("top_shell_layers", json!(5)),
+        ("sparse_infill_density", json!(15)),
+    ];
+    let (r, _) = slice(&mesh, &settings);
+    // Pięć pełnych warstw w podstawie, bez zalewania reszty podstawy ani słupka.
+    let sparse = |a, b| role_len(&r, Role::SparseInfill, a, b, |_| true);
+    assert!(sparse(2., 3.) > 0. && sparse(5., 8.) > 0.);
+    assert_eq!(sparse(3.2, 4.), 0.);
+    for (i, role) in [(15, Role::InternalBridgeInfill), (18, Role::SolidInfill)] {
+        // Długie linie przecinają środek stopki zamiast kończyć się na jej obrysie.
+        let crosses = r.layers[i].paths.iter().filter(|p| p.role == role).any(|p| {
+            p.points.windows(2).any(|w| {
+                len_mm(w) > 12.
+                    && (unscaled(w[0].x + w[1].x) / 2. - 110.).abs() < 1.
+                    && (unscaled(w[0].y + w[1].y) / 2. - 110.).abs() < 1.
+            })
+        });
+        assert!(crosses, "warstwa {}, {role:?}", i + 1);
+    }
+
+    let post = |i: usize| {
+        r.layers[i]
+            .paths
+            .iter()
+            .filter(|p| {
+                p.role == Role::OuterWall
+                    && p.points.iter().all(|q| (unscaled(q.x) - 110.).abs() <= 2. && (unscaled(q.y) - 110.).abs() <= 4.)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(post(18).is_empty());
+    assert_eq!(post(19).len(), 1);
+    assert_eq!(post(19)[0].points, post(20)[0].points);
+    assert!(role_len(&r, Role::SolidInfill, 4., 4., |_| true) > 10.);
+    assert!(role_len(&r, Role::TopSolidInfill, 4., 4., |_| true) > 10.);
+
+    // Rzadszy wzór powierzchni nie może zastąpić pełnego podparcia.
+    settings.push(("top_surface_density", json!(50)));
+    let (partial, _) = slice(&mesh, &settings);
+    assert!(role_len(&partial, Role::SolidInfill, 4., 4., |_| true) > 10.);
+    settings.pop();
+    settings.push(("ensure_vertical_shell_thickness", json!(false)));
+    let (off, _) = slice(&mesh, &settings);
+    assert!(role_len(&off, Role::SparseInfill, 3.2, 4., |_| true) > 0.);
+}
+
+#[test]
 fn gradual_infill_is_densest_near_the_top() {
     let mesh = cuboid(Vec3::new(100.0, 100.0, 0.0), Vec3::new(20.0, 20.0, 20.0));
     let (r, _) = slice(

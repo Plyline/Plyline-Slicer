@@ -497,6 +497,10 @@ export const api = {
     invoke<ResolvedConfig>("resolve_config", { printer, filaments, process, changes, slotChanges }),
   saveUserPreset: (parent: string, name: string, changes: Changes) =>
     invoke<string>("save_user_preset", { parent, name, changes }),
+  updateUserPreset: (id: string, changes: Changes) =>
+    invoke<void>("update_user_preset", { id, changes }),
+  saveCalibration: (filament: string, process: string, changes: Record<string, number>) =>
+    invoke<{ filament?: string; process?: string }>("save_calibration", { filament, process, changes }),
   startupArgs: () => invoke<{ files: string[]; slice: boolean; device: boolean; help: string | null }>("startup_args"),
   loadModel: (path: string) => invoke<LoadedModel>("load_model", { path }),
   saveProject: (path: string, settings: ProjectSettings, objects: ProjectObjectSave[]) =>

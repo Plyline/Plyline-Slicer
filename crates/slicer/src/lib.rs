@@ -248,12 +248,60 @@ struct LayerCtx<'a> {
     height: f64,
     /// Kontury warstwy poniżej (mosty).
     below: &'a [ExPolygon],
+    /// Obwody kolejnej warstwy tej samej grupy.
+    upper: &'a [IslandWalls],
     /// Rzut wszystkich warstw powyżej (prasowanie `topmost`).
     above: &'a [ExPolygon],
     /// Linie drzew wypełnienia błyskawicą tej warstwy (całej grupy, nieprzycięte do wysp).
     lightning: &'a [Polyline],
     /// Oś odbicia wzoru (`symmetric_infill_y_axis`): środek obiektu w X.
     mirror_x: core_geom::Coord,
+}
+
+/// Osadź pierwszy obrys wystającego elementu w pełnym materiale ostatniej warstwy podstawy.
+/// Zwraca pas zajęty przez obrys, który trzeba odjąć od pełnego wypełnienia.
+fn embed_perimeters(plan: &mut IslandPlan, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> Vec<ExPolygon> {
+    let mut reserved = Vec::new();
+    let bounds = core_geom::BoundingBox2::from_points(surf.solid.iter().flat_map(|e| e.contour.points.iter().copied()));
+    for next in ctx.upper {
+        let (Some(loops), Some(&width)) = (next.walls.first(), next.widths.first()) else { continue };
+        if !bounds.is_some_and(|b| next.island.contour.points.iter().all(|&q| b.contains(q))) {
+            continue;
+        }
+        let footprint = std::slice::from_ref(&next.island);
+        // Pętle Arachne o zmiennej szerokości kopiujemy tylko w całości, bez linii otwartych.
+        let inside = if next.var_walls.is_empty() && loops.len() == 1 + next.island.holes.len() {
+            clip::offset(&clip::union_polygons(loops), -scaled(spacing(width, ctx.height) / 2.0), Join::Miter)
+        } else if next.walls.iter().all(Vec::is_empty)
+            && next.var_walls.len() == 1 + next.island.holes.len()
+            && next.var_walls.iter().all(|l| l.inset == 0 && l.closed)
+        {
+            next.fill_area.clone()
+        } else {
+            continue;
+        };
+        let band = clip::difference(footprint, &inside);
+        // Cały obrys musi mieć oparcie w pełnym wypełnieniu, poza mostami i obwodami podstawy.
+        if band.is_empty() || !clip::difference(&band, &surf.solid).is_empty() {
+            continue;
+        }
+        let mut loops = loops.clone();
+        let mut lines: Vec<_> = next.var_walls.iter().map(|l| (l.line.clone(), true)).collect();
+        if p.walls_ext.wall_cw {
+            loops.iter_mut().for_each(|l| l.points.reverse());
+            for (l, _) in &mut lines {
+                l.points.reverse();
+                l.widths.reverse();
+            }
+        }
+        if lines.is_empty() {
+            plan.loops.push((Role::OuterWall, width, loops));
+        } else {
+            plan.wall_groups.push(plan::WallGroup { role: Role::OuterWall, width, loops, lines });
+        }
+        reserved.extend(band);
+    }
+    reserved
 }
 
 fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &LayerCtx) -> IslandPlan {
@@ -415,10 +463,26 @@ fn plan_island(walls: &IslandWalls, surf: &IslandSurfaces, p: &Params, ctx: &Lay
     // Pełne wypełnienia: (rola, szerokość, wzór, obszar).
     let solid_w = if first { p.first_layer_width } else { p.solid_width };
     let solid_pattern = if first { p.bottom_pattern } else { dt.internal_solid_pattern.unwrap_or(SolidPattern::Lines) };
+    let remaining;
+    let solid = if !first
+        && p.wall_loops > 0
+        && p.infill_opts.ensure_vertical_shells
+        && dt.top_density.is_none()
+        && p.tools.top == p.tools.solid
+        && p.tools.outer_wall == p.tools.solid
+        && !surf.top.is_empty()
+        && !surf.solid.is_empty()
+    {
+        let reserved = embed_perimeters(&mut plan, surf, p, ctx);
+        remaining = clip::difference(&surf.solid, &reserved);
+        &remaining
+    } else {
+        &surf.solid
+    };
     // (rola, szerokość, wzór, obszar, druga warstwa mostu wewnętrznego).
     let ib_w = p.bridge.thick_internal.unwrap_or(p.infill_width);
     let solids = [
-        (Role::SolidInfill, solid_w, solid_pattern, &surf.solid, false),
+        (Role::SolidInfill, solid_w, solid_pattern, solid, false),
         (Role::BridgeInfill, p.bridge.thick.unwrap_or(p.infill_width), SolidPattern::Lines, &surf.bridge, false),
         (Role::InternalBridgeInfill, ib_w, SolidPattern::Lines, &surf.internal_bridge, false),
         (Role::InternalBridgeInfill, ib_w, SolidPattern::Lines, &surf.internal_bridge_second, true),
@@ -1957,6 +2021,7 @@ fn slice_part(
                             z: specs[li].z,
                             height: specs[li].height,
                             below: if li > 0 { &slices[li - 1] } else { &[] },
+                            upper: walls.get(li + 1).map_or(&[], Vec::as_slice),
                             above: &above[li],
                             lightning: lightning_lines.get(li).map_or(&[][..], Vec::as_slice),
                             mirror_x: mirror_of(&w.island),

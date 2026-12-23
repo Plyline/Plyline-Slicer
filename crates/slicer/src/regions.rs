@@ -427,7 +427,27 @@ pub fn classify_layers_in(
                 // węższy niż 0,65 linii pomijamy – obwody go pokrywają; drobne okruchy też.
                 let mut band = clip::opening(&clip::difference(&horizontal, &core_v), scaled(0.325 * s_mm));
                 band.retain(|e| clip::area_mm2(std::slice::from_ref(e)) >= 1.5 * s_mm);
-                if band.is_empty() { horizontal } else { clip::difference(&horizontal, &band) }
+                if band.is_empty() {
+                    horizontal
+                } else {
+                    let mut core = clip::difference(&horizontal, &band);
+                    // Nie rozcinaj podstawy pod stopką, gdy między pełnymi pasami nie
+                    // mieści się nawet jeden rozstaw rzadkich linii po odsunięciu od brzegu.
+                    if up > 0 && p.sparse_density > 0.0 {
+                        let inset = (0.5 - p.infill_overlap).max(0.0);
+                        let half =
+                            scaled(((0.5 / p.sparse_density + inset) * s_mm).min(crate::NARROW_SOLID_HALF_WIDTH));
+                        core.retain(|e| {
+                            if !crate::infill::is_narrow(e, half) {
+                                return true;
+                            }
+                            // Przy obwodzie samego słupka zachowaj zadane wypełnienie.
+                            let rim = clip::offset(std::slice::from_ref(e), infill_s / 2, Join::Miter);
+                            !clip::difference(&rim, &horizontal).is_empty()
+                        });
+                    }
+                    core
+                }
             } else {
                 horizontal
             };

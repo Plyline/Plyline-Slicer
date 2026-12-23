@@ -1008,6 +1008,27 @@ fn plyline_one_pa_only_above_measurements() {
     assert!(result.layers.iter().flat_map(|l| &l.paths).all(|p| p.extruder == 0
         && !matches!(p.role, slicer::Role::Support | slicer::Role::SupportInterface | slicer::Role::Ironing)));
     assert_eq!(result.layers.len(), 220);
+    // Przekrój przez przednią ściankę wieży PA (0,90 mm). Obie pętle Arachne
+    // zaczynają się w ostatniej warstwie podstawy, bez pełnego wypełnienia na ich osi.
+    let tower = |layer: usize| {
+        let mut edges = Vec::new();
+        for path in &result.layers[layer - 1].paths {
+            for pair in path.points.windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                if a.y == b.y
+                    && (a.x.min(b.x)..a.x.max(b.x)).contains(&core_geom::scaled(175.))
+                    && (136.0..136.9).contains(&core_geom::unscaled(a.y))
+                {
+                    assert_eq!(path.role, slicer::Role::OuterWall);
+                    edges.push(a.y);
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges
+    };
+    assert_eq!(tower(20).len(), 2);
+    assert_eq!(tower(20), tower(21));
     let mut layer = 0;
     let mut pa = Vec::new();
     for line in g.lines() {
