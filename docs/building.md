@@ -2,9 +2,11 @@
 
 [← README](../README.md)
 
-Plyline Slicer is a desktop application for **Windows** and **Linux**. A
-[Windows x64 alpha installer](https://github.com/damian5602/plyline/releases/tag/v0.1.1-alpha.1)
-is available for testing. Follow the steps below to build the app on Linux or Windows.
+[Download 0.1.2 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.1)
+for Windows x64 (EXE), Linux x64 or ARM64 (DEB or RPM) and macOS Intel or Apple silicon
+(DMG). Compare your download with `SHA256SUMS.txt`. Windows builds lack Authenticode
+signatures. The macOS apps use ad hoc signatures and have no Apple notarization.
+The operating system may block installation.
 
 ## Requirements
 
@@ -13,6 +15,7 @@ is available for testing. Follow the steps below to build the app on Linux or Wi
   22.12+ on the 22.x line or 24+.
 - **Windows:** WebView2 (preinstalled on Windows 10/11) and *Build Tools for Visual Studio* with the
   MSVC C++ toolchain.
+- **macOS:** install Xcode Command Line Tools with `xcode-select --install`.
 - **Linux:** the Tauri system dependencies – see the
   [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). On Debian/Ubuntu:
 
@@ -35,7 +38,7 @@ npm ci
 npx tauri dev
 
 # desktop app, release build without an installer (from app/)
-npx tauri build --no-bundle             # target/release/plyline.exe (Windows) / target/release/plyline (Linux)
+npx tauri build --no-bundle             # target/release/plyline.exe (Windows) / target/release/plyline (Linux and macOS)
 ```
 
 Notes:
@@ -64,14 +67,20 @@ for `profiles/generic` with the whole `profiles/` folder. The public key for pre
 (`profiles/update-keys.pub`) is compiled into the app in both variants. `npx tauri dev` always reads
 the repository's `profiles/` directly.
 
+The manual [alpha workflow](../.github/workflows/alpha-builds.yml) builds Linux and macOS
+packages from the selected Git tag. It verifies the Linux plugin hash and checks the
+application signature, architecture and license files inside the mounted DMG. Download
+the artifacts from the workflow run, verify the release checksums and attach the packages
+to the matching prerelease. The workflow has read-only repository access.
+
 ## Application updates
 
 Install a build with the hybrid updater (0.1.1 or later) once. Release builds check
 [the latest GitHub release](https://github.com/damian5602/plyline/releases/latest)
 for `manifest.json` and `manifest.json.sig` at startup. Development builds skip this check.
 Install alpha builds manually from [Releases](https://github.com/damian5602/plyline/releases).
-The updater checks the stable channel. The first alpha uses backend version `0.1.1`, so the
-next release with backend changes must use a higher version.
+The updater checks the stable channel. Each release with backend changes must use a higher
+numeric version than the previous backend, including alpha builds.
 Downloads and activation require separate clicks. Translation packs load in place.
 A UI update reloads the WebView. Both UI reload and native restart save a temporary project
 under the local app data directory in `updates/`, restore the original path and unsaved flag,

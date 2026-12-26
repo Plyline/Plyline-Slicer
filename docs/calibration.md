@@ -28,7 +28,7 @@ measurement wizard. Plyline uses an empty plate or adds one if needed.
 
 | Bundled file | Contents |
 |---|---|
-| [Plyline-One.3mf](../crates/slicer/assets/Plyline-One.3mf) | Model geometry and 11 PA height ranges. Opening this source file directly skips the wizard. |
+| [Plyline-One.3mf](../crates/slicer/assets/Plyline-One.3mf) | Model geometry, seam marks and 11 PA height ranges. Opening this source file directly skips the wizard. |
 | [Plyline-One.json](../crates/slicer/assets/Plyline-One.json) | Settings Plyline applies when slicing the calibration plate. No manual import is needed. |
 
 To keep the wizard for later, add the model through **Calibration…** and save your project as 3MF.
@@ -66,8 +66,8 @@ Let the print cool, then choose **Enter measurements…**. Leave unmeasured grou
 For **Rear bar X (46 mm)**, approach from the back and place the outside jaws on the two
 ends of the bar, halfway up. The revised model leaves 7.5 mm between the bar and the PA
 tower and a 1.5 mm margin at the left and rear edges. Earlier plates have the same nominal
-dimensions with a narrower gap. Create a new Plyline One plate to get the updated bar
-and seam marks. Keep the jaws clear of the front seams when measuring the 12 mm depth.
+dimensions with a narrower gap. Create a new Plyline One plate in 0.1.2 or later to get the
+updated bar and seam marks. Keep the jaws clear of the front seams when measuring the 12 mm depth.
 
 | Feature in the render | Nominal size | How to check it |
 |---|---|---|

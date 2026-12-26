@@ -1,13 +1,14 @@
 # Plyline Slicer
 
-**Open-source FDM slicer for Windows and Linux.** Import STL, OBJ, 3MF or STEP files, prepare
+**Open-source FDM slicer for Windows, Linux and macOS.** Import STL, OBJ, 3MF or STEP files, prepare
 one or more build plates, inspect the toolpaths and send the job to a printer. Plyline uses Rust
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
-**[Download the Windows x64 alpha](https://github.com/damian5602/plyline/releases/tag/v0.1.1-alpha.1)** ·
-Choose the `setup.exe` installer. The setup wizard downloads the presets for your printers.
-For Linux, [build from source](docs/building.md).
+**[Download Plyline Slicer 0.1.2 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.1)** ·
+Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
+(Intel or Apple silicon). The wizard downloads presets for your printers. Install alpha
+releases manually. See [build and installation instructions](docs/building.md).
 
 [Getting started](#first-print) · [Calibration](#calibration-models) · [Saving profiles](#saving-profiles-and-projects) · [Build and install](#building-from-source) · [Documentation](#documentation)
 
@@ -272,7 +273,7 @@ by slicing the [bundled 3MF](crates/slicer/assets/Plyline-One.3mf).
 
 Use [stable Rust](https://rustup.rs) with edition 2024 support and [Node.js](https://nodejs.org)
 with npm. The project tests the app on Node 22.x (22.12 or later). On Windows, install WebView2 and the Visual Studio
-Build Tools with **Desktop development with C++**. On Linux, install the
+Build Tools with **Desktop development with C++**. On macOS, install the Xcode Command Line Tools. On Linux, install the
 [Tauri system dependencies](docs/building.md#requirements).
 
 Run these commands from the repository root to start the desktop app with hot reload.
