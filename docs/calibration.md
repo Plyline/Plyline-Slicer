@@ -15,10 +15,11 @@ to remove existing objects from the plate. Plyline One uses a separate plate.
 
 ## Plyline One
 
-![Plyline One render with horizontal holes in the rear bar, vertical holes beside the striped P, and a marked PA tower behind two bridges](images/plyline-one.png)
+![Plyline One rendered from G-code with horizontal holes in the rear bar, vertical holes beside the striped P, and a marked PA tower behind two bridges](images/plyline-one.png)
 
-*The colours highlight the striped P, size labels and pressure advance (PA) scale.
-The entire 100 × 60 × 48 mm model prints with one filament.*
+*This render follows the G-code for the bundled 100 × 60 × 48 mm model, sliced with the
+Creality K1 profile, a 0.4 mm nozzle and generic PLA. It shows 240 layers of 0.2 mm each
+in a single filament colour. The skirt is omitted.*
 
 ### Files and setup
 

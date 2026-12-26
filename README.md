@@ -177,7 +177,7 @@ print, or select one of eight dedicated tests below.
 
 <table>
 <tr>
-<td width="55%"><a href="docs/images/plyline-one.png"><img src="docs/images/plyline-one.png" alt="Plyline One with six labelled holes, a striped P, two bridges and a pressure advance tower"></a></td>
+<td width="55%"><a href="docs/images/plyline-one.png"><img src="docs/images/plyline-one.png" alt="Single-filament G-code render of Plyline One showing six labelled holes, a striped P, two bridges and the pressure advance scale"></a></td>
 <td>
 
 **[Plyline One](docs/calibration.md#plyline-one) · 100 × 60 × 48 mm**
@@ -187,7 +187,7 @@ the base to check elephant foot. Pick the cleanest corner from 11 pressure advan
 (0–0.10). Inspect the 10 and 20 mm bridges and the striped P for fine detail.
 
 Use **Add to plate** with a 0.4 mm nozzle and firmware that supports PA. The model prints
-with one filament. The colours highlight features in the render.
+with one filament. The render shows all 240 layers at 0.2 mm.
 
 [3MF model](crates/slicer/assets/Plyline-One.3mf) · [Plate settings](crates/slicer/assets/Plyline-One.json)
 
@@ -247,7 +247,8 @@ for Klipper and Marlin. It calculates suggested values for review. It never writ
 | Follow the order of walls, infill and top surfaces. | Check where cooling, overhangs or volumetric flow limit the speed. |
 
 The [rendering tools](docs/tools/make_images.py) turn sliced G-code and model meshes into the
-illustrations in [`docs/`](docs). The Plyline One render uses the bundled 3MF geometry.
+illustrations in [`docs/`](docs). The Plyline One render follows the extrusion paths generated
+by slicing the [bundled 3MF](crates/slicer/assets/Plyline-One.3mf).
 
 ## Documentation
 
