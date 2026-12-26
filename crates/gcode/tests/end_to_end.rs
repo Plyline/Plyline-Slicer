@@ -992,12 +992,40 @@ fn slice_calib_on(
             .zip(&range_cfgs)
             .map(|(r, c)| slicer::HeightRange { from_z: r.from_z, to_z: r.to_z, config: c })
             .collect(),
-        paint: None,
+        paint: (!o.paint.is_empty()).then_some(&o.paint),
         layer_profile: None,
     }];
     let r = slicer::slice_objects(&objs, base).unwrap();
     let g = gcode::generate(&r, base, &job()).text;
     (r, g)
+}
+
+// Ścianki między otworami rozdzielają obrys belki na maksymalnie cztery pętle.
+fn check_bar_seams(result: &slicer::SliceResult) {
+    use core_geom::scaled;
+    for layer in result.layers.iter().filter(|l| l.z > 4.001 && l.z <= 20.001) {
+        let mut count = 0;
+        let mut end = None;
+        for path in &layer.paths {
+            let start = path.points[0];
+            // Zmiana prędkości nawisu lub szerokości ścieżki nie tworzy nowego szwu.
+            let continued = end == Some(start);
+            end = if path.closed { Some(start) } else { path.points.last().copied() };
+            if continued || path.role != slicer::Role::OuterWall || start.x >= scaled(149.) || start.y < scaled(166.) {
+                continue;
+            }
+            if layer.z > 19. && start.y > scaled(167.) && start.y < scaled(178.) {
+                continue; // cyfry na górze belki
+            }
+            assert!(
+                start.y < scaled(167.) && (scaled(102.5)..scaled(146.6)).contains(&start.x),
+                "bar seam at {start:?}, Z={}",
+                layer.z
+            );
+            count += 1;
+        }
+        assert!((1..=4).contains(&count), "{count} bar seams at Z={}", layer.z);
+    }
 }
 
 #[test]
@@ -1009,6 +1037,7 @@ fn plyline_one_horizontal_hole_layers_keep_pa_steps() {
     let mut settings = o.changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>();
     settings.push(("horizontal_hole_layers", serde_json::json!(true)));
     let (result, _) = slice_calib_on(o, printer, (150., 150.), &config(printer, &settings));
+    check_bar_seams(&result);
     for z in [5.08, 7.08, 9.08, 14.96, 16.96, 18.96] {
         assert!(result.layers.iter().any(|l| (l.z - z).abs() < 1e-6 && (l.height - 0.08).abs() < 1e-6));
     }
@@ -1048,6 +1077,7 @@ fn plyline_one_pa_only_above_measurements() {
     assert!(result.layers.iter().flat_map(|l| &l.paths).all(|p| p.extruder == 0
         && !matches!(p.role, slicer::Role::Support | slicer::Role::SupportInterface | slicer::Role::Ironing)));
     assert_eq!(result.layers.len(), 240);
+    check_bar_seams(&result);
     // Przekrój przez przednią ściankę wieży PA (0,90 mm). Obie pętle Arachne
     // zaczynają się w ostatniej warstwie podstawy, bez pełnego wypełnienia na ich osi.
     let tower = |layer: usize| {

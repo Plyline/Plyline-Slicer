@@ -680,6 +680,7 @@
       scale: [1, 1, 1],
       changes: l.state?.changes ?? {},
       ranges: l.state?.ranges ?? [],
+      paint: paintFromSets(l.paint, l.triangles),
       plate: activePlate,
     }));
     const all = [...plateObjects, ...added];

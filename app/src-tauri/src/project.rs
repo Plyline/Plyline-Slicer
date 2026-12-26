@@ -824,9 +824,12 @@ mod tests {
             .into_iter()
             .map(|r| RangeSettings { from_z: r.from_z, to_z: r.to_z, changes: r.changes.into_iter().collect() })
             .collect();
-        let bytes =
-            build_project(&[(o.name, o.mesh, mat, state.clone(), Default::default())], &settings_with(vec![])).unwrap();
+        let paint = PaintSets::from_facets(&o.paint);
+        assert!(!paint.seam_split.is_empty());
+        let facets = paint.to_facets(o.mesh.triangles.len());
+        let bytes = build_project(&[(o.name, o.mesh, mat, state.clone(), facets)], &settings_with(vec![])).unwrap();
         let archive = mesh::threemf::read(&bytes).unwrap();
+        assert_eq!(archive.items[0].paint, o.paint);
         let (_, objects) = read_project(&archive).unwrap().unwrap();
         assert_eq!(objects[0].state, state);
         assert_eq!(state.ranges.len(), 11);

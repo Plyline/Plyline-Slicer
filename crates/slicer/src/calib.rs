@@ -77,6 +77,7 @@ pub struct CalibObject {
     pub name: String,
     /// Siatka stojąca na stole, wyśrodkowana w XY w (0, 0).
     pub mesh: TriangleMesh,
+    pub paint: mesh::paint::FacetPaint,
     /// Ustawienia obiektu.
     pub changes: serde_json::Map<String, Value>,
     pub ranges: Vec<CalibRange>,
@@ -221,6 +222,7 @@ fn plyline_one() -> Result<Calibration, String> {
     let [item]: [_; 1] = archive.items.try_into().map_err(|_| invalid())?;
     let mut model = obj(item.name, item.mesh, plyline_one_settings());
     model.ranges = object.ranges;
+    model.paint = item.paint;
     let steps = model
         .ranges
         .iter()
@@ -276,7 +278,7 @@ fn holed_block(w: f64, d: f64, h: f64, hole: f64) -> TriangleMesh {
 }
 
 fn obj(name: impl Into<String>, mesh: TriangleMesh, changes: serde_json::Map<String, Value>) -> CalibObject {
-    CalibObject { name: name.into(), mesh: centered(mesh), changes, ranges: Vec::new() }
+    CalibObject { name: name.into(), mesh: centered(mesh), paint: Default::default(), changes, ranges: Vec::new() }
 }
 
 /// Nominalne wymiary modeli kreatorów (używane też w oknie pomiarów).
@@ -405,6 +407,7 @@ fn temperature(r: &CalibRequest) -> Result<Calibration, String> {
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
+            paint: Default::default(),
             name: i18n::tr!("Temperature tower {from}–{to} °C", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes: serde_json::Map::new(),
@@ -434,6 +437,7 @@ fn flow(r: &CalibRequest) -> Result<Calibration, String> {
         changes.insert("top_shell_layers".into(), json!(5));
         changes.insert("top_surface_pattern".into(), json!("monotonic"));
         objects.push(CalibObject {
+            paint: Default::default(),
             name: name.clone(),
             mesh: centered(loft(&[(0.0, rect(0.0, 0.0, 20.0, 20.0)), (3.0, rect(0.0, 0.0, 20.0, 20.0))])),
             changes,
@@ -478,6 +482,7 @@ fn pressure_advance(r: &CalibRequest) -> Result<Calibration, String> {
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
+            paint: Default::default(),
             name: i18n::tr!("PA tower {from}–{to}", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes,
@@ -541,6 +546,7 @@ fn retraction(r: &CalibRequest) -> Result<Calibration, String> {
     Ok(Calibration {
         kind: r.kind,
         objects: vec![CalibObject {
+            paint: Default::default(),
             name: i18n::tr!("Retraction tower {from}–{to} mm", from = fmt(vals[0]), to = fmt(vals[vals.len() - 1])),
             mesh,
             changes: serde_json::Map::new(),

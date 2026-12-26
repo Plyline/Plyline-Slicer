@@ -38,7 +38,7 @@
   <details>
     <summary>{t("Automatic settings for this plate")} · {rows.length}</summary>
     <div class="body">
-      <p>{t("Use the first filament, a 0.4 mm nozzle and 100% scale. Check temperature and flow before testing. Keep the model upright. Painting and manual layer heights are ignored during this test.")}</p>
+      <p>{t("Use the first filament, a 0.4 mm nozzle and 100% scale. Check temperature and flow before testing. Keep the model upright. The rear bar has seam marks on its front face to keep the 46 mm measurement clear. Support and color painting, seam blockers and manual layer heights are ignored.")}</p>
       <p>{t("The preset stays unchanged. Temperature, flow, acceleration, speed limits and current dimensional corrections remain in effect. The outer wall keeps its speed during cooling. Judge PA at the front corners, away from the rear seam.")}</p>
       {#if rows.length}
         <table>

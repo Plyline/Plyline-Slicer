@@ -41,12 +41,14 @@ calibration bar to compare the active profile with the test. The changes apply o
 the Plyline One plate, including when you reopen a saved calibration project.
 
 - The test disables supports, raft, brim, draft shield, prime tower, timelapse, vase mode,
-  ironing, fuzzy skin, hole reshaping and automatic overhang reshaping. It ignores painting
+  ironing, fuzzy skin, hole reshaping and automatic overhang reshaping. It ignores support and color painting, seam blockers
   and manual layer heights. Your saved model and presets keep their settings.
 - If [Optimize horizontal holes](slicing.md#optimize-horizontal-holes) is on, the three horizontal
   holes in the rear bar get thinner layers where printer limits allow. The PA bands retain
   their 0.2 mm layers.
-- The seam moves to the rear. Inspect the front corners. Adaptive PA, scarf seams and
+- The PA tower seam stays at the rear. Inspect the front corners. The rear bar has
+  its own seam marks on the front face, clear of the two ends used for the 46 mm
+  measurement. Adaptive PA, scarf seams and
   extrusion rate smoothing are off. Minimum layer time can slow inner paths while the
   outer wall follows the profile speed and volumetric limits.
 - With vertical shells and 100% top density, the outlines of the tower and bridge feet start
@@ -64,7 +66,8 @@ Let the print cool, then choose **Enter measurements…**. Leave unmeasured grou
 For **Rear bar X (46 mm)**, approach from the back and place the outside jaws on the two
 ends of the bar, halfway up. The revised model leaves 7.5 mm between the bar and the PA
 tower and a 1.5 mm margin at the left and rear edges. Earlier plates have the same nominal
-dimensions with a narrower gap.
+dimensions with a narrower gap. Create a new Plyline One plate to get the updated bar
+and seam marks. Keep the jaws clear of the front seams when measuring the 12 mm depth.
 
 | Feature in the render | Nominal size | How to check it |
 |---|---|---|

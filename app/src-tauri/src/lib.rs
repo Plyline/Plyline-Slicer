@@ -414,7 +414,7 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
             layer_profile: Vec::new(),
             plate: 0,
         };
-        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &Default::default(), Vec::new()));
+        out.extend(register_mesh(&mut objects, o.name, o.mesh, Some(st), &o.paint, Vec::new()));
     }
     Ok(CalibModel {
         kind: c.kind,
@@ -593,7 +593,12 @@ fn prepare_calibration(
     }
     changes.extend(fixed);
     one.layer_profile.clear();
-    one.paint = project::PaintSets::default();
+    // Zachowaj szwy z modelu 3MF na przedniej stronie belki, z dala od szczęk suwmiarki.
+    one.paint = project::PaintSets {
+        seam: std::mem::take(&mut one.paint.seam),
+        seam_split: std::mem::take(&mut one.paint.seam_split),
+        ..Default::default()
+    };
     Ok(())
 }
 
