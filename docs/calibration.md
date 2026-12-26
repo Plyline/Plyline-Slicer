@@ -61,6 +61,11 @@ the Plyline One plate, including when you reopen a saved calibration project.
 
 Let the print cool, then choose **Enter measurements…**. Leave unmeasured groups blank.
 
+For **Rear bar X (46 mm)**, approach from the back and place the outside jaws on the two
+ends of the bar, halfway up. The revised model leaves 7.5 mm between the bar and the PA
+tower and a 1.5 mm margin at the left and rear edges. Earlier plates have the same nominal
+dimensions with a narrower gap.
+
 | Feature in the render | Nominal size | How to check it |
 |---|---|---|
 | Base and rear bar | 100 × 60 mm and 46 × 12 mm | Measure X and Y halfway up each part. For elephant foot, also measure X at the first layer. |

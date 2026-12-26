@@ -564,6 +564,19 @@ mod tests {
     }
 
     #[test]
+    fn plyline_one_rear_bar_has_room_for_calipers() {
+        let c = plyline_one().unwrap();
+        let mesh = &c.objects[0].mesh;
+        let base = mesh.bounding_box().unwrap();
+        let rear = mesh.vertices.iter().copied().filter(|p| p.z > 4.0 && p.y > 14.0);
+        let bar = core_geom::BoundingBox3::from_points(rear.clone().filter(|p| p.x < 0.0)).unwrap();
+        let tower = core_geom::BoundingBox3::from_points(rear.filter(|p| p.x >= 0.0)).unwrap();
+        assert_eq!((bar.size().x, bar.size().y, bar.max.z), (46.0, 12.0, 20.0));
+        assert_eq!((bar.min.x - base.min.x, base.max.y - bar.max.y), (1.5, 1.5));
+        assert!(tower.min.x - bar.max.x >= 7.5);
+    }
+
+    #[test]
     fn meshes_are_closed() {
         for r in [
             req(CalibKind::PlylineOne, 0.0, 0.0, 0.0),
