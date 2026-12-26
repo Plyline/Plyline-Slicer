@@ -29,8 +29,8 @@
   "bundle": {
     "active": true,
     "publisher": "Damian Owczarek",
-    "copyright": "Copyright (C) 2026 Damian Owczarek. Licensed under AGPL-3.0-or-later.",
-    "license": "AGPL-3.0-or-later",
+    "copyright": "Copyright (C) 2026 Damian Owczarek. Licensed under AGPL-3.0-only.",
+    "license": "AGPL-3.0-only",
     "homepage": "https://github.com/damian5602/plyline",
     "targets": "all",
     "icon": [

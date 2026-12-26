@@ -3,7 +3,7 @@ name = "cli"
 description = "Narzędzie wiersza poleceń slicera"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "AGPL-3.0-only"
 rust-version.workspace = true
 publish = false
 

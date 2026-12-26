@@ -232,14 +232,21 @@ npm run licenses:check    # fails when a shipped crate or package (name + versio
 ```
 
 - Rust: the crate list is `cargo tree -e normal` of the workspace (no build or dev dependencies)
-  for Windows x64, Linux x64 and macOS x64/arm64; the texts come from cargo-about
+  for Windows x64, Linux x64/arm64 and macOS x64/arm64. Texts come from cargo-about
   (`about.toml`). A dependency under a license that is not in `accepted` in `about.toml` stops the
   generator – check that it is compatible with the AGPL before adding it there.
 - JavaScript: the `dependencies` of `app/package.json` (three.js, Tauri API and dialog plugin,
   fonts) with their dependencies, plus the Svelte and SvelteKit client runtime; the texts come
   from the `LICENSE*` files in `node_modules`.
-- The output is deterministic (sorted, no dates), so an unchanged dependency tree gives an
-  unchanged file.
+- If cargo-about supplies a blank copyright template, the generator reads the package's
+  own license or uses upstream credits. Review these credits when changing versions.
+  Check the six MPL source links against the release lockfile and distribute the notices
+  alongside the binaries.
+- Tauri adds the Linux GStreamer plugin separately. The alpha workflow verifies its
+  SHA-256 against [upstream 0.0.2](https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/tag/gst-plugin-tauri-v0.0.2).
+  When this changes, review the plugin's Cargo.lock and normal Linux dependencies,
+  update the notices in `app/scripts/gst-plugin-tauri-0.0.2.md` and the workflow hashes,
+  then run `npm run licenses` again.
 
 Code derived from other slicers (OrcaSlicer, Bambu Studio, PrusaSlicer, CuraEngine) and the origin
 of the bundled printer profiles are described in `NOTICE`.

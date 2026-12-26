@@ -2,10 +2,11 @@ Plyline Slicer
 Copyright (C) 2026 Damian Owczarek <dowczarek@proton.me>
 Source code: https://github.com/damian5602/plyline
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU Affero General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option) any
-later version.
+The combined program is distributed under the GNU Affero General Public
+License version 3 (AGPL-3.0-only). You may redistribute and modify it under
+those terms. Original code written for Plyline is separately available under
+version 3 or any later version (AGPL-3.0-or-later). Third-party material
+retains its own notices and license terms.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
@@ -14,11 +15,15 @@ The full text of the license is in the LICENSE file.
 
 Third-party material
 --------------------
+Damian Owczarek adapted the following work for Plyline in December 2026.
+For dated changes, source files and build instructions see
+https://github.com/damian5602/plyline/commits/main/ and docs/building.md.
+
 Code derived from other slicers. Several algorithms and file formats of Plyline
 were implemented in Rust from the source code of other open-source slicers,
 following it closely rather than copying files, and are therefore treated as
 derived from those programs:
-- OrcaSlicer (https://github.com/SoftFever/OrcaSlicer; copyright SoftFever and
+- OrcaSlicer (https://github.com/OrcaSlicer/OrcaSlicer; copyright SoftFever and
   the OrcaSlicer contributors): IDEX/IQEX copy and mirror modes and print zones
   (IMEXHelpers.cpp, IMEXZones.cpp, GCode.cpp), adaptive pressure advance
   (AdaptivePAInterpolator.cpp, PchipInterpolatorHelper.cpp), flush volumes and
@@ -32,57 +37,65 @@ derived from those programs:
   Metadata/model_settings.config, Metadata/custom_gcode_per_layer.xml, paint
   data) and the .gcode.3mf print package.
 - PrusaSlicer (https://github.com/prusa3d/PrusaSlicer; copyright Prusa Research)
-  and Slic3r (copyright Alessandro Ranellucci and the Slic3r contributors), on
-  which Bambu Studio and OrcaSlicer are based: the 3MF format (3mf.cpp:
+  and Slic3r (https://github.com/slic3r/Slic3r, copyright Alessandro Ranellucci
+  and the Slic3r contributors), on which Bambu Studio and OrcaSlicer are
+  based: the 3MF format (3mf.cpp,
+  copyright 2018-2023 Prusa Research and 2020 Henner Zeller,
   Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml, MMU/seam/support paint
   data and its TriangleSelector encoding), the G-code template language and
   placeholders, the Arachne wall generator (WallToolPaths, beading strategies),
   wipe into infill/objects, and the binary G-code format (.bgcode) as
   implemented in libbgcode (https://github.com/prusa3d/libbgcode).
-- CuraEngine (https://github.com/Ultimaker/CuraEngine; copyright UltiMaker), the
+- CuraEngine (https://github.com/Ultimaker/CuraEngine; copyright Ultimaker B.V.), the
   origin of the Arachne beading strategies used by PrusaSlicer and OrcaSlicer.
-Cura profile import (.curaprofile, .inst.cfg, .def.json) only reads Cura's file
-formats and contains no Cura code.
+  PrusaSlicer's Arachne/WallToolPaths.cpp credits Ultimaker B.V. (2022).
 
-License compatibility. All of these programs are licensed under the GNU Affero
-General Public License version 3 – the same license family as Plyline:
+Interoperability references
+- Cura profile import reads .curaprofile, .inst.cfg and .def.json. The tests use
+  synthetic definitions based on Cura's format (https://github.com/Ultimaker/Cura).
+- Duet HTTP API https://github.com/Duet3D/RepRapFirmware/wiki/HTTP-requests
+- PrusaLink API https://github.com/prusa3d/Prusa-Link-Web/blob/master/spec/openapi.yaml
+
+License compatibility. The slicer adaptations above use version 3 of the
+GNU Affero General Public License based on these upstream terms:
 - PrusaSlicer and CuraEngine: "AGPLv3 or higher" (source file headers);
 - OrcaSlicer, Bambu Studio, Slic3r and libbgcode: "GNU Affero General Public
-  License, version 3" (LICENSE file and README), without an "or later" option.
-Plyline's own code is licensed under AGPL-3.0-or-later. Because Plyline contains
-work derived from programs licensed under AGPL-3.0 only, the combined work as a
-whole – including the released binaries – is distributed under the terms of the
-GNU Affero General Public License version 3; the "or later" option applies to
-the parts written for Plyline. Copyright in the derived parts remains with the
-authors of the original programs.
+  License, version 3" (applied here without assuming an "or later" option).
+Copyright in the adapted material remains with the upstream authors. The
+combined application, including released binaries, is distributed under GNU
+AGPL version 3. The later-version option applies to Plyline's original work.
 
 Presets imported by the user from PrusaSlicer, OrcaSlicer or Bambu Studio (all
 AGPL-3.0) keep their origin in the preset's `source` field.
 
-The vendor preset packages in profiles/ (every folder except profiles/generic)
-are generated from the vendor profiles distributed with OrcaSlicer 2.5.0
-(https://github.com/SoftFever/OrcaSlicer, resources/profiles), licensed under
-the GNU Affero General Public License v3.0; the printer model pictures in
-profiles/<vendor>/cover/ are downscaled copies of OrcaSlicer's
+Plyline converted the vendor presets on 20 December 2026. All profiles/
+packages except profiles/generic derive from OrcaSlicer 2.5.0 (GNU AGPL v3)
+https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.0/resources/profiles
+The printer pictures in profiles/<vendor>/cover/ are downscaled copies of
+OrcaSlicer's
 <model>_cover.png files. OrcaSlicer's profiles are themselves based on Bambu
 Studio (Bambu Lab), PrusaSlicer (Prusa Research) and the printer vendors'
 contributions; copyright remains with their authors. Each generated preset
-names its source file in the `source` field, and each package's _vendor.json
-names the source version and the command used (plyline-cli presets
-build-library).
+names the upstream profile and vendor version in its `source` field.
+Each _vendor.json records the version and conversion command. Updates are
+published at https://github.com/damian5602/plyline-profiles.
 The printer model pictures may show trademarks of, and be copyrighted by, the
 printer manufacturers; they are shown only to identify the printer models.
 
-Dependencies (their own licenses, compatible with AGPL-3.0; the full license
-texts of every Rust crate and JavaScript package shipped in the app, with their
-versions, are in THIRD-PARTY-LICENSES.md):
+Dependencies retain their licenses. THIRD-PARTY-LICENSES.md lists the
+versions and license texts for Rust and frontend dependencies.
 - Tauri (MIT / Apache-2.0)
+- Linux packages include libgsttauriasset.so (gst-plugin-tauri 0.0.2).
+  Copyright (c) 2017 - Present Tauri Apps Contributors. See the Tauri MIT
+  text in THIRD-PARTY-LICENSES.md and the source at
+  https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2
 - Svelte, SvelteKit, Vite (MIT)
 - three.js (MIT)
 - serde, serde_json, indexmap, thiserror, clap (MIT / Apache-2.0)
 - OpenH264 (BSD-2-Clause, Cisco Systems) via the openh264 crate (BSD-2-Clause) –
   H.264 decoding of Bambu Lab X1/H2D cameras; compiled from source, without
-  Cisco binaries (Cisco's patent license covers only their binaries)
+  Cisco binaries. Cisco's binary distribution terms do not establish patent
+  coverage for this build. See https://www.openh264.org/faq.html
 - jpeg-encoder (MIT / Apache-2.0 and IJG)
 - truck (truck-stepio, truck-meshalgo, truck-geometry, truck-topology,
   truck-modeling, truck-polymesh, truck-base; Apache-2.0, RICOS Co. Ltd.) and
@@ -91,5 +104,5 @@ versions, are in THIRD-PARTY-LICENSES.md):
 - Fonts Inter, JetBrains Mono and Space Grotesk (SIL Open Font License 1.1) via
   the @fontsource packages
 - MPL-2.0 crates (serialport, option-ext, cssparser, cssparser-macros, selectors,
-  dtoa-short) are used unmodified; their source code is available from
-  https://crates.io
+  dtoa-short) are used unmodified under the Mozilla Public License 2.0.
+  See the source links for the exact versions in THIRD-PARTY-LICENSES.md.

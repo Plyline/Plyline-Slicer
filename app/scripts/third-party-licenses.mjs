@@ -32,7 +32,13 @@ const outFile = join(root, "THIRD-PARTY-LICENSES.md");
 const check = process.argv.includes("--check");
 
 /** Must match `targets` in about.toml. */
-const TARGETS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"];
+const TARGETS = [
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+];
 /** Bundled frontend packages: production dependencies plus the svelte / SvelteKit runtime. */
 const NPM_ROOTS = [...Object.keys(readJson(join(app, "package.json")).dependencies ?? {}), "svelte", "@sveltejs/kit"].sort();
 /** Dependencies imported by the client runtime of these build-time packages (all others: none). */
@@ -105,6 +111,38 @@ function workspaceMembers() {
   return meta.packages.filter((p) => ids.has(p.id)).map((p) => p.name);
 }
 
+// cargo-about sometimes returns an SPDX template even when the crate includes a license.
+// For crates published without it, retain the notices from the upstream revision in
+// .cargo_vcs_info.json or an author credit when the project provides no copyright line.
+function completeNotice(entry, dir) {
+  const { name } = entry.crate;
+  const file = licenseFiles(dir).find((f) => /license[-_]mit$/i.test(basename(f))) ?? {
+    chrono: join(dir, "LICENSE.txt"),
+    "curve25519-dalek": join(dir, "LICENSE"),
+    dpi: join(dir, "LICENSE-LIBM-MIT"),
+    "brotli-decompressor": join(dir, "LICENSE"),
+  }[name];
+  if (file) {
+    if (name === "brotli-decompressor") entry.id = "BSD-3-Clause";
+    return readFileSync(file, "utf8");
+  }
+  const credit = {
+    Inflector: "Copyright 2017 Josh Teeter",
+    "alloc-stdlib": "Copyright (c) 2016 Dropbox, Inc.\nAll rights reserved.",
+    "array-macro": "Copyright 2017 - 2022 Kamila Borowska <kamila@borowska.pw>",
+    convert_case: "Author: David Purdum",
+    dispatch2: "Authors: Mads Marquart, Mary and contributors",
+    dlopen2: "Copyright (c) 2017 Szymon Wieloch\nCopyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>\nCopyright (C) 2022 OpenByte <development.openbyte@gmail.com>",
+    katexit: "Copyright (c) 2021 Toshiki Teramura (@termoshtt)",
+    "mac-notification-sys": "Copyright (c) 2017 Felix Döring",
+    objc2: "Authors: Mads Marquart and the objc2 contributors",
+    openh264: "Wrapper code by Ralf Biedert",
+    "webview2-com": "Copyright (c) 2021 Bill Avery",
+  }[name.replace(/^(objc2(-.*)?|block2)$/, "objc2").replace(/^dlopen2_derive$/, "dlopen2").replace(/^webview2-com-.*/, "webview2-com")];
+  if (!credit) throw new Error(`Missing copyright notice for ${name} ${entry.crate.version}`);
+  return entry.text.replace(/^Copyright \(c\) <year> .*$/m, credit);
+}
+
 /** Groups (license id, text) → crates, from cargo-about plus the crates it missed. */
 function rustGroups(crates) {
   const wanted = new Set(crates.map((c) => `${c.name} ${c.version}`));
@@ -147,6 +185,16 @@ function rustGroups(crates) {
       if (pkg.license_file) files.push(join(dir, pkg.license_file));
       if (!files.length) throw new Error(`no license file in ${c.name} ${c.version} (${pkg.license}) – add it by hand`);
       for (const f of [...new Set(files)]) kept.push({ id: pkg.license ?? "see text", text: readFileSync(f, "utf8"), crate: c, fromLicenseFile: true });
+    }
+  }
+  const dirs = new Map(cargoMetadata().packages.map((p) => [`${p.name} ${p.version}`, dirname(p.manifest_path)]));
+  for (const e of kept) {
+    const dir = dirs.get(`${e.crate.name} ${e.crate.version}`);
+    if (e.text.includes("<year>")) e.text = completeNotice(e, dir);
+    const copyright = join(dir, "COPYRIGHT");
+    if (existsSync(copyright)) {
+      const notice = norm(readFileSync(copyright, "utf8"));
+      if (!norm(e.text).includes(notice)) e.text = notice + "\n\n" + e.text;
     }
   }
   return group(kept.map((e) => ({ id: e.id, text: e.text, pkg: e.crate })));
@@ -232,9 +280,16 @@ function section(title, intro, pkgs, groups) {
 
 const crates = rustCrates();
 const pkgs = npmPackages();
+const gst = norm(readFileSync(join(app, "scripts", "gst-plugin-tauri-0.0.2.md"), "utf8"));
+
+function validateNotices(text) {
+  if (text.includes("Copyright (c) <year>") || !TARGETS.every((target) => text.includes(target)) || !norm(text).includes(gst))
+    throw new Error("Incomplete platform or copyright notices. Run npm run licenses.");
+}
 
 if (check) {
   const text = existsSync(outFile) ? readFileSync(outFile, "utf8") : "";
+  validateNotices(text);
   const listed = new Set([...text.matchAll(/^- (\S+) (\S+)$/gm)].map((m) => `${m[1]} ${m[2]}`));
   const missing = [...crates, ...pkgs].map((p) => `${p.name} ${p.version}`).filter((k) => !listed.has(k));
   if (missing.length) {
@@ -243,22 +298,28 @@ if (check) {
   }
   console.log(`THIRD-PARTY-LICENSES.md lists all ${crates.length} Rust crates and ${pkgs.length} npm packages.`);
 } else {
+  const groups = rustGroups(crates);
+  const mpl = groups.filter((g) => g.id === "MPL-2.0").flatMap((g) => g.pkgs).sort(cmpPkg);
   const out = [
     "# Third-party licenses",
     "",
     "Full license texts of the third-party components shipped in Plyline Slicer (the desktop app",
-    "and plyline-cli), grouped by identical text. Plyline Slicer itself is licensed under",
-    "AGPL-3.0-or-later (see LICENSE); attributions and the code derived from other slicers are",
-    "described in NOTICE.",
+    "and plyline-cli), grouped by identical text. The combined program is distributed under",
+    "AGPL-3.0-only (see LICENSE). NOTICE describes the original AGPL-3.0-or-later code,",
+    "adaptations from other slicers and additional components included by the packager.",
     "",
     "Generated by `npm run licenses` (app/scripts/third-party-licenses.mjs, cargo-about with",
     "about.toml) – do not edit by hand.",
+    "",
+    "## Source code of unmodified MPL-2.0 components",
+    "",
+    ...mpl.map(({ name, version }) => `- [${name} ${version}](https://crates.io/api/v1/crates/${name}/${version}/download)`),
     "",
     section(
       "Rust crates",
       `Normal (non-build, non-dev) dependencies of the Cargo workspace (the app and plyline-cli)\nfor ${TARGETS.join(", ")}.\nFor crates offered under several licenses the text of the license chosen in about.toml is\nreproduced; a heading with \`OR\` means the crate's own license files for that choice.`,
       crates,
-      rustGroups(crates),
+      groups,
     ),
     "",
     section(
@@ -268,7 +329,10 @@ if (check) {
       npmGroups(pkgs),
     ),
     "",
+    gst,
+    "",
   ].join("\n");
+  validateNotices(out);
   writeFileSync(outFile, out);
   console.log(`Wrote THIRD-PARTY-LICENSES.md: ${crates.length} Rust crates, ${pkgs.length} npm packages, ${(out.length / 1024).toFixed(0)} KiB.`);
 }

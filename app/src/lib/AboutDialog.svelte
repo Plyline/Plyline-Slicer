@@ -76,11 +76,11 @@
         <span class="sel">{SOURCE}</span>
         <button class="mini" onclick={() => copy(SOURCE)} title={t("Copy")} aria-label={t("Copy")}><Icon name={copied === SOURCE ? "check" : "copy"} size={13} /></button>
       </div>
-      <div class="row"><span class="muted">{t("License")}</span><span>GNU AGPL-3.0-or-later</span><span></span></div>
+      <div class="row"><span class="muted">{t("License")}</span><span>GNU AGPL-3.0-only</span><span></span></div>
     </div>
 
     <p>
-      {t("Plyline is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.")}
+      {t("You can redistribute and modify Plyline under the GNU Affero General Public License, version 3. Original Plyline code is available under version 3 or later.")}
     </p>
     <p class="warranty">
       {t("This program comes with ABSOLUTELY NO WARRANTY, to the extent permitted by applicable law. See the license for details.")}
@@ -104,6 +104,7 @@
         <p class="muted">{t("Loading…")}</p>
       {/if}
     </details>
+    <p class="muted">{t("This application is released with the help of AI.")}</p>
   </div>
   {#snippet footer()}
     <div class="spacer"></div>
