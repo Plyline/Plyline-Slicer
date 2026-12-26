@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-[Download 0.1.2 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.1)
+[Download 0.1.2 Alpha 2](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.2)
 for Windows x64 (EXE), Linux x64 or ARM64 (DEB or RPM) and macOS Intel or Apple silicon
 (DMG). Compare your download with `SHA256SUMS.txt`. Windows builds lack Authenticode
 signatures. The macOS apps use ad hoc signatures and have no Apple notarization.

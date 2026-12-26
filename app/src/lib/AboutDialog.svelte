@@ -60,6 +60,7 @@
       <Logo size={44} />
       <div>
         <h3>Plyline Slicer</h3>
+        <p class="muted">{t("This application is released with the help of AI.")}</p>
         {#if version}<span class="muted">{t("Version {version}", { version })}</span>{/if}
       </div>
     </div>
@@ -104,7 +105,6 @@
         <p class="muted">{t("Loading…")}</p>
       {/if}
     </details>
-    <p class="muted">{t("This application is released with the help of AI.")}</p>
   </div>
   {#snippet footer()}
     <div class="spacer"></div>

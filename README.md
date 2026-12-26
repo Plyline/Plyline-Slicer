@@ -1,11 +1,13 @@
 # Plyline Slicer
 
+_This application is released with the help of AI._
+
 **Open-source FDM slicer for Windows, Linux and macOS.** Import STL, OBJ, 3MF or STEP files, prepare
 one or more build plates, inspect the toolpaths and send the job to a printer. Plyline uses Rust
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
-**[Download Plyline Slicer 0.1.2 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.1)** ·
+**[Download Plyline Slicer 0.1.2 Alpha 2](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.2)** ·
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
 (Intel or Apple silicon). The wizard downloads presets for your printers. Install alpha
 releases manually. See [build and installation instructions](docs/building.md).
@@ -371,5 +373,3 @@ Slic3r, libbgcode and CuraEngine. It also documents the source of the printer pr
 and images. [Third-party licenses](THIRD-PARTY-LICENSES.md) lists dependency versions,
 license texts and links to the source of the MPL components. These files are installed
 with the app and available under **About**.
-
-This application is released with the help of AI.
