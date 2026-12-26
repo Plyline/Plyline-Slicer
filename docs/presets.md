@@ -373,8 +373,8 @@ configuration updates.
 - **Where updates come from.** An index file, `profiles-index.json`, lists the packages with version,
   SHA-256 checksum, size, change notes and the address of a `.zip` archive. The default source is the
   latest release of the separate presets repository
-  [damian5602/plyline-profiles](https://github.com/damian5602/plyline-profiles)
-  (`https://github.com/damian5602/plyline-profiles/releases/latest/download/profiles-index.json`);
+  [Plyline/Printer-Profiles](https://github.com/Plyline/Printer-Profiles)
+  (`https://github.com/Plyline/Printer-Profiles/releases/latest/download/profiles-index.json`);
   while no release publishes it, a check simply reports that nothing is published (HTTP 404). **Update
   source** in the panel below accepts your own `https://` server or a local folder
   (`file:///C:/mirror/profiles-index.json`; on Windows only drive-letter paths, no network shares).
@@ -475,7 +475,7 @@ setup for the maintainer:
 ### Publishing vendor presets
 
 The vendor packages are published from the separate presets repository
-[damian5602/plyline-profiles](https://github.com/damian5602/plyline-profiles) (`profiles/<vendor>/`
+[Plyline/Printer-Profiles](https://github.com/Plyline/Printer-Profiles) (`profiles/<vendor>/`
 plus README, LICENSE and NOTICE). With a local clone next to this repository (`../plyline-profiles`)
 and the signing key, one command publishes a release:
 
@@ -486,7 +486,7 @@ PLYLINE_UPDATE_KEY_FILE=~/.plyline-keys/plyline-update.key scripts/publish-profi
 The script validates the presets (`presets validate --strict`), copies `profiles/` into the clone and
 commits the changes, builds one archive per vendor, the printer catalog (`printer-catalog.json`) and
 the index with absolute addresses for the tag
-(`presets bundle --base-url https://github.com/damian5602/plyline-profiles/releases/download/<tag>`),
+(`presets bundle --base-url https://github.com/Plyline/Printer-Profiles/releases/download/<tag>`),
 signs the index, pushes the commit and tag and creates the GitHub release (as a draft, uploads the
 files, then publishes it). It refuses a tag that already has a release – published files are never
 replaced. The index time is the commit's time (`SOURCE_DATE_EPOCH`), so it grows from release to

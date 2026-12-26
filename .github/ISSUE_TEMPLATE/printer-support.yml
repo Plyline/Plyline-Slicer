@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check the setup wizard and [search existing requests](https://github.com/damian5602/plyline/issues?q=is%3Aissue+%22printer+support%22) first.
-        Include the printer name in the issue title. If a profile already exists and produces incorrect toolpaths, [report a slicing problem](https://github.com/damian5602/plyline/issues/new?template=slicing.yml).
+        Check the setup wizard and [search existing requests](https://github.com/Plyline/Plyline-Slicer/issues?q=is%3Aissue+%22printer+support%22) first.
+        Include the printer name in the issue title. If a profile already exists and produces incorrect toolpaths, [report a slicing problem](https://github.com/Plyline/Plyline-Slicer/issues/new?template=slicing.yml).
   - type: input
     id: printer
     attributes:

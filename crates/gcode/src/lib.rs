@@ -5277,7 +5277,7 @@ pub fn generate_with_progress(
         "; metadata format: PrusaSlicer via Plyline Slicer {} on {now} UTC",
         env!("CARGO_PKG_VERSION")
     );
-    let _ = writeln!(header, "; https://github.com/damian5602/plyline (AGPL-3.0-only)");
+    let _ = writeln!(header, "; https://github.com/Plyline/Plyline-Slicer (AGPL-3.0-only)");
     header.push_str(";\n");
     if s.flavor == "bambu" {
         // Blok nagłówka czytany przez firmware Bambu Lab (jak w G-code Bambu Studio).

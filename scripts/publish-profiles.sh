@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Publikuje pakiety presetów producentów w repozytorium presetów (domyślnie damian5602/plyline-profiles):
+# Publikuje pakiety presetów producentów w repozytorium presetów (domyślnie Plyline/Printer-Profiles):
 # kopiuje profiles/ do jego klonu, commit + tag, buduje podpisane archiwa, katalog drukarek
 # (printer-catalog.json – kreator małego instalatora) i indeks (`plyline-cli presets bundle`)
 # i tworzy wydanie z tymi plikami. Klucz podpisu nie opuszcza komputera.
@@ -17,7 +17,7 @@ if [ "${1:-}" = "--dry-run" ]; then DRY=1; shift; fi
 TAG=${1:?usage: scripts/publish-profiles.sh [--dry-run] <tag, e.g. profiles-2026.12.20>}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REPO_DIR=$(cd "${PLYLINE_PROFILES_DIR:-$ROOT/../plyline-profiles}" && pwd)
-GH_REPO=${PLYLINE_PROFILES_REPO:-damian5602/plyline-profiles}
+GH_REPO=${PLYLINE_PROFILES_REPO:-Plyline/Printer-Profiles}
 DIST="$REPO_DIR/dist"
 
 case "$TAG" in *[!A-Za-z0-9._-]*) echo "Invalid tag: $TAG" >&2; exit 1 ;; esac

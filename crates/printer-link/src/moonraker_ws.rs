@@ -177,7 +177,7 @@ async fn connection(
         "client_name": "Plyline Slicer",
         "version": env!("CARGO_PKG_VERSION"),
         "type": "other",
-        "url": "https://github.com/damian5602/plyline",
+        "url": "https://github.com/Plyline/Plyline-Slicer",
     });
     if let Some(k) = api_key.filter(|k| !k.is_empty()) {
         identify["api_key"] = json!(k);

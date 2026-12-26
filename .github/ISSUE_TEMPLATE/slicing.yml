@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        [See a completed example](https://github.com/damian5602/plyline/blob/main/docs/reporting-bugs.md).
+        [See a completed example](https://github.com/Plyline/Plyline-Slicer/blob/main/docs/reporting-bugs.md).
         **This issue and its attachments are public.** Keep paid and private models out of this thread.
         G-code and 3MF projects can also reveal the design. If private sharing is allowed, email
         **dowczarek@proton.me** with the issue number. Otherwise use a simplified model of your own.

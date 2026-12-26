@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
 use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
 
-const RELEASES: &str = "https://github.com/damian5602/plyline/releases";
-const INDEX: &str = "https://api.github.com/repos/damian5602/plyline/releases?per_page=30";
+const RELEASES: &str = "https://github.com/Plyline/Plyline-Slicer/releases";
+const INDEX: &str = "https://api.github.com/repos/Plyline/Plyline-Slicer/releases?per_page=30";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, Default, Deserialize)]

@@ -1,6 +1,6 @@
 # Reporting a model, slicing or G-code problem
 
-[Open the report form](https://github.com/damian5602/plyline/issues/new?template=slicing.yml).
+[Open the report form](https://github.com/Plyline/Plyline-Slicer/issues/new?template=slicing.yml).
 One problem per issue makes it easier to reproduce and verify a fix.
 If the toolpath looks wrong, stop at Preview. You can report it without printing.
 

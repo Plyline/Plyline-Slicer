@@ -39,7 +39,7 @@
 
   const AUTHOR = "Damian Owczarek";
   const EMAIL = "dowczarek@proton.me";
-  const SOURCE = "https://github.com/damian5602/plyline";
+  const SOURCE = "https://github.com/Plyline/Plyline-Slicer";
 
   let version = $state("");
   let copied = $state("");

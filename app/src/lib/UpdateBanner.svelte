@@ -105,7 +105,7 @@
         </button>
       {/if}
       {#if !info.supported || message}
-        <a class="with-icon" href={info.release_tag ? `https://github.com/damian5602/plyline/releases/tag/${info.release_tag}` : "https://github.com/damian5602/plyline/releases/latest"} target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
+        <a class="with-icon" href={info.release_tag ? `https://github.com/Plyline/Plyline-Slicer/releases/tag/${info.release_tag}` : "https://github.com/Plyline/Plyline-Slicer/releases/latest"} target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
       {/if}
       <button class="small ghost" disabled={busy} onclick={skip}>{t("Skip this version")}</button>
       <button class="close" disabled={busy} title={t("Remind me later")} aria-label={t("Remind me later")} onclick={() => (info = null)}>

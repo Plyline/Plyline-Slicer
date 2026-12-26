@@ -7,15 +7,15 @@ one or more build plates, inspect the toolpaths and send the job to a printer. P
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
-**[Download Plyline Slicer 0.1.3 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)** ·
+**[Download Plyline Slicer 0.1.3 Alpha 1](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.3-alpha.1)** ·
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
 (Intel or Apple silicon). The wizard downloads presets for your printers.
 
 **Can't find your printer or nozzle in the setup wizard?**
-[Request printer support](https://github.com/damian5602/plyline/issues/new?template=printer-support.yml).
+[Request printer support](https://github.com/Plyline/Plyline-Slicer/issues/new?template=printer-support.yml).
 
 **Help test the alpha.** Slice a model you know well and check the layer preview.
-[Report a slicing or G-code problem](https://github.com/damian5602/plyline/issues/new?template=slicing.yml)
+[Report a slicing or G-code problem](https://github.com/Plyline/Plyline-Slicer/issues/new?template=slicing.yml)
 or [see a sample report and how to share files privately](docs/reporting-bugs.md).
 
 **Upgrading from 0.1.1 or 0.1.2?** Install 0.1.3 manually once. Those versions only check

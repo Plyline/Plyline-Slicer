@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-[Download 0.1.3 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)
+[Download 0.1.3 Alpha 1](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.3-alpha.1)
 for Windows x64 (EXE), Linux x64 or ARM64 (DEB or RPM) and macOS Intel or Apple silicon
 (DMG). Compare your download with `SHA256SUMS.txt`. Windows builds lack Authenticode
 signatures. The macOS apps use ad hoc signatures and have no Apple notarization.
@@ -75,7 +75,7 @@ to the matching prerelease. The workflow has read-only repository access.
 
 ## Application updates
 
-Users of 0.1.1 and 0.1.2 must install the [0.1.3 alpha](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)
+Users of 0.1.1 and 0.1.2 must install the [0.1.3 alpha](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.3-alpha.1)
 manually once. These earlier versions check only GitHub's latest stable release.
 
 Open **About → Update channel** to choose **Stable** or **Alpha**. Changing the channel
@@ -83,7 +83,7 @@ saves the choice locally and checks immediately. **Check for updates** also show
 versions and reports connection errors. Release builds check on startup. Development builds
 skip these checks.
 
-- **Stable** checks [GitHub Latest](https://github.com/damian5602/plyline/releases/latest).
+- **Stable** checks [GitHub Latest](https://github.com/Plyline/Plyline-Slicer/releases/latest).
 - **Alpha** checks the 30 most recent GitHub releases for published prereleases with a tag
   like `v0.1.3-alpha.1`, a manifest and a signature. The updater selects the highest numeric
   version and alpha number. It verifies the signed backend version against the tag and
