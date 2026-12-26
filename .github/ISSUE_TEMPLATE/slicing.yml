@@ -1,0 +1,52 @@
+name: Model, slicing or G-code problem
+description: Report a problem with importing a model, slicing, preview, export or a printed part.
+title: "[Slicing] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [See a completed example](https://github.com/damian5602/plyline/blob/main/docs/reporting-bugs.md).
+        **This issue and its attachments are public.** Keep paid and private models out of this thread.
+        G-code and 3MF projects can also reveal the design. If private sharing is allowed, email
+        **dowczarek@proton.me** with the issue number. Otherwise use a simplified model of your own.
+        If the preview or G-code looks unsafe, stop there. A print is unnecessary.
+  - type: input
+    id: version
+    attributes:
+      label: Plyline version and operating system
+      placeholder: "0.1.3 Alpha 1, Windows 11 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Printer and slicing settings
+      description: Include the printer profile, nozzle, filament, process and changed settings. Add firmware if relevant.
+      placeholder: "Bambu Lab A1, 0.4 mm nozzle, PLA, 0.20 mm Standard, 15% gyroid infill"
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Start with the file type. Include orientation, scale, edits, commands and whether it happens every time.
+      placeholder: |
+        1. Import the attached STL.
+        2. Switch infill to Gyroid and slice.
+        3. Open Preview and move to layer 42.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened instead?
+      description: Quote any error. Give the first affected layer, Z height or G-code line if known. Does the issue appear in Preview, the exported file or only on the print?
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: G-code, project, model and images
+      description: |
+        If you have permission to publish them, attach the original G-code from the affected slice and the saved 3MF project or source model (STL, OBJ or STEP) in a ZIP.
+        Add a screenshot with the layer number visible and a photo if you already have a print.
+        Remove credentials, personal paths, network details and private thumbnails first.
+        If slicing failed before export, include the error instead. You can also describe which files you'll send privately.

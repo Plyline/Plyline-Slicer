@@ -11,6 +11,10 @@ and Three.js preview. The interface supports English and Polish.
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
 (Intel or Apple silicon). The wizard downloads presets for your printers.
 
+**Help test the alpha.** Slice a model you know well and check the layer preview.
+[Report a slicing or G-code problem](https://github.com/damian5602/plyline/issues/new?template=slicing.yml)
+or [see a sample report and how to share files privately](docs/reporting-bugs.md).
+
 **Upgrading from 0.1.1 or 0.1.2?** Install 0.1.3 manually once. Those versions only check
 stable releases. From 0.1.3, open **About → Update channel** to select **Alpha** or **Stable**
 and use **Check for updates**. See [application updates](docs/building.md#application-updates).
