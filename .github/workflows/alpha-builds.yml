@@ -1,0 +1,87 @@
+name: Alpha desktop builds
+run-name: Desktop packages for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing alpha tag
+        required: true
+        default: v0.1.1-alpha.1
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux-x64 }
+          - { os: ubuntu-22.04-arm, platform: linux-arm64 }
+          - { os: macos-15-intel, platform: macos-x64 }
+          - { os: macos-15, platform: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Check release source and install tools
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          test "${TAG%-alpha.*}" = "v$(node -p "require('./app/package.json').version")"
+          git rev-parse HEAD
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc -Vv
+          npm ci --prefix app
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm libfuse2
+      - name: Build native packages
+        run: |
+          mkdir -p dist
+          name="dist/Plyline-Slicer-${TAG#v}-$PLATFORM"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npm --prefix app run tauri:build -- --bundles deb,rpm -- --locked
+            file target/release/plyline
+            dpkg-deb -f target/release/bundle/deb/*.deb Architecture Version
+            rpm -qp --queryformat '%{ARCH} %{VERSION}\n' target/release/bundle/rpm/*.rpm
+            cp target/release/bundle/deb/*.deb "$name.deb"
+            cp target/release/bundle/rpm/*.rpm "$name.rpm"
+          else
+            APPLE_SIGNING_IDENTITY=- npm --prefix app run tauri:build -- --bundles dmg -- --locked
+            file target/release/bundle/macos/*.app/Contents/MacOS/plyline
+            codesign --verify --deep --strict target/release/bundle/macos/*.app
+            hdiutil verify target/release/bundle/dmg/*.dmg
+            cp target/release/bundle/dmg/*.dmg "$name.dmg"
+          fi
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          cd app
+          npx tauri bundle --bundles appimage
+          cp ../target/release/bundle/appimage/*.AppImage "../dist/Plyline-Slicer-${TAG#v}-$PLATFORM.AppImage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && hashFiles('dist/*') != '' }}
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
