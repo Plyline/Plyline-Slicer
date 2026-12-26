@@ -609,7 +609,12 @@ export const api = {
   printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
   printerLimits: (id: string) => invoke<MachineLimits>("printer_limits", { id }),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
-  installUpdate: (url: string, name: string) => invoke<string>("install_update", { url, name }),
+  downloadUpdate: (id: string) => invoke<void>("download_update", { id }),
+  installUpdate: (id: string, project: UpdateProject | null) => invoke<void>("install_update", { id, project }),
+  updateSession: () => invoke<(UpdateProject["meta"] & {
+    file?: string; settings: ProjectSettings; rollback: boolean; error?: string;
+  }) | null>("update_session"),
+  finishUpdate: () => invoke<void>("finish_update"),
   presetUpdatesInfo: () => invoke<PresetUpdatesInfo>("preset_updates_info"),
   presetUpdatesSettings: (auto: boolean, url: string | null, allowUnsigned: boolean) =>
     invoke<PresetUpdatesInfo>("preset_updates_settings", { auto, url, allowUnsigned }),
@@ -920,14 +925,18 @@ export function at(entry: Entry | undefined, i: number): Resolved | undefined {
 
 /** Nowsze wydanie z GitHub (autoaktualizacja). */
 export interface UpdateInfo {
+  id: string;
+  kind: "windows_x64" | "frontend" | "languages";
   version: string;
-  current: string;
-  name: string;
   notes: string;
-  page: string;
-  asset_url: string | null;
-  asset_name: string | null;
-  asset_size: number;
+  size: number;
+  supported: boolean;
+}
+
+export interface UpdateProject {
+  settings: ProjectSettings;
+  objects: ProjectObjectSave[];
+  meta: { path: string; dirty: boolean; activePlate: number; count: number };
 }
 
 /** Pakiet presetów producenta wczytany przez aplikację. */

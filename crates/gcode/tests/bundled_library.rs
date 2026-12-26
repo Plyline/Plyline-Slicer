@@ -44,8 +44,8 @@ fn config_for(lib: &PresetLibrary, printer: &str, set: &[(&str, serde_json::Valu
 }
 
 /// Cięcie małej kostki (na wielu ekstruderach – dwie kostki, druga drugim ekstruderem, żeby
-/// wyrenderować G-code zmiany narzędzia) i błędy szablonów G-code.
-fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> Vec<String> {
+/// wyrenderować G-code zmiany narzędzia) i kontrola możliwości zapisu.
+fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> Result<(), String> {
     // Pełna walidacja sprawdza G-code generatora z ustawieniami drukarki (retrakcje, wycieranie,
     // odmiana G-code); szablony producenta bywają poza jej regułami (ruchy E przed M82/M83,
     // parkowanie głowicy poza stołem, makra Klippera), więc wtedy są puste.
@@ -80,7 +80,7 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         layer_actions: Vec::new(),
     };
     let layers_n = result.layers.len();
-    let out = gcode::generate(&result, &cfg, &job);
+    let out = gcode::generate(&result, &cfg, &job).checked()?;
     if check {
         // Najdłuższa retrakcja: zwykła i przy zmianie narzędzia (osobne dysze).
         let retract = (0..cfg.extruders.max(1))
@@ -98,7 +98,7 @@ fn slice_cube(lib: &PresetLibrary, printer: &str, layers: f64, check: bool) -> V
         let errors = validate_with_slack(&out.text, &bed, layers_n, retract, slack);
         assert!(errors.is_empty(), "{printer}: invalid G-code:\n  {}", errors.join("\n  "));
     }
-    out.warnings.into_iter().filter(|w| w.starts_with("G-code template")).collect()
+    Ok(())
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn every_printer_resolves_and_renders_gcode() {
     let printers: Vec<String> =
         lib.of_kind(PresetType::Printer).filter(|p| p.file.instantiable).map(|p| p.file.id.clone()).collect();
     assert!(printers.len() > 1000, "{} printers", printers.len());
-    let mut template_errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut generation_errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut vendors: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in &printers {
         let cfg = resolve(&lib, schema, &Selection::printer_only(id)).unwrap();
@@ -127,20 +127,20 @@ fn every_printer_resolves_and_renders_gcode() {
             flat.tags.iter().find_map(|t| t.strip_prefix("vendor:")).unwrap_or_else(|| panic!("{id}: no vendor tag"));
         vendors.entry(vendor.to_string()).or_default().push(id.clone());
         // Każda drukarka: G-code startowy/końcowy/zmiany warstwy/narzędzia przez generator.
-        for e in slice_cube(&lib, id, 2.0, false) {
-            template_errors.entry(e).or_default().push(id.clone());
+        if let Err(e) = slice_cube(&lib, id, 2.0, false) {
+            generation_errors.entry(e).or_default().push(id.clone());
         }
     }
     let report: Vec<String> =
-        template_errors.iter().map(|(e, ids)| format!("{e} – {} printers, e.g. {}", ids.len(), ids[0])).collect();
-    assert!(report.is_empty(), "template errors:\n{}", report.join("\n"));
+        generation_errors.iter().map(|(e, ids)| format!("{e} – {} printers, e.g. {}", ids.len(), ids[0])).collect();
+    assert!(report.is_empty(), "G-code errors:\n{}", report.join("\n"));
 
     // Próbka: pierwsza i ostatnia drukarka każdego producenta – pełna walidacja G-code.
     for ids in vendors.values() {
         let mut sample = vec![&ids[0], &ids[ids.len() - 1]];
         sample.dedup();
         for id in sample {
-            slice_cube(&lib, id, 5.0, true);
+            slice_cube(&lib, id, 5.0, true).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
     }
 }

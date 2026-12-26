@@ -69,6 +69,7 @@
     PresetType,
     PrinterView,
     ProjectSettings,
+    UpdateInfo,
     ExtraFilament,
     ResolvedConfig,
     CalibModel,
@@ -284,6 +285,8 @@
   /** Płyta, której wynik jest w `sliced`. */
   let slicedPlate = $state(0);
   let busy = $state("");
+  let updating = $state(false);
+  let started = $state(false);
   let slicing = $state(false);
   /** Postęp bieżącego cięcia (zdarzenia `slice-progress` z backendu) dla płyty i klucza `for`. */
   let progress = $state<{ plate: number; key: string; percent: number; stage: string } | null>(null);
@@ -384,6 +387,32 @@
       if (saved.filament && byId.has(saved.filament)) filament = saved.filament;
       if (saved.process && byId.has(saved.process)) process = saved.process;
       await tick();
+      const session = await api.updateSession();
+      if (session) {
+        updating = true;
+        const setup = await api.setupState().catch(() => null);
+        if (setup) myPrinters = setup.printers;
+        if (session.file) {
+          await addFiles([session.file]);
+          if (projectPath !== session.file || objects.length !== session.count) {
+            error = t("Could not restore the project. Recovery file: {path}", { path: session.file });
+            return;
+          }
+        } else {
+          await applyProjectSettings(session.settings);
+          plates = (session.settings.plates ?? [{ name: "", locked: false }]).map((p, i) => ({
+            name: p.name ?? "", locked: !!p.locked, actions: session.settings.layer_actions?.[i],
+          }));
+        }
+        activePlate = Math.min(session.activePlate, plates.length - 1);
+        projectPath = session.path;
+        if (projectPath) lastDir = projectPath.replace(/[\\/][^\\/]*$/, "");
+        savedState = session.dirty ? "" : projectState;
+        notice = session.rollback ? t("Update failed. The previous version was restored.") : t("Update applied.");
+        if (session.error) error = session.error;
+        await api.finishUpdate();
+        return;
+      }
       hideSplash();
       const args = await api.startupArgs();
       // Kreator przy pierwszym uruchomieniu: bez presetów użytkownika i bez zapisanego „ukończono”.
@@ -402,6 +431,8 @@
     } catch (e) {
       error = String(e);
     } finally {
+      updating = false;
+      started = true;
       hideSplash();
     }
   });
@@ -881,6 +912,7 @@
 
   onMount(() => {
     const un = getCurrentWindow().onCloseRequested(async (ev) => {
+      if (updating) return ev.preventDefault();
       if (!dirty) return;
       const ok = await ask(t("The project has unsaved changes. Close the program without saving?"), {
         title: t("Unsaved changes"),
@@ -895,6 +927,62 @@
     };
   });
 
+  function projectData() {
+    const settings: ProjectSettings = {
+      printer,
+      filament,
+      process,
+      preset_names: {},
+      changes: $state.snapshot(changes),
+      extra_filaments: $state.snapshot(extra),
+      // Domyślna płyta nie wymaga osobnego wpisu.
+      plates:
+        plates.length > 1 || plates[0]?.name || plates[0]?.locked
+          ? plates.map((pl, i) => {
+              const o = plateOrigin(i, plates.length, bedRect(bed));
+              return { name: pl.name, locked: pl.locked, origin: [o.x, o.y] as [number, number] };
+            })
+          : undefined,
+      layer_actions: plates.some((pl) => pl.actions?.length) ? plates.map((pl) => $state.snapshot(pl.actions ?? []) as LayerAction[]) : undefined,
+    };
+    const objs = objects.map((o) => ({
+      id: o.id,
+      plyline_one: o.plyline_one,
+      name: o.name,
+      x: o.x,
+      y: o.y,
+      rot: o.rot,
+      scale: o.scale,
+      changes: $state.snapshot(o.changes) ?? {},
+      ranges: $state.snapshot(o.ranges) ?? [],
+      matrix: Array.from(placement(o).matrix.elements),
+      paint: paintToSets(o.paint),
+      layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
+      plate: plateOf(o) || undefined,
+    }));
+    return { settings, objs };
+  }
+
+  async function applyUpdate(info: UpdateInfo) {
+    if (busy || updating || sendOpen || activeTest) throw new Error(t("Another operation is in progress."));
+    if (info.kind === "languages") {
+      await api.installUpdate(info.id, null);
+      await loadLanguages();
+      notice = t("Update applied.");
+      return;
+    }
+    updating = true;
+    try {
+      const { settings, objs } = projectData();
+      await api.installUpdate(info.id, {
+        settings, objects: objs, meta: { path: projectPath, dirty, activePlate, count: objects.length },
+      });
+    } catch (e) {
+      updating = false;
+      throw e;
+    }
+  }
+
   async function saveProject(as = false) {
     if (!objects.length || busy) return;
     let path = projectPath;
@@ -908,38 +996,7 @@
     }
     busy = t("Saving project…");
     try {
-      const settings: ProjectSettings = {
-        printer,
-        filament,
-        process,
-        preset_names: {},
-        changes: $state.snapshot(changes),
-        extra_filaments: $state.snapshot(extra),
-        // Jedna płyta: zapis jak w projektach sprzed płyt.
-        plates:
-          plates.length > 1
-            ? plates.map((pl, i) => {
-                const o = plateOrigin(i, plates.length, bedRect(bed));
-                return { name: pl.name, locked: pl.locked, origin: [o.x, o.y] as [number, number] };
-              })
-            : undefined,
-        layer_actions: plates.some((pl) => pl.actions?.length) ? plates.map((pl) => $state.snapshot(pl.actions ?? []) as LayerAction[]) : undefined,
-      };
-      const objs = objects.map((o) => ({
-        id: o.id,
-        plyline_one: o.plyline_one,
-        name: o.name,
-        x: o.x,
-        y: o.y,
-        rot: o.rot,
-        scale: o.scale,
-        changes: $state.snapshot(o.changes) ?? {},
-        ranges: $state.snapshot(o.ranges) ?? [],
-        matrix: Array.from(placement(o).matrix.elements),
-        paint: paintToSets(o.paint),
-        layer_profile: o.layer_profile?.length ? o.layer_profile : undefined,
-        plate: plateOf(o) || undefined,
-      }));
+      const { settings, objs } = projectData();
       await api.saveProject(path, settings, objs);
       projectPath = path;
       savedState = projectState;
@@ -1743,6 +1800,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (updating) return;
     if (e.key === "F1") return openHelp(e);
     if (help !== null) return;
     if (dialog || printerDialog || sendOpen || calibOpen || measureOpen || aboutOpen) return;
@@ -1784,6 +1842,7 @@
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent((e) => {
+        if (updating) return;
         const p = e.payload;
         if (p.type === "enter" || p.type === "over") dragging = true;
         else if (p.type === "leave") dragging = false;
@@ -1942,8 +2001,9 @@
   {/if}
 {/snippet}
 
-<div class="app">
-  <UpdateBanner />
+{#if updating}<div class="updating" role="status">{t("Applying update…")}</div>{/if}
+<div class="app" inert={updating}>
+  {#if started}<UpdateBanner blocked={!!busy || sendOpen || !!activeTest} apply={applyUpdate} />{/if}
   <PresetUpdateBanner selection={{ printer, filaments, process }} oninstalled={presetsChanged} />
   <MissingVendorsBanner inUse={[printer, ...filaments, process]} onchanged={presetsChanged} />
   <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
@@ -2654,6 +2714,7 @@
 {/if}
 
 <style>
+  .updating { position: fixed; inset: 0; z-index: 9998; display: grid; place-items: center; background: var(--panel); color: var(--text); }
   .app {
     /* Przypięte do krawędzi okna – działa też po maksymalizacji i zmianie DPI. */
     position: fixed;

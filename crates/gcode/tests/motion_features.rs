@@ -288,6 +288,58 @@ fn travel_with(set: &[(&str, Value)], case: &SliceResult) -> Vec<String> {
 }
 
 #[test]
+fn layer_reset_precedes_retraction_in_both_extrusion_modes() {
+    let moves = |relative| {
+        let cfg = config(
+            PRINTER,
+            PLA,
+            &[
+                ("before_layer_change_gcode", json!("G92 E0 ; reset")),
+                ("retract_when_changing_layer", json!(true)),
+                ("use_relative_e", json!(relative)),
+                ("wipe", json!(true)),
+                ("retract_before_wipe", json!(70)),
+                ("retraction_length", json!(0.8)),
+            ],
+        );
+        let mut case = travel_case(0, false);
+        case.layers.extend(travel_case(1, false).layers);
+        let out = gcode::generate(&case, &cfg, &job()).checked().unwrap();
+        parse(&out.text).into_iter().filter(|m| m.layer == 1 && m.de != 0.0).map(|m| m.de).collect::<Vec<_>>()
+    };
+    let (absolute, relative) = (moves(false), moves(true));
+    assert!((absolute[0] + 0.56).abs() < 1e-5, "{absolute:?}");
+    assert_eq!(absolute.len(), relative.len());
+    for (a, b) in absolute.iter().zip(relative) {
+        assert!((a - b).abs() < 0.00002, "{a} vs {b}");
+    }
+}
+
+#[test]
+fn z_limit_includes_lift_and_offset() {
+    let case = travel_case(49, false); // Z = 10 mm
+    for kind in ["normal", "slope", "spiral"] {
+        let run = |offset| {
+            let cfg = config(
+                PRINTER,
+                PLA,
+                &[
+                    ("max_print_height", json!(10.2)),
+                    ("z_hop_types", json!(kind)),
+                    ("z_hop", json!(0.2)),
+                    ("z_offset", json!(offset)),
+                ],
+            );
+            gcode::generate(&case, &cfg, &job())
+        };
+        assert!(!run(0.0).checked().unwrap().text.is_empty());
+        let bad = run(0.1);
+        assert!(bad.text.is_empty());
+        assert!(bad.checked().unwrap_err().contains("10.3"), "{kind}");
+    }
+}
+
+#[test]
 fn z_hop_types() {
     let case = travel_case(3, false);
     let z = 0.8;

@@ -2,8 +2,9 @@
 
 [← README](../README.md)
 
-Plyline Slicer is a desktop application for **Windows** and **Linux**. There are no binary releases
-yet, so it is built from source.
+Plyline Slicer is a desktop application for **Windows** and **Linux**. A
+[Windows x64 alpha installer](https://github.com/damian5602/plyline/releases/tag/v0.1.1-alpha.1)
+is available for testing. Follow the steps below to build the app on Linux or Windows.
 
 ## Requirements
 
@@ -62,6 +63,60 @@ Two variants, both from `app/`:
 for `profiles/generic` with the whole `profiles/` folder. The public key for preset updates
 (`profiles/update-keys.pub`) is compiled into the app in both variants. `npx tauri dev` always reads
 the repository's `profiles/` directly.
+
+## Application updates
+
+Install a build with the hybrid updater (0.1.1 or later) once. Release builds check
+[the latest GitHub release](https://github.com/damian5602/plyline/releases/latest)
+for `manifest.json` and `manifest.json.sig` at startup. Development builds skip this check.
+Install alpha builds manually from [Releases](https://github.com/damian5602/plyline/releases).
+The updater checks the stable channel. The first alpha uses backend version `0.1.1`, so the
+next release with backend changes must use a higher version.
+Downloads and activation require separate clicks. Translation packs load in place.
+A UI update reloads the WebView. Both UI reload and native restart save a temporary project
+under the local app data directory in `updates/`, restore the original path and unsaved flag,
+and remove the copy after successful restoration. Slice previews and undo history are transient.
+If recovery fails, keep the indicated `session-*.3mf` file and open it manually.
+
+A Windows x64 backend update replaces `plyline.exe` in a writable installation on a file system
+with hard links. Pause automatic queue dispatch and let transfers and USB prints finish first.
+If the new process fails to start, the helper restores the previous executable.
+Use an installer for protected directories, other platforms and changes to installed resources,
+shortcuts or OS integration. Omit the EXE argument for installer-only native releases.
+
+### Packaging a release
+
+Use the app key matching `app/src-tauri/update-keys.pub`. Keep the private key outside the repo
+and separate from the preset key. For a new signing identity, run
+`cargo run -p cli -- presets keygen --out <new-private-directory>` and ship its public line
+in a trusted build before switching signers. Back up the private key securely.
+
+For a new backend version, keep the workspace, Tauri and npm versions aligned. Build the installer
+and package its Windows x64 executable from the repository root in PowerShell.
+
+```powershell
+$key = "$HOME/.plyline-keys/app/plyline-update.key"
+npm --prefix app run tauri:build -- --bundles nsis
+cargo run -p plyline --example package_update -- $key 0 0 target/release/plyline.exe
+```
+
+The two integers are the **frontend** and **language** revisions for this exact backend.
+Zero omits the corresponding archive. A new EXE already embeds both at revision zero.
+For an independent UI fix, keep the same backend version, build the static UI and increment
+only the UI revision. For example, the first UI patch uses the following commands.
+
+```powershell
+npm --prefix app run build
+cargo run -p plyline --example package_update -- $key 1 0 target/release/plyline.exe
+```
+
+Keep the original backend executable for that version so older installations can still upgrade.
+For a language-only fix, increment the second revision and retain the previously released UI
+build and revision. Local user dictionaries take precedence. Set `PLYLINE_NOTES` for optional
+release notes. Upload the generated files in `target/update/` together with the installers to
+the same stable release. Each latest release must contain all applicable components. Use a
+new release tag for each patch. Never reuse a revision for changed content. The packager verifies
+the signature and archives locally and does not publish anything.
 
 ## Tests, golden G-code snapshots and benchmarks
 

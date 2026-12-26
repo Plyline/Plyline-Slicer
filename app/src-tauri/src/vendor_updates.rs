@@ -264,6 +264,15 @@ fn client(policy: &NetPolicy) -> Result<reqwest::Client, String> {
 
 /// Pobiera plik (najwyżej `max` bajtów). Komunikaty błędów są gotowe do pokazania.
 pub async fn fetch(url: &str, max: u64, policy: &NetPolicy) -> Result<Vec<u8>, String> {
+    fetch_progress(url, max, policy, |_| {}).await
+}
+
+pub async fn fetch_progress(
+    url: &str,
+    max: u64,
+    policy: &NetPolicy,
+    progress: impl Fn(u64),
+) -> Result<Vec<u8>, String> {
     let not_allowed = || i18n::tr!("Address not allowed: {url}", url = url.chars().take(200).collect::<String>());
     if is_file_url(url) {
         let path = file_url_path(url).ok_or_else(not_allowed)?;
@@ -297,12 +306,18 @@ pub async fn fetch(url: &str, max: u64, policy: &NetPolicy) -> Result<Vec<u8>, S
         return Err(i18n::tr!("{url}: the file is too large", url = url));
     }
     let mut data = Vec::new();
+    let mut last = std::time::Instant::now();
     while let Some(chunk) = resp.chunk().await.map_err(|e| i18n::tr!("Download error: {err}", err = e))? {
         data.extend_from_slice(&chunk);
+        if last.elapsed().as_millis() >= 200 {
+            progress(data.len() as u64);
+            last = std::time::Instant::now();
+        }
         if data.len() as u64 > max {
             return Err(i18n::tr!("{url}: the file is too large", url = url));
         }
     }
+    progress(data.len() as u64);
     Ok(data)
 }
 

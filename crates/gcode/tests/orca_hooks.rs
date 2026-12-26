@@ -104,6 +104,48 @@ fn timelapse_gcode_at_layer_change_or_end_of_layer() {
 }
 
 #[test]
+fn heat_detection_only_considers_active_commands() {
+    let start = |code: &str| {
+        let cfg = config(&[("start_gcode", json!(code))]);
+        let out = gcode::generate(&plain(&cfg, 2.0), &cfg, &job()).checked().unwrap();
+        out.text.split_once(";LAYER_CHANGE").unwrap().0.to_string()
+    };
+    for code in [
+        "G28\n; M104 M140 START_PRINT",
+        "G28\n{if false}M109 S210\nM190 S60{endif}",
+        "M117 PRINT_START M104 M140\nM1090",
+    ] {
+        let header = start(code);
+        for cmd in ["M104 S", "M140 S", "M109 S", "M190 S"] {
+            assert!(header.lines().any(|l| l.starts_with(cmd)), "{cmd} missing for {code}");
+        }
+    }
+    for code in ["  print_start BED=60", "m109S210\nm190 S60"] {
+        let header = start(code);
+        assert!(!header.lines().any(|l| l.starts_with("M109 ") || l.starts_with("M190 ")), "{header}");
+    }
+}
+
+#[test]
+fn invalid_templates_block_output() {
+    for code in ["M109 S{unknown_temperature}", "M109 S{nozzle_temperature", "{if true}G28"] {
+        let cfg = config(&[("start_gcode", json!(code))]);
+        let out = gcode::generate(&plain(&cfg, 2.0), &cfg, &job());
+        assert!(out.text.is_empty());
+        assert!(out.checked().unwrap_err().contains("G-code template"));
+    }
+}
+
+#[test]
+fn layer_hook_restores_positioning_extrusion_and_height() {
+    for (rel, mode) in [(true, "M83"), (false, "M82")] {
+        let cfg = config(&[("layer_change_gcode", json!("M82\nG91\nG1 Z0.2")), ("use_relative_e", json!(rel))]);
+        let out = gcode::generate(&plain(&cfg, 2.0), &cfg, &job()).checked().unwrap();
+        assert!(out.text.contains(&format!("G91\nG1 Z0.2\nG90\n{mode}\nG1 Z0.2 F")));
+    }
+}
+
+#[test]
 fn timelapse_with_relative_z_returns_to_the_layer() {
     // Względny ruch Z w G-code zdjęcia: wysokość nieznana – powrót na wysokość warstwy, `G90`,
     // a następny ruch z prędkością F.
@@ -111,10 +153,11 @@ fn timelapse_with_relative_z_returns_to_the_layer() {
     let cfg = config(&[tl]);
     let t = gcode::generate(&plain(&cfg, 10.0), &cfg, &job()).text;
     let i = t.find("; SNAP\nG91\nG1 Z2 F600\n").unwrap();
-    let after: Vec<&str> = t[i..].lines().skip(3).take(2).collect();
+    let after: Vec<&str> = t[i..].lines().skip(3).take(3).collect();
     assert_eq!(after[0], "G90", "{after:?}");
-    assert!(after[1].starts_with("G1 Z0.2 "), "{after:?}");
-    let next_move = t[i..].lines().skip(5).find(|l| l.starts_with("G0 ") || l.starts_with("G1 X")).unwrap();
+    assert_eq!(after[1], "M83", "{after:?}");
+    assert!(after[2].starts_with("G1 Z0.2 "), "{after:?}");
+    let next_move = t[i..].lines().skip(6).find(|l| l.starts_with("G0 ") || l.starts_with("G1 X")).unwrap();
     assert!(next_move.contains(" F"), "{next_move}");
     // Waza: bez retrakcji przy zdjęciu, przy zmianie warstwy.
     let vase = config(&[

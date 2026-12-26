@@ -57,6 +57,7 @@ pub(crate) struct AppState {
     pub(crate) library_rev: std::sync::atomic::AtomicU64,
     pub(crate) settings: Mutex<app_settings::SettingsStore>,
     pub(crate) printers: printers::Store,
+    uploads: tokio::sync::RwLock<()>,
     pub(crate) farm: farm::Store,
     /// Szereguje instalację aktualizacji presetów, migawki, przywracanie i automatyczne sprawdzanie.
     pub(crate) update_lock: tokio::sync::Mutex<()>,
@@ -756,7 +757,8 @@ async fn slice_model(
                 .map_err(|e| e.to_string())?;
             // Wydruk, którego drukarka nie może bezpiecznie wykonać (strefy / głowice IDEX) – błąd.
             gcode::validate(&result, &cfg, &job)?;
-            let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f));
+            let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f))
+                .checked()?;
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
             let (file_name, name_errors) = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);
             let layers = result
@@ -1126,12 +1128,12 @@ fn set_language(dict: Option<std::collections::HashMap<String, serde_json::Value
 }
 
 #[tauri::command]
-fn list_languages(state: State<AppState>) -> Languages {
+fn list_languages(app: tauri::AppHandle, state: State<AppState>) -> Languages {
     let mut dirs = vec![state.lang_dir.clone()];
     if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("lang"))) {
         dirs.push(exe);
     }
-    let (mut files, mut errors) = (Vec::new(), Vec::new());
+    let (mut files, mut errors) = (updater::dictionaries(&app), Vec::new());
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut paths: Vec<PathBuf> = rd
@@ -1195,11 +1197,17 @@ async fn wait_for_startup(ready: State<'_, tokio::sync::watch::Receiver<bool>>) 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if updater::native::run_helper() {
+        return;
+    }
     migrate_old_identifier();
+    let (context, updates) = updater::configure(tauri::generate_context!());
     tauri::Builder::default()
+        .manage(updates)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            updater::setup(app)?;
             let system = system_profiles_dir(app);
             let data_dir = app.path().app_data_dir()?;
             let user_dir = data_dir.join("profiles");
@@ -1231,6 +1239,7 @@ pub fn run() {
                     plate_gcode: Default::default(),
                     library_rev: Default::default(),
                     settings: Mutex::new(settings),
+                    uploads: Default::default(),
                     printers: Mutex::new(printers::PrinterStore::load(data_dir.join("printers.json"))),
                     farm: Mutex::new(farm::Farm::load(data_dir.clone())),
                     update_lock: tokio::sync::Mutex::new(()),
@@ -1284,7 +1293,10 @@ pub fn run() {
             list_languages,
             set_language,
             updater::check_update,
+            updater::download_update,
             updater::install_update,
+            updater::update_session,
+            updater::finish_update,
             vendor_updates::preset_updates_info,
             vendor_updates::preset_updates_settings,
             vendor_updates::check_preset_updates,
@@ -1333,7 +1345,7 @@ pub fn run() {
             farm::farm_history,
             farm::farm_clear_history
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the application");
 }
 

@@ -170,6 +170,23 @@ pub fn pick(queue: &[Job], printers: &[(String, Option<String>)]) -> Option<(usi
 }
 
 impl Farm {
+    pub fn can_restart(&self, printers: &crate::printers::PrinterStore) -> bool {
+        let streaming = printers.entries().iter().any(|entry| {
+            if entry.kind != Kind::Marlin || !printers.has_link(&entry.id) {
+                return false;
+            }
+            let status = self.statuses.get(&entry.id).and_then(|s| s.as_ref().ok());
+            self.pending.contains_key(&entry.id)
+                || !matches!(status.map(|s| s.state), Some(PState::Idle | PState::Finished | PState::Cancelled))
+        });
+        !streaming
+            && !self
+                .saved
+                .queue
+                .iter()
+                .any(|j| j.status == JobStatus::Sending || (self.saved.auto && j.status == JobStatus::Waiting))
+    }
+
     pub fn load(dir: PathBuf) -> Farm {
         let saved = std::fs::read_to_string(dir.join("farm.json"))
             .ok()
@@ -684,6 +701,20 @@ mod tests {
         assert_eq!(transition(None, Error), None);
         assert_eq!(transition(None, Finished), None);
         assert_eq!(transition(Some(Printing), Idle), Some(Event::Ended));
+    }
+
+    #[test]
+    fn restart_requires_a_paused_queue_and_no_uploads() {
+        let dir = std::env::temp_dir().join(format!("farm-restart-{}", std::process::id()));
+        let printers = crate::printers::PrinterStore::load(dir.join("printers.json"));
+        let mut farm = Farm::load(dir);
+        farm.saved.queue.push(job(1, None, None));
+        farm.saved.auto = true;
+        assert!(!farm.can_restart(&printers));
+        farm.saved.auto = false;
+        assert!(farm.can_restart(&printers));
+        farm.saved.queue[0].status = JobStatus::Sending;
+        assert!(!farm.can_restart(&printers));
     }
 
     #[test]

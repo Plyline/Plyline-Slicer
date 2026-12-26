@@ -218,6 +218,7 @@ pub async fn send_to_printer(
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
+    let _transfer = state.uploads.read().await;
     let r = crate::plates::result(&state, plate, &key)?;
     let (data, meta) = (r.gcode.into_bytes(), r.meta);
     let name = gcode_name(&filename);

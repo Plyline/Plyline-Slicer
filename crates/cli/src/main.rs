@@ -830,7 +830,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             };
             gcode::validate(&result, &cfg, &job)?;
             let t_gen = std::time::Instant::now();
-            let out = gcode::generate(&result, &cfg, &job);
+            let out = gcode::generate(&result, &cfg, &job).checked()?;
             let gen_time = t_gen.elapsed();
             let elapsed = t0.elapsed();
             let path = output.clone().unwrap_or_else(|| file.with_extension("gcode"));
@@ -972,7 +972,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 ..Default::default()
             };
             gcode::validate(&result, &cfg, &job)?;
-            let out = gcode::generate(&result, &cfg, &job);
+            let out = gcode::generate(&result, &cfg, &job).checked()?;
             write_gcode(output, &out.text, &cfg, *allow_post_process)?;
             if let Some(p) = stl {
                 let mut all = mesh::TriangleMesh::default();

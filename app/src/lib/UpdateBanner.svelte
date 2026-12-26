@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Pasek „dostępna nowa wersja”: sprawdzanie przy starcie, pobranie i uruchomienie instalatora.
+  // Pobranie w tle, aktywacja dopiero po osobnej zgodzie.
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api } from "$lib/api";
@@ -7,6 +7,8 @@
   import { t } from "$lib/i18n.svelte";
   import Icon from "$lib/Icon.svelte";
 
+  let { blocked, apply }: { blocked: boolean; apply: (info: UpdateInfo) => Promise<void> } = $props();
+  let ready = $state(false);
   const SKIP = "slicer.skipUpdate";
   let info = $state<UpdateInfo | null>(null);
   let busy = $state(false);
@@ -18,29 +20,36 @@
     api
       .checkUpdate()
       .then((u) => {
-        if (u && localStorage.getItem(SKIP) !== u.version) info = u;
+        if (u && localStorage.getItem(SKIP) !== u.id) info = u;
       })
       .catch(() => {});
   });
 
   async function install() {
-    if (!info?.asset_url || !info.asset_name) return;
+    if (!info || busy) return;
     busy = true;
     message = "";
-    const stop = await listen<{ received: number; total: number }>("update-progress", (e) => (progress = e.payload));
+    let stop: (() => void) | undefined;
     try {
-      const path = await api.installUpdate(info.asset_url, info.asset_name);
-      message = t("Update downloaded to {path}. Run it to install.", { path });
+      if (ready) {
+        await apply(info);
+        info = null;
+      } else {
+        stop = await listen<{ received: number; total: number }>("update-progress", (e) => (progress = e.payload));
+        await api.downloadUpdate(info.id);
+        ready = true;
+      }
     } catch (e) {
       message = String(e);
     } finally {
-      stop();
+      progress = null;
+      stop?.();
       busy = false;
     }
   }
 
   function skip() {
-    if (info) localStorage.setItem(SKIP, info.version);
+    if (info) localStorage.setItem(SKIP, info.id);
     info = null;
   }
 
@@ -51,7 +60,9 @@
   <div class="bar" role="status">
     <span class="badge"><Icon name="zap" size={14} /></span>
     <span class="text">
-      {t("Version {version} is available (installed: {current}).", { version: info.version, current: info.current })}
+      {info.kind === "frontend" ? t("Interface update") : info.kind === "languages" ? t("Language update") : t("Application update")}
+      {info.version}
+      {#if ready} · {t("Ready to apply")}{:else if info.supported} · {mb(info.size)} MB{/if}
     </span>
     {#if busy && progress}
       {@const pct = progress.total ? Math.min(100, (progress.received / progress.total) * 100) : 0}
@@ -68,10 +79,14 @@
           <Icon name="chevron" size={13} />{t("What's new")}
         </button>
       {/if}
-      {#if info.asset_url}
-        <button class="primary small with-icon" disabled={busy} onclick={install}><Icon name="export" size={14} />{t("Download and install")}</button>
-      {:else}
-        <a class="with-icon" href={info.page} target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
+      {#if info.supported}
+        <button class="primary small with-icon" disabled={busy || (ready && blocked)} onclick={install}>
+          <Icon name="export" size={14} />
+          {!ready ? t("Download") : info.kind === "frontend" ? t("Reload interface") : info.kind === "languages" ? t("Apply languages") : t("Restart and update")}
+        </button>
+      {/if}
+      {#if !info.supported || message}
+        <a class="with-icon" href="https://github.com/damian5602/plyline/releases/latest" target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
       {/if}
       <button class="small ghost" disabled={busy} onclick={skip}>{t("Skip this version")}</button>
       <button class="close" disabled={busy} title={t("Remind me later")} aria-label={t("Remind me later")} onclick={() => (info = null)}>

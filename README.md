@@ -5,6 +5,10 @@ one or more build plates, inspect the toolpaths and send the job to a printer. P
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
+**[Download the Windows x64 alpha](https://github.com/damian5602/plyline/releases/tag/v0.1.1-alpha.1)** ·
+Choose the `setup.exe` installer. The setup wizard downloads the presets for your printers.
+For Linux, [build from source](docs/building.md).
+
 [Getting started](#first-print) · [Calibration](#calibration-models) · [Saving profiles](#saving-profiles-and-projects) · [Build and install](#building-from-source) · [Documentation](#documentation)
 
 > Plyline is under active development. The vendor presets come from OrcaSlicer and have not yet

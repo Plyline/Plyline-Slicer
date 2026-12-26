@@ -1,254 +1,354 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Automatyczne aktualizacje z wydań GitHub: przy starcie interfejs pyta o najnowsze wydanie,
-//! a po zgodzie użytkownika pobiera instalator (z postępem) i go uruchamia.
-//!
-//! Na razie wyłączone (`ENABLED`): repozytorium jest prywatne i nie ma wydań. Do włączenia
-//! wystarczy `ENABLED = true` i wydanie z instalatorem (`*-setup.exe`/`*.msi`, `*.AppImage`/`*.deb`)
-//! oznaczone tagiem `vX.Y.Z` większym niż wersja aplikacji.
+//! Podpisane wydania aplikacji. Interfejs i języki są przypisane do dokładnej wersji backendu.
+pub(crate) mod native;
+mod package;
 
+use crate::{AppState, CmdResult, project, vendor_updates};
+use config::{bundles, signing};
+use package::*;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use std::borrow::Cow;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
+use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
 
-/// Repozytorium z wydaniami.
-pub const REPO: &str = "damian5602/plyline";
-/// Sprawdzanie aktualizacji przy starcie.
-pub const ENABLED: bool = false;
+const BASE: &str = "https://github.com/damian5602/plyline/releases/latest/download";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Default)]
+struct Component {
+    revision: u32,
+    files: Files,
+}
+
+struct Download {
+    info: UpdateInfo,
+    signed: Signed,
+    component: Component,
+}
+
+#[derive(Default)]
+pub struct Updates {
+    frontend: Component,
+    languages: Component,
+    download: Option<Download>,
+    trial: Option<Signed>,
+    session: Option<u128>,
+    rollback: bool,
+}
+
+type Shared = Arc<Mutex<Updates>>;
+
+struct LiveAssets {
+    builtin: Box<dyn Assets<Wry>>,
+    updates: Shared,
+}
+
+impl Assets<Wry> for LiveAssets {
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        let state = self.updates.lock().ok()?;
+        if state.frontend.revision != 0 {
+            return state.frontend.files.get(key.as_ref()).cloned().map(Cow::Owned);
+        }
+        self.builtin.get(key)
+    }
+
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        self.builtin.iter()
+    }
+
+    fn csp_hashes(&self, path: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        if self.updates.lock().is_ok_and(|s| s.frontend.revision != 0) {
+            return Box::new(std::iter::empty());
+        }
+        self.builtin.csp_hashes(path)
+    }
+}
+
+pub fn configure(mut ctx: tauri::Context<Wry>) -> (tauri::Context<Wry>, Shared) {
+    let updates = Shared::default();
+    ctx.config_mut().app.windows[0].create = false;
+    ctx.assets = Box::new(LiveAssets { builtin: ctx.assets, updates: updates.clone() });
+    (ctx, updates)
+}
+
+fn cache(app: &AppHandle) -> CmdResult<PathBuf> {
+    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("updates").join(VERSION))
+}
+
+fn read_component(dir: &Path, kind: Kind, keys: &str) -> CmdResult<Component> {
+    let data = bundles::read_limited(&dir.join(format!("{}.json", kind.file())), 4 * MAX_MANIFEST)?;
+    let signed: Signed = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    let manifest = signed.verify(keys)?;
+    if manifest.backend != VERSION {
+        return Err(invalid());
+    }
+    let p = manifest.package(kind).ok_or_else(invalid)?;
+    let bytes = bundles::read_limited(&dir.join(&p.sha256), p.size)?;
+    Ok(Component { revision: p.revision, files: unpack(kind, p, &bytes)? })
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, path)).map_err(|e| e.to_string())
+}
+
+fn commit(dir: &Path, kind: Kind, signed: &Signed) -> CmdResult<()> {
+    let path = dir.join(format!("{}.json", kind.file()));
+    write_atomic(&path, &serde_json::to_vec(signed).map_err(|e| e.to_string())?)
+}
+
+pub fn setup(app: &tauri::App) -> tauri::Result<()> {
+    if !cfg!(debug_assertions)
+        && let Ok(dir) = cache(app.handle())
+    {
+        let shared = app.state::<Shared>();
+        let mut state = shared.lock().unwrap();
+        state.frontend = read_component(&dir, Kind::Frontend, KEYS).unwrap_or_default();
+        state.languages = read_component(&dir, Kind::Languages, KEYS).unwrap_or_default();
+        state.session = native::resume();
+        state.rollback = std::env::var_os("PLYLINE_ROLLBACK").is_some();
+    }
+    tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+    Ok(())
+}
+
+pub fn dictionaries(app: &AppHandle) -> Vec<crate::LangFile> {
+    let state = app.state::<Shared>();
+    let state = state.lock().unwrap();
+    state
+        .languages
+        .files
+        .iter()
+        .filter_map(|(name, bytes)| {
+            Some(crate::LangFile { path: format!("languages.zip{name}"), content: serde_json::from_slice(bytes).ok()? })
+        })
+        .collect()
+}
+
+#[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct UpdateInfo {
-    /// Wersja wydania (bez „v”).
-    pub version: String,
-    /// Wersja zainstalowana.
-    pub current: String,
-    pub name: String,
-    /// Opis wydania (Markdown).
-    pub notes: String,
-    /// Strona wydania.
-    pub page: String,
-    /// Instalator dla tego systemu (brak – tylko odnośnik do strony).
-    pub asset_url: Option<String>,
-    pub asset_name: Option<String>,
-    pub asset_size: u64,
-}
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    body: Option<String>,
-    html_url: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    prerelease: bool,
-    #[serde(default)]
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize, Clone)]
-struct Asset {
-    name: String,
-    browser_download_url: String,
-    #[serde(default)]
+    id: String,
+    kind: Kind,
+    version: String,
+    notes: String,
     size: u64,
+    supported: bool,
 }
 
-/// „v1.2.3”, „1.2”, „v1.2.3-beta.1” → (1, 2, 3); część przedpremierowa pomijana.
-pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
-    let s = s.trim().trim_start_matches(['v', 'V']);
-    let core = s.split(['-', '+']).next()?;
-    let mut it = core.split('.').map(|p| p.parse::<u64>());
-    let major = it.next()?.ok()?;
-    let minor = it.next().unwrap_or(Ok(0)).ok()?;
-    let patch = it.next().unwrap_or(Ok(0)).ok()?;
-    Some((major, minor, patch))
-}
-
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    match (parse_version(candidate), parse_version(current)) {
-        (Some(a), Some(b)) => a > b,
-        _ => false,
-    }
-}
-
-/// Instalator pasujący do systemu, w kolejności preferencji.
-fn pick_asset(assets: &[Asset], os: &str) -> Option<Asset> {
-    let prefs: &[&str] = match os {
-        "windows" => &["-setup.exe", ".msi"],
-        "linux" => &[".appimage", ".deb"],
-        "macos" => &[".dmg"],
-        _ => &[],
-    };
-    prefs.iter().find_map(|suffix| assets.iter().find(|a| a.name.to_lowercase().ends_with(suffix)).cloned())
-}
-
-fn info_from(release: Release, current: &str, os: &str) -> Option<UpdateInfo> {
-    if release.draft || release.prerelease || !is_newer(&release.tag_name, current) {
+fn offer(m: &Manifest, state: &Updates) -> Option<UpdateInfo> {
+    let kind = if bundles::is_newer(&m.backend, Some(VERSION)) {
+        Kind::WindowsX64
+    } else if m.backend != VERSION {
         return None;
-    }
-    let asset = pick_asset(&release.assets, os);
-    let version = release.tag_name.trim_start_matches(['v', 'V']).to_string();
+    } else if m.frontend.as_ref().is_some_and(|p| p.revision > state.frontend.revision) {
+        Kind::Frontend
+    } else if m.languages.as_ref().is_some_and(|p| p.revision > state.languages.revision) {
+        Kind::Languages
+    } else {
+        return None;
+    };
+    let p = m.package(kind);
+    let supported = kind != Kind::WindowsX64 || (cfg!(all(windows, target_arch = "x86_64")) && p.is_some());
+    let version = match kind {
+        Kind::WindowsX64 => m.backend.clone(),
+        _ => format!("{} · r{}", m.backend, p?.revision),
+    };
     Some(UpdateInfo {
-        name: release.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| version.clone()),
+        id: format!("{}-{}-{}", kind.file(), version, p.map_or("", |p| &p.sha256)),
+        kind,
         version,
-        current: current.to_string(),
-        notes: release.body.unwrap_or_default(),
-        page: release.html_url,
-        asset_url: asset.as_ref().map(|a| a.browser_download_url.clone()),
-        asset_name: asset.as_ref().map(|a| a.name.clone()),
-        asset_size: asset.map(|a| a.size).unwrap_or(0),
+        notes: m.notes.clone(),
+        size: p.map_or(0, |p| p.size),
+        supported,
     })
 }
 
-/// Pobieranie wolno tylko z wydań tego repozytorium.
-fn allowed_download(url: &str) -> bool {
-    url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-}
-
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .user_agent(concat!("plyline/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
-}
-
-/// Najnowsze wydanie, jeśli nowsze od zainstalowanej wersji. Błędy sieci i brak wydań → `None`
-/// (sprawdzanie w tle nie może przeszkadzać w pracy).
-#[tauri::command]
-pub async fn check_update() -> Result<Option<UpdateInfo>, String> {
-    if !ENABLED {
+async fn latest(shared: &Shared) -> CmdResult<Option<(UpdateInfo, Signed, Manifest)>> {
+    if cfg!(debug_assertions) {
         return Ok(None);
     }
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let Ok(resp) = client()?
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-    else {
-        return Ok(None);
+    let policy = vendor_updates::NetPolicy::default();
+    let get = async |name: &str, max| {
+        let bytes = vendor_updates::fetch(&format!("{BASE}/{name}"), max, &policy).await?;
+        String::from_utf8(bytes).map_err(|_| invalid())
     };
-    if !resp.status().is_success() {
-        return Ok(None);
-    }
-    let Ok(release) = resp.json::<Release>().await else {
-        return Ok(None);
+    let signed = Signed {
+        json: get("manifest.json", MAX_MANIFEST).await?,
+        signature: get("manifest.json.sig", signing::MAX_SIG_SIZE).await?,
     };
-    Ok(info_from(release, env!("CARGO_PKG_VERSION"), std::env::consts::OS))
+    let m = signed.verify(KEYS)?;
+    let state = shared.lock().map_err(|e| e.to_string())?;
+    Ok(offer(&m, &state).map(|info| (info, signed, m)))
 }
 
-#[derive(Clone, Serialize)]
-struct Progress {
-    received: u64,
-    total: u64,
-}
-
-/// Pobiera instalator (zdarzenia `update-progress`), uruchamia go i zamyka aplikację.
-/// Zwraca ścieżkę pobranego pliku, gdy nie da się go uruchomić automatycznie.
 #[tauri::command]
-pub async fn install_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
-    if !allowed_download(&url) {
-        return Err(i18n::tr!("Update download address is not allowed: {url}", url = url));
-    }
-    let safe: String =
-        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    let dir = std::env::temp_dir().join("slicer-update");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(if safe.is_empty() { "update.bin".to_string() } else { safe });
+pub async fn check_update(shared: State<'_, Shared>) -> CmdResult<Option<UpdateInfo>> {
+    Ok(latest(&shared).await?.map(|(info, _, _)| info))
+}
 
-    let mut resp = client()?
-        .get(&url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| i18n::tr!("Cannot download the update: {err}", err = e))?;
-    let total = resp.content_length().unwrap_or(0);
-    let mut data = Vec::with_capacity(total as usize);
-    let mut last = std::time::Instant::now();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| i18n::tr!("Cannot download the update: {err}", err = e))? {
-        data.extend_from_slice(&chunk);
-        if last.elapsed().as_millis() >= 200 {
-            last = std::time::Instant::now();
-            let _ = app.emit("update-progress", Progress { received: data.len() as u64, total });
+#[tauri::command]
+pub async fn download_update(app: AppHandle, shared: State<'_, Shared>, id: String) -> CmdResult<()> {
+    let (info, signed, m) = latest(&shared).await?.filter(|(i, _, _)| i.supported && i.id == id).ok_or_else(invalid)?;
+    let p = m.package(info.kind).ok_or_else(invalid)?;
+    let url = format!("{BASE}/{}", info.kind.file());
+    let bytes = vendor_updates::fetch_progress(&url, p.size, &Default::default(), |received| {
+        let _ = app.emit("update-progress", serde_json::json!({"received": received, "total": p.size}));
+    })
+    .await?;
+    let component = Component { revision: p.revision, files: unpack(info.kind, p, &bytes)? };
+    if info.kind != Kind::WindowsX64 {
+        let dir = cache(&app)?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        write_atomic(&dir.join(&p.sha256), &bytes)?;
+    }
+    shared.lock().map_err(|e| e.to_string())?.download = Some(Download { info, signed, component });
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Snapshot {
+    settings: project::ProjectSettings,
+    objects: Vec<project::SaveObject>,
+    meta: serde_json::Value,
+}
+
+fn session_base(app: &AppHandle, id: u128) -> CmdResult<PathBuf> {
+    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("updates").join(format!("session-{id}")))
+}
+
+fn snapshot(app: &AppHandle, state: State<AppState>, snapshot: Snapshot) -> CmdResult<u128> {
+    let id = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let base = session_base(app, id)?;
+    fs::create_dir_all(base.parent().unwrap()).map_err(|e| e.to_string())?;
+    let mut meta = snapshot.meta;
+    if !meta.is_object() {
+        return Err(invalid());
+    }
+    if !snapshot.objects.is_empty() {
+        let path = base.with_extension("3mf");
+        let count = snapshot.objects.len();
+        project::save_project(state, path.to_string_lossy().to_string(), snapshot.settings.clone(), snapshot.objects)?;
+        let (meshes, settings, ..) = crate::read_model_file(&path)?;
+        if meshes.len() != count || settings.is_none() {
+            return Err(invalid());
         }
+        meta["file"] = serde_json::json!(path);
     }
-    let _ = app.emit("update-progress", Progress { received: data.len() as u64, total });
-    std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+    meta["settings"] = serde_json::to_value(snapshot.settings).map_err(|e| e.to_string())?;
+    write_atomic(&base.with_extension("json"), &serde_json::to_vec(&meta).map_err(|e| e.to_string())?)?;
+    Ok(id)
+}
 
-    let lower = path.to_string_lossy().to_lowercase();
-    let started = if cfg!(windows) && lower.ends_with(".msi") {
-        std::process::Command::new("msiexec").arg("/i").arg(&path).spawn().is_ok()
-    } else if cfg!(windows) && lower.ends_with(".exe") {
-        std::process::Command::new(&path).spawn().is_ok()
-    } else {
-        false
-    };
-    if started {
-        app.exit(0);
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    shared: State<'_, Shared>,
+    state: State<'_, AppState>,
+    id: String,
+    project: Option<Snapshot>,
+) -> CmdResult<()> {
+    let _busy = state.update_lock.try_lock().map_err(|_| i18n::tr!("Another operation is in progress."))?;
+    let mut updates = shared.lock().map_err(|e| e.to_string())?;
+    let download = updates.download.as_ref().filter(|d| d.info.id == id).ok_or_else(invalid)?;
+    let kind = download.info.kind;
+    if kind == Kind::Languages {
+        commit(&cache(&app)?, kind, &download.signed)?;
+        updates.languages = updates.download.take().unwrap().component;
+        return Ok(());
     }
-    Ok(path.to_string_lossy().into_owned())
+    let project = project.ok_or_else(invalid)?;
+    if kind == Kind::WindowsX64 {
+        let _uploads = state.uploads.try_write().map_err(|_| i18n::tr!("Another operation is in progress."))?;
+        let printers = state.printers.lock().map_err(|e| e.to_string())?;
+        let farm = state.farm.lock().map_err(|e| e.to_string())?;
+        if !farm.can_restart(&printers) {
+            return Err(i18n::tr!(
+                "Wait for USB printing and transfers to finish and pause the print queue before restarting."
+            ));
+        }
+        let session = snapshot(&app, state.clone(), project)?;
+        if let Err(e) = native::launch(&download.component.files["/plyline.exe"], session, &download.info.version) {
+            remove_session(&app, session)?;
+            return Err(e.to_string());
+        }
+        app.exit(0);
+        return Ok(());
+    }
+    let window = app.get_webview_window("main").ok_or_else(invalid)?;
+    let session = snapshot(&app, state.clone(), project)?;
+    let download = updates.download.take().unwrap();
+    updates.session = Some(session);
+    updates.trial = Some(download.signed);
+    let previous = std::mem::replace(&mut updates.frontend, download.component);
+    drop(updates);
+    if let Err(e) = window.reload() {
+        let mut updates = shared.lock().unwrap();
+        updates.frontend = previous;
+        updates.session = None;
+        updates.trial = None;
+        remove_session(&app, session)?;
+        return Err(e.to_string());
+    }
+    let shared = shared.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let mut state = shared.lock().unwrap();
+        if state.session == Some(session) && state.trial.take().is_some() {
+            state.frontend = previous;
+            state.rollback = true;
+            drop(state);
+            let _ = window.reload();
+        }
+    });
+    Ok(())
+}
+
+// Pierwsze wywołanie z działającej strony, przed odtwarzaniem (potencjalnie dużego) modelu.
+#[tauri::command]
+pub fn update_session(
+    app: AppHandle,
+    shared: State<Shared>,
+    state: State<AppState>,
+) -> CmdResult<Option<serde_json::Value>> {
+    let mut updates = shared.lock().map_err(|e| e.to_string())?;
+    let Some(id) = updates.session else { return Ok(None) };
+    let path = session_base(&app, id)?.with_extension("json");
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if let Some(signed) = updates.trial.take()
+        && let Err(e) = commit(&cache(&app)?, Kind::Frontend, &signed)
+    {
+        meta["error"] = e.into();
+    }
+    if native::resume() == Some(id) {
+        native::acknowledge(id).map_err(|e| e.to_string())?;
+    }
+    meta["rollback"] = updates.rollback.into();
+    state.objects.lock().map_err(|e| e.to_string())?.meshes.clear();
+    state.plate_gcode.lock().map_err(|e| e.to_string())?.clear();
+    Ok(Some(meta))
+}
+
+#[tauri::command]
+pub fn finish_update(app: AppHandle, shared: State<Shared>) -> CmdResult<()> {
+    let mut updates = shared.lock().map_err(|e| e.to_string())?;
+    if let Some(id) = updates.session.take() {
+        remove_session(&app, id)?;
+        updates.rollback = false;
+    }
+    Ok(())
+}
+
+fn remove_session(app: &AppHandle, id: u128) -> CmdResult<()> {
+    let base = session_base(app, id)?;
+    let _ = fs::remove_file(base.with_extension("json"));
+    let _ = fs::remove_file(base.with_extension("3mf"));
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn asset(name: &str) -> Asset {
-        Asset {
-            name: name.into(),
-            browser_download_url: format!("https://github.com/{REPO}/releases/download/v0.2.0/{name}"),
-            size: 10,
-        }
-    }
-
-    fn release(tag: &str) -> Release {
-        Release {
-            tag_name: tag.into(),
-            name: None,
-            body: Some("notes".into()),
-            html_url: "https://github.com/x".into(),
-            draft: false,
-            prerelease: false,
-            assets: vec![
-                asset("Slicer_0.2.0_x64_en-US.msi"),
-                asset("Slicer_0.2.0_x64-setup.exe"),
-                asset("slicer_0.2.0_amd64.AppImage"),
-            ],
-        }
-    }
-
-    #[test]
-    fn versions() {
-        assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
-        assert_eq!(parse_version("0.2"), Some((0, 2, 0)));
-        assert_eq!(parse_version("v1.0.0-beta.2"), Some((1, 0, 0)));
-        assert_eq!(parse_version("latest"), None);
-        assert!(is_newer("v0.2.0", "0.1.9"));
-        assert!(is_newer("0.10.0", "0.9.0"));
-        assert!(!is_newer("v0.1.0", "0.1.0"));
-        assert!(!is_newer("nightly", "0.1.0"));
-    }
-
-    #[test]
-    fn picks_installer_for_system() {
-        let w = info_from(release("v0.2.0"), "0.1.0", "windows").unwrap();
-        assert_eq!(w.version, "0.2.0");
-        assert_eq!(w.asset_name.as_deref(), Some("Slicer_0.2.0_x64-setup.exe"));
-        let l = info_from(release("v0.2.0"), "0.1.0", "linux").unwrap();
-        assert_eq!(l.asset_name.as_deref(), Some("slicer_0.2.0_amd64.AppImage"));
-        assert!(info_from(release("v0.1.0"), "0.1.0", "windows").is_none());
-        let pre = Release { prerelease: true, ..release("v9.0.0") };
-        assert!(info_from(pre, "0.1.0", "windows").is_none());
-    }
-
-    #[test]
-    fn downloads_only_from_own_releases() {
-        assert!(allowed_download(&format!("https://github.com/{REPO}/releases/download/v1/a.exe")));
-        assert!(!allowed_download("https://example.com/a.exe"));
-        assert!(!allowed_download("https://github.com/other/repo/releases/download/v1/a.exe"));
-    }
-}
+mod tests;

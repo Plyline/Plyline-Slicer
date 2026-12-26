@@ -469,6 +469,7 @@ pub fn render_with_globals(
         let after = &rest[start + 1..];
         let Some(end) = closing_brace(after) else {
             if active(&stack) {
+                errors.push(i18n::tr!("missing {tag}", tag = "`}`"));
                 out.push_str(&rest[start..]);
             }
             rest = "";

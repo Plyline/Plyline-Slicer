@@ -664,7 +664,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "config",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -794,7 +794,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "core-geom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clipper2-rust",
 ]
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "gcode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "config",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "mesh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-geom",
  "i18n",
@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "plyline"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "config",
  "core-geom",
@@ -3394,7 +3394,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "printer-link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "i18n",
@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "profiles-io"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "config",
  "i18n",
@@ -4332,7 +4332,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slicer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "config",
  "core-geom",

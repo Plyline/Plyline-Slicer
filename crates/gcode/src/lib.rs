@@ -124,7 +124,9 @@ pub struct RoleStat {
 
 #[derive(Debug, Clone)]
 pub struct GcodeOutput {
+    /// Pusty przy błędzie blokującym. Przed zapisem użyj `checked`.
     pub text: String,
+    error: Option<String>,
     pub stats: PrintStats,
     pub warnings: Vec<String>,
     /// Rzeczywista prędkość ekstruzji każdej ścieżki [mm/s] (po spowolnieniach), warstwa po warstwie.
@@ -148,6 +150,16 @@ pub struct GcodeOutput {
     /// Temperatura stołu wydruku [°C]: (od drugiej warstwy, pierwsza warstwa) – płyta
     /// i `bed_temperature_formula` (do metadanych pakietów).
     pub bed_temps: (i64, i64),
+}
+
+impl GcodeOutput {
+    /// Odrzuca niekompletny lub niewykonalny wynik przed zapisem, pakowaniem i wysyłką.
+    pub fn checked(self) -> Result<Self, String> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
 }
 
 /// Powód, dla którego ścieżka drukuje się wolniej niż prędkość jej typu linii z ustawień.
@@ -1557,6 +1569,8 @@ struct State {
     z: f64,
     /// Najwyższa dotąd warstwa [mm] (Orca `m_max_layer_z`, zmienna `max_layer_z`).
     max_z: f64,
+    /// Najwyższy ruch generatora, łącznie z offsetem, przejazdami i podniesieniami między obiektami.
+    max_move_z: f64,
     /// Druk po obiekcie: wierzch obiektów już wydrukowanych [mm] (`None` – druk warstwami albo
     /// pierwszy obiekt). Głowica poza obiektem przejeżdża nad nimi.
     seq_top: Option<f64>,
@@ -1794,8 +1808,10 @@ impl Emitter<'_> {
     }
 
     /// Współrzędna Z w G-code z przesunięciem `z_offset`.
-    fn zw(&self, z: f64) -> String {
-        num(z + self.s.z_offset, 3)
+    fn zw(&mut self, z: f64) -> String {
+        let z = z + self.s.z_offset;
+        self.st.max_move_z = self.st.max_move_z.max(z);
+        num(z, 3)
     }
 
     /// Punkt modelu we współrzędnych G-code bieżącego narzędzia (`extruder_offset`, strefy IDEX).
@@ -2056,8 +2072,8 @@ impl Emitter<'_> {
         self.st.retract_len = ov.retraction_length.unwrap_or(next_tool.retract_len);
         self.st.retract_speed = ov.retraction_speed.unwrap_or(next_tool.retract_speed);
         if self.st.z.is_finite() {
-            let zz = self.st.z;
-            self.line(&format!("G1 Z{} F{}", self.zw(zz), num(self.s.z_speed() * 60.0, 0)));
+            let zz = self.zw(self.st.z);
+            self.line(&format!("G1 Z{zz} F{}", num(self.s.z_speed() * 60.0, 0)));
         }
         self.fan_barrier_here();
     }
@@ -2134,9 +2150,7 @@ impl Emitter<'_> {
             }
             self.set_object(None);
             self.seq_lift(layer_z);
-            self.line(text.trim_end());
-            self.forget_motion();
-            self.st.f = -1.0;
+            self.emit_snippet(&text);
             self.st.known_xy = false;
             if let Some((e, color, refilled)) = color {
                 let used = self.st.tool_mm.get(e).copied().unwrap_or(0.0);
@@ -2146,15 +2160,6 @@ impl Emitter<'_> {
                     self.st.retracted_len = 0.0;
                     self.st.retracted_amt = 0.0;
                 }
-            }
-            let effect = snippet_z(&text);
-            if effect.relative_at_end {
-                self.line("G90");
-            }
-            match effect.z {
-                SnippetZ::Untouched => {}
-                SnippetZ::Absolute(at) => self.st.z = at,
-                SnippetZ::Unknown => self.st.z = f64::NAN,
             }
             if self.st.seq_hold.is_some() {
                 // Z po akcji nieznane albo niskie – z powrotem nad obiekty, zejście po przejeździe.
@@ -2231,18 +2236,7 @@ impl Emitter<'_> {
         }
         let Some((_, _, g)) = self.st.photo.take() else { return };
         let z = self.st.z;
-        self.line(g.trim_end());
-        self.forget_motion();
-        self.st.f = -1.0;
-        let effect = snippet_z(&g);
-        if effect.relative_at_end {
-            self.line("G90");
-        }
-        match effect.z {
-            SnippetZ::Untouched => {}
-            SnippetZ::Absolute(at) => self.st.z = at,
-            SnippetZ::Unknown => self.st.z = f64::NAN,
-        }
+        self.emit_snippet(&g);
         if !self.st.z.is_finite() && z.is_finite() {
             self.move_z(z);
         }
@@ -2251,20 +2245,8 @@ impl Emitter<'_> {
     /// Własny G-code poza obiektem (zdjęcie, wykrywanie oblepienia): potem położenie XY, prędkość
     /// i przyspieszenie są nieznane, Z jak w [`Emitter::timelapse`].
     fn run_snippet(&mut self, g: &str, z: f64) {
-        self.line(g.trim_end());
-        self.forget_motion();
-        // Następny ruch zawsze z prędkością F (−1 nie jest żadną prędkością).
-        self.st.f = -1.0;
+        self.emit_snippet(g);
         self.st.known_xy = false;
-        let effect = snippet_z(g);
-        if effect.relative_at_end {
-            self.line("G90");
-        }
-        match effect.z {
-            SnippetZ::Untouched => {}
-            SnippetZ::Absolute(at) => self.st.z = at,
-            SnippetZ::Unknown => self.st.z = f64::NAN,
-        }
         if self.st.seq_hold.is_some() {
             // Z po zdjęciu nieznane albo niskie – z powrotem nad obiekty, zejście po przejeździe.
             self.st.z = f64::NAN;
@@ -2586,6 +2568,48 @@ impl Emitter<'_> {
     fn forget_motion(&mut self) {
         self.st.accel = -1.0;
         self.st.jerk = -1.0;
+    }
+
+    /// Przywróć tryby generatora przed następnym ruchem (także retrakcją przed zmianą warstwy).
+    fn emit_snippet(&mut self, g: &str) {
+        self.line(g.trim_end());
+        self.forget_motion();
+        self.st.f = -1.0;
+        let effect = snippet_effect(g, self.st.z + self.s.z_offset);
+        self.st.max_move_z = self.st.max_move_z.max(effect.max_z);
+        if effect.relative_at_end {
+            self.line("G90");
+        }
+        // W części firmware G90 zmienia też interpretację E.
+        if effect.changed_mode {
+            self.line(if self.s.relative_e { "M83" } else { "M82" });
+        }
+        if effect.touched_e && !self.s.relative_e {
+            if !effect.zeroed_e {
+                self.line("G92 E0");
+            }
+            self.st.e = 0.0;
+        }
+        if effect.moved_xy {
+            self.st.known_xy = false;
+            self.forget_wipe_path();
+        }
+        match effect.z {
+            SnippetZ::Untouched => {}
+            SnippetZ::Absolute(at) => self.st.z = at - self.s.z_offset,
+            SnippetZ::Unknown => self.st.z = f64::NAN,
+        }
+    }
+
+    fn layer_snippet(&mut self, g: &str) {
+        if g.trim().is_empty() {
+            return;
+        }
+        let z = self.st.z;
+        self.emit_snippet(g);
+        if z.is_finite() && (!self.st.z.is_finite() || (self.st.z - z).abs() > 1e-6) {
+            self.move_z(z);
+        }
     }
 
     /// Przyspieszenie `a` (0 = bez zmiany) i jerk `jerk` (0 = bez zmiany) jak w Orca
@@ -3051,7 +3075,8 @@ impl Emitter<'_> {
     fn move_z(&mut self, z: f64) {
         let f = self.s.z_speed();
         let dz = if self.st.z.is_finite() { z - self.st.z } else { 0.0 };
-        self.line(&format!("G1 Z{} F{}", self.zw(z), num(f * 60.0, 0)));
+        let zw = self.zw(z);
+        self.line(&format!("G1 Z{zw} F{}", num(f * 60.0, 0)));
         self.st.f = f;
         self.push_block(0.0, 0.0, dz, 0.0, f, false);
         self.st.z = z;
@@ -3185,7 +3210,8 @@ impl Emitter<'_> {
             done += len;
             targets.push((b.0, b.1, z + hop * (done / ramp).min(1.0)));
             for (px, py, pz) in targets {
-                self.line(&format!("G1 {} Z{} F{}", self.xyw(px, py), self.zw(pz), num(f * 60.0, 0)));
+                let zw = self.zw(pz);
+                self.line(&format!("G1 {} Z{zw} F{}", self.xyw(px, py), num(f * 60.0, 0)));
                 self.st.f = f;
                 self.push_block(px - self.st.x, py - self.st.y, pz - self.st.z, 0.0, f, false);
                 self.st.x = px;
@@ -3206,7 +3232,8 @@ impl Emitter<'_> {
         // Środek po prawej stronie kierunku (G2 – zgodnie z ruchem wskazówek zegara).
         let (i, j) = (uy * r, -ux * r);
         let f = self.travel_f();
-        self.line(&format!("G2 Z{} I{} J{} F{}", self.zw(to_z), num(i, 3), num(j, 3), num(f * 60.0, 0)));
+        let zw = self.zw(to_z);
+        self.line(&format!("G2 Z{zw} I{} J{} F{}", num(i, 3), num(j, 3), num(f * 60.0, 0)));
         self.st.f = f;
         let c = 2.0 * PI * r;
         self.push_block(ux * c, uy * c, dz, 0.0, f, false);
@@ -3366,21 +3393,15 @@ impl Emitter<'_> {
         }
         let vars = [("current_object_idx", Value::Int(k as i64)), ("max_layer_z", Value::Float(top_z))];
         let g = render_tpl(&s.by_object, layer_no, top_z, self.st.filament_mm, &vars);
-        let sets = |codes: &[&str]| {
-            g.lines().any(|l| {
-                let cmd = l.split(';').next().unwrap_or("").trim().to_uppercase();
-                codes.iter().any(|c| cmd.split_whitespace().next() == Some(c))
-            })
-        };
         // Temperatury pierwszej warstwy nowego obiektu (wraca do zwykłych od drugiej warstwy).
         // Wzrost o więcej niż 5 °C – z czekaniem (Orca nie czeka; zimniejsza dysza albo stół
         // przy pierwszej warstwie to gorsza przyczepność).
-        if s.t_bed != s.t_bed0 && !sets(&["M140", "M190"]) {
+        if s.t_bed != s.t_bed0 && !has_command(&g, &["M140", "M190"]) {
             let cmd = if s.t_bed0 > s.t_bed + 5 { "M190" } else { "M140" };
             self.line(&format!("{cmd} S{}", s.t_bed0));
         }
         let t0 = self.tool().t_nozzle0;
-        if t0 > 0 && t0 != self.st.nozzle && !sets(&["M104", "M109"]) {
+        if t0 > 0 && t0 != self.st.nozzle && !has_command(&g, &["M104", "M109"]) {
             let cmd = if t0 > self.st.nozzle + 5 { "M109" } else { "M104" };
             self.line(&format!("{cmd} S{t0}"));
         }
@@ -3430,11 +3451,7 @@ impl Emitter<'_> {
         self.line(&format!(";Z:{}", num(layer.z, 3)));
         self.line(&format!(";HEIGHT:{}", num(layer.height, 3)));
         let before = render_tpl(&s.before_layer, li, layer.z, self.st.filament_mm, &[]);
-        if !before.trim().is_empty() {
-            self.line(before.trim_end());
-            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.forget_motion();
-        }
+        self.layer_snippet(&before);
         let spiral = layer.spiral && self.st.z.is_finite();
         if !layer.spiral {
             self.spiral_prev.clear();
@@ -3494,11 +3511,7 @@ impl Emitter<'_> {
             self.head_vars()[0].clone(),
         ];
         let after = render_tpl(&s.after_layer, li, layer.z, self.st.filament_mm, &mass_vars);
-        if !after.trim().is_empty() {
-            self.line(after.trim_end());
-            // Własny G-code mógł zmienić przyspieszenie – następne ustawienie wysyłamy zawsze.
-            self.forget_motion();
-        }
+        self.layer_snippet(&after);
         // Zakresy wysokości / kalibracje: temperatura, PA i retrakcja tej warstwy.
         let ov = &layer.overrides;
         self.layer_ov = ov.clone();
@@ -3673,10 +3686,7 @@ impl Emitter<'_> {
                         ("last_extrusion_role", Value::Str(last.map_or("Mixed", |r| orca_role(r, li == 0)).into())),
                     ];
                     let g = render_tpl(&s.role_gcode, li + 1, layer.z, self.st.filament_mm, &vars);
-                    if !g.trim().is_empty() {
-                        self.line(g.trim_end());
-                        self.st.accel = -1.0;
-                    }
+                    self.layer_snippet(&g);
                 }
             }
             if (self.st.width - path.width).abs() > 1e-6 {
@@ -4140,35 +4150,65 @@ enum SnippetZ {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SnippetEffect {
     z: SnippetZ,
+    max_z: f64,
+    changed_mode: bool,
+    touched_e: bool,
+    zeroed_e: bool,
+    moved_xy: bool,
     /// G-code kończy w trybie względnym (`G91` bez `G90`).
     relative_at_end: bool,
 }
 
 /// Z po własnym G-code (Orca `GCodeProcessor::get_last_z_from_gcode` – tu z trybem `G90`/`G91`
 /// i bazowaniem `G28`, żeby nie wziąć przesunięcia względnego za wysokość).
-fn snippet_z(gcode: &str) -> SnippetEffect {
+fn snippet_effect(gcode: &str, mut at_z: f64) -> SnippetEffect {
     let mut relative = false;
     let mut z = SnippetZ::Untouched;
+    let mut max_z = 0.0_f64;
+    let mut changed_mode = false;
+    let mut touched_e = false;
+    let mut zeroed_e = false;
+    let mut moved_xy = false;
     for l in gcode.lines() {
-        let code = l.split(';').next().unwrap_or_default().trim();
-        let mut words = code.split_whitespace();
-        let Some(cmd) = words.next().map(str::to_ascii_uppercase) else { continue };
+        let (cmd, args) = command(l);
+        let cmd = cmd.to_ascii_uppercase();
         match cmd.as_str() {
-            "G90" => relative = false,
-            "G91" => relative = true,
-            "G28" => z = SnippetZ::Unknown,
-            "G0" | "G1" | "G2" | "G3" => {
-                if let Some(v) = words.find_map(|w| w.strip_prefix(['Z', 'z'])) {
-                    z = match v.parse::<f64>() {
-                        Ok(v) if !relative => SnippetZ::Absolute(v),
-                        _ => SnippetZ::Unknown,
-                    };
+            "G90" | "G91" => {
+                relative = cmd == "G91";
+                changed_mode = true;
+            }
+            "M82" | "M83" => changed_mode = true,
+            "G28" => {
+                moved_xy = true;
+                z = SnippetZ::Unknown;
+                at_z = f64::NAN;
+            }
+            "G0" | "G1" | "G2" | "G3" | "G92" => {
+                let args = args.to_ascii_uppercase();
+                let arg = |key| {
+                    args.split_once(key).map(|(_, rest)| {
+                        rest.trim_start()
+                            .split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace())
+                            .next()
+                            .unwrap_or("")
+                    })
+                };
+                if let Some(e) = arg('E') {
+                    touched_e = true;
+                    zeroed_e = cmd == "G92" && e.parse::<f64>() == Ok(0.0);
+                }
+                moved_xy |= args.contains(['X', 'Y']);
+                if let Some(v) = arg('Z') {
+                    let value = v.parse::<f64>().unwrap_or(f64::NAN);
+                    at_z = if relative && cmd != "G92" { at_z + value } else { value };
+                    max_z = max_z.max(at_z);
+                    z = if !relative && at_z.is_finite() { SnippetZ::Absolute(at_z) } else { SnippetZ::Unknown };
                 }
             }
             _ => {}
         }
     }
-    SnippetEffect { z, relative_at_end: relative }
+    SnippetEffect { z, max_z, relative_at_end: relative, changed_mode, touched_e, zeroed_e, moved_xy }
 }
 
 /// Odcinki płukania w drukarce `flush_length_1` … `flush_length_4` [mm] z objętości [mm³]
@@ -4272,9 +4312,23 @@ fn machine_limits(s: &S) -> Vec<String> {
     }
 }
 
-fn needs(start: &str, codes: &[&str]) -> bool {
-    let upper = start.to_uppercase();
-    !codes.iter().any(|c| upper.contains(c))
+/// Pierwsze słowo wykonanej linii, również dla zapisu bez spacji (M109S210).
+fn command(line: &str) -> (&str, &str) {
+    let code = line.split(';').next().unwrap_or_default().trim();
+    let word = code.split_whitespace().next().unwrap_or_default();
+    let n = if word.starts_with(['M', 'm', 'G', 'g']) && word.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+        1 + word[1..].bytes().take_while(|c| c.is_ascii_digit() || *c == b'.').count()
+    } else {
+        word.len()
+    };
+    code.split_at(n)
+}
+
+fn has_command(gcode: &str, codes: &[&str]) -> bool {
+    gcode.lines().any(|line| {
+        let (cmd, _) = command(line);
+        codes.iter().any(|c| cmd.eq_ignore_ascii_case(c))
+    })
 }
 
 /// Zużycie filamentu w podziale na kolory przy zmianach koloru `marks` (filament, kolor,
@@ -4572,10 +4626,9 @@ pub fn generate_with_progress(
         warnings.push(i18n::tr!("Arc fitting is off while extrusion rate smoothing is on"));
     }
     // Przesunięcie Z wpychające pierwszą warstwę w stół (Z ≤ 0).
-    if let Some(first) = result.layers.first()
-        && first.z + s.z_offset <= 1e-6
-    {
-        warnings.push(i18n::tr!(
+    let mut error = None;
+    if result.layers.iter().any(|l| l.z + s.z_offset < 0.0005) {
+        error = Some(i18n::tr!(
             "Z offset {offset} mm puts the first layer at Z ≤ 0 – the nozzle would hit the bed",
             offset = num(s.z_offset, 3)
         ));
@@ -4749,6 +4802,7 @@ pub fn generate_with_progress(
             tool_retract: vec![(0.0, 0.0); s.tools.len()],
             high_current: false,
             max_z: 0.0,
+            max_move_z: 0.0,
             second_layer_done: false,
             photo: None,
             last_mass: 0.0,
@@ -4827,11 +4881,13 @@ pub fn generate_with_progress(
         em.line(&format!("SET_PRINT_STATS_INFO TOTAL_LAYER={total_layers}"));
     }
 
-    // Rozgrzewanie, jeśli G-code startowy sam tego nie robi (jak w PrusaSlicer).
-    let macro_start = s.start.to_uppercase().contains("START_PRINT") || s.start.to_uppercase().contains("PRINT_START");
-    if !macro_start {
-        let bed = needs(&s.start, &["M140", "M190"]);
-        let hot = needs(&s.start, &["M104", "M109"]);
+    // Najpierw zmienne globalne trybu IDEX/IQEX, potem start. Sprawdzamy tylko wykonane gałęzie.
+    let mode_gcode = s.imex.as_ref().map(|r| render_tpl(&r.active.mode.gcode, 0, 0.0, 0.0, &[])).unwrap_or_default();
+    let start = render_tpl(&s.start, 0, 0.0, 0.0, &[]);
+    let sets = |codes: &[&str]| has_command(&start, codes) || has_command(&mode_gcode, codes);
+    if !sets(&["START_PRINT", "PRINT_START"]) {
+        let bed = !sets(&["M140", "M190"]);
+        let hot = !sets(&["M104", "M109"]);
         if bed {
             em.line(&format!("M140 S{}", s.t_bed0));
         }
@@ -4867,10 +4923,6 @@ pub fn generate_with_progress(
             em.line(l);
         }
     }
-    // Orca: G-code trybu IDEX/IQEX (`imex_mode_gcodes`) przetwarzany przed G-code startowym
-    // (zmienne `global` trybu są w nim widoczne) i zapisywany tuż przed nim.
-    let mode_gcode = s.imex.as_ref().map(|r| render_tpl(&r.active.mode.gcode, 0, 0.0, 0.0, &[])).unwrap_or_default();
-    let start = render_tpl(&s.start, 0, 0.0, 0.0, &[]);
     // Dodatkowy wentylator wyłączony na start (zostaje włączony po poprzednim wydruku).
     em.set_aux(0.0);
     // Temperatura komory: najwyższa z używanych filamentów, które jej wymagają – cel przed G-code
@@ -5337,7 +5389,23 @@ pub fn generate_with_progress(
     }
     let _ = writeln!(footer, "; slicer_config = end");
 
-    warnings.extend(tpl_errors.into_inner().into_iter().map(|e| i18n::tr!("G-code template: {error}", error = e)));
+    if let Some(limit) = cfg.f64("max_print_height")
+        && em.st.max_move_z > limit + 1e-6
+    {
+        error = Some(i18n::tr!(
+            "Z move to {z} mm exceeds the printer limit of {limit} mm. Check the Z-hop, Z offset and model height.",
+            z = num(em.st.max_move_z, 3),
+            limit = num(limit, 3)
+        ));
+    }
+    if let Some(e) = &error {
+        warnings.push(e.clone());
+    }
+    for e in tpl_errors.into_inner() {
+        let message = i18n::tr!("G-code template: {error}", error = e);
+        error.get_or_insert_with(|| message.clone());
+        warnings.push(message);
+    }
     warnings.dedup();
     // Orca: wcześniejsze grzanie dyszy przed zmianą narzędzia (`preheat_time`).
     if let Some(p) = s.preheat {
@@ -5359,7 +5427,8 @@ pub fn generate_with_progress(
     };
     let body = if s.line_numbers { number_lines(&body) } else { body };
     GcodeOutput {
-        text: header + &body + &footer,
+        text: if error.is_none() { header + &body + &footer } else { String::new() },
+        error,
         stats,
         warnings,
         path_speeds,
@@ -6169,7 +6238,7 @@ mod tests {
 
     #[test]
     fn snippet_z_tracks_absolute_and_relative_moves() {
-        let e = |g: &str| super::snippet_z(g);
+        let e = |g: &str| super::snippet_effect(g, 0.0);
         assert_eq!(e("M400\nG1 X10").z, super::SnippetZ::Untouched);
         assert_eq!(e("G1 Z5 F600\nG1 X1 ; Z9").z, super::SnippetZ::Absolute(5.0));
         assert_eq!(e("G91\nG1 Z2\nG90").z, super::SnippetZ::Unknown);
