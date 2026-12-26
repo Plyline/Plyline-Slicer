@@ -69,6 +69,7 @@
     PresetType,
     PrinterView,
     ProjectSettings,
+    UpdateChannel,
     UpdateInfo,
     ExtraFilament,
     ResolvedConfig,
@@ -214,6 +215,20 @@
   const minePresets = $derived(mine.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p));
   // ---------- kalibracje ----------
   let aboutOpen = $state(false);
+  const CHANNEL_KEY = "plyline.updateChannel";
+  const savedChannel = localStorage.getItem(CHANNEL_KEY);
+  let updateChannel = $state<UpdateChannel>((savedChannel ?? import.meta.env.VITE_PLYLINE_UPDATE_CHANNEL) === "alpha" ? "alpha" : "stable");
+  let updateBanner: UpdateBanner | undefined = $state();
+
+  async function checkUpdates(channel: UpdateChannel) {
+    if (!updateBanner || updateBanner.isBusy()) throw new Error(t("Another operation is in progress."));
+    if (channel !== updateChannel) {
+      localStorage.setItem(CHANNEL_KEY, channel);
+      updateChannel = channel;
+      await tick();
+    }
+    return updateBanner.check();
+  }
   let calibOpen = $state(false);
   let activeTest = $state<{ kind: CalibKind; title: string; key: string; steps: CalibStep[]; instructions: string } | null>(null);
   let hiddenOne = $state<number | null>(null);
@@ -2004,7 +2019,7 @@
 
 {#if updating}<div class="updating" role="status">{t("Applying update…")}</div>{/if}
 <div class="app" inert={updating}>
-  {#if started}<UpdateBanner blocked={!!busy || sendOpen || !!activeTest} apply={applyUpdate} />{/if}
+  {#if started}<UpdateBanner bind:this={updateBanner} channel={updateChannel} blocked={!!busy || sendOpen || !!activeTest} apply={applyUpdate} />{/if}
   <PresetUpdateBanner selection={{ printer, filaments, process }} oninstalled={presetsChanged} />
   <MissingVendorsBanner inUse={[printer, ...filaments, process]} onchanged={presetsChanged} />
   <!-- Okno bez systemowej ramki: nagłówek jest paskiem tytułu (przeciąganie, dwuklik = maksymalizacja). -->
@@ -2661,7 +2676,7 @@
   <HelpDialog {schema} target={help} onclose={() => (help = null)} />
 {/if}
 {#if aboutOpen}
-  <AboutDialog onclose={() => (aboutOpen = false)} />
+  <AboutDialog channel={updateChannel} oncheck={checkUpdates} blocked={!updateBanner || updateBanner.isBusy()} onclose={() => (aboutOpen = false)} />
 {/if}
 
 {#if sendOpen && sliced && slicedActive}

@@ -608,8 +608,8 @@ export const api = {
   testPrinter: (entry: PrinterEntry, secret: string | null) => invoke<PrinterInfo>("test_printer", { entry, secret }),
   printerStatus: (id: string) => invoke<PrinterStatus>("printer_status", { id }),
   printerLimits: (id: string) => invoke<MachineLimits>("printer_limits", { id }),
-  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
-  downloadUpdate: (id: string) => invoke<void>("download_update", { id }),
+  checkUpdate: (channel: UpdateChannel) => invoke<UpdateInfo | null>("check_update", { channel }),
+  downloadUpdate: (id: string, channel: UpdateChannel) => invoke<void>("download_update", { id, channel }),
   installUpdate: (id: string, project: UpdateProject | null) => invoke<void>("install_update", { id, project }),
   updateSession: () => invoke<(UpdateProject["meta"] & {
     file?: string; settings: ProjectSettings; rollback: boolean; error?: string;
@@ -924,8 +924,11 @@ export function at(entry: Entry | undefined, i: number): Resolved | undefined {
 }
 
 /** Nowsze wydanie z GitHub (autoaktualizacja). */
+export type UpdateChannel = "stable" | "alpha";
+
 export interface UpdateInfo {
   id: string;
+  release_tag: string | null;
   kind: "windows_x64" | "frontend" | "languages";
   version: string;
   notes: string;

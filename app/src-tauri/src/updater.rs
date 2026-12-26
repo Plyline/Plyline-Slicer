@@ -15,8 +15,60 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
 use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
 
-const BASE: &str = "https://github.com/damian5602/plyline/releases/latest/download";
+const RELEASES: &str = "https://github.com/damian5602/plyline/releases";
+const INDEX: &str = "https://api.github.com/repos/damian5602/plyline/releases?per_page=30";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    #[default]
+    Stable,
+    Alpha,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+}
+
+// Nie używamy adresów z odpowiedzi API. Do URL trafia tylko tag vX.Y.Z-alpha.N.
+fn latest_alpha(releases: &[Release]) -> Option<&str> {
+    releases
+        .iter()
+        .filter_map(|r| {
+            let uploaded = |name| r.assets.iter().any(|a| a.name == name && a.state == "uploaded");
+            if r.draft || !r.prerelease || !uploaded("manifest.json") || !uploaded("manifest.json.sig") {
+                return None;
+            }
+            let (version, build) = r.tag_name.strip_prefix('v')?.split_once("-alpha.")?;
+            if version.split('.').count() != 3
+                || !version.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+                || !build.bytes().all(|c| c.is_ascii_digit())
+            {
+                return None;
+            }
+            Some(((bundles::parse_version(version)?, build.parse::<u64>().ok()?), r.tag_name.as_str()))
+        })
+        .max_by_key(|(key, _)| key.clone())
+        .map(|(_, tag)| tag)
+}
+
+fn download_base(tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("{RELEASES}/download/{tag}"),
+        None => format!("{RELEASES}/latest/download"),
+    }
+}
 
 #[derive(Default)]
 struct Component {
@@ -132,6 +184,7 @@ pub fn dictionaries(app: &AppHandle) -> Vec<crate::LangFile> {
 #[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct UpdateInfo {
     id: String,
+    release_tag: Option<String>,
     kind: Kind,
     version: String,
     notes: String,
@@ -158,6 +211,7 @@ fn offer(m: &Manifest, state: &Updates) -> Option<UpdateInfo> {
         _ => format!("{} · r{}", m.backend, p?.revision),
     };
     Some(UpdateInfo {
+        release_tag: None,
         id: format!("{}-{}-{}", kind.file(), version, p.map_or("", |p| &p.sha256)),
         kind,
         version,
@@ -167,38 +221,72 @@ fn offer(m: &Manifest, state: &Updates) -> Option<UpdateInfo> {
     })
 }
 
-async fn latest(shared: &Shared) -> CmdResult<Option<(UpdateInfo, Signed, Manifest)>> {
+async fn published(channel: Channel) -> CmdResult<Option<(Option<String>, Signed, Manifest)>> {
+    let policy = vendor_updates::NetPolicy::default();
+    let tag = match channel {
+        Channel::Stable => None,
+        Channel::Alpha => {
+            let bytes = vendor_updates::fetch(INDEX, 2 << 20, &policy).await?;
+            let releases: Vec<Release> = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            let Some(tag) = latest_alpha(&releases) else { return Ok(None) };
+            Some(tag.to_owned())
+        }
+    };
+    let base = download_base(tag.as_deref());
+    let Some(json) =
+        vendor_updates::fetch_optional(&format!("{base}/manifest.json"), MAX_MANIFEST, &policy, |_| {}).await?
+    else {
+        return if tag.is_none() { Ok(None) } else { Err(invalid()) };
+    };
+    let sig =
+        vendor_updates::fetch_optional(&format!("{base}/manifest.json.sig"), signing::MAX_SIG_SIZE, &policy, |_| {})
+            .await?;
+    let signed = Signed {
+        json: String::from_utf8(json).map_err(|_| invalid())?,
+        signature: String::from_utf8(sig.ok_or_else(invalid)?).map_err(|_| invalid())?,
+    };
+    let m = signed.verify(KEYS)?;
+    if tag.as_ref().is_some_and(|t| !t.starts_with(&format!("v{}-alpha.", m.backend))) {
+        return Err(invalid());
+    }
+    Ok(Some((tag, signed, m)))
+}
+
+async fn latest(shared: &Shared, channel: Channel) -> CmdResult<Option<(UpdateInfo, Signed, Manifest)>> {
     if cfg!(debug_assertions) {
         return Ok(None);
     }
-    let policy = vendor_updates::NetPolicy::default();
-    let get = async |name: &str, max| {
-        let bytes = vendor_updates::fetch(&format!("{BASE}/{name}"), max, &policy).await?;
-        String::from_utf8(bytes).map_err(|_| invalid())
-    };
-    let signed = Signed {
-        json: get("manifest.json", MAX_MANIFEST).await?,
-        signature: get("manifest.json.sig", signing::MAX_SIG_SIZE).await?,
-    };
-    let m = signed.verify(KEYS)?;
+    let Some((tag, signed, m)) = published(channel).await? else { return Ok(None) };
     let state = shared.lock().map_err(|e| e.to_string())?;
-    Ok(offer(&m, &state).map(|info| (info, signed, m)))
+    Ok(offer(&m, &state).map(|mut info| {
+        info.release_tag = tag;
+        (info, signed, m)
+    }))
 }
 
 #[tauri::command]
-pub async fn check_update(shared: State<'_, Shared>) -> CmdResult<Option<UpdateInfo>> {
-    Ok(latest(&shared).await?.map(|(info, _, _)| info))
+pub async fn check_update(shared: State<'_, Shared>, channel: Option<Channel>) -> CmdResult<Option<UpdateInfo>> {
+    Ok(latest(&shared, channel.unwrap_or_default()).await?.map(|(info, _, _)| info))
 }
 
 #[tauri::command]
-pub async fn download_update(app: AppHandle, shared: State<'_, Shared>, id: String) -> CmdResult<()> {
-    let (info, signed, m) = latest(&shared).await?.filter(|(i, _, _)| i.supported && i.id == id).ok_or_else(invalid)?;
+pub async fn download_update(
+    app: AppHandle,
+    shared: State<'_, Shared>,
+    id: String,
+    channel: Option<Channel>,
+) -> CmdResult<()> {
+    let (info, signed, m) = latest(&shared, channel.unwrap_or_default())
+        .await?
+        .filter(|(i, _, _)| i.supported && i.id == id)
+        .ok_or_else(invalid)?;
     let p = m.package(info.kind).ok_or_else(invalid)?;
-    let url = format!("{BASE}/{}", info.kind.file());
-    let bytes = vendor_updates::fetch_progress(&url, p.size, &Default::default(), |received| {
+    let url = format!("{}/{}", download_base(info.release_tag.as_deref()), info.kind.file());
+    let bytes = vendor_updates::fetch_optional(&url, p.size, &Default::default(), |received| {
         let _ = app.emit("update-progress", serde_json::json!({"received": received, "total": p.size}));
     })
-    .await?;
+    .await?
+    .ok_or_else(invalid)?;
     let component = Component { revision: p.revision, files: unpack(info.kind, p, &bytes)? };
     if info.kind != Kind::WindowsX64 {
         let dir = cache(&app)?;

@@ -273,6 +273,18 @@ pub async fn fetch_progress(
     policy: &NetPolicy,
     progress: impl Fn(u64),
 ) -> Result<Vec<u8>, String> {
+    fetch_optional(url, max, policy, progress)
+        .await?
+        .ok_or_else(|| i18n::tr!("No preset updates are published at {url} (HTTP 404).", url = url))
+}
+
+/// Brak opublikowanego kanału (HTTP 404) to inny stan niż awaria połączenia.
+pub async fn fetch_optional(
+    url: &str,
+    max: u64,
+    policy: &NetPolicy,
+    progress: impl Fn(u64),
+) -> Result<Option<Vec<u8>>, String> {
     let not_allowed = || i18n::tr!("Address not allowed: {url}", url = url.chars().take(200).collect::<String>());
     if is_file_url(url) {
         let path = file_url_path(url).ok_or_else(not_allowed)?;
@@ -286,7 +298,8 @@ pub async fn fetch_progress(
             })
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .map(Some);
     }
     let parsed = reqwest::Url::parse(url).map_err(|_| not_allowed())?;
     policy.check_url(&parsed)?;
@@ -297,7 +310,7 @@ pub async fn fetch_progress(
         .map_err(|e| i18n::tr!("Cannot connect to {url}: {err}", url = url, err = error_chain(&e)))?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Err(i18n::tr!("No preset updates are published at {url} (HTTP 404).", url = url));
+        return Ok(None);
     }
     if !status.is_success() {
         return Err(i18n::tr!("{url}: HTTP {status}", url = url, status = status.as_u16()));
@@ -318,7 +331,7 @@ pub async fn fetch_progress(
         }
     }
     progress(data.len() as u64);
-    Ok(data)
+    Ok(Some(data))
 }
 
 /// Błąd z przyczynami (reqwest chowa powód odmowy przekierowania/rozwiązania nazwy).

@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-[Download 0.1.2 Alpha 2](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.2)
+[Download 0.1.3 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)
 for Windows x64 (EXE), Linux x64 or ARM64 (DEB or RPM) and macOS Intel or Apple silicon
 (DMG). Compare your download with `SHA256SUMS.txt`. Windows builds lack Authenticode
 signatures. The macOS apps use ad hoc signatures and have no Apple notarization.
@@ -75,12 +75,26 @@ to the matching prerelease. The workflow has read-only repository access.
 
 ## Application updates
 
-Install a build with the hybrid updater (0.1.1 or later) once. Release builds check
-[the latest GitHub release](https://github.com/damian5602/plyline/releases/latest)
-for `manifest.json` and `manifest.json.sig` at startup. Development builds skip this check.
-Install alpha builds manually from [Releases](https://github.com/damian5602/plyline/releases).
-The updater checks the stable channel. Each release with backend changes must use a higher
-numeric version than the previous backend, including alpha builds.
+Users of 0.1.1 and 0.1.2 must install the [0.1.3 alpha](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)
+manually once. These earlier versions check only GitHub's latest stable release.
+
+Open **About → Update channel** to choose **Stable** or **Alpha**. Changing the channel
+saves the choice locally and checks immediately. **Check for updates** also shows skipped
+versions and reports connection errors. Release builds check on startup. Development builds
+skip these checks.
+
+- **Stable** checks [GitHub Latest](https://github.com/damian5602/plyline/releases/latest).
+- **Alpha** checks the 30 most recent GitHub releases for published prereleases with a tag
+  like `v0.1.3-alpha.1`, a manifest and a signature. The updater selects the highest numeric
+  version and alpha number. It verifies the signed backend version against the tag and
+  downloads packages from that same tag. Both channels verify signatures and package hashes.
+
+Alpha builds default to Alpha. Set `VITE_PLYLINE_UPDATE_CHANNEL=alpha` before building
+the frontend or desktop installer for an alpha. The alpha workflow sets this automatically.
+Other builds default to Stable. An explicit user choice takes precedence. Switching channels
+does not downgrade the application. Each backend change needs a higher numeric version,
+even if only the alpha number would otherwise change.
+
 Downloads and activation require separate clicks. Translation packs load in place.
 A UI update reloads the WebView. Both UI reload and native restart save a temporary project
 under the local app data directory in `updates/`, restore the original path and unsaved flag,
@@ -123,7 +137,7 @@ Keep the original backend executable for that version so older installations can
 For a language-only fix, increment the second revision and retain the previously released UI
 build and revision. Local user dictionaries take precedence. Set `PLYLINE_NOTES` for optional
 release notes. Upload the generated files in `target/update/` together with the installers to
-the same stable release. Each latest release must contain all applicable components. Use a
+the corresponding release on the selected channel. Include all applicable components. Use a
 new release tag for each patch. Never reuse a revision for changed content. The packager verifies
 the signature and archives locally and does not publish anything.
 

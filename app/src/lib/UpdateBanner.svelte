@@ -3,11 +3,11 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { api } from "$lib/api";
-  import type { UpdateInfo } from "$lib/api";
+  import type { UpdateChannel, UpdateInfo } from "$lib/api";
   import { t } from "$lib/i18n.svelte";
   import Icon from "$lib/Icon.svelte";
 
-  let { blocked, apply }: { blocked: boolean; apply: (info: UpdateInfo) => Promise<void> } = $props();
+  let { blocked, apply, channel }: { blocked: boolean; apply: (info: UpdateInfo) => Promise<void>; channel: UpdateChannel } = $props();
   let ready = $state(false);
   const SKIP = "slicer.skipUpdate";
   let info = $state<UpdateInfo | null>(null);
@@ -16,14 +16,32 @@
   let message = $state("");
   let notes = $state(false);
 
-  onMount(() => {
-    api
-      .checkUpdate()
-      .then((u) => {
-        if (u && localStorage.getItem(SKIP) !== u.id) info = u;
-      })
-      .catch(() => {});
-  });
+  let request = 0;
+  onMount(() => { void check(false).catch(() => {}); });
+
+  export async function check(manual = true) {
+    if (busy) throw new Error(t("Another operation is in progress."));
+    const serial = ++request;
+    if (info && !!info.release_tag !== (channel === "alpha")) {
+      info = null;
+      ready = false;
+      message = "";
+      notes = false;
+    }
+    const update = await api.checkUpdate(channel);
+    if (serial !== request || busy) return false;
+    if (update?.id !== info?.id) {
+      ready = false;
+      notes = false;
+      message = "";
+    }
+    info = update && (manual || localStorage.getItem(SKIP) !== update.id) ? update : null;
+    return !!info;
+  }
+
+  export function isBusy() {
+    return busy;
+  }
 
   async function install() {
     if (!info || busy) return;
@@ -36,7 +54,7 @@
         info = null;
       } else {
         stop = await listen<{ received: number; total: number }>("update-progress", (e) => (progress = e.payload));
-        await api.downloadUpdate(info.id);
+        await api.downloadUpdate(info.id, channel);
         ready = true;
       }
     } catch (e) {
@@ -62,6 +80,7 @@
     <span class="text">
       {info.kind === "frontend" ? t("Interface update") : info.kind === "languages" ? t("Language update") : t("Application update")}
       {info.version}
+      {#if info.release_tag} · {t("Alpha")}{/if}
       {#if ready} · {t("Ready to apply")}{:else if info.supported} · {mb(info.size)} MB{/if}
     </span>
     {#if busy && progress}
@@ -86,7 +105,7 @@
         </button>
       {/if}
       {#if !info.supported || message}
-        <a class="with-icon" href="https://github.com/damian5602/plyline/releases/latest" target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
+        <a class="with-icon" href={info.release_tag ? `https://github.com/damian5602/plyline/releases/tag/${info.release_tag}` : "https://github.com/damian5602/plyline/releases/latest"} target="_blank" rel="noreferrer">{t("Release page")}<Icon name="external" size={13} /></a>
       {/if}
       <button class="small ghost" disabled={busy} onclick={skip}>{t("Skip this version")}</button>
       <button class="close" disabled={busy} title={t("Remind me later")} aria-label={t("Remind me later")} onclick={() => (info = null)}>

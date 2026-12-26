@@ -5,6 +5,7 @@
      rozwinięciu sekcji, w osobnym fragmencie paczki). -->
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
+  import type { UpdateChannel } from "./api";
   import Logo from "./Logo.svelte";
   import { onMount } from "svelte";
   import { t } from "./i18n.svelte";
@@ -15,8 +16,26 @@
 
   interface Props {
     onclose: () => void;
+    channel: UpdateChannel;
+    oncheck: (channel: UpdateChannel) => Promise<boolean>;
+    blocked: boolean;
   }
-  let { onclose }: Props = $props();
+  let { onclose, channel, oncheck, blocked }: Props = $props();
+  let checking = $state(false);
+  let status = $state("");
+
+  async function check(next: UpdateChannel) {
+    checking = true;
+    status = "";
+    try {
+      const available = await oncheck(next);
+      status = available ? t("An update is available. Close this window to download it.") : t("No newer version on this channel.");
+    } catch (e) {
+      status = String(e);
+    } finally {
+      checking = false;
+    }
+  }
 
   const AUTHOR = "Damian Owczarek";
   const EMAIL = "dowczarek@proton.me";
@@ -63,6 +82,20 @@
         <p class="muted">{t("This application is released with the help of AI.")}</p>
         {#if version}<span class="muted">{t("Version {version}", { version })}</span>{/if}
       </div>
+    </div>
+
+    <div class="rows">
+      <div class="updates">
+        <label for="update-channel">{t("Update channel")}</label>
+        <select id="update-channel" value={channel} disabled={checking || blocked}
+          onchange={(e) => check(e.currentTarget.value === "alpha" ? "alpha" : "stable")}>
+          <option value="stable">{t("Stable")}</option>
+          <option value="alpha">{t("Alpha")}</option>
+        </select>
+        <button class="small" disabled={checking || blocked} onclick={() => check(channel)}>{t("Check for updates")}</button>
+      </div>
+      {#if channel === "alpha"}<p class="muted">{t("Alpha updates are test releases.")}</p>{/if}
+      {#if checking || status}<p class="sel" role="status">{checking ? t("Checking for updates…") : status}</p>{/if}
     </div>
 
     <div class="rows">
@@ -148,6 +181,15 @@
     align-items: center;
     gap: 8px;
     min-height: 24px;
+  }
+  .updates {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .updates button {
+    margin-left: auto;
   }
   .sel {
     user-select: text;

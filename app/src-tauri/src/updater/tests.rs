@@ -2,6 +2,45 @@
 use super::*;
 use std::io::{Cursor, Write};
 
+#[test]
+fn alpha_channel_only_selects_published_signed_alpha_tags() {
+    let alpha = |tag: &str| Release {
+        tag_name: tag.into(),
+        draft: false,
+        prerelease: true,
+        assets: ["manifest.json", "manifest.json.sig"]
+            .into_iter()
+            .map(|name| Asset { name: name.into(), state: "uploaded".into() })
+            .collect(),
+    };
+    let mut releases = vec![
+        Release { draft: true, ..alpha("v9.0.0-alpha.1") },
+        Release { prerelease: false, ..alpha("v8.0.0-alpha.1") },
+        Release { assets: vec![], ..alpha("v7.0.0-alpha.1") },
+        alpha("v5.0.0-beta.1"),
+        alpha("v4.0.0-alpha.1/../../other"),
+        alpha("v3.0-alpha.1"),
+    ];
+    assert_eq!(latest_alpha(&releases), None);
+    releases.extend([alpha("v0.1.10-alpha.10"), alpha("v0.1.10-alpha.2"), alpha("v0.1.9-alpha.11")]);
+    assert_eq!(latest_alpha(&releases), Some("v0.1.10-alpha.10"));
+    assert!(download_base(latest_alpha(&releases)).ends_with("/download/v0.1.10-alpha.10"));
+    assert!(download_base(None).ends_with("/latest/download"));
+}
+
+#[tokio::test]
+#[ignore = "downloads the latest public alpha from GitHub"]
+async fn published_alpha_package_matches_signed_manifest() {
+    let (tag, _, m) = published(Channel::Alpha).await.unwrap().unwrap();
+    let tag = tag.unwrap();
+    let kind = Kind::WindowsX64;
+    let package = m.package(kind).unwrap();
+    let url = format!("{}/{}", download_base(Some(&tag)), kind.file());
+    let bytes = vendor_updates::fetch(&url, package.size, &Default::default()).await.unwrap();
+    assert!(unpack(kind, package, &bytes).unwrap().contains_key("/plyline.exe"));
+    println!("Verified {tag} ({} bytes)", bytes.len());
+}
+
 fn archive(name: &str, data: &[u8]) -> (Package, Vec<u8>) {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();

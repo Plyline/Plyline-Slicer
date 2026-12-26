@@ -7,10 +7,13 @@ one or more build plates, inspect the toolpaths and send the job to a printer. P
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
-**[Download Plyline Slicer 0.1.2 Alpha 2](https://github.com/damian5602/plyline/releases/tag/v0.1.2-alpha.2)** ·
+**[Download Plyline Slicer 0.1.3 Alpha 1](https://github.com/damian5602/plyline/releases/tag/v0.1.3-alpha.1)** ·
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
-(Intel or Apple silicon). The wizard downloads presets for your printers. Install alpha
-releases manually. See [build and installation instructions](docs/building.md).
+(Intel or Apple silicon). The wizard downloads presets for your printers.
+
+**Upgrading from 0.1.1 or 0.1.2?** Install 0.1.3 manually once. Those versions only check
+stable releases. From 0.1.3, open **About → Update channel** to select **Alpha** or **Stable**
+and use **Check for updates**. See [application updates](docs/building.md#application-updates).
 
 [Getting started](#first-print) · [Calibration](#calibration-models) · [Saving profiles](#saving-profiles-and-projects) · [Build and install](#building-from-source) · [Documentation](#documentation)
 
