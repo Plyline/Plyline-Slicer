@@ -1,0 +1,57 @@
+name: Request printer support
+description: Request a printer profile, nozzle size, firmware variant or connection method.
+title: "[Printer support] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the setup wizard and [search existing requests](https://github.com/damian5602/plyline/issues?q=is%3Aissue+%22printer+support%22) first.
+        Include the printer name in the issue title. If a profile already exists and produces incorrect toolpaths, [report a slicing problem](https://github.com/damian5602/plyline/issues/new?template=slicing.yml).
+  - type: input
+    id: printer
+    attributes:
+      label: Manufacturer and exact model
+      description: Include the variant or hardware revision, if known.
+      placeholder: "Brand, model, Plus / Pro / Max, revision"
+    validations:
+      required: true
+  - type: dropdown
+    id: request
+    attributes:
+      label: What support is missing?
+      multiple: true
+      options:
+        - Printer profile
+        - Nozzle size or extruder configuration
+        - Firmware or G-code variant
+        - Printer connection or file transfer
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Printer setup and requested changes
+      description: What would you like to do in Plyline? Include any specifications you know.
+      placeholder: |
+        I can select my printer, but only with a 0.4 mm nozzle. I need a 0.6 mm profile.
+        Build volume (X × Y × Z in mm) and bed shape
+        Nozzle diameter, number of extruders and filament diameter
+        Firmware name and version, stock or modified hardware
+        Connection method and file format, if relevant
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Manufacturer documentation or working profile
+      description: |
+        Link to the product page, manual or official slicer profiles. If you have a working profile, include the slicer name and version.
+        **This issue is public.** Only attach files you can share publicly. Remove passwords, API keys, access codes, serial numbers, network addresses and personal paths first.
+  - type: checkboxes
+    id: testing
+    attributes:
+      label: Can you help test support?
+      options:
+        - label: I have access to this printer and can check a proposed profile or connection.

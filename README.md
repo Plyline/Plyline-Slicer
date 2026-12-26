@@ -11,6 +11,9 @@ and Three.js preview. The interface supports English and Polish.
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
 (Intel or Apple silicon). The wizard downloads presets for your printers.
 
+**Can't find your printer or nozzle in the setup wizard?**
+[Request printer support](https://github.com/damian5602/plyline/issues/new?template=printer-support.yml).
+
 **Help test the alpha.** Slice a model you know well and check the layer preview.
 [Report a slicing or G-code problem](https://github.com/damian5602/plyline/issues/new?template=slicing.yml)
 or [see a sample report and how to share files privately](docs/reporting-bugs.md).
