@@ -7,6 +7,9 @@ one or more build plates, inspect the toolpaths and send the job to a printer. P
 for slicing, G-code and printer communication, with a Tauri 2 desktop app, Svelte 5 interface
 and Three.js preview. The interface supports English and Polish.
 
+[Plyline website](https://plyline.dev/) · [Try the slicer demo](https://plyline.dev/demo) ·
+[3D printing guides](https://plyline.dev/#guides) · [Calibrate with Plyline One](https://plyline.dev/printer-calibration)
+
 **[Download Plyline Slicer 0.1.4 Alpha 1](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.4-alpha.1)** ·
 Choose the Windows x64 installer, a Linux DEB or RPM (x64 or ARM64), or a macOS DMG
 (Intel or Apple silicon). The wizard downloads presets for your printers.
