@@ -16,11 +16,12 @@
 
   interface Props {
     onclose: () => void;
+    onprivacy: () => void;
     channel: UpdateChannel;
     oncheck: (channel: UpdateChannel) => Promise<boolean>;
     blocked: boolean;
   }
-  let { onclose, channel, oncheck, blocked }: Props = $props();
+  let { onclose, onprivacy, channel, oncheck, blocked }: Props = $props();
   let checking = $state(false);
   let status = $state("");
 
@@ -97,6 +98,8 @@
       {#if channel === "alpha"}<p class="muted">{t("Alpha updates are test releases.")}</p>{/if}
       {#if checking || status}<p class="sel" role="status">{checking ? t("Checking for updates…") : status}</p>{/if}
     </div>
+
+    <button class="small" onclick={onprivacy}>{t("Statistics and diagnostics")}</button>
 
     <div class="rows">
       <div class="row"><span class="muted">{t("Author")}</span><span class="sel">© 2026 {AUTHOR}</span><span></span></div>

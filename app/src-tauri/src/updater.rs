@@ -143,7 +143,7 @@ fn read_component(dir: &Path, kind: Kind, keys: &str) -> CmdResult<Component> {
     Ok(Component { revision: p.revision, files: unpack(kind, p, &bytes)? })
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, path)).map_err(|e| e.to_string())
 }

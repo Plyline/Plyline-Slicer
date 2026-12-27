@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend aplikacji desktopowej: presety (`config`), model (`mesh`), cięcie (`slicer`) i G-code (`gcode`).
 
+mod analytics;
 mod app_settings;
 mod farm;
 mod orca_import;
@@ -35,6 +36,8 @@ struct ObjectStore {
 }
 
 pub(crate) struct AppState {
+    analytics: analytics::Analytics,
+    diagnostics: std::sync::Arc<analytics::Diagnostics>,
     library: RwLock<PresetLibrary>,
     user_dir: PathBuf,
     /// Wbudowane presety systemowe (`profiles/`; mały instalator – sam `profiles/generic`).
@@ -428,9 +431,13 @@ fn create_calibration(state: State<AppState>, request: slicer::calib::CalibReque
 /// Wczytuje plik STL, OBJ, 3MF albo STEP (3MF i STEP mogą dać kilka obiektów).
 #[tauri::command]
 async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<LoadedModel> {
+    state.diagnostics.stage("import");
     let p = PathBuf::from(&path);
     let (loaded, project, file_warnings, plates, layer_actions) =
-        tauri::async_runtime::spawn_blocking(move || read_model_file(&p)).await.map_err(|e| e.to_string())??;
+        tauri::async_runtime::spawn_blocking(move || read_model_file(&p))
+            .await
+            .map_err(|e| e.to_string())?
+            .inspect_err(|_| state.diagnostics.error("import"))?;
     let mut objects = state.objects.lock().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for (name, m, obj_state, paint, profile) in loaded {
@@ -439,10 +446,12 @@ async fn load_model(state: State<'_, AppState>, path: String) -> CmdResult<Loade
         }
     }
     if out.is_empty() {
+        state.diagnostics.error("empty");
         return Err(i18n::tr!("the file contains no triangles"));
     }
     // Ostrzeżenia całego pliku pokazujemy raz, przy pierwszym obiekcie.
     out[0].warnings.splice(0..0, file_warnings);
+    state.diagnostics.stage("ready");
     Ok(LoadedModel { objects: out, project, plates, layer_actions })
 }
 
@@ -618,6 +627,7 @@ async fn slice_model(
     // Akcje z suwaka warstw płyty (pauza, zmiana koloru, filamentu, własny G-code).
     actions: Option<Vec<slicer::LayerAction>>,
 ) -> CmdResult<SliceSummary> {
+    state.diagnostics.stage("prepare");
     let actions = actions.unwrap_or_default();
     let mut changes = changes;
     let mut objects = objects;
@@ -629,7 +639,7 @@ async fn slice_model(
         config: Option<std::sync::Arc<ResolvedConfig>>,
         ranges: Vec<(f64, f64, ResolvedConfig)>,
     }
-    let (cfg, mut job, obj_cfgs, rev) = {
+    let (cfg, mut job, obj_cfgs, rev, mut event) = {
         let lib = state.library.read().map_err(|e| e.to_string())?;
         // Wersja biblioteki, z której powstanie wynik (odczytana pod blokadą biblioteki).
         let rev = plates::library_rev(&state);
@@ -703,9 +713,12 @@ async fn slice_model(
             layer_actions: actions.clone(),
             ..Default::default()
         };
-        (cfg, job, obj_cfgs, rev)
+        let event = (state.analytics.enabled() || state.diagnostics.queue.enabled())
+            .then(|| analytics::Action::slice(&lib, &printer, &cfg, objects.iter().any(|o| o.plyline_one)));
+        (cfg, job, obj_cfgs, rev, event)
     };
     if cfg.has_errors() {
+        state.diagnostics.error("settings");
         let msgs: Vec<String> = cfg.diagnostics.iter().map(|d| d.to_string()).collect();
         return Err(i18n::tr!("configuration contains errors: {errors}", errors = msgs.join("; ")));
     }
@@ -732,12 +745,15 @@ async fn slice_model(
         }
     }
 
+    let diagnostics = state.diagnostics.clone();
+    diagnostics.update("slice", event.as_ref(), merged.triangles.len());
     let post = gcode::post_process::PostProcess::from_config(&cfg);
     let input_name = objects.first().map(|o| o.name.clone()).unwrap_or_default();
     let num_objects = objects.len();
     let merged = std::sync::Arc::new(merged);
     job.mesh = Some(merged.clone());
     let progress = SliceProgress::new(app, plate, key.clone());
+    let started = std::time::Instant::now();
     let (summary, text, meta) =
         tauri::async_runtime::spawn_blocking(move || -> CmdResult<(SliceSummary, String, _)> {
             let objs: Vec<slicer::SliceObject> = placed_all
@@ -759,11 +775,23 @@ async fn slice_model(
                 .collect();
             let names: Vec<&str> = job.objects.iter().map(|o| o.name.as_str()).collect();
             let result = slicer::slice_plate_named(&objs, &names, &cfg, &actions, &|stage, f| progress.stage(stage, f))
+                .inspect_err(|e| {
+                    diagnostics.error(match e {
+                        slicer::SliceError::EmptyMesh => "empty",
+                        slicer::SliceError::OutsideBed(_) => "outside",
+                        slicer::SliceError::BadParams(_) => "settings",
+                        slicer::SliceError::Sequential(_) => "collision",
+                    })
+                })
                 .map_err(|e| e.to_string())?;
             // Wydruk, którego drukarka nie może bezpiecznie wykonać (strefy / głowice IDEX) – błąd.
-            gcode::validate(&result, &cfg, &job)?;
+            diagnostics.stage("validate");
+            gcode::validate(&result, &cfg, &job).inspect_err(|_| diagnostics.error("validation"))?;
+            diagnostics.stage("gcode");
             let out = gcode::generate_with_progress(&result, &cfg, &job, &|f| progress.report("gcode", 0.86, 0.98, f))
-                .checked()?;
+                .checked()
+                .inspect_err(|_| diagnostics.error("generation"))?;
+            diagnostics.stage("preview");
             let meta = gcode::package::PlateMeta::new(&cfg, &out, &job);
             let (file_name, name_errors) = custom_file_name(&cfg, &result, &out.stats, &input_name, plate, num_objects);
             let layers = result
@@ -838,10 +866,23 @@ async fn slice_model(
             Ok((SliceSummary { stats: out.stats, warnings, layers, file_name }, out.text, meta))
         })
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(|e| e.to_string())?
+        .inspect_err(|_| {
+            if event.is_some() {
+                state.analytics.record(analytics::Action::Failed);
+            }
+        })?;
     // Wynik od razu pod numerem płyty: przełączenie płyty w trakcie cięcia nie podmienia
     // G-code innej płyty (interfejs może wyniku nie pokazać, ale zostaje przy swojej płycie).
     plates::store(&state, plate, plates::PlateResult { key, rev, gcode: text, post, meta: Some(meta) })?;
+    if let Some(analytics::Action::Slice { ms, grams, .. }) = &mut event {
+        *ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        *grams = summary.stats.filament_g.round() as u32;
+    }
+    if let Some(action) = event {
+        state.analytics.record(action);
+    }
+    state.diagnostics.stage("ready");
     Ok(summary)
 }
 
@@ -973,11 +1014,15 @@ impl SliceProgress {
         self.report(name, from, to, f);
     }
 
-    fn report(&self, stage: &str, from: f32, to: f32, f: f32) {
+    fn report(&self, stage: &'static str, from: f32, to: f32, f: f32) {
         use std::sync::atomic::Ordering;
         let percent = ((from + (to - from) * f.clamp(0.0, 1.0)) * 100.0).round() as u32;
-        if self.last.fetch_max(percent, Ordering::Relaxed) >= percent {
+        let previous = self.last.fetch_max(percent, Ordering::Relaxed);
+        if previous >= percent {
             return;
+        }
+        if previous <= (from * 100.).round() as u32 && !matches!(stage, "prepare" | "gcode" | "preview") {
+            self.app.state::<AppState>().diagnostics.stage(stage);
         }
         let ev = SliceProgressEvent { plate: self.plate, key: &self.key, stage, percent };
         let _ = tauri::Emitter::emit(&self.app, "slice-progress", ev);
@@ -1017,10 +1062,15 @@ async fn adaptive_layer_profile(
 async fn save_gcode(state: State<'_, AppState>, plate: u32, key: String, path: String) -> CmdResult<()> {
     let r = plates::result(&state, plate, &key)?;
     let pp = post_process::approved(&state, r.post)?;
+    state.diagnostics.stage("export");
     let (text, meta) = (r.gcode, r.meta);
     tauri::async_runtime::spawn_blocking(move || output::save(&text, meta, &pp, &path))
         .await
         .map_err(|e| e.to_string())?
+        .inspect_err(|_| state.diagnostics.error("export"))?;
+    state.diagnostics.stage("ready");
+    state.analytics.record(analytics::Action::Export);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1216,6 +1266,8 @@ pub fn run() {
             let system = system_profiles_dir(app);
             let data_dir = app.path().app_data_dir()?;
             let user_dir = data_dir.join("profiles");
+            let fresh =
+                !user_dir.exists() && !data_dir.join("settings.json").exists() && !data_dir.join("setup.json").exists();
             std::fs::create_dir_all(&user_dir)?;
             let lang_dir = data_dir.join("lang");
             std::fs::create_dir_all(&lang_dir)?;
@@ -1225,6 +1277,8 @@ pub fn run() {
             // WebView może od razu wyświetlić ekran startowy, także z pełną biblioteką.
             let (ready, receiver) = tokio::sync::watch::channel(false);
             app.manage(receiver);
+            let diagnostics = analytics::Diagnostics::start(data_dir.join("diagnostics.json"));
+            app.manage(diagnostics.clone());
             let app = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 config::bundles::clean_cache(&vendor_cache);
@@ -1232,6 +1286,8 @@ pub fn run() {
                 let (lib, vendors, diags) =
                     load_library(&system, &vendor_cache, &user_dir, settings.data.enabled_vendors.as_ref());
                 app.manage(AppState {
+                    diagnostics,
+                    analytics: analytics::Analytics::load(data_dir.join("analytics.json"), fresh),
                     library: RwLock::new(lib),
                     user_dir,
                     system_dir: system,
@@ -1252,6 +1308,7 @@ pub fn run() {
                     system_rev: Default::default(),
                     online: Default::default(),
                 });
+                analytics::start(app.clone());
                 farm::start(app);
                 ready.send_replace(true);
             });
@@ -1259,6 +1316,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wait_for_startup,
+            analytics::analytics_consent,
+            analytics::diagnostics::ui_diagnostic,
             get_schema,
             list_presets,
             compatible_presets,
@@ -1350,8 +1409,15 @@ pub fn run() {
             farm::farm_history,
             farm::farm_clear_history
         ])
-        .run(context)
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while running the application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(d) = app.try_state::<std::sync::Arc<analytics::Diagnostics>>()
+            {
+                d.finish();
+            }
+        });
 }
 
 #[test]

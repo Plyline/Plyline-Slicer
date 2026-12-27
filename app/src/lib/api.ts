@@ -485,6 +485,9 @@ export interface MachineLimits {
 }
 
 export const api = {
+  analyticsConsent: (enabled?: boolean, diagnostics?: boolean) =>
+    invoke<[boolean | null, boolean | null]>("analytics_consent", { enabled: enabled ?? null, diagnostics: diagnostics ?? null }),
+  uiDiagnostic: (kind: "script" | "rejection" | "webgl" | "stall") => invoke<void>("ui_diagnostic", { kind }),
   waitForStartup: () => invoke<void>("wait_for_startup"),
   /** Dodatkowe języki z folderu `lang` (dane aplikacji i obok programu). */
   listLanguages: () =>

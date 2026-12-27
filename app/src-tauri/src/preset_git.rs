@@ -255,10 +255,12 @@ fn find_gitattributes(dir: &Path) -> Option<PathBuf> {
         if name.eq_ignore_ascii_case(".gitattributes") {
             return Some(e.path());
         }
-        if ft.is_dir() && !ft.is_symlink() && !name.eq_ignore_ascii_case(".git") {
-            if let Some(p) = find_gitattributes(&e.path()) {
-                return Some(p);
-            }
+        if ft.is_dir()
+            && !ft.is_symlink()
+            && !name.eq_ignore_ascii_case(".git")
+            && let Some(p) = find_gitattributes(&e.path())
+        {
+            return Some(p);
         }
     }
     None
@@ -349,10 +351,10 @@ fn marker_entry_ok(rel: &str) -> bool {
 fn write_presets(files: &[PresetFile], dir: &Path, old: &Marker) -> Result<Vec<String>, String> {
     for kind in KINDS {
         let sub = dir.join(kind.to_string());
-        if let Ok(meta) = std::fs::symlink_metadata(&sub) {
-            if !meta.is_dir() {
-                return Err(i18n::tr!("{dir} must be a folder (not a link)", dir = sub.display()));
-            }
+        if let Ok(meta) = std::fs::symlink_metadata(&sub)
+            && !meta.is_dir()
+        {
+            return Err(i18n::tr!("{dir} must be a folder (not a link)", dir = sub.display()));
         }
     }
     let mut written = BTreeSet::new();

@@ -36,6 +36,7 @@
   import Icon from "$lib/Icon.svelte";
   import type { IconName } from "$lib/Icon.svelte";
   import HelpDialog from "$lib/HelpDialog.svelte";
+  import AnalyticsConsent from "$lib/AnalyticsConsent.svelte";
   import AboutDialog from "$lib/AboutDialog.svelte";
   import OrcaImportDialog from "$lib/OrcaImportDialog.svelte";
   import CalibrationDialog from "$lib/CalibrationDialog.svelte";
@@ -215,6 +216,37 @@
   const minePresets = $derived(mine.map((id) => byId.get(id)).filter((p): p is PresetSummary => !!p));
   // ---------- kalibracje ----------
   let aboutOpen = $state(false);
+  let consent = $state<[boolean | null, boolean | null]>();
+  let diagnostics = $state(false);
+
+  $effect(() => {
+    if (!diagnostics) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, capture: true };
+    const report = (kind: Parameters<typeof api.uiDiagnostic>[0]) => void api.uiDiagnostic(kind).catch(() => {});
+    window.addEventListener("error", (e) => { if (e instanceof ErrorEvent) report("script"); }, options);
+    window.addEventListener("unhandledrejection", () => report("rejection"), options);
+    document.addEventListener("webglcontextlost", () => report("webgl"), options);
+    let last = performance.now();
+    document.addEventListener("visibilitychange", () => { last = performance.now(); }, options);
+    const timer = setInterval(() => {
+      const now = performance.now();
+      // A late tick can also mean the computer slept. Record it only as a delay.
+      if (!document.hidden && now - last > 15000 && now - last < 60000) report("stall");
+      last = now;
+    }, 5000);
+    return () => { controller.abort(); clearInterval(timer); };
+  });
+
+  async function showPrivacy(firstRun = false) {
+    try {
+      const current = await api.analyticsConsent();
+      diagnostics = current[1] === true;
+      if (!firstRun || current.includes(null)) consent = current;
+    } catch (e) {
+      if (!firstRun) error = String(e);
+    }
+  }
   const CHANNEL_KEY = "plyline.updateChannel";
   const savedChannel = localStorage.getItem(CHANNEL_KEY);
   let updateChannel = $state<UpdateChannel>((savedChannel ?? import.meta.env.VITE_PLYLINE_UPDATE_CHANNEL) === "alpha" ? "alpha" : "stable");
@@ -449,6 +481,7 @@
       updating = false;
       started = true;
       hideSplash();
+      void showPrivacy(true);
     }
   });
 
@@ -2676,7 +2709,11 @@
   <HelpDialog {schema} target={help} onclose={() => (help = null)} />
 {/if}
 {#if aboutOpen}
-  <AboutDialog channel={updateChannel} oncheck={checkUpdates} blocked={!updateBanner || updateBanner.isBusy()} onclose={() => (aboutOpen = false)} />
+  <AboutDialog onprivacy={() => { aboutOpen = false; void showPrivacy(); }} channel={updateChannel} oncheck={checkUpdates} blocked={!updateBanner || updateBanner.isBusy()} onclose={() => (aboutOpen = false)} />
+{/if}
+
+{#if consent !== undefined && !wizardOpen && !aboutOpen && help === null && !busy}
+  <AnalyticsConsent enabled={consent} onsaved={(active) => (diagnostics = active)} onclose={() => (consent = undefined)} />
 {/if}
 
 {#if sendOpen && sliced && slicedActive}

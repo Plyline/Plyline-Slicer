@@ -2406,5 +2406,22 @@
   "Restart and update": "Uruchom ponownie i zaktualizuj",
   "Update applied.": "Aktualizacja zakończona.",
   "Update failed. The previous version was restored.": "Aktualizacja nie powiodła się. Przywrócono poprzednią wersję.",
-  "Wait for USB printing and transfers to finish and pause the print queue before restarting.": "Przed restartem wstrzymaj kolejkę i poczekaj na zakończenie druku przez USB oraz wysyłania plików."
+  "Wait for USB printing and transfers to finish and pause the print queue before restarting.": "Przed restartem wstrzymaj kolejkę i poczekaj na zakończenie druku przez USB oraz wysyłania plików.",
+  "Usage statistics": "Statystyki użytkowania",
+  "With your consent we send a random installation ID, day, system, app version and counts of launches, slices, errors, exports and transfers.": "Za Twoją zgodą wysyłamy losowy identyfikator instalacji, dzień, system, wersję aplikacji oraz liczby uruchomień, cięć, błędów, eksportów i wysyłek.",
+  "For each slice we include the catalog printer model, first material and nozzle, layer height, slicing time, estimated weight and use of Brick Layers, Arachne or Plyline One.": "Dla każdego cięcia uwzględniamy katalogowy model drukarki, pierwszy materiał i dyszę, wysokość warstwy, czas cięcia, szacowaną masę oraz użycie Brick Layers, Arachne i Plyline One.",
+  "Models, G-code, file names, custom profile names and printer addresses stay private.": "Nie wysyłamy modeli, G-code, nazw plików, własnych nazw profili ani adresów drukarek.",
+  "Privacy and deletion": "Prywatność i usuwanie danych",
+  "Cloudflare processes the connection, including your IP address. Statistics are stored in D1 in the EU for up to 90 days. Offline events expire after 30 days.": "Cloudflare obsługuje połączenie, w tym Twój adres IP. Statystyki przechowujemy w D1 w UE do 90 dni. Zdarzenia offline wygasają po 30 dniach.",
+  "Withdraw consent in About Plyline. This clears the queue and requests deletion from the server when online. Keep the app open until the request reaches the server.": "Zgodę możesz wycofać w oknie O programie Plyline. Wyczyści to kolejkę i zleci usunięcie danych z serwera po połączeniu z internetem. Pozostaw aplikację otwartą do czasu wysłania żądania.",
+  "Controller and privacy contact": "Administrator danych i kontakt w sprawach prywatności",
+  "No thanks": "Nie, dziękuję",
+  "Waiting for deletion. Connect to the internet and try again.": "Oczekiwanie na usunięcie danych. Połącz się z internetem i spróbuj ponownie.",
+  "Statistics and diagnostics": "Statystyki i diagnostyka",
+  "Both choices are optional. All features work with sharing off. Uncheck a choice and save to stop sharing and request deletion.": "Obie zgody są dobrowolne. Wszystkie funkcje działają bez nich. Odznacz opcję i zapisz wybór, aby wyłączyć wysyłkę i zlecić usunięcie danych.",
+  "Crash and error reports": "Raporty awarii i błędów",
+  "Send a separate random installation ID, session ID, day, system, version, error category, code location, last 30 operations, uptime, catalog printer, nozzle, layer height and approximate triangle count. Unexpected exits are reported on restart.": "Wysyłaj osobny losowy identyfikator instalacji, identyfikator sesji, dzień, system, wersję, kategorię błędu, miejsce w kodzie, 30 ostatnich operacji, czas działania, model drukarki z katalogu, dyszę, wysokość warstwy i przybliżoną liczbę trójkątów. Nagłe zamknięcia zgłaszane są po ponownym uruchomieniu.",
+  "No error messages, screenshots or memory dumps are sent.": "Treści błędów, zrzuty ekranu i pamięci pozostają prywatne.",
+  "Turn off both and delete data": "Wyłącz obie opcje i usuń dane",
+  "Save choices": "Zapisz wybór"
 }

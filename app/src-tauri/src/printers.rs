@@ -218,6 +218,7 @@ pub async fn send_to_printer(
     estimated_s: Option<f64>,
     filament_mm: Option<f64>,
 ) -> CmdResult<()> {
+    state.diagnostics.stage("send");
     let _transfer = state.uploads.read().await;
     let r = crate::plates::result(&state, plate, &key)?;
     let (data, meta) = (r.gcode.into_bytes(), r.meta);
@@ -268,6 +269,8 @@ pub async fn send_to_printer(
         }
     });
     p.upload_with_progress(&name, data, start, Some(progress)).await.map_err(|e| e.to_string())?;
+    state.diagnostics.stage("ready");
+    state.analytics.record(crate::analytics::Action::Send);
     crate::farm::sent_manually(&state, &id, crate::farm::Pending { name, estimated_s, filament_mm }, start);
     Ok(())
 }

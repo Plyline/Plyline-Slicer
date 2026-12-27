@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-[Download 0.1.3 Alpha 1](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.3-alpha.1)
+[Download 0.1.4 Alpha 1](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.4-alpha.1)
 for Windows x64 (EXE), Linux x64 or ARM64 (DEB or RPM) and macOS Intel or Apple silicon
 (DMG). Compare your download with `SHA256SUMS.txt`. Windows builds lack Authenticode
 signatures. The macOS apps use ad hoc signatures and have no Apple notarization.
@@ -10,7 +10,7 @@ The operating system may block installation.
 
 ## Requirements
 
-- **Rust 1.85+** (the workspace uses edition 2024) – install with [rustup](https://rustup.rs).
+- **Rust 1.89+** (the workspace uses edition 2024) – install with [rustup](https://rustup.rs).
 - **Node.js** with npm for the Svelte frontend and Tauri CLI. Use 20.19+ on the 20.x line,
   22.12+ on the 22.x line or 24+.
 - **Windows:** WebView2 (preinstalled on Windows 10/11) and *Build Tools for Visual Studio* with the
@@ -75,7 +75,7 @@ to the matching prerelease. The workflow has read-only repository access.
 
 ## Application updates
 
-Users of 0.1.1 and 0.1.2 must install the [0.1.3 alpha](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.3-alpha.1)
+Users of 0.1.1 and 0.1.2 must install the [0.1.4 alpha](https://github.com/Plyline/Plyline-Slicer/releases/tag/v0.1.4-alpha.1)
 manually once. These earlier versions check only GitHub's latest stable release.
 
 Open **About → Update channel** to choose **Stable** or **Alpha**. Changing the channel
@@ -85,7 +85,7 @@ skip these checks.
 
 - **Stable** checks [GitHub Latest](https://github.com/Plyline/Plyline-Slicer/releases/latest).
 - **Alpha** checks the 30 most recent GitHub releases for published prereleases with a tag
-  like `v0.1.3-alpha.1`, a manifest and a signature. The updater selects the highest numeric
+  like `v0.1.4-alpha.1`, a manifest and a signature. The updater selects the highest numeric
   version and alpha number. It verifies the signed backend version against the tag and
   downloads packages from that same tag. Both channels verify signatures and package hashes.
 

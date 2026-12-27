@@ -451,6 +451,9 @@ async fn send_job(app: &AppHandle, job: Job, printer: String) {
         p.upload(&name, data, true).await.map_err(|e| e.to_string())
     }
     .await;
+    if result.is_ok() {
+        st.analytics.record(crate::analytics::Action::Send);
+    }
     let printer_name = st
         .printers
         .lock()
